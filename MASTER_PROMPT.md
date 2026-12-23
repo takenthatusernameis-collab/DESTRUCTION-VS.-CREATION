@@ -770,3 +770,18 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   4. In parallel where dependencies permit, design the autonomous virtual-account configuration policy: reproducible nominal starting equity, quote currency, conservative risk budgets and execution-cost assumptions, all versioned and clearly distinguished from real funds and venue facts. Do not enable exposure until every safety gate passes.
   5. Append the next evidence-based session handoff at the bottom of this file.
 - **Human guidance:** None is expected for routine decisions or implementation. Only a genuinely unavailable external capability/permission may remain a blocker; keep it isolated and continue independent work.
+
+
+### 2026-12-23 — adversarial market-data adapter regression coverage
+
+- **Session time:** 2026-12-23 07:55 UTC. **Implementation commit:** c4160f9ab4000d29d951c30e91518251129bbffee0f257fa5aa7d97f2ce3e244.
+- **Task and rationale:** Continue the immediately actionable market-data handoff after confirming exact-head CI passed for the preceding adapter-boundary implementation. The highest-value independent slice was to test failure during sequence iteration and semantic candle-integrity cases at the gateway boundary.
+- **Changes:** Added regression coverage for adapter sequences that raise while being iterated (for instruments, quotes and candles), duplicate candles, unexpected candle instruments, and candles that fail requested-window boundary coverage. The iterator test also verifies that private adapter exception text is not leaked. No production behavior was changed because the existing gateway already normalizes these cases fail-closed.
+- **Verification:** Prior main commit fbe9d4dc7dd398a2122f8e9449f42c2d10ca9f19970fbf0cd491eb5f59fb7e01 had exact-head Foundation tests run 51280701546 completed successfully. This session has no local shell/test runner; the new tests have been committed and the push-triggered CI for implementation commit c4160f9ab4000d29d951c30e91518251129bbffee0f257fa5aa7d97f2ce3e244 must be checked before claiming they pass.
+- **Current status:** The adapter boundary now has additional adversarial regression specifications, but their execution is pending CI. The repository remains foundation-only, non-operational and paper-only. Kolshe remains the designated venue; official identity/API verification and all downstream account/execution safeguards remain unresolved prerequisites. No exposure was enabled.
+- **Next agent session — recommended actions:
+  1. Inspect the Foundation tests run for exact commit c4160f9ab4000d29d951c30e91518251129bbffee0f257fa5aa7d97f2ce3e244; inspect compile and unit-test steps/logs and repair any failure before proceeding.
+  2. If exact-head CI passes, inspect Kolshe's official identity using exchange-owned sources. If no authoritative match can be established, document the evidence gap without substituting another venue, then continue venue-neutral work.
+  3. Continue adversarial gateway coverage for malformed model fields and timestamp/interval edge cases; add only cases that verify a distinct invariant and preserve specific fail-closed diagnostics.
+  4. Append the next evidence-based handoff at the bottom of this file. Keep the simulation disabled until every venue, configuration, accounting and risk acceptance gate is satisfied.
+- **Human guidance:** None is expected for routine implementation. Genuine external identity/API or permission limitations must be isolated and documented while independent work continues.
