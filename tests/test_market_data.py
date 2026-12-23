@@ -88,6 +88,16 @@ class MarketDataTests(unittest.TestCase):
         with self.assertRaises(MarketDataError):
             gateway.quotes(["BTC-USDT"], now=NOW)
 
+
+    def test_quote_request_rejects_scalar_string_and_bytes(self):
+        for malformed in ("BTC-USDT", b"BTC-USDT", bytearray(b"BTC-USDT"), None, 42):
+            gateway = MarketDataGateway(Adapter(quotes=[quote()]), 30)
+            with self.subTest(value=malformed):
+                with self.assertRaisesRegex(
+                    MarketDataError, "requested instrument_ids must be a non-empty sequence"
+                ):
+                    gateway.quotes(malformed, now=NOW)
+
     def test_duplicate_requested_symbols_rejected(self):
         gateway = MarketDataGateway(Adapter(quotes=[quote()]), 30)
         with self.assertRaises(MarketDataError):
