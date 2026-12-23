@@ -8,8 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Iterable
-
 from .configuration import RiskPolicy
 
 
@@ -83,6 +81,13 @@ def evaluate_additive_exposure(
         valid = False
     if not valid:
         return RiskDecision(False, tuple(violations))
+
+    if current_instrument_notional > current_gross_notional:
+        violations.append("current instrument notional cannot exceed account gross notional")
+    if is_new_position and current_instrument_notional != 0:
+        violations.append("new-position flag conflicts with existing instrument notional")
+    if not is_new_position and current_instrument_notional == 0:
+        violations.append("existing-position flag conflicts with zero instrument notional")
 
     if account_equity <= 0:
         violations.append("account equity must be positive")
