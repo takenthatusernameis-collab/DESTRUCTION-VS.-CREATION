@@ -27,9 +27,9 @@ The hash chain is a tamper-evidence check, not an external immutable backup. A t
 
 ## Current operational status
 
-<badge>Foundation only — not operational</badge>
+**Foundation only — not operational.**
 
-**The live paper simulation has not been implemented or started. No market data has been ingested and no paper trades have been created.**
+The live paper simulation has not been implemented or started. No market data has been ingested and no paper trades have been created.
 
 The current code does not yet include typed financial events or account projections, a market-data adapter, instrument-universe reconciliation, a paper execution engine, portfolio/risk controls, a strategy/research runtime, scheduled observations, or end-to-end account reporting.
 
