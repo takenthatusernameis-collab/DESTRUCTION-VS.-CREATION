@@ -5,7 +5,10 @@ import unittest
 from pathlib import Path
 
 from paper_factory.gamma_store import GammaDiscoveryStore
-from paper_factory.gamma_reconcile import reconcile_gamma_catalogue
+from paper_factory.gamma_reconcile import (
+    _tokens_from_payload,
+    reconcile_gamma_catalogue,
+)
 
 
 class GammaReconciliationTests(unittest.TestCase):
@@ -94,6 +97,65 @@ class GammaReconciliationTests(unittest.TestCase):
         result = reconcile_gamma_catalogue(self.path)
         self.assertFalse(result.complete)
         self.assertEqual(result.partitions_complete, 7)
+
+    def test_decodes_v2_outcome_keyed_token_mapping(self):
+        payload = {
+            "outcomes": {
+                "YES": {"token_id": "token-yes"},
+                "NO": {"tokenId": "token-no"},
+            }
+        }
+        self.assertEqual(
+            _tokens_from_payload(payload),
+            (("NO", "token-no"), ("YES", "token-yes")),
+        )
+
+    def test_rejects_malformed_v2_outcome_mapping(self):
+        malformed = [
+            {"outcomes": {"YES": "token-yes"}},
+            {"outcomes": {"YES": {"token_id": ""}}},
+            {"outcomes": {"YES": {"token_id": "token-yes"}, "NO": {"token_id": "token-yes"}}},
+            {"outcomes": {}},
+        ]
+        for payload in malformed:
+            with self.subTest(payload=payload):
+                with self.assertRaises(ValueError):
+                    _tokens_from_payload(payload)
+
+    def test_reconciles_v2_tokens_and_detects_duplicate_token_identity(self):
+        scan_id = "markets:v2:closed=0:limit=2"
+        payload = {
+            "id": "v2-market",
+            "conditionId": "v2-condition",
+            "events": [{"id": "v2-event"}],
+            "outcomes": {
+                "UP": {"token_id": "shared-token"},
+                "DOWN": {"token_id": "down-token"},
+            },
+        }
+        self.db.execute(
+            "INSERT INTO gamma_events VALUES (?, ?, ?, ?)",
+            ("events:v2:closed=0:limit=2", "v2-event",
+             json.dumps({"id": "v2-event", "slug": "v2", "title": "V2", "markets": []}),
+             "c" * 64),
+        )
+        self.db.execute(
+            """INSERT INTO gamma_markets
+            VALUES (?, ?, 'v2', ?, ?, ?)""",
+            (scan_id, "v2-market", "v2-condition", json.dumps(payload), "d" * 64),
+        )
+        other = dict(payload, id="other-market", conditionId="other-condition",
+                     outcomes={"YES": {"token_id": "shared-token"}})
+        self.db.execute(
+            """INSERT INTO gamma_markets
+            VALUES (?, ?, 'v2', ?, ?, ?)""",
+            (scan_id, "other-market", "other-condition", json.dumps(other), "e" * 64),
+        )
+        self.db.commit()
+
+        result = reconcile_gamma_catalogue(self.path)
+        self.assertEqual(result.outcome_tokens, 2)
+        self.assertTrue(any("shared-token" in item for item in result.token_identity_conflicts))
 
 
 if __name__ == "__main__":
