@@ -1,0 +1,129 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from paper_factory.configuration import ConfigurationError, PaperAccountConfig
+
+
+def valid_config():
+    return {
+        "account": {
+            "mode": "paper",
+            "account_id": "paper-test",
+            "initial_capital": "10000.00",
+            "currency": "USDT",
+            "venue_id": "example-venue",
+            "product_scope": ["linear-perpetual"],
+        },
+        "market_data": {
+            "provider_id": "example-public",
+            "base_url": "https://data.example.invalid",
+            "instruments_path": "/public/instruments",
+            "quotes_path": "/public/quotes",
+            "candles_path": "/public/candles",
+            "quote_max_age_seconds": 30,
+            "request_timeout_seconds": 10,
+            "max_response_bytes": 2_000_000,
+        },
+        "execution": {
+            "maker_fee_rate": "0.0002",
+            "taker_fee_rate": "0.0005",
+            "spread_bps": "2",
+            "slippage_bps": "3",
+            "latency_ms": 250,
+        },
+        "risk": {
+            "max_gross_leverage": "1.5",
+            "max_gross_notional": "15000",
+            "max_position_notional": "5000",
+            "max_positions": 8,
+            "max_daily_loss_fraction": "0.03",
+            "max_drawdown_fraction": "0.12",
+        },
+    }
+
+
+class ConfigurationTests(unittest.TestCase):
+    def test_explicit_valid_configuration_is_accepted(self):
+        config = PaperAccountConfig.from_mapping(valid_config())
+        self.assertTrue(config.ready_for_paper_exposure)
+        self.assertEqual(str(config.initial_capital), "10000.00")
+        self.assertEqual(config.account_currency, "USDT")
+
+    def test_empty_template_is_blocked_without_defaults(self):
+        template = Path(__file__).parents[1] / "config" / "paper.example.toml"
+        with self.assertRaises(ConfigurationError) as caught:
+            PaperAccountConfig.load(template)
+        self.assertGreaterEqual(len(caught.exception.blockers), 15)
+
+    def test_missing_sections_block_configuration(self):
+        with self.assertRaises(ConfigurationError):
+            PaperAccountConfig.from_mapping({})
+
+    def test_live_mode_is_prohibited(self):
+        raw = valid_config()
+        raw["account"]["mode"] = "live"
+        with self.assertRaises(ConfigurationError):
+            PaperAccountConfig.from_mapping(raw)
+
+    def test_missing_capital_and_venue_are_not_invented(self):
+        raw = valid_config()
+        raw["account"]["initial_capital"] = ""
+        raw["account"]["venue_id"] = ""
+        with self.assertRaises(ConfigurationError) as caught:
+            PaperAccountConfig.from_mapping(raw)
+        self.assertTrue(any("initial_capital" in item for item in caught.exception.blockers))
+        self.assertTrue(any("venue_id" in item for item in caught.exception.blockers))
+
+    def test_risk_limits_are_mandatory(self):
+        raw = valid_config()
+        raw["risk"]["max_gross_leverage"] = ""
+        with self.assertRaises(ConfigurationError) as caught:
+            PaperAccountConfig.from_mapping(raw)
+        self.assertTrue(any("max_gross_leverage" in item for item in caught.exception.blockers))
+
+    def test_position_limit_cannot_exceed_gross_limit(self):
+        raw = valid_config()
+        raw["risk"]["max_position_notional"] = "16000"
+        with self.assertRaises(ConfigurationError):
+            PaperAccountConfig.from_mapping(raw)
+
+    def test_loss_fractions_must_be_between_zero_and_one(self):
+        for value in ("0", "1.01", "-0.1"):
+            with self.subTest(value=value):
+                raw = valid_config()
+                raw["risk"]["max_drawdown_fraction"] = value
+                with self.assertRaises(ConfigurationError):
+                    PaperAccountConfig.from_mapping(raw)
+
+    def test_fees_cannot_be_negative(self):
+        raw = valid_config()
+        raw["execution"]["taker_fee_rate"] = "-0.001"
+        with self.assertRaises(ConfigurationError):
+            PaperAccountConfig.from_mapping(raw)
+
+    def test_unsafe_base_urls_are_rejected(self):
+        for url in ("http://data.example.com", "https://user:pass@example.com",
+                    "https://example.com/path", "https://example.com/?token=x"):
+            with self.subTest(url=url):
+                raw = valid_config()
+                raw["market_data"]["base_url"] = url
+                with self.assertRaises(ConfigurationError):
+                    PaperAccountConfig.from_mapping(raw)
+
+    def test_duplicate_product_scope_is_rejected(self):
+        raw = valid_config()
+        raw["account"]["product_scope"] = ["linear", "linear"]
+        with self.assertRaises(ConfigurationError):
+            PaperAccountConfig.from_mapping(raw)
+
+    def test_toml_parse_errors_are_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "broken.toml"
+            path.write_text("[account\n", encoding="utf-8")
+            with self.assertRaises(ConfigurationError):
+                PaperAccountConfig.load(path)
+
+
+if __name__ == "__main__":
+    unittest.main()
