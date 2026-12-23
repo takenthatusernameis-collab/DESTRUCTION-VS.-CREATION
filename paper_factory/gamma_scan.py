@@ -21,6 +21,7 @@ class GammaPartitionResult:
     pages: int
     records_seen: int
     duplicate_records: int
+    rejected_records: int
     unique_events: int
     unique_markets: int
     unique_tokens: int
@@ -71,11 +72,12 @@ def run_gamma_partition(
         pages=final.pages_completed,
         records_seen=final.records_seen,
         duplicate_records=final.duplicate_records,
+        rejected_records=final.rejected_records,
         unique_events=counts["events"],
         unique_markets=counts["markets"],
         unique_tokens=counts["tokens"],
         page_hashes=final.page_hashes,
-        complete=final.complete,
+        complete=final.complete and final.rejected_records == 0,
     )
 
 
