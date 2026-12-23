@@ -1,0 +1,269 @@
+"""Atomic SQLite persistence for resumable Polymarket Gamma scans.
+
+The store persists each raw page, parsed identities, provenance receipt and
+next checkpoint in one transaction. It is a catalogue store, not an order or
+account ledger.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+
+from .polymarket import (
+    EventIdentity, GammaDiscoveryError, GammaScanPage, MarketIdentity,
+)
+
+
+class GammaStoreError(RuntimeError):
+    """Raised when a Gamma page cannot be committed without data loss."""
+
+
+class GammaDiscoveryStore:
+    """Durable, idempotent storage for one or more Gamma keyset scans."""
+
+    def __init__(self, database_path: str | Path):
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            self.database_path, timeout=30, isolation_level=None
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 30000")
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    def _initialize(self) -> None:
+        with closing(self._connect()) as db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.execute("PRAGMA synchronous = FULL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS gamma_scans (
+                    scan_id TEXT PRIMARY KEY,
+                    collection TEXT NOT NULL CHECK(collection IN ('events','markets')),
+                    protocol_version TEXT NOT NULL CHECK(protocol_version IN ('v1','v2')),
+                    closed INTEGER NOT NULL CHECK(closed IN (0,1)),
+                    page_size INTEGER NOT NULL CHECK(page_size > 0),
+                    checkpoint_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS gamma_pages (
+                    scan_id TEXT NOT NULL REFERENCES gamma_scans(scan_id),
+                    page_number INTEGER NOT NULL CHECK(page_number > 0),
+                    request_cursor TEXT,
+                    next_cursor TEXT,
+                    raw_json TEXT NOT NULL,
+                    raw_sha256 TEXT NOT NULL,
+                    receipt_json TEXT NOT NULL,
+                    retrieved_at TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, page_number),
+                    UNIQUE(scan_id, raw_sha256)
+                );
+                CREATE TABLE IF NOT EXISTS gamma_events (
+                    scan_id TEXT NOT NULL REFERENCES gamma_scans(scan_id),
+                    event_id TEXT NOT NULL,
+                    raw_json TEXT NOT NULL,
+                    raw_sha256 TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, event_id)
+                );
+                CREATE TABLE IF NOT EXISTS gamma_markets (
+                    scan_id TEXT NOT NULL REFERENCES gamma_scans(scan_id),
+                    market_id TEXT NOT NULL,
+                    protocol_version TEXT NOT NULL,
+                    condition_id TEXT,
+                    raw_json TEXT NOT NULL,
+                    raw_sha256 TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, market_id)
+                );
+                CREATE TABLE IF NOT EXISTS gamma_market_events (
+                    scan_id TEXT NOT NULL,
+                    market_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, market_id, event_id),
+                    FOREIGN KEY(scan_id, market_id)
+                        REFERENCES gamma_markets(scan_id, market_id),
+                    FOREIGN KEY(scan_id, event_id)
+                        REFERENCES gamma_events(scan_id, event_id)
+                );
+                CREATE TABLE IF NOT EXISTS gamma_tokens (
+                    scan_id TEXT NOT NULL,
+                    market_id TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    token_id TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, market_id, outcome),
+                    UNIQUE(scan_id, token_id),
+                    FOREIGN KEY(scan_id, market_id)
+                        REFERENCES gamma_markets(scan_id, market_id)
+                );
+            """)
+
+    @staticmethod
+    def scan_id(collection: str, protocol_version: str, closed: bool,
+                 page_size: int) -> str:
+        if collection not in {"events", "markets"} or protocol_version not in {"v1", "v2"}:
+            raise GammaStoreError("invalid scan collection or protocol version")
+        if type(closed) is not bool or isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
+            raise GammaStoreError("invalid scan filter or page size")
+        return f"{collection}:{protocol_version}:closed={int(closed)}:limit={page_size}"
+
+    @staticmethod
+    def _canonical_hash(raw_json: str) -> str:
+        try:
+            value = json.loads(raw_json)
+            canonical = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                   ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise GammaStoreError("page raw_json is not valid canonical JSON") from exc
+        if canonical != raw_json:
+            raise GammaStoreError("page raw_json is not canonical")
+        return hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+
+    def load_checkpoint(self, collection: str, protocol_version: str,
+                        *, closed: bool, page_size: int):
+        """Return the persisted GammaCheckpoint, or None before the first page."""
+        from .polymarket import GammaCheckpoint
+        scan_id = self.scan_id(collection, protocol_version, closed, page_size)
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT checkpoint_json FROM gamma_scans WHERE scan_id = ?",
+                (scan_id,),
+            ).fetchone()
+        return GammaCheckpoint.from_json(row["checkpoint_json"]) if row else None
+
+    def save_page(self, page: GammaScanPage) -> None:
+        """Atomically persist one yielded page and its successor checkpoint."""
+        receipt = page.receipt
+        checkpoint = page.checkpoint
+        try:
+            checkpoint.validate()
+            digest = self._canonical_hash(page.raw_json)
+        except (GammaDiscoveryError, GammaStoreError) as exc:
+            raise GammaStoreError(str(exc)) from exc
+        if (receipt.page_sha256 != digest or not checkpoint.page_hashes
+                or checkpoint.page_hashes[-1] != digest):
+            raise GammaStoreError("page, receipt and checkpoint hashes do not agree")
+        if (receipt.source_host != "gamma-api.polymarket.com"
+                or receipt.endpoint not in {"/events/keyset", "/markets/keyset"}
+                or receipt.protocol_version != checkpoint.protocol_version
+                or receipt.closed != checkpoint.closed
+                or receipt.endpoint != f"/{checkpoint.collection}/keyset"
+                or receipt.scan_complete != checkpoint.complete):
+            raise GammaStoreError("page receipt does not match the scan checkpoint")
+        expected_types = EventIdentity if checkpoint.collection == "events" else MarketIdentity
+        if any(not isinstance(record, expected_types) for record in page.records):
+            raise GammaStoreError("page contains records from the wrong collection")
+        scan_id = self.scan_id(
+            checkpoint.collection, checkpoint.protocol_version,
+            checkpoint.closed, checkpoint.page_size,
+        )
+        page_number = checkpoint.pages_completed
+        receipt_json = json.dumps({
+            "source_host": receipt.source_host, "endpoint": receipt.endpoint,
+            "protocol_version": receipt.protocol_version, "closed": receipt.closed,
+            "request_cursor": receipt.request_cursor, "next_cursor": receipt.next_cursor,
+            "retrieved_at": receipt.retrieved_at, "page_sha256": receipt.page_sha256,
+            "item_count": receipt.item_count, "unique_count": receipt.unique_count,
+            "duplicate_count": receipt.duplicate_count, "scan_complete": receipt.scan_complete,
+        }, sort_keys=True, separators=(",", ":"))
+
+        with closing(self._connect()) as db:
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                current = db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans WHERE scan_id = ?",
+                    (scan_id,),
+                ).fetchone()
+                if current is None:
+                    if page_number != 1 or receipt.request_cursor is not None:
+                        raise GammaStoreError("first persisted page must start at the initial cursor")
+                else:
+                    from .polymarket import GammaCheckpoint
+                    prior = GammaCheckpoint.from_json(current["checkpoint_json"])
+                    if prior.complete:
+                        raise GammaStoreError("cannot append a page to a completed scan")
+                    if (prior.pages_completed + 1 != page_number
+                            or prior.after_cursor != receipt.request_cursor):
+                        raise GammaStoreError("page does not continue the persisted cursor checkpoint")
+                db.execute(
+                    """INSERT INTO gamma_scans
+                    (scan_id, collection, protocol_version, closed, page_size, checkpoint_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(scan_id) DO UPDATE SET
+                    checkpoint_json=excluded.checkpoint_json, updated_at=excluded.updated_at""",
+                    (scan_id, checkpoint.collection, checkpoint.protocol_version,
+                     int(checkpoint.closed), checkpoint.page_size, checkpoint.to_json(),
+                     receipt.retrieved_at),
+                )
+                db.execute(
+                    """INSERT INTO gamma_pages
+                    (scan_id, page_number, request_cursor, next_cursor, raw_json,
+                     raw_sha256, receipt_json, retrieved_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (scan_id, page_number, receipt.request_cursor, receipt.next_cursor,
+                     page.raw_json, digest, receipt_json, receipt.retrieved_at),
+                )
+                for record in page.records:
+                    if isinstance(record, EventIdentity):
+                        old = db.execute(
+                            "SELECT raw_sha256 FROM gamma_events WHERE scan_id=? AND event_id=?",
+                            (scan_id, record.event_id),
+                        ).fetchone()
+                        if old and old["raw_sha256"] != record.raw_sha256:
+                            raise GammaStoreError(f"conflicting event identity: {record.event_id}")
+                        db.execute(
+                            "INSERT OR IGNORE INTO gamma_events VALUES (?, ?, ?, ?)",
+                            (scan_id, record.event_id, record.raw_json, record.raw_sha256),
+                        )
+                    else:
+                        old = db.execute(
+                            "SELECT raw_sha256 FROM gamma_markets WHERE scan_id=? AND market_id=?",
+                            (scan_id, record.market_id),
+                        ).fetchone()
+                        if old and old["raw_sha256"] != record.raw_sha256:
+                            raise GammaStoreError(f"conflicting market identity: {record.market_id}")
+                        db.execute(
+                            """INSERT OR IGNORE INTO gamma_markets
+                            VALUES (?, ?, ?, ?, ?, ?)""",
+                            (scan_id, record.market_id, record.protocol_version,
+                             record.condition_id, record.raw_json, record.raw_sha256),
+                        )
+                        for event_id in record.event_ids:
+                            if db.execute(
+                                "SELECT 1 FROM gamma_events WHERE scan_id=? AND event_id=?",
+                                (scan_id, event_id),
+                            ).fetchone() is not None:
+                                db.execute(
+                                    "INSERT OR IGNORE INTO gamma_market_events VALUES (?, ?, ?)",
+                                    (scan_id, record.market_id, event_id),
+                                )
+                        for token in record.outcome_tokens:
+                            db.execute(
+                                "INSERT OR IGNORE INTO gamma_tokens VALUES (?, ?, ?, ?)",
+                                (scan_id, record.market_id, token.outcome, token.token_id),
+                            )
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def counts(self, collection: str, protocol_version: str, *,
+               closed: bool, page_size: int) -> dict[str, int]:
+        """Return persisted page/event/market/token counts for a scan."""
+        scan_id = self.scan_id(collection, protocol_version, closed, page_size)
+        with closing(self._connect()) as db:
+            result = {}
+            for name, table in (
+                ("pages", "gamma_pages"), ("events", "gamma_events"),
+                ("markets", "gamma_markets"), ("tokens", "gamma_tokens"),
+            ):
+                row = db.execute(
+                    f"SELECT COUNT(*) AS n FROM {table} WHERE scan_id = ?", (scan_id,)
+                ).fetchone()
+                result[name] = int(row["n"])
+            return result
