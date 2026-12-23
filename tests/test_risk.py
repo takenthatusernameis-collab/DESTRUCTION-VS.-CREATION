@@ -1,0 +1,85 @@
+import unittest
+from decimal import Decimal
+
+from paper_factory.configuration import RiskPolicy
+from paper_factory.risk import evaluate_additive_exposure, require_allowed
+
+
+POLICY = RiskPolicy(
+    max_gross_leverage=Decimal("2"),
+    max_gross_notional=Decimal("20000"),
+    max_position_notional=Decimal("10000"),
+    max_positions=3,
+    max_daily_loss_fraction=Decimal("0.05"),
+    max_drawdown_fraction=Decimal("0.15"),
+)
+
+
+def evaluate(**overrides):
+    args = {
+        "account_equity": Decimal("10000"),
+        "current_gross_notional": Decimal("4000"),
+        "current_instrument_notional": Decimal("1000"),
+        "proposed_additional_notional": Decimal("1000"),
+        "current_open_positions": 1,
+        "is_new_position": False,
+        "daily_loss_fraction": Decimal("0.01"),
+        "drawdown_fraction": Decimal("0.02"),
+    }
+    args.update(overrides)
+    return evaluate_additive_exposure(POLICY, **args)
+
+
+class RiskGateTests(unittest.TestCase):
+    def test_valid_additive_exposure_allowed(self):
+        self.assertTrue(evaluate().allowed)
+
+    def test_leverage_limit_blocks(self):
+        result = evaluate(proposed_additional_notional=Decimal("17000"))
+        self.assertFalse(result.allowed)
+        self.assertTrue(any("leverage" in reason for reason in result.violations))
+
+    def test_gross_notional_limit_blocks(self):
+        result = evaluate(current_gross_notional=Decimal("19500"))
+        self.assertFalse(result.allowed)
+        self.assertTrue(any("gross notional" in reason for reason in result.violations))
+
+    def test_position_notional_limit_blocks(self):
+        result = evaluate(current_instrument_notional=Decimal("9500"))
+        self.assertFalse(result.allowed)
+        self.assertTrue(any("per-position" in reason for reason in result.violations))
+
+    def test_position_count_limit_blocks_new_position(self):
+        result = evaluate(current_open_positions=3, is_new_position=True)
+        self.assertFalse(result.allowed)
+        self.assertTrue(any("positions" in reason for reason in result.violations))
+
+    def test_existing_position_addition_does_not_increment_count(self):
+        self.assertTrue(evaluate(current_open_positions=3, is_new_position=False).allowed)
+
+    def test_daily_loss_limit_blocks_at_boundary(self):
+        result = evaluate(daily_loss_fraction=Decimal("0.05"))
+        self.assertFalse(result.allowed)
+        self.assertTrue(any("daily loss" in reason for reason in result.violations))
+
+    def test_drawdown_limit_blocks_at_boundary(self):
+        result = evaluate(drawdown_fraction=Decimal("0.15"))
+        self.assertFalse(result.allowed)
+
+    def test_zero_equity_and_zero_order_block(self):
+        self.assertFalse(evaluate(account_equity=Decimal("0")).allowed)
+        self.assertFalse(evaluate(proposed_additional_notional=Decimal("0")).allowed)
+
+    def test_invalid_inputs_fail_closed(self):
+        result = evaluate(account_equity=Decimal("NaN"))
+        self.assertFalse(result.allowed)
+        with self.assertRaises(PermissionError):
+            require_allowed(result)
+
+    def test_unknown_float_input_fails_closed(self):
+        result = evaluate(proposed_additional_notional=1.0)
+        self.assertFalse(result.allowed)
+
+
+if __name__ == "__main__":
+    unittest.main()
