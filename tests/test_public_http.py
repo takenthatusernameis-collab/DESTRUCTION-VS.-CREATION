@@ -80,6 +80,12 @@ class PublicHttpTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             PublicJsonClient(base_url="https://data.example.com", routes=routes)
 
+    def test_encoded_route_traversal_rejected(self):
+        routes = dict(ROUTES)
+        routes["quotes"] = "/public/%2e%2e/private/orders"
+        with self.assertRaises(ValueError):
+            PublicJsonClient(base_url="https://data.example.com", routes=routes)
+
     def test_cross_origin_redirect_rejected(self):
         opener = RecordingOpener(FakeResponse(url="https://other.example.net/redirect"))
         client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES, opener=opener)
