@@ -1,0 +1,118 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from paper_factory.market_data import (
+    Candle, Instrument, MarketDataError, MarketDataGateway, Quote,
+    UnconfiguredMarketDataAdapter,
+)
+
+NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+
+
+class Adapter:
+    def __init__(self, instruments=(), quotes=(), candles=()):
+        self._instruments = instruments
+        self._quotes = quotes
+        self._candles = candles
+
+    def get_instruments(self):
+        return self._instruments
+
+    def get_quotes(self, instrument_ids):
+        return self._quotes
+
+    def get_candles(self, instrument_id, interval, start, end):
+        return self._candles
+
+
+def quote(symbol="BTC-USDT", observed=NOW):
+    return Quote(symbol, Decimal("99"), Decimal("100"), observed)
+
+
+class MarketDataTests(unittest.TestCase):
+    def test_valid_catalogue_and_quote(self):
+        item = Instrument("BTC-USDT", "linear-perpetual", "BTC", "USDT", "active", Decimal("1"))
+        gateway = MarketDataGateway(Adapter([item], [quote()]), 30)
+        self.assertEqual(gateway.instruments(), (item,))
+        self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
+
+    def test_duplicate_catalogue_instrument_rejected(self):
+        item = Instrument("X", "linear", "X", "USDT", "active", Decimal("1"))
+        gateway = MarketDataGateway(Adapter([item, item]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.instruments()
+
+    def test_stale_quote_rejected(self):
+        old = quote(observed=NOW - timedelta(seconds=31))
+        gateway = MarketDataGateway(Adapter(quotes=[old]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_future_quote_rejected(self):
+        future = quote(observed=NOW + timedelta(seconds=1))
+        gateway = MarketDataGateway(Adapter(quotes=[future]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_inverted_quote_rejected(self):
+        inverted = Quote("BTC-USDT", Decimal("101"), Decimal("100"), NOW)
+        gateway = MarketDataGateway(Adapter(quotes=[inverted]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_missing_quote_fails_closed(self):
+        gateway = MarketDataGateway(Adapter(quotes=[]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_unexpected_and_duplicate_quotes_rejected(self):
+        gateway = MarketDataGateway(Adapter(quotes=[quote("OTHER")]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+        gateway = MarketDataGateway(Adapter(quotes=[quote(), quote()]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_duplicate_requested_symbols_rejected(self):
+        gateway = MarketDataGateway(Adapter(quotes=[quote()]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT", "BTC-USDT"], now=NOW)
+
+    def test_valid_candle(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("105"), Decimal("98"), Decimal("102"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        self.assertEqual(
+            gateway.candles("BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW),
+            (candle,),
+        )
+
+    def test_invalid_ohlc_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("99"), Decimal("98"), Decimal("102"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.candles("BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW)
+
+    def test_unfinished_candle_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW + timedelta(seconds=1),
+            Decimal("100"), Decimal("102"), Decimal("98"), Decimal("101"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.candles("BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW + timedelta(minutes=2), now=NOW)
+
+    def test_unconfigured_adapter_fails_closed(self):
+        gateway = MarketDataGateway(UnconfiguredMarketDataAdapter(), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.instruments()
+
+
+if __name__ == "__main__":
+    unittest.main()
