@@ -88,6 +88,12 @@ class ConfigurationTests(unittest.TestCase):
         config = PaperAccountConfig.from_mapping(raw)
         self.assertEqual(config.risk.max_positions, 1001)
 
+    def test_quote_age_has_no_arbitrary_one_day_ceiling(self):
+        raw = valid_config()
+        raw["market_data"]["quote_max_age_seconds"] = 90_000
+        config = PaperAccountConfig.from_mapping(raw)
+        self.assertEqual(config.market_data.quote_max_age_seconds, 90_000)
+
     def test_position_limit_cannot_exceed_gross_limit(self):
         raw = valid_config()
         raw["risk"]["max_position_notional"] = "16000"
