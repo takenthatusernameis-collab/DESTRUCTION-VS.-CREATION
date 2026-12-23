@@ -386,7 +386,7 @@ class GammaDiscoveryAdapter:
         cursor = state.after_cursor
         effective_page_size = self.page_size
         while True:
-                request_cursor = cursor
+            request_cursor = cursor
             # Keep the durable scan identity/page_size stable while allowing
             # individual oversized pages to be retried with a smaller limit.
             # The opaque keyset cursor is reused unchanged for every retry.
