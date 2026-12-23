@@ -79,7 +79,7 @@ class GammaStoreTests(unittest.TestCase):
                     {"id": "broken", "version": "v1", "outcomes": '["YES"]',
                      "clobTokenIds": '["duplicate","duplicate"]'},
                 ],
-                "next_cursor": None,
+                "next_cursor": "cursor-next",
             },
         })
         page = self._page(client)
@@ -95,6 +95,25 @@ class GammaStoreTests(unittest.TestCase):
                 "markets", "v1", closed=False, page_size=2
             )
             self.assertEqual(checkpoint.rejected_records, 1)
+            resumed_client = FakeGammaClient({
+                ("markets", "v1", False, "cursor-next"): {
+                    "markets": [sample_market("after-restart")],
+                    "next_cursor": None,
+                },
+            })
+            resumed_adapter = GammaDiscoveryAdapter(
+                resumed_client, page_size=2,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            resumed_page = next(resumed_adapter.iter_keyset(
+                "markets", "v1", closed=False, checkpoint=checkpoint
+            ))
+            store.save_page(resumed_page)
+            self.assertEqual(resumed_page.checkpoint.rejected_records, 1)
+            self.assertTrue(resumed_page.checkpoint.complete)
+            counts = store.counts("markets", "v1", closed=False, page_size=2)
+            self.assertEqual(counts["markets"], 2)
+            self.assertEqual(counts["rejected_records"], 1)
             import sqlite3
             db = sqlite3.connect(Path(tmp) / "gamma.sqlite")
             try:
