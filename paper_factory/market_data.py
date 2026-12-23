@@ -223,9 +223,26 @@ class MarketDataGateway:
         if end_utc <= start_utc:
             raise MarketDataError("candle query end must be after start")
         expected_duration = _fixed_interval_duration(interval)
+        window_seconds = (end_utc - start_utc).total_seconds()
+        interval_seconds = expected_duration.total_seconds()
+        if window_seconds % interval_seconds != 0:
+            raise MarketDataError(
+                "candle query window must contain an exact whole number of intervals"
+            )
+        expected_count = int(window_seconds // interval_seconds)
         candles = tuple(self.adapter.get_candles(instrument_id, interval, start_utc, end_utc))
         if not candles:
             raise MarketDataError("no candles returned for requested time window")
+        if len(candles) != expected_count:
+            raise MarketDataError(
+                f"incomplete candle coverage: expected {expected_count} candles, got {len(candles)}"
+            )
+        first_open = _aware(candles[0].opened_at, "first candle opened_at")
+        last_close = _aware(candles[-1].closed_at, "last candle closed_at")
+        if first_open != start_utc:
+            raise MarketDataError("candle response is missing the leading requested interval(s)")
+        if last_close != end_utc:
+            raise MarketDataError("candle response is missing the trailing requested interval(s)")
         previous_close: datetime | None = None
         for candle in candles:
             if candle.instrument_id != instrument_id or candle.interval != interval:
