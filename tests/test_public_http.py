@@ -1,0 +1,111 @@
+import io
+import unittest
+
+from paper_factory.public_http import PublicDataTransportError, PublicJsonClient
+
+
+class FakeHeaders(dict):
+    pass
+
+
+class FakeResponse:
+    def __init__(self, body=b'{"ok":true}', url="https://data.example.com/public/instruments",
+                 content_type="application/json"):
+        self.body = body
+        self.url = url
+        self.headers = FakeHeaders({"Content-Type": content_type})
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def geturl(self):
+        return self.url
+
+    def read(self, size=-1):
+        return self.body[:size]
+
+
+class RecordingOpener:
+    def __init__(self, response=None):
+        self.response = response or FakeResponse()
+        self.request = None
+        self.timeout = None
+
+    def __call__(self, request, timeout):
+        self.request = request
+        self.timeout = timeout
+        return self.response
+
+
+ROUTES = {
+    "instruments": "/public/instruments",
+    "quotes": "/public/quotes",
+    "candles": "/public/candles",
+}
+
+
+class PublicHttpTests(unittest.TestCase):
+    def test_get_only_json_transport(self):
+        opener = RecordingOpener()
+        client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES, opener=opener)
+        self.assertEqual(client.get_instruments(), {"ok": True})
+        self.assertEqual(opener.request.get_method(), "GET")
+        self.assertIsNone(opener.request.get_header("Authorization"))
+        self.assertEqual(opener.request.get_header("Accept"), "application/json")
+
+    def test_query_params_are_encoded(self):
+        opener = RecordingOpener()
+        client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES, opener=opener)
+        client.get_quotes({"symbol": "BTC/USDT", "depth": 10})
+        self.assertIn("symbol=BTC%2FUSDT", opener.request.full_url)
+        self.assertIn("depth=10", opener.request.full_url)
+
+    def test_unknown_route_rejected(self):
+        client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES)
+        with self.assertRaises(PublicDataTransportError):
+            client.get_json("orders")
+
+    def test_http_and_embedded_credentials_rejected(self):
+        for url in ("http://data.example.com", "https://user:pass@data.example.com",
+                    "https://data.example.com/private/path"):
+            with self.subTest(url=url):
+                with self.assertRaises(ValueError):
+                    PublicJsonClient(base_url=url, routes=ROUTES)
+
+    def test_route_traversal_rejected(self):
+        routes = dict(ROUTES)
+        routes["quotes"] = "/public/../private/orders"
+        with self.assertRaises(ValueError):
+            PublicJsonClient(base_url="https://data.example.com", routes=routes)
+
+    def test_cross_origin_redirect_rejected(self):
+        opener = RecordingOpener(FakeResponse(url="https://other.example.net/redirect"))
+        client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES, opener=opener)
+        with self.assertRaises(PublicDataTransportError):
+            client.get_instruments()
+
+    def test_non_json_content_type_rejected(self):
+        opener = RecordingOpener(FakeResponse(content_type="text/html"))
+        client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES, opener=opener)
+        with self.assertRaises(PublicDataTransportError):
+            client.get_instruments()
+
+    def test_oversized_response_rejected(self):
+        opener = RecordingOpener(FakeResponse(body=b' ' * 2048))
+        client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES,
+                                  max_response_bytes=1024, opener=opener)
+        with self.assertRaises(ValueError):
+            pass
+
+    def test_malformed_json_rejected(self):
+        opener = RecordingOpener(FakeResponse(body=b'{not json'))
+        client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES, opener=opener)
+        with self.assertRaises(PublicDataTransportError):
+            client.get_instruments()
+
+
+if __name__ == "__main__":
+    unittest.main()
