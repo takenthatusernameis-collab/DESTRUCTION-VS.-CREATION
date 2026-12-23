@@ -293,7 +293,7 @@ class MarketDataTests(unittest.TestCase):
         gateway = MarketDataGateway(Adapter(candles=[candle, candle]), 30)
         with self.assertRaisesRegex(MarketDataError, "overlap"):
             gateway.candles(
-                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
             )
 
     def test_unexpected_candle_instrument_is_rejected(self):
