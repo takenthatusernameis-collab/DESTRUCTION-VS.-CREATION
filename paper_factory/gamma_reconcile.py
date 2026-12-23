@@ -184,7 +184,31 @@ def _checkpoint_complete(value: str) -> bool:
 
 
 def _tokens_from_payload(payload: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    """Decode legacy paired arrays and V2 outcome-keyed token mappings.
+
+    Malformed V2 mappings raise ValueError rather than silently disappearing
+    from catalogue counts. A mapping must contain a non-empty outcome label
+    and a token_id/tokenId for every outcome, with globally unique token IDs.
+    """
     outcomes = payload.get("outcomes")
+    if isinstance(outcomes, dict):
+        if not outcomes:
+            raise ValueError("V2 outcome-token mapping must not be empty")
+        pairs: list[tuple[str, str]] = []
+        for label, details in outcomes.items():
+            if not isinstance(label, str) or not label.strip():
+                raise ValueError("V2 outcome mapping contains an invalid outcome label")
+            if not isinstance(details, dict):
+                raise ValueError(f"V2 outcome {label!r} details must be an object")
+            token_id = details.get("token_id", details.get("tokenId"))
+            if not isinstance(token_id, str) or not token_id.strip():
+                raise ValueError(f"V2 outcome {label!r} has no valid token ID")
+            pairs.append((label, token_id))
+        token_ids = [token_id for _, token_id in pairs]
+        if len(token_ids) != len(set(token_ids)):
+            raise ValueError("V2 outcome mapping contains duplicate token IDs")
+        return tuple(sorted(pairs))
+
     token_ids = payload.get("clobTokenIds", payload.get("clob_token_ids"))
     if isinstance(outcomes, str):
         try:
