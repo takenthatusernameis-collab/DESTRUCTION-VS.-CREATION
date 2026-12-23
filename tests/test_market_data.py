@@ -250,5 +250,75 @@ class MarketDataTests(unittest.TestCase):
             gateway.instruments()
 
 
+    def test_adapter_sequences_that_fail_during_iteration_are_normalized(self):
+        class UnreadableSequence:
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, index):
+                raise IndexError
+
+            def __iter__(self):
+                raise RuntimeError("private adapter detail")
+
+        class SequenceAdapter:
+            def get_instruments(self):
+                return UnreadableSequence()
+
+            def get_quotes(self, instrument_ids):
+                return UnreadableSequence()
+
+            def get_candles(self, instrument_id, interval, start, end):
+                return UnreadableSequence()
+
+        gateway = MarketDataGateway(SequenceAdapter(), 30)
+        checks = (
+            lambda: gateway.instruments(),
+            lambda: gateway.quotes(["BTC-USDT"], now=NOW),
+            lambda: gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+            ),
+        )
+        for check in checks:
+            with self.subTest(check=check):
+                with self.assertRaisesRegex(
+                    MarketDataError, r"returned an unreadable sequence \(RuntimeError\)"
+                ) as caught:
+                    check()
+                self.assertNotIn("private adapter detail", str(caught.exception))
+
+    def test_duplicate_candles_are_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle, candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "overlap"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_unexpected_candle_instrument_is_rejected(self):
+        candle = Candle(
+            "OTHER", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "unexpected instrument or interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+            )
+
+    def test_out_of_window_candle_is_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW - timedelta(minutes=1),
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "leading requested interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+            )
+
 if __name__ == "__main__":
     unittest.main()
