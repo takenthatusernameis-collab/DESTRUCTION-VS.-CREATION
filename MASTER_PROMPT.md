@@ -1035,3 +1035,7 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   4. Continue to exact-decimal outcome-token cash/inventory accounting and conservative versioned virtual risk/execution policy. Keep paper exposure disabled until every data, accounting, resolution, execution and risk gate passes.
 - **External boundary:** GitHub connector access supports repository commits and CI inspection but not workflow dispatch or a shell/networked live scan. The scheduled/manual workflow is the authorized runtime route; do not claim it has executed until GitHub reports a run and artifacts. No routine human guidance is expected.
 
+### Verification correction — 2026-12-23 09:33 UTC
+
+- The previously pending Foundation run `51298596885` completed successfully for exact README/workflow SHA `70f9017149e57ddbefb648e3821ec34fce12e6fab92e4291a3f893bd84ba9e98`. It validates the workflow-file and README changes with the repository's compile and full unit-test steps. The subsequent prompt-only handoff commit `b21d6ff401bd7b6814665533da04ff4bb8cdeed7fb066a622144f80298ec8f8d` has no associated push run in the Actions results checked; it changes documentation only. This does not validate the scheduled ingestion workflow or prove a live catalogue scan.
+
