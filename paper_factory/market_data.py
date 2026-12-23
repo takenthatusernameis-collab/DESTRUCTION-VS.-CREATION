@@ -16,6 +16,8 @@ class MarketDataError(RuntimeError):
 
 
 def _positive_decimal(value: Decimal | str, name: str) -> Decimal:
+    if isinstance(value, float) or isinstance(value, bool):
+        raise MarketDataError(f"{name} must not use binary floating-point or boolean values")
     try:
         parsed = value if isinstance(value, Decimal) else Decimal(value)
     except (InvalidOperation, TypeError) as exc:
@@ -104,6 +106,8 @@ class Candle:
         h = _positive_decimal(self.high, "high")
         l = _positive_decimal(self.low, "low")
         c = _positive_decimal(self.close, "close")
+        if isinstance(self.volume, float) or isinstance(self.volume, bool):
+            raise MarketDataError("volume must not use binary floating-point or boolean values")
         try:
             volume = self.volume if isinstance(self.volume, Decimal) else Decimal(self.volume)
         except (InvalidOperation, TypeError) as exc:
