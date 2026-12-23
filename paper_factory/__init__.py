@@ -20,6 +20,11 @@ from .market_data import (
 from .public_http import PublicDataTransportError, PublicJsonClient
 from .risk import RiskDecision, evaluate_additive_exposure, require_allowed
 from .sessions import Orientation, SessionAssignment, SessionStore
+from .simulation_policy import (
+    SimulationPolicyError,
+    load_simulation_policy,
+    validate_simulation_policy,
+)
 
 __all__ = [
     "AccountIntegrityError",
@@ -44,7 +49,10 @@ __all__ = [
     "RiskPolicy",
     "SessionAssignment",
     "SessionStore",
+    "SimulationPolicyError",
     "UnconfiguredMarketDataAdapter",
     "evaluate_additive_exposure",
     "require_allowed",
+    "load_simulation_policy",
+    "validate_simulation_policy",
 ]

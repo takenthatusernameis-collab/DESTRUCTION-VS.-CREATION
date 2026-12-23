@@ -47,7 +47,7 @@ Still required:
 
 1. Resolve the exact official identity of **Kolshe**, the user-designated perpetual-derivatives venue, and verify its official domain, public API documentation and complete perpetual instrument catalogue. Do not substitute another venue if the identity cannot be verified.
 2. Implement and independently test Kolshe's official public market-data adapter/decoder and instrument catalogue reconciliation.
-3. Autonomously populate and validate reproducible virtual starting equity, account currency, product scope, conservative execution assumptions and quantitative risk limits. Version and explain every simulation assumption; none represents real funds or a connected exchange balance.
+3. Reconcile the provisional versioned policy with the verified Kolshe product, quote/settlement currency, fee schedule and contract mechanics. Any change must create a new policy version. Do not promote it to active account configuration until the official venue, data, execution and risk prerequisites are verified.
 4. Implement instrument-specific contract, fee, funding, precision, margin and liquidation mechanics.
 5. Implement a paper order lifecycle and conservative fill simulator with latency, spread, slippage, partial fills and restart recovery.
 6. Integrate the deterministic risk gate into every opening-order path and implement instrument-aware risk checks.

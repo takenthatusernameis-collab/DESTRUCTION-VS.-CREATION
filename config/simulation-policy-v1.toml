@@ -1,0 +1,52 @@
+# VERSIONED SIMULATION ASSUMPTIONS — NOT AN ACTIVE ACCOUNT CONFIGURATION.
+# Create a new policy file/version for any material change; preserve this history.
+# All values below are provisional simulation assumptions, not venue facts,
+# exchange fee quotations, user funds, or a connected exchange balance.
+
+[meta]
+schema_version = 1
+policy_id = "paper-defaults-v1"
+status = "provisional"
+created_date_utc = "2026-12-23"
+created_by = "autonomous_agent"
+purpose = "Reproducible, conservative baseline for research and paper-simulation design only."
+
+[account]
+venue_id = "Kolshe"
+venue_identity_status = "unverified"
+initial_equity = "10000.00"
+currency = "USDT"
+currency_status = "provisional"
+product_scope = ["linear-perpetual"]
+product_scope_status = "provisional"
+
+[risk]
+# Exposure is capped at 25% of nominal equity, with no leverage above 0.25x.
+max_gross_leverage = "0.25"
+max_gross_notional = "2500.00"
+max_position_notional = "500.00"
+max_positions = 3
+max_daily_loss_fraction = "0.01"
+max_drawdown_fraction = "0.05"
+
+[execution_stress]
+# One-way/per-fill stress assumptions; use the larger of these values or
+# verified venue terms / measured adverse execution. These are not observations.
+maker_fee_rate = "0.001"
+taker_fee_rate = "0.002"
+spread_bps = "20"
+slippage_bps = "30"
+latency_ms = 2000
+cost_basis = "per-fill stress assumptions; not venue-observed fees or market impact"
+
+[activation]
+exposure_enabled = false
+activation_state = "blocked"
+required_gates = [
+  "official_kolshe_identity_and_domain_verified",
+  "official_public_perpetual_api_and_contract_rules_verified",
+  "instrument_settlement_currency_matches_policy",
+  "market_data_adapter_and_completeness_tests_pass",
+  "paper_account_execution_and_risk_gates_integrated",
+  "red_team_acceptance_checklist_passes",
+]
