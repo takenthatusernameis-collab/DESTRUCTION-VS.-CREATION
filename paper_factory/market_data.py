@@ -232,6 +232,11 @@ class MarketDataGateway:
         return items
 
     def quotes(self, instrument_ids: Sequence[str], *, now: datetime) -> tuple[Quote, ...]:
+        if (
+            not isinstance(instrument_ids, Sequence)
+            or isinstance(instrument_ids, (str, bytes, bytearray))
+        ):
+            raise MarketDataError("requested instrument_ids must be a non-empty sequence")
         requested = tuple(instrument_ids)
         if not requested or any(not isinstance(item, str) or not item for item in requested):
             raise MarketDataError("requested instrument_ids must be a non-empty sequence")
