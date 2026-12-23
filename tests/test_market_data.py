@@ -211,6 +211,39 @@ class MarketDataTests(unittest.TestCase):
             (first, second),
         )
 
+    def test_adapter_collection_contract_rejects_non_sequences(self):
+        for malformed in (None, "not-a-sequence", b"bytes", {"item": quote()}):
+            gateway = MarketDataGateway(Adapter(instruments=malformed), 30)
+            with self.subTest(value=malformed):
+                with self.assertRaisesRegex(MarketDataError, "must return a sequence"):
+                    gateway.instruments()
+
+    def test_adapter_collection_contract_rejects_wrong_item_types(self):
+        gateway = MarketDataGateway(Adapter(instruments=[quote()]), 30)
+        with self.assertRaisesRegex(MarketDataError, "item 0 must be Instrument"):
+            gateway.instruments()
+
+    def test_adapter_exceptions_are_normalized(self):
+        class RaisingAdapter:
+            def get_instruments(self):
+                raise RuntimeError("adapter internal detail")
+
+        gateway = MarketDataGateway(RaisingAdapter(), 30)
+        with self.assertRaisesRegex(MarketDataError, "get_instruments failed \(RuntimeError\)") as caught:
+            gateway.instruments()
+        self.assertNotIn("adapter internal detail", str(caught.exception))
+
+    def test_quote_and_candle_adapter_contracts_are_checked(self):
+        quote_gateway = MarketDataGateway(Adapter(quotes=[object()]), 30)
+        with self.assertRaisesRegex(MarketDataError, "item 0 must be Quote"):
+            quote_gateway.quotes(["BTC-USDT"], now=NOW)
+
+        candle_gateway = MarketDataGateway(Adapter(candles=[object()]), 30)
+        with self.assertRaisesRegex(MarketDataError, "item 0 must be Candle"):
+            candle_gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+            )
+
     def test_unconfigured_adapter_fails_closed(self):
         gateway = MarketDataGateway(UnconfiguredMarketDataAdapter(), 30)
         with self.assertRaises(MarketDataError):
