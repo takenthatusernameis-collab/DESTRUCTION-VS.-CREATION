@@ -54,7 +54,8 @@ class PublicHttpTests(unittest.TestCase):
         self.assertEqual(client.get_instruments(), {"ok": True})
         self.assertEqual(opener.request.get_method(), "GET")
         self.assertIsNone(opener.request.get_header("Authorization"))
-        self.assertEqual(opener.request.get_header("Accept"), "application/json")
+        self.assertEqual(opener.request.get_header("Accept"), "*/*")
+        self.assertEqual(opener.request.get_header("User-agent"), "curl/8.5.0")
 
     def test_query_params_are_encoded(self):
         opener = RecordingOpener()
