@@ -132,6 +132,22 @@ class KeysetTests(unittest.TestCase):
         self.assertEqual(resumed[0].checkpoint.duplicate_records, 1)
         self.assertEqual(client2.calls[0][1]["after_cursor"], "next-1")
 
+    def test_request_error_includes_safe_cause_diagnostic(self):
+        class FailingClient:
+            host = "gamma-api.polymarket.com"
+            routes = {"events": "/events/keyset", "markets": "/markets/keyset"}
+
+            def get_json(self, route, params):
+                raise RuntimeError("HTTP Error 403: Forbidden")
+
+        adapter = GammaDiscoveryAdapter(FailingClient(), page_size=2)
+        with self.assertRaisesRegex(
+            GammaDiscoveryError,
+            r"Gamma events keyset request failed: RuntimeError: HTTP Error 403: Forbidden",
+        ) as caught:
+            next(adapter.iter_keyset("events", "v1", closed=False))
+        self.assertIsInstance(caught.exception.__cause__, RuntimeError)
+
     def test_repeated_cursor_and_conflicting_duplicate_are_rejected(self):
         pages = {
             ("events", "v2", True, None): {
