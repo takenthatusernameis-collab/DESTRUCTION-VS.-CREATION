@@ -703,3 +703,16 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   2. Resolve the known failing market-data regression test by inspecting its fixture and the current validation order; preserve the more-specific boundary diagnostic where correct, and do not weaken production validation to satisfy a stale assertion.
   3. Run focused and full tests, then verify CI against the exact resulting commit SHA; record exact outcomes in a new entry at the bottom of this file.
 - **Unavoidable user decision:** Venue/product scope and explicit paper-account/risk configuration remain user decisions. Continue venue-neutral work that does not depend on them.
+
+### 2026-12-23 — candle coverage regression aligned with boundary validation
+
+- **Session time:** 2026-12-23 07:49 UTC. **Implementation commit:** `71f53be43328d845f6faa580d305ab2dff2526b4bf39df044dec23d11ce5ce5d`.
+- **Task and rationale:** Resolve the failing market-data regression identified by the previous handoff. The CI trace proved the fixture omitted the leading requested interval, so the production gateway correctly emitted its more-specific boundary error before the aggregate candle-count check.
+- **Change:** Renamed the misleading test to `test_leading_gap_reports_boundary_before_incomplete_count` and changed its expected diagnostic to the existing fail-closed leading-boundary error. No production validation was weakened or reordered. Only `tests/test_market_data.py` changed in the implementation commit.
+- **Verification:** Inspected the exact failed CI run `51279468156` for prior HEAD `05cc71bb049840d14d1ed11cfee6569f0ae857e055309db01831dd73c136992e`. Compilation passed; 91/92 unit tests passed; the sole failure was this stale assertion. The updated implementation commit had no associated push run at the time of this entry. No local Python runtime is exposed in this session; exact-commit CI remains required.
+- **Current status:** The known assertion now matches the more-specific production behavior. The project remains foundation-only, non-operational and paper-only; venue, product scope, capital and risk configuration remain intentionally unset.
+- **Next agent session — recommended actions:**
+  1. Inspect the latest `main` SHA and the Foundation tests workflow run for that exact SHA; confirm compilation and the full suite pass, and inspect any failure logs rather than relying on the run summary.
+  2. If CI passes, inspect the latest diff and continue with the next venue-neutral acceptance gap: improve market-data adapter contract tests for malformed adapter return types and exception handling without selecting a venue or enabling exposure.
+  3. Keep README and this baseline synchronized with verified behavior; append the next factual handoff entry at the bottom of this file.
+- **Unavoidable user decision:** Venue/product scope and explicit paper-account/risk configuration remain unselected. Continue independent venue-neutral engineering; do not infer or fabricate these values.
