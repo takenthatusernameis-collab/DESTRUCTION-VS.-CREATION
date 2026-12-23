@@ -86,13 +86,53 @@ class MarketDataTests(unittest.TestCase):
         )
         gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
         self.assertEqual(
-            gateway.candles("BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW),
+            gateway.candles("BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW),
             (candle,),
         )
 
     def test_empty_candle_response_rejected(self):
         gateway = MarketDataGateway(Adapter(candles=[]), 30)
         with self.assertRaisesRegex(MarketDataError, "no candles returned"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_leading_candle_gap_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "leading requested interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_trailing_candle_gap_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW - timedelta(minutes=1),
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "trailing requested interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_candle_query_window_must_be_interval_aligned(self):
+        gateway = MarketDataGateway(Adapter(candles=[]), 30)
+        with self.assertRaisesRegex(MarketDataError, "whole number of intervals"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(seconds=90), NOW, now=NOW
+            )
+
+    def test_incomplete_candle_count_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "expected 2 candles, got 1"):
             gateway.candles(
                 "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
             )
