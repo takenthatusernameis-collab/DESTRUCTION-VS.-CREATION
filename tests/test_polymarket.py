@@ -157,14 +157,37 @@ class KeysetTests(unittest.TestCase):
 
         client = SizeLimitedClient()
         adapter = GammaDiscoveryAdapter(client, page_size=100)
-        pages = list(adapter.iter_keyset("events", "v1", closed=False))
+        checkpoint_updates = []
+        pages = list(adapter.iter_keyset(
+            "events", "v1", closed=False, on_checkpoint=checkpoint_updates.append
+        ))
 
         self.assertEqual([call["limit"] for call in client.calls], [100, 50, 25, 25])
         self.assertEqual(client.calls[3]["after_cursor"], "cursor-1")
         self.assertEqual([page.receipt.request_limit for page in pages], [25, 25])
         self.assertEqual([page.checkpoint.page_size for page in pages], [100, 100])
+        self.assertEqual(
+            [item.effective_page_size for item in checkpoint_updates], [50, 25]
+        )
+        self.assertEqual(
+            GammaCheckpoint.from_json(pages[-1].checkpoint.to_json()).effective_page_size,
+            25,
+        )
         self.assertEqual([page.checkpoint.pages_completed for page in pages], [1, 2])
         self.assertTrue(pages[-1].checkpoint.complete)
+
+    def test_legacy_checkpoints_default_effective_limit_to_scan_page_size(self):
+        current = GammaCheckpoint("events", "v1", False, 100)
+        payload = json.loads(current.to_json())
+        payload.pop("effective_page_size")
+        payload["schema_version"] = 2
+        restored_v2 = GammaCheckpoint.from_json(json.dumps(payload))
+        self.assertEqual(restored_v2.effective_page_size, 100)
+
+        payload.pop("rejected_records")
+        payload["schema_version"] = 1
+        restored_v1 = GammaCheckpoint.from_json(json.dumps(payload))
+        self.assertEqual(restored_v1.effective_page_size, 100)
 
     def test_request_error_includes_safe_cause_diagnostic(self):
         class FailingClient:

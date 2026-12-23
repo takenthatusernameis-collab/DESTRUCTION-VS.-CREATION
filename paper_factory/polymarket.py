@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -219,6 +219,9 @@ class GammaCheckpoint:
     cursor_history: tuple[str, ...] = ()
     complete: bool = False
     rejected_records: int = 0
+    # The last successful request limit is durable and may be lower than the
+    # stable scan page_size after an oversized-response retry.
+    effective_page_size: int | None = None
 
     def validate(self) -> None:
         if self.collection not in {"events", "markets"} or self.protocol_version not in {"v1", "v2"}:
@@ -227,6 +230,11 @@ class GammaCheckpoint:
             raise GammaDiscoveryError("checkpoint boolean fields are malformed")
         if isinstance(self.page_size, bool) or not isinstance(self.page_size, int) or self.page_size <= 0:
             raise GammaDiscoveryError("checkpoint page_size must be a positive integer")
+        effective_page_size = self.page_size if self.effective_page_size is None else self.effective_page_size
+        if (isinstance(effective_page_size, bool)
+                or not isinstance(effective_page_size, int)
+                or not 1 <= effective_page_size <= self.page_size):
+            raise GammaDiscoveryError("checkpoint effective_page_size must be between 1 and page_size")
         for value, name in ((self.pages_completed, "pages_completed"),
                             (self.records_seen, "records_seen"),
                             (self.duplicate_records, "duplicate_records")):
@@ -261,7 +269,7 @@ class GammaCheckpoint:
     def to_json(self) -> str:
         self.validate()
         return _canonical_json({
-            "schema_version": 2, "collection": self.collection,
+            "schema_version": 3, "collection": self.collection,
             "protocol_version": self.protocol_version, "closed": self.closed,
             "page_size": self.page_size, "after_cursor": self.after_cursor,
             "pages_completed": self.pages_completed, "records_seen": self.records_seen,
@@ -269,6 +277,7 @@ class GammaCheckpoint:
             "seen_fingerprints": [list(x) for x in self.seen_fingerprints],
             "page_hashes": list(self.page_hashes), "cursor_history": list(self.cursor_history),
             "complete": self.complete, "rejected_records": self.rejected_records,
+            "effective_page_size": self.page_size if self.effective_page_size is None else self.effective_page_size,
         })
 
     @classmethod
@@ -283,11 +292,14 @@ class GammaCheckpoint:
             "seen_fingerprints", "page_hashes", "cursor_history", "complete",
         }
         expected_v2 = expected | {"rejected_records"}
-        if (not isinstance(raw, dict) or set(raw) not in (expected, expected_v2)
+        expected_v3 = expected_v2 | {"effective_page_size"}
+        if (not isinstance(raw, dict)
+                or set(raw) not in (expected, expected_v2, expected_v3)
                 or type(raw.get("schema_version")) is not int
-                or raw["schema_version"] not in (1, 2)
+                or raw["schema_version"] not in (1, 2, 3)
                 or (raw["schema_version"] == 1 and set(raw) != expected)
-                or (raw["schema_version"] == 2 and set(raw) != expected_v2)):
+                or (raw["schema_version"] == 2 and set(raw) != expected_v2)
+                or (raw["schema_version"] == 3 and set(raw) != expected_v3)):
             raise GammaDiscoveryError("checkpoint schema is invalid or unsupported")
         try:
             result = cls(
@@ -298,6 +310,7 @@ class GammaCheckpoint:
                 seen_fingerprints=tuple(tuple(x) for x in raw["seen_fingerprints"]),
                 page_hashes=tuple(raw["page_hashes"]), cursor_history=tuple(raw["cursor_history"]),
                 complete=raw["complete"], rejected_records=raw.get("rejected_records", 0),
+                effective_page_size=raw.get("effective_page_size", raw["page_size"]),
             )
         except (TypeError, ValueError) as exc:
             raise GammaDiscoveryError("checkpoint values are malformed") from exc
@@ -367,7 +380,8 @@ class GammaDiscoveryAdapter:
 
     def iter_keyset(self, collection: str, protocol_version: str, *,
                     closed: bool, checkpoint: GammaCheckpoint | None = None,
-                    on_page: Callable[[GammaScanPage], None] | None = None) -> Iterator[GammaScanPage]:
+                    on_page: Callable[[GammaScanPage], None] | None = None,
+                    on_checkpoint: Callable[[GammaCheckpoint], None] | None = None) -> Iterator[GammaScanPage]:
         if collection not in self.ROUTES or protocol_version not in {"v1", "v2"}:
             raise ValueError("collection must be events/markets and version must be v1/v2")
         if type(closed) is not bool:
@@ -384,7 +398,7 @@ class GammaDiscoveryAdapter:
         seen = dict(state.seen_fingerprints)
         cursor_history = set(state.cursor_history)
         cursor = state.after_cursor
-        effective_page_size = self.page_size
+        effective_page_size = state.effective_page_size or self.page_size
         while True:
             request_cursor = cursor
             # Keep the durable scan identity/page_size stable while allowing
@@ -408,6 +422,17 @@ class GammaDiscoveryAdapter:
                             f"response-size limit even at limit=1: {exc}"
                         ) from exc
                     effective_page_size = max(1, effective_page_size // 2)
+                    # Persist the reduced limit without advancing the cursor,
+                    # so cancellation/restart does not repeat oversized reads.
+                    updated_state = replace(state, effective_page_size=effective_page_size)
+                    if on_checkpoint is not None:
+                        try:
+                            on_checkpoint(updated_state)
+                        except Exception as checkpoint_exc:
+                            raise GammaDiscoveryError(
+                                "Gamma adaptive checkpoint persistence callback failed"
+                            ) from checkpoint_exc
+                    state = updated_state
                 except Exception as exc:
                     raise GammaDiscoveryError(
                         f"Gamma {collection} keyset request failed: "
@@ -466,6 +491,7 @@ class GammaDiscoveryAdapter:
                 tuple(seen.items()), state.page_hashes + (page_hash,),
                 tuple(sorted(cursor_history)), complete,
                 rejected_records=state.rejected_records + len(rejected),
+                effective_page_size=effective_page_size,
             )
             receipt = GammaPageReceipt(
                 source_host="gamma-api.polymarket.com",

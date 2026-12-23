@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from datetime import datetime, timezone
 from contextlib import closing
 from pathlib import Path
 
@@ -144,6 +145,92 @@ class GammaDiscoveryStore:
                 (scan_id,),
             ).fetchone()
         return GammaCheckpoint.from_json(row["checkpoint_json"]) if row else None
+
+    def save_checkpoint(self, checkpoint) -> None:
+        """Persist a reduced request limit without advancing the scan cursor.
+
+        This checkpoint is deliberately allowed to change only the effective
+        page size. Page counters, hashes, fingerprints and cursor state must
+        remain identical to the last durable state.
+        """
+        from .polymarket import GammaCheckpoint
+        if not isinstance(checkpoint, GammaCheckpoint):
+            raise GammaStoreError("adaptive checkpoint has the wrong type")
+        try:
+            checkpoint.validate()
+            encoded = checkpoint.to_json()
+        except GammaDiscoveryError as exc:
+            raise GammaStoreError(str(exc)) from exc
+
+        scan_id = self.scan_id(
+            checkpoint.collection, checkpoint.protocol_version,
+            checkpoint.closed, checkpoint.page_size,
+        )
+        updated_at = datetime.now(timezone.utc).isoformat()
+        with closing(self._connect()) as db:
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                current = db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans WHERE scan_id = ?",
+                    (scan_id,),
+                ).fetchone()
+                if current is None:
+                    if (checkpoint.pages_completed != 0
+                            or checkpoint.records_seen != 0
+                            or checkpoint.duplicate_records != 0
+                            or checkpoint.rejected_records != 0
+                            or checkpoint.after_cursor is not None
+                            or checkpoint.seen_fingerprints
+                            or checkpoint.page_hashes
+                            or checkpoint.cursor_history
+                            or checkpoint.complete):
+                        raise GammaStoreError(
+                            "initial adaptive checkpoint cannot contain scan progress"
+                        )
+                    db.execute(
+                        """INSERT INTO gamma_scans
+                        (scan_id, collection, protocol_version, closed, page_size,
+                         checkpoint_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        (scan_id, checkpoint.collection, checkpoint.protocol_version,
+                         int(checkpoint.closed), checkpoint.page_size, encoded, updated_at),
+                    )
+                else:
+                    prior = GammaCheckpoint.from_json(current["checkpoint_json"])
+                    same_progress = (
+                        prior.collection == checkpoint.collection
+                        and prior.protocol_version == checkpoint.protocol_version
+                        and prior.closed == checkpoint.closed
+                        and prior.page_size == checkpoint.page_size
+                        and prior.after_cursor == checkpoint.after_cursor
+                        and prior.pages_completed == checkpoint.pages_completed
+                        and prior.records_seen == checkpoint.records_seen
+                        and prior.duplicate_records == checkpoint.duplicate_records
+                        and prior.rejected_records == checkpoint.rejected_records
+                        and prior.seen_fingerprints == checkpoint.seen_fingerprints
+                        and prior.page_hashes == checkpoint.page_hashes
+                        and prior.cursor_history == checkpoint.cursor_history
+                        and prior.complete == checkpoint.complete
+                    )
+                    prior_limit = prior.effective_page_size or prior.page_size
+                    next_limit = checkpoint.effective_page_size or checkpoint.page_size
+                    if prior.complete or not same_progress:
+                        raise GammaStoreError(
+                            "adaptive checkpoint must preserve the durable cursor and scan progress"
+                        )
+                    if next_limit >= prior_limit:
+                        raise GammaStoreError(
+                            "adaptive checkpoint may only lower the effective page size"
+                        )
+                    db.execute(
+                        "UPDATE gamma_scans SET checkpoint_json = ?, updated_at = ? WHERE scan_id = ?",
+                        (encoded, updated_at, scan_id),
+                    )
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
 
     def save_page(self, page: GammaScanPage) -> None:
         """Atomically persist one yielded page and its successor checkpoint."""

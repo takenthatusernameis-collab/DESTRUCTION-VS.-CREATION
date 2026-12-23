@@ -96,13 +96,18 @@ class GammaStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
             first_page = next(first_adapter.iter_keyset(
-                "markets", "v1", closed=False, on_page=store.save_page
+                "markets", "v1", closed=False, on_page=store.save_page,
+                on_checkpoint=store.save_checkpoint,
             ))
             self.assertEqual(first_client.calls and
                              [call["limit"] for call in first_client.calls],
                              [100, 50, 25])
             self.assertEqual(first_page.receipt.request_limit, 25)
             self.assertEqual(first_page.checkpoint.page_size, 100)
+            checkpoint_after_page = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=100
+            )
+            self.assertEqual(checkpoint_after_page.effective_page_size, 25)
 
             import sqlite3
             db = sqlite3.connect(Path(tmp) / "gamma.sqlite")
@@ -132,7 +137,7 @@ class GammaStoreTests(unittest.TestCase):
             ))
             self.assertEqual(
                 [call["limit"] for call in resumed_client.calls],
-                [100, 50, 25],
+                [25],
             )
             self.assertEqual(resumed_client.calls[-1]["after_cursor"], "cursor-1")
             self.assertEqual(second_page.receipt.request_limit, 25)
