@@ -146,6 +146,41 @@ class PaperAccountProjectionTests(unittest.TestCase):
         self.assertIsNone(snapshot["gross_notional"])
         self.assertFalse(snapshot["mark_coverage_complete"])
 
+    def test_fill_invalidates_old_mark_across_full_close_and_reopen(self):
+        self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "1", "price": "100",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        self.add("mark_price", {
+            "instrument": "X", "price": "105", "multiplier": "1", "quote_currency": "USDT"
+        })
+        self.add("paper_fill", {
+            "instrument": "X", "side": "sell", "quantity": "1", "price": "110",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "1", "price": "120",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+
+        reopened = self.projection()
+        self.assertEqual(reopened.positions["X"].signed_quantity, Decimal("1"))
+        self.assertIsNone(reopened.positions["X"].mark_price)
+        self.assertEqual(reopened.unpriced_positions, ("X",))
+        self.assertFalse(reopened.mark_coverage_complete)
+        self.assertIsNone(reopened.snapshot()["equity"])
+        with self.assertRaises(AccountIntegrityError):
+            _ = reopened.equity
+
+        self.add("mark_price", {
+            "instrument": "X", "price": "121", "multiplier": "1", "quote_currency": "USDT"
+        })
+        refreshed = self.projection()
+        self.assertTrue(refreshed.mark_coverage_complete)
+        self.assertEqual(refreshed.positions["X"].mark_price, Decimal("121"))
+        self.assertEqual(refreshed.unrealized_pnl, Decimal("1"))
+
     def test_fill_before_initialization_is_rejected(self):
         self.add("paper_fill", {
             "instrument": "X", "side": "buy", "quantity": "1", "price": "10",
