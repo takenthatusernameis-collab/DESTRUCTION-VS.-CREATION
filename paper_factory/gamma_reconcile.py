@@ -26,6 +26,7 @@ class CatalogueReconciliation:
     orphan_event_market_references: tuple[str, ...]
     event_identity_conflicts: tuple[str, ...]
     market_condition_conflicts: tuple[str, ...]
+    market_identity_conflicts: tuple[str, ...]
     token_identity_conflicts: tuple[str, ...]
     duplicate_event_observations: int
     duplicate_market_observations: int
@@ -38,6 +39,7 @@ class CatalogueReconciliation:
     def conflict_count(self) -> int:
         return (len(self.event_identity_conflicts)
                 + len(self.market_condition_conflicts)
+                + len(self.market_identity_conflicts)
                 + len(self.token_identity_conflicts)
                 + len(self.orphan_event_market_references))
 
@@ -106,6 +108,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
                 event_market_refs[event_id].add(market["id"])
 
     markets: dict[str, tuple[str | None, tuple[tuple[str, str], ...]]] = {}
+    market_conflicts: set[str] = set()
     market_event_refs: dict[str, set[str]] = defaultdict(set)
     condition_to_markets: dict[str, set[str]] = defaultdict(set)
     token_to_identities: dict[str, set[tuple[str, str]]] = defaultdict(set)
@@ -119,9 +122,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         identity = (condition_id, token_map)
         prior = markets.get(market_id)
         if prior is not None and prior != identity:
-            # Protocol versions may differ, but a reused market ID with
-            # different condition/token identity is not silently reconciled.
-            pass
+            market_conflicts.add(market_id)
         else:
             markets[market_id] = identity
         if condition_id:
@@ -167,6 +168,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         orphan_event_market_references=tuple(sorted(orphan_refs)),
         event_identity_conflicts=tuple(sorted(event_conflicts)),
         market_condition_conflicts=tuple(sorted(condition_conflicts)),
+        market_identity_conflicts=tuple(sorted(market_conflicts)),
         token_identity_conflicts=tuple(sorted(token_conflicts)),
         duplicate_event_observations=max(0, event_observations - len(events)),
         duplicate_market_observations=max(0, market_observations - len(markets)),
