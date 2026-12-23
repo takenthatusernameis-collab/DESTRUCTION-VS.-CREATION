@@ -25,6 +25,14 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Restore latest durable Gamma checkpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: runtime/polymarket-gamma.sqlite*
+          key: polymarket-gamma-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            polymarket-gamma-${{ runner.os }}-
+
       - name: Compile source
         run: python -m compileall -q paper_factory
 
@@ -35,6 +43,13 @@ jobs:
           --report runtime/polymarket-gamma-report.json
           --page-size 100
           --timeout 20
+
+      - name: Save latest durable Gamma checkpoint
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: runtime/polymarket-gamma.sqlite*
+          key: polymarket-gamma-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Preserve SQLite checkpoints and completed report
         if: always()
