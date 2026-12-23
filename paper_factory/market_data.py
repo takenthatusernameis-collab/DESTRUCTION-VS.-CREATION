@@ -94,8 +94,8 @@ class Quote:
     source_timestamp: str = ""
 
     def validate(self, *, now: datetime, max_age_seconds: int) -> None:
-        if not self.instrument_id:
-            raise MarketDataError("quote instrument_id must be non-empty")
+        if not isinstance(self.instrument_id, str) or not self.instrument_id.strip():
+            raise MarketDataError("quote instrument_id must be a non-empty string")
         bid = _positive_decimal(self.bid, "bid")
         ask = _positive_decimal(self.ask, "ask")
         if ask < bid:
@@ -122,8 +122,15 @@ class Candle:
     volume: Decimal
 
     def validate(self, *, now: datetime, allow_unclosed: bool = False) -> None:
-        if not self.instrument_id or not self.interval:
-            raise MarketDataError("candle instrument_id and interval must be non-empty")
+        if (
+            not isinstance(self.instrument_id, str)
+            or not self.instrument_id.strip()
+            or not isinstance(self.interval, str)
+            or not self.interval.strip()
+        ):
+            raise MarketDataError(
+                "candle instrument_id and interval must be non-empty strings"
+            )
         opened = _aware(self.opened_at, "candle opened_at")
         closed = _aware(self.closed_at, "candle closed_at")
         current = _aware(now, "validation now")
