@@ -1,4 +1,3 @@
-import io
 import unittest
 
 from paper_factory.public_http import PublicDataTransportError, PublicJsonClient
@@ -97,8 +96,8 @@ class PublicHttpTests(unittest.TestCase):
         opener = RecordingOpener(FakeResponse(body=b' ' * 2048))
         client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES,
                                   max_response_bytes=1024, opener=opener)
-        with self.assertRaises(ValueError):
-            pass
+        with self.assertRaises(PublicDataTransportError):
+            client.get_instruments()
 
     def test_malformed_json_rejected(self):
         opener = RecordingOpener(FakeResponse(body=b'{not json'))
