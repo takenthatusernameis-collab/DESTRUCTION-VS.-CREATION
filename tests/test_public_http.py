@@ -1,3 +1,4 @@
+import gzip
 import io
 import unittest
 from urllib.error import HTTPError
@@ -12,10 +13,12 @@ class FakeHeaders(dict):
 
 class FakeResponse:
     def __init__(self, body=b'{"ok":true}', url="https://data.example.com/public/instruments",
-                 content_type="application/json"):
+                 content_type="application/json", content_encoding=None):
         self.body = body
         self.url = url
         self.headers = FakeHeaders({"Content-Type": content_type})
+        if content_encoding:
+            self.headers["Content-Encoding"] = content_encoding
 
     def __enter__(self):
         return self
@@ -58,6 +61,7 @@ class PublicHttpTests(unittest.TestCase):
         self.assertIsNone(opener.request.get_header("Authorization"))
         self.assertEqual(opener.request.get_header("Accept"), "*/*")
         self.assertEqual(opener.request.get_header("User-agent"), "curl/8.5.0")
+        self.assertEqual(opener.request.get_header("Accept-encoding"), "gzip")
 
     def test_http_error_includes_safe_header_and_body_diagnostics(self):
         def rejecting_opener(request, timeout):
@@ -106,6 +110,57 @@ class PublicHttpTests(unittest.TestCase):
             client.get_instruments()
         self.assertIn("[truncated]", str(caught.exception))
         self.assertLess(len(str(caught.exception)), 900)
+
+    def test_gzip_response_is_decompressed(self):
+        opener = RecordingOpener(FakeResponse(
+            body=gzip.compress(b'{"ok":true}'),
+            content_encoding="gzip",
+        ))
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes=ROUTES,
+            opener=opener,
+        )
+        self.assertEqual(client.get_instruments(), {"ok": True})
+
+    def test_gzip_expansion_respects_decompressed_size_limit(self):
+        opener = RecordingOpener(FakeResponse(
+            body=gzip.compress(b"x" * 2048),
+            content_encoding="gzip",
+        ))
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes=ROUTES,
+            max_response_bytes=1024,
+            opener=opener,
+        )
+        with self.assertRaisesRegex(
+            PublicDataTransportError, "decompressed.*size limit"
+        ):
+            client.get_instruments()
+
+    def test_invalid_gzip_response_is_rejected(self):
+        opener = RecordingOpener(FakeResponse(
+            body=b"not a gzip stream",
+            content_encoding="gzip",
+        ))
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes=ROUTES,
+            opener=opener,
+        )
+        with self.assertRaisesRegex(PublicDataTransportError, "invalid gzip stream"):
+            client.get_instruments()
+
+    def test_unsupported_content_encoding_is_rejected(self):
+        opener = RecordingOpener(FakeResponse(content_encoding="br"))
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes=ROUTES,
+            opener=opener,
+        )
+        with self.assertRaisesRegex(PublicDataTransportError, "unsupported.*encoding"):
+            client.get_instruments()
 
     def test_query_params_are_encoded(self):
         opener = RecordingOpener()

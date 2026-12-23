@@ -5,8 +5,11 @@ headers, private endpoints or order endpoints in this client.
 """
 from __future__ import annotations
 
+import gzip
+import io
 import json
 import re
+import zlib
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlencode, urlsplit
@@ -25,6 +28,43 @@ class _RejectRedirects(HTTPRedirectHandler):
 def _default_opener(request: Request, timeout: int):
     # Reject redirects before following them; post-response checks would be too late.
     return build_opener(_RejectRedirects()).open(request, timeout=timeout)
+
+
+def _read_bounded_body(response: Any, max_bytes: int) -> bytes:
+    """Read identity/gzip JSON bodies with compressed and expanded size bounds."""
+    encoded = response.read(max_bytes + 1)
+    if len(encoded) > max_bytes:
+        raise PublicDataTransportError("compressed market-data response exceeds configured size limit")
+
+    content_encoding = response.headers.get("Content-Encoding", "").strip().lower()
+    if content_encoding in ("", "identity"):
+        return encoded
+    if content_encoding != "gzip":
+        raise PublicDataTransportError(
+            f"unsupported market-data content encoding: {content_encoding}"
+        )
+
+    chunks = []
+    total = 0
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(encoded), mode="rb") as stream:
+            while True:
+                chunk = stream.read(min(64 * 1024, max_bytes - total + 1))
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise PublicDataTransportError(
+                        "decompressed market-data response exceeds configured size limit"
+                    )
+                chunks.append(chunk)
+    except PublicDataTransportError:
+        raise
+    except (OSError, EOFError, zlib.error) as exc:
+        raise PublicDataTransportError(
+            "market-data response advertises gzip but contains an invalid gzip stream"
+        ) from exc
+    return b"".join(chunks)
 
 
 class PublicJsonClient:
@@ -96,6 +136,7 @@ class PublicJsonClient:
             headers={
                 "Accept": "*/*",
                 "User-Agent": "curl/8.5.0",
+                "Accept-Encoding": "gzip",
             },
         )
         try:
@@ -106,7 +147,7 @@ class PublicJsonClient:
                 content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
                 if content_type != "application/json":
                     raise PublicDataTransportError(f"expected application/json, received {content_type or 'no content type'}")
-                body = response.read(self.max_response_bytes + 1)
+                body = _read_bounded_body(response, self.max_response_bytes)
         except PublicDataTransportError:
             raise
         except HTTPError as exc:
@@ -145,8 +186,6 @@ class PublicJsonClient:
             ) from exc
         except (URLError, TimeoutError, OSError) as exc:
             raise PublicDataTransportError(f"public market-data GET failed: {exc}") from exc
-        if len(body) > self.max_response_bytes:
-            raise PublicDataTransportError("market-data response exceeds configured size limit")
         try:
             return json.loads(body.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
