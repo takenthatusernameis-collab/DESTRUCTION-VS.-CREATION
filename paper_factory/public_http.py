@@ -94,8 +94,8 @@ class PublicJsonClient:
             url,
             method="GET",
             headers={
-                "Accept": "application/json",
-                "User-Agent": "creation-destruction-paper/0.1",
+                "Accept": "*/*",
+                "User-Agent": "curl/8.5.0",
             },
         )
         try:
