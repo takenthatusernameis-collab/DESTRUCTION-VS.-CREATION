@@ -60,6 +60,78 @@ If no safe code change can be made, the session must still perform the most info
 
 ### Task-selection and completion standard
 
+### End-to-end task completion contract (mandatory)
+
+The unit of progress is a **verified capability or closed acceptance gap**, not a commit, edited line, isolated test, or promising status message. Apply this contract to every selected task and to the subsystem it belongs to.
+
+#### 1. Define the outcome before editing
+
+- Describe the user-visible or system-level outcome in one sentence.
+- Trace the full path from input/source through validation, transformation, persistence, downstream consumer and observable output. Identify every component on that path and the interfaces between them.
+- Write explicit acceptance criteria covering normal operation, invalid input, boundary conditions, failure/retry behavior, persistence/restart behavior where relevant, and safety invariants.
+- Inspect adjacent code and callers so the change does not merely move the defect to another layer.
+- Separate acceptance criteria into: required for this capability to work; required for safe integration; and later enhancements. Do not silently downgrade required criteria to make a task appear complete.
+
+#### 2. Complete the whole bounded slice
+
+- Implement the end-to-end path for the smallest meaningful capability, not just its easiest component. Connect the implementation to its real caller/consumer where that caller exists.
+- Include input validation, explicit error behavior, observability and durable state changes where the capability requires them.
+- Add deterministic tests for success, failure, edge/boundary cases, duplicates, partial or missing data, retries and recovery as applicable.
+- Test both sides of every claimed completeness guarantee. For time-windowed market data, for example, checking internal continuity is insufficient: verify the first and last expected intervals against the requested window, define interval alignment and inclusive/exclusive boundary semantics, and reject leading, trailing and internal gaps. If a venue legitimately omits intervals, require an explicit documented policy rather than silently treating absence as completeness.
+- For paginated sources, verify termination, cursor/page progression, duplicate handling, ordering, rate-limit/retry behavior and expected coverage. Do not infer completeness from a non-empty response or a successful HTTP status.
+- For stateful capabilities, test persistence, idempotency, concurrent/repeated invocation and restart reconstruction. For financial calculations, test exact arithmetic and reconciliation invariants.
+- Update the relevant documentation, operational status and implementation baseline only to the level actually proven by the implementation and tests.
+
+#### 3. Follow dependencies through integration
+
+- After a local fix passes, inspect the next downstream consumer and upstream producer. Determine whether the corrected data or behavior is actually used end-to-end.
+- Search for every caller, adapter, workflow and alternate path that can bypass the new validation or safeguard. Apply the invariant consistently or document a verified reason why a path is out of scope.
+- Do not mark a subsystem complete while a critical interface is still a stub, disconnected, simulated without disclosure, or dependent on an unimplemented component.
+- Prefer one coherent vertical slice that reaches a real observable outcome over several disconnected primitives. When full integration is blocked, complete all independent parts and specify the exact interface contract and remaining dependency.
+
+#### 4. Use a completion ladder; report the highest proven level
+
+For each capability, track and report one of these states:
+
+1. **Specified** — outcome and acceptance criteria exist.
+2. **Implemented** — source code exists; this alone proves no behavior.
+3. **Unit-tested** — focused tests ran and passed.
+4. **Integrated** — actual producer/consumer path is connected and integration tests passed.
+5. **Failure-tested** — relevant boundary, malformed, partial, retry, restart and adversarial cases passed.
+6. **Operationally verified** — the configured workflow/runtime ran successfully against the exact revision and produced inspectable outputs.
+7. **Complete** — all mandatory acceptance criteria for the bounded capability are satisfied, documentation/status is accurate, and no known critical integration gap remains.
+
+Do not skip levels in claims. A test file existing is not evidence that it ran. A mock-only test does not prove a real adapter or runtime works. A green unrelated workflow does not verify the changed capability. If a level is not applicable, explain why.
+
+#### 5. Continue until the bounded outcome is closed
+
+- After each implementation, re-evaluate the acceptance criteria and remaining dependency graph. If the selected change exposed a directly related defect, fix it in the same invocation when safe and feasible rather than merely adding it to a future-task list.
+- Do not stop after a narrow symptom fix when a closely related, well-evidenced completeness or integration gap prevents the same capability from working reliably.
+- Continue with additional bounded steps while authorized tools, time and safe independent work remain. Do not expand scope into unrelated refactoring or attempt an unsafe end-to-end activation.
+- If the capability cannot be completed in one invocation, leave a durable checkpoint: completed criteria, failed/pending criteria, exact evidence, files/commits, next concrete action and blocker. The next invocation must resume from that checkpoint rather than repeat orientation or re-plan from scratch.
+- A blocker must be proven, not presumed. Try alternative authorized implementation routes and complete all independent work before asking for human input.
+
+#### 6. Verify and preserve the result
+
+- Run focused tests, the full suite and available static/compile checks. Add an integration or contract test at each important boundary.
+- Inspect the final diff and test output; verify that tests exercise the new behavior rather than only asserting implementation details.
+- Verify repository state and exact commit. For CI, check a workflow run whose head SHA exactly matches the final commit; distinguish pending, absent, failed and successful runs.
+- Commit only verified changes under repository policy. Keep commits coherent and avoid splitting one logical capability into misleading “implementation” and “test” commits unless repository conventions require it.
+- Update the task/status ledger with state, acceptance criteria, evidence, remaining risks and next dependency. Never erase failed attempts or unresolved defects from the record.
+
+#### 7. Definition of done and truthful reporting
+
+A bounded task may be called **complete** only when:
+- Its mandatory acceptance criteria are met.
+- Its real integration path is connected, or the capability is explicitly defined as a standalone component with a tested contract.
+- Relevant positive, negative and boundary tests have actually passed.
+- Required persistence, idempotency, recovery and safety properties are verified.
+- Documentation and operational status match observed reality.
+- Remaining limitations are explicit and do not invalidate the claimed outcome.
+
+In the final report, state the capability outcome, acceptance criteria met/not met, integration status, exact tests and results, commit/CI status, residual risks and next dependency. Use “partial” when any mandatory criterion remains open. Never equate activity, commits, code volume or isolated green tests with end-to-end completion.
+
+
 - Prefer the earliest unresolved dependency in the implementation sequence when it unlocks multiple downstream capabilities; otherwise prioritize the highest-impact defect or risk.
 - Avoid building broad scaffolding across many unfinished components. Complete a vertical slice with working behavior, tests, and truthful documentation.
 - A task is not complete because an interface, TODO, plan, mock claim or untested code exists. State exactly what is implemented and what remains unintegrated.
