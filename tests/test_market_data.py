@@ -90,6 +90,13 @@ class MarketDataTests(unittest.TestCase):
             (candle,),
         )
 
+    def test_empty_candle_response_rejected(self):
+        gateway = MarketDataGateway(Adapter(candles=[]), 30)
+        with self.assertRaisesRegex(MarketDataError, "no candles returned"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
     def test_invalid_ohlc_rejected(self):
         candle = Candle(
             "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
