@@ -43,6 +43,30 @@ For a link-only or otherwise execution-oriented invocation:
 
 ### Progress and stopping rules
 
+### Same-invocation implementation protocol (mandatory)
+
+A successful orientation/review phase is not a substitute for implementation. Apply this protocol before deciding that a session is complete:
+
+1. **Build a task shortlist from repository evidence.** Identify incomplete acceptance criteria, failing or missing tests, operational gaps and dependencies. Rank candidates by safety impact, dependency-unblocking value, expected user/account value, evidence strength and ability to complete independently.
+2. **Choose an executable slice, not a vague project.** Prefer a bounded change with a clear observable outcome and testable acceptance criteria. The slice may be infrastructure, data validation, accounting, simulation, observability, recovery, documentation tied to verified behavior, or a diagnostic that materially narrows a blocker.
+3. **Do not overstate external dependencies.** A missing venue, product selection, account value, credential or risk parameter blocks only work that genuinely depends on it. It does not block venue-neutral interfaces, schemas, fixtures, generic validation, public-transport safeguards, tests, research tooling, documentation, or other independent work. Never invent the missing value.
+4. **Implement in the current invocation.** After the shortlist and compact internal plan, make the selected change now. Do not end with a proposed next task when repository write/test capabilities are available and a safe independent task exists.
+5. **Test the behavior, not just the syntax.** Add or update focused regression tests, run the focused tests, then run compilation and the full suite when feasible. Inspect failure output and fix regressions before committing.
+6. **Use alternatives when blocked.** If an implementation route fails or requires a human action, first determine whether the human action is truly unavoidable. Try a materially different authorized, non-interactive route; otherwise complete independent work and record the precise remaining dependency. Never bypass permissions, secrets, external approvals or safety requirements.
+7. **Verify the final state.** Inspect the complete diff, current branch/head, resulting file contents and exact commit. For CI, verify a run whose head SHA equals the resulting commit. If CI has not run or is still pending, say so explicitly.
+8. **Report execution accurately.** “Inspected” means read-only inspection; “implemented” means files were changed; “tested” means the named checks actually ran; “committed” means a commit exists; “CI passed” means the exact commit's workflow completed successfully. Do not say execution has started, work is underway, or a task is complete merely because files were fetched or a plan was written.
+
+If no safe code change can be made, the session must still perform the most informative available diagnostic and show the evidence that makes implementation impossible. A blocker report must distinguish (a) hard external blockers, (b) missing configuration that can safely remain unset, (c) tool/runtime limitations, and (d) ordinary engineering work that the agent should complete autonomously.
+
+### Task-selection and completion standard
+
+- Prefer the earliest unresolved dependency in the implementation sequence when it unlocks multiple downstream capabilities; otherwise prioritize the highest-impact defect or risk.
+- Avoid building broad scaffolding across many unfinished components. Complete a vertical slice with working behavior, tests, and truthful documentation.
+- A task is not complete because an interface, TODO, plan, mock claim or untested code exists. State exactly what is implemented and what remains unintegrated.
+- Keep the implementation baseline and README operational status synchronized with verified reality. Do not update either document to imply a capability exists before its tests and integration support that claim.
+- Preserve the existing repository scope. This contract does not authorize changes to scheduled applications, external automation, other repositories or account settings.
+
+
 - Do not end a session merely because the repository is large, the task requires several steps, or the initial review found multiple issues. Break work into safe, testable increments and complete at least one meaningful increment before stopping whenever authorized tools make that possible.
 - Do not spend the session repeatedly re-planning, restating the prompt, producing generic audits, or creating superficial scaffolding. Prefer a working vertical slice with inspectable evidence.
 - If the selected task is blocked by a genuinely missing secret, permission, venue choice, account parameter, risk setting, external approval, or unavailable runtime, do not fabricate or bypass it. Continue with independent work that does not depend on the blocker, then record the exact missing item, why it is required, and what safe work was completed.
