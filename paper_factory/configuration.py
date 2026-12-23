@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 
 class ConfigurationError(ValueError):
@@ -80,6 +80,8 @@ class MarketDataConfig:
             parsed = urlsplit(base_url)
             if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
                 blockers.append("market_data.base_url must be an HTTPS origin without embedded credentials")
+            if parsed.path not in ("", "/"):
+                blockers.append("market_data.base_url must be an origin only, without a path")
             if parsed.query or parsed.fragment:
                 blockers.append("market_data.base_url must not contain a query or fragment")
         for field_name, path in (
@@ -88,7 +90,10 @@ class MarketDataConfig:
             ("candles_path", self.candles_path),
         ):
             value = _required_text(path, f"market_data.{field_name}", blockers)
-            if value and (not value.startswith("/") or "://" in value or ".." in value.split("/")
+            decoded = unquote(value) if value else ""
+            if value and (not value.startswith("/") or value.startswith("//") or "://" in value
+                          or any(segment in (".", "..") for segment in decoded.split("/"))
+                          or "\\" in decoded or any(ord(char) < 32 for char in decoded)
                           or "?" in value or "#" in value):
                 blockers.append(f"market_data.{field_name} must be an absolute-path route without query, fragment or traversal")
         _positive_int(self.quote_max_age_seconds, "market_data.quote_max_age_seconds", blockers,
