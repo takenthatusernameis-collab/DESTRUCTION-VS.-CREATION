@@ -113,6 +113,49 @@ A successful orientation/review phase is not a substitute for implementation. Ap
 
 If no safe code change can be made, the session must still perform the most informative available diagnostic and show the evidence that makes implementation impossible. A blocker report must distinguish (a) hard external blockers, (b) missing configuration that can safely remain unset, (c) tool/runtime limitations, and (d) ordinary engineering work that the agent should complete autonomously.
 
+### GitHub Actions dispatch and indirect-trigger protocol (mandatory; use before declaring CI/runner access unavailable)
+
+The user has previously started GitHub Actions jobs successfully through the ChatGPT GitHub connector using a combination of **workflow dispatch** and an **indirect-trigger commit**. Treat these as established execution routes to investigate deliberately, not as hypothetical GitHub features. A missing dedicated dispatch tool in the first tool listing is not sufficient evidence that all connector-mediated trigger routes are unavailable.
+
+#### A. Discover and classify the routes on every relevant session
+
+1. Inspect the actual connected GitHub tools/actions available in the current session. Search specifically for workflow dispatch, repository dispatch, workflow-run listing, rerun, commit creation/push, branch-ref update, file create/update, and issue/PR comment operations. Read each matching action's schema before calling it.
+2. Inspect the repository's workflow YAML and identify, for each target workflow:
+   - workflow filename/ID and default branch;
+   - accepted trigger events (`workflow_dispatch`, `push`, `schedule`, `repository_dispatch`, `issue_comment`, etc.);
+   - branch/path filters, required inputs, concurrency and permissions;
+   - whether it dispatches another workflow or is itself dispatchable.
+3. Distinguish the following routes accurately:
+   - **Direct workflow dispatch:** invoke the connector's explicit dispatch action when present and authorized, supplying the exact workflow and required inputs. A workflow YAML declaration alone does not grant the current connector dispatch permission.
+   - **Indirect-trigger commit:** use the connected GitHub write/commit capability to create a real commit on the intended branch, thereby producing the `push` event that starts workflows subscribed to that branch/event. Depending on the connector, this may be performed by a file create/update operation or by creating a commit/tree and advancing the branch ref. Verify the commit actually reached the intended branch.
+   - **Repository-defined dispatch bridge:** if the repository has an existing push-, issue-comment- or repository-dispatch-triggered bridge that dispatches a separate workflow, use its documented command/payload and authorized connector operation. Inspect the bridge implementation and its security checks first; never guess a magic comment, label, payload or issue number.
+   - **Rerun:** use a rerun action only for a known failed/cancelled run or job when retrying that exact execution is appropriate. A rerun is not a substitute for dispatching a new run with new inputs.
+4. Prefer direct dispatch for a `workflow_dispatch`-only target. Use an indirect-trigger commit only when the target workflow is actually subscribed to the resulting event, or when a verified repository bridge forwards that event to the target. A commit does **not** directly trigger a workflow that listens only to `workflow_dispatch` or `schedule`.
+
+#### B. Safe indirect-trigger commit procedure
+
+1. Select the intended workflow and prove that its event filters match the branch and paths being changed. Check for `[skip ci]`, `[ci skip]`, path-ignore rules, branch protection and concurrency cancellation.
+2. Prefer committing the substantive, tested implementation or required durable handoff that the session should commit anyway. If a trigger-only change is genuinely necessary and explicitly supported by repository policy, use a dedicated, documented, minimal dispatch-request/heartbeat file or other repository-defined mechanism; do not create empty commits, meaningless whitespace edits, random file churn or unrelated changes merely to wake a runner.
+3. Use the connected GitHub commit/write path on the intended branch. If constructing Git objects manually, create the tree, create a commit with the current branch head as parent, then advance the branch ref with a compare-and-swap/expected-head check where supported. Do not force-push or overwrite concurrent work.
+4. Read back the branch head and commit. Then query workflow runs for the exact resulting commit SHA and expected event (normally `push`). A successful file/commit API response proves only that the write succeeded; it does not prove a workflow started.
+5. Inspect the run's workflow name, run ID, head SHA, event, status, conclusion, jobs, logs and artifacts. Wait/poll using available tools when appropriate. Report separately: commit created, run queued/started, run completed, and checks passed. Never infer one state from another.
+
+#### C. Workflow-dispatch-only targets and bridge limitations
+
+- For a target such as the Polymarket Gamma catalogue workflow, inspect whether it has `workflow_dispatch` and/or another event. If it is dispatch-only, a normal commit to `main` will not start it. Do not misreport a Foundation `push` test run as a Gamma ingestion run.
+- If the direct dispatch action is absent, search for an existing repository bridge and its exact trigger contract. If a bridge exists, use it through the ChatGPT GitHub connector (for example, the documented issue/PR comment or push-commit route) and verify that the bridge dispatched the intended workflow.
+- If no bridge exists, do not invent one or claim that a commit can dispatch the target. Continue independent work. A bridge may be implemented only as a separate, justified repository change with least-privilege permissions, strict input validation, branch/workflow allowlisting, replay/idempotency protection and tests; never broaden permissions or add secrets just to bypass a missing connector capability.
+- GitHub Actions runs triggered by a commit must be verified against the exact commit SHA. A push-triggered CI run on a documentation commit is useful evidence of the commit route, but it does not establish that a different workflow was dispatched.
+- Do not use the user's historical success as permission to bypass current repository policy, connector authorization, required reviews, secrets controls or external approval.
+
+#### D. Current repository-specific evidence (re-check live state; do not assume it remains unchanged)
+
+At the time this section was added, `.github/workflows/tests.yml` subscribes to `push` on `main`, `pull_request` to `main`, and `workflow_dispatch`. The Polymarket Gamma workflow at `.github/workflows/gamma-ingestion.yml` subscribes to `workflow_dispatch` and `schedule` only; it has no `push`, `issue_comment` or `repository_dispatch` trigger. Therefore:
+- A verified commit to `main` can indirectly start Foundation tests through the `push` trigger.
+- That same commit alone cannot start Gamma ingestion.
+- The Gamma run requires an authorized direct `workflow_dispatch` action or a separately verified dispatch bridge. No such bridge was found in the workflow directory at the time of inspection.
+- In the current connector tool inventory for this session, commit/file write, ref update, run inspection and rerun actions were discoverable, but no dedicated workflow-dispatch action or repository-wide run-list action was exposed. This is a session-specific capability observation, not a permanent limitation; future agents must rediscover tools and use the user's previously successful connector route whenever it is available.
+
 ### Execution-environment fallback and blocker-resolution contract (mandatory)
 
 A missing local clone, shell, Python runtime or direct test runner is **not by itself a blocker**. Before stopping, discover and evaluate the execution mechanisms actually available in the current session and repository. Do not assume a capability exists merely because GitHub or another service supports it in principle.
