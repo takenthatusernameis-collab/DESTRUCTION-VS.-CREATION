@@ -120,7 +120,8 @@ class ExecutionConfig:
         ):
             if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
                 blockers.append(f"{name} must be a finite nonnegative Decimal")
-        if self.maker_fee_rate > 1 or self.taker_fee_rate > 1:
+        if ((isinstance(self.maker_fee_rate, Decimal) and self.maker_fee_rate > 1)
+                or (isinstance(self.taker_fee_rate, Decimal) and self.taker_fee_rate > 1)):
             blockers.append("execution fee rates must not exceed 1 (100%)")
         _positive_int(self.latency_ms, "execution.latency_ms", blockers, minimum=0,
                       maximum=3_600_000)
@@ -152,8 +153,9 @@ class RiskPolicy:
             ("risk.max_daily_loss_fraction", self.max_daily_loss_fraction),
             ("risk.max_drawdown_fraction", self.max_drawdown_fraction),
         ):
-            if not value.is_finite() or not (Decimal("0") < value <= Decimal("1")):
-                blockers.append(f"{name} must be greater than zero and at most one")
+            if (not isinstance(value, Decimal) or not value.is_finite()
+                    or not (Decimal("0") < value <= Decimal("1"))):
+                blockers.append(f"{name} must be a Decimal greater than zero and at most one")
 
 
 @dataclass(frozen=True, slots=True)
