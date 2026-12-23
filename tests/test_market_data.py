@@ -62,6 +62,19 @@ class MarketDataTests(unittest.TestCase):
         with self.assertRaises(MarketDataError):
             gateway.quotes(["BTC-USDT"], now=NOW)
 
+    def test_quote_rejects_malformed_instrument_id(self):
+        malformed_quotes = (
+            Quote(["BTC-USDT"], Decimal("99"), Decimal("100"), NOW),
+            Quote("   ", Decimal("99"), Decimal("100"), NOW),
+        )
+        for malformed in malformed_quotes:
+            gateway = MarketDataGateway(Adapter(quotes=[malformed]), 30)
+            with self.subTest(instrument_id=malformed.instrument_id):
+                with self.assertRaisesRegex(
+                    MarketDataError, "quote instrument_id must be a non-empty string"
+                ):
+                    gateway.quotes(["BTC-USDT"], now=NOW)
+
     def test_missing_quote_fails_closed(self):
         gateway = MarketDataGateway(Adapter(quotes=[]), 30)
         with self.assertRaises(MarketDataError):
@@ -137,6 +150,28 @@ class MarketDataTests(unittest.TestCase):
             gateway.candles(
                 "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
             )
+
+    def test_candle_rejects_malformed_identity_fields(self):
+        opened = NOW - timedelta(minutes=1)
+        closed = NOW
+        valid_values = (
+            Decimal("100"), Decimal("101"), Decimal("99"),
+            Decimal("100"), Decimal("10")
+        )
+        malformed_candles = (
+            Candle(["BTC-USDT"], "1m", opened, closed, *valid_values),
+            Candle("BTC-USDT", ["1m"], opened, closed, *valid_values),
+            Candle("BTC-USDT", "   ", opened, closed, *valid_values),
+        )
+        for malformed in malformed_candles:
+            with self.subTest(
+                instrument_id=malformed.instrument_id, interval=malformed.interval
+            ):
+                with self.assertRaisesRegex(
+                    MarketDataError,
+                    "candle instrument_id and interval must be non-empty strings",
+                ):
+                    malformed.validate(now=NOW)
 
     def test_invalid_ohlc_rejected(self):
         candle = Candle(
