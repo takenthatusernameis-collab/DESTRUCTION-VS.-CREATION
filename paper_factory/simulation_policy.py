@@ -1,8 +1,8 @@
-"""Versioned provisional defaults for the paper-simulation factory.
+"""Historical Kolshe/perpetual simulation policy — superseded and not for Polymarket.
 
-This policy is deliberately separate from PaperAccountConfig. It records
-agent-selected simulation assumptions but cannot activate an account or
-override the strict runtime configuration and safety gates.
+Retained only for auditable historical tests. Do not load this policy into the
+current Polymarket prediction-market architecture. The token model, accounting
+currency, risk units and execution assumptions must be independently specified.
 """
 from __future__ import annotations
 

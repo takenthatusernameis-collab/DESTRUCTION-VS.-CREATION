@@ -1,0 +1,187 @@
+import json
+import unittest
+from datetime import datetime, timezone
+
+from paper_factory.polymarket import (
+    EventIdentity, GammaCheckpoint, GammaDiscoveryAdapter,
+    GammaDiscoveryError, MarketIdentity,
+)
+
+
+class FakeGammaClient:
+    host = "gamma-api.polymarket.com"
+    routes = {"events": "/events/keyset", "markets": "/markets/keyset"}
+
+    def __init__(self, pages):
+        self.pages = dict(pages)
+        self.calls = []
+
+    def get_json(self, route, params):
+        self.calls.append((route, dict(params)))
+        key = (route, params.get("version"), params.get("closed"), params.get("after_cursor"))
+        if key not in self.pages:
+            raise AssertionError(f"unexpected request: {key}")
+        value = self.pages[key]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+
+def sample_market(market_id="m1", version="v1", tokens=None, outcomes=None):
+    return {
+        "id": market_id, "version": version, "slug": "event-market",
+        "question": "Will it happen?", "conditionId": "0xcondition",
+        "events": [{"id": "e1"}],
+        "outcomes": outcomes if outcomes is not None else '["YES","NO"]',
+        "clobTokenIds": tokens if tokens is not None else '["101","102"]',
+        "active": True, "closed": False, "archived": False,
+        "acceptingOrders": True, "enableOrderBook": True,
+    }
+
+
+class IdentityTests(unittest.TestCase):
+    def test_event_preserves_market_mapping_and_raw_hash(self):
+        item = EventIdentity.from_payload({
+            "id": "e1", "slug": "event", "title": "Title",
+            "markets": [{"id": "m1"}, {"id": "m2"}],
+        })
+        self.assertEqual(item.market_ids, ("m1", "m2"))
+        self.assertEqual(len(item.raw_sha256), 64)
+        self.assertEqual(json.loads(item.raw_json)["id"], "e1")
+
+    def test_multi_outcome_market_preserves_each_token(self):
+        item = MarketIdentity.from_payload(
+            sample_market(tokens='["1","2","3"]', outcomes='["A","B","C"]'),
+            requested_version="v1",
+        )
+        self.assertEqual(
+            tuple((x.outcome, x.token_id) for x in item.outcome_tokens),
+            (("A", "1"), ("B", "2"), ("C", "3")),
+        )
+        self.assertTrue(item.token_mapping_complete)
+
+    def test_v2_outcome_keyed_mapping_is_supported(self):
+        item = MarketIdentity.from_payload({
+            "id": "v2", "version": "v2",
+            "outcomes": {"YES": {"token_id": "201"}, "NO": {"token_id": "202"}},
+        }, requested_version="v2")
+        self.assertEqual(tuple(x.token_id for x in item.outcome_tokens), ("201", "202"))
+
+    def test_missing_mapping_is_retained_as_non_complete(self):
+        item = MarketIdentity.from_payload({"id": "m", "version": "v1"}, requested_version="v1")
+        self.assertFalse(item.token_mapping_complete)
+
+    def test_malformed_mapping_lengths_duplicates_and_flags_fail_closed(self):
+        with self.assertRaisesRegex(GammaDiscoveryError, "different lengths"):
+            MarketIdentity.from_payload(
+                sample_market(tokens='["1"]'), requested_version="v1"
+            )
+        with self.assertRaisesRegex(GammaDiscoveryError, "duplicate values"):
+            MarketIdentity.from_payload(
+                sample_market(tokens='["1","1"]'), requested_version="v1"
+            )
+        payload = sample_market()
+        payload["closed"] = "false"
+        with self.assertRaisesRegex(GammaDiscoveryError, "closed must be a boolean"):
+            MarketIdentity.from_payload(payload, requested_version="v1")
+
+
+class KeysetTests(unittest.TestCase):
+    def adapter(self, pages, page_size=2):
+        client = FakeGammaClient(pages)
+        now = lambda: datetime(2026, 12, 23, tzinfo=timezone.utc)
+        return client, GammaDiscoveryAdapter(client, page_size=page_size, clock=now)
+
+    def test_cursor_pagination_emits_provenance_and_completion(self):
+        pages = {
+            ("events", "v1", False, None): {
+                "events": [{"id": "e1", "markets": [{"id": "m1"}]},
+                           {"id": "e2", "markets": []}],
+                "next_cursor": "next-1",
+            },
+            ("events", "v1", False, "next-1"): {
+                "events": [{"id": "e3", "markets": []}], "next_cursor": None,
+            },
+        }
+        client, adapter = self.adapter(pages)
+        saved = []
+        result = list(adapter.iter_keyset("events", "v1", closed=False, on_page=saved.append))
+        self.assertEqual(client.calls[1][1]["after_cursor"], "next-1")
+        self.assertEqual(result[-1].checkpoint.pages_completed, 2)
+        self.assertTrue(result[-1].checkpoint.complete)
+        self.assertEqual(len(result[-1].checkpoint.page_hashes), 2)
+        self.assertEqual(result[-1].receipt.unique_count, 1)
+        self.assertEqual(saved, result)
+
+    def test_checkpoint_round_trip_resumes_and_deduplicates(self):
+        pages1 = {("markets", "v1", False, None): {
+            "markets": [sample_market()], "next_cursor": "next-1",
+        }}
+        _, adapter1 = self.adapter(pages1)
+        page1 = next(adapter1.iter_keyset("markets", "v1", closed=False))
+        checkpoint = GammaCheckpoint.from_json(page1.checkpoint.to_json())
+        pages2 = {("markets", "v1", False, "next-1"): {
+            "markets": [sample_market(), sample_market("m2")], "next_cursor": None,
+        }}
+        client2, adapter2 = self.adapter(pages2)
+        resumed = list(adapter2.iter_keyset(
+            "markets", "v1", closed=False, checkpoint=checkpoint
+        ))
+        self.assertEqual([x.market_id for x in resumed[0].records], ["m2"])
+        self.assertEqual(resumed[0].receipt.duplicate_count, 1)
+        self.assertEqual(resumed[0].checkpoint.duplicate_records, 1)
+        self.assertEqual(client2.calls[0][1]["after_cursor"], "next-1")
+
+    def test_repeated_cursor_and_conflicting_duplicate_are_rejected(self):
+        pages = {
+            ("events", "v2", True, None): {
+                "events": [{"id": "e1"}], "next_cursor": "cursor",
+            },
+            ("events", "v2", True, "cursor"): {
+                "events": [{"id": "e2"}], "next_cursor": "cursor",
+            },
+        }
+        _, adapter = self.adapter(pages)
+        it = adapter.iter_keyset("events", "v2", closed=True)
+        next(it)
+        with self.assertRaisesRegex(GammaDiscoveryError, "cursor repeated"):
+            next(it)
+
+        changed = {
+            ("events", "v1", False, None): {
+                "events": [{"id": "e1", "title": "old"}], "next_cursor": "c1",
+            },
+            ("events", "v1", False, "c1"): {
+                "events": [{"id": "e1", "title": "new"}], "next_cursor": None,
+            },
+        }
+        _, adapter = self.adapter(changed)
+        it = adapter.iter_keyset("events", "v1", closed=False)
+        next(it)
+        with self.assertRaisesRegex(GammaDiscoveryError, "conflicting raw payload"):
+            next(it)
+
+    def test_host_route_checkpoint_filter_and_bad_cursor_are_rejected(self):
+        client = FakeGammaClient({})
+        client.host = "gamma.invalid"
+        with self.assertRaisesRegex(ValueError, "gamma-api.polymarket.com"):
+            GammaDiscoveryAdapter(client)
+        client.host = "gamma-api.polymarket.com"
+        client.routes = {"events": "/events"}
+        with self.assertRaisesRegex(ValueError, "markets must be explicitly allowlisted"):
+            GammaDiscoveryAdapter(client)
+
+        _, adapter = self.adapter({})
+        checkpoint = GammaCheckpoint("events", "v1", False, 2)
+        with self.assertRaisesRegex(GammaDiscoveryError, "does not match"):
+            list(adapter.iter_keyset("events", "v2", closed=False, checkpoint=checkpoint))
+
+        _, bad = self.adapter({("events", "v1", False, None): {
+            "events": [], "next_cursor": "",
+        }})
+        with self.assertRaisesRegex(GammaDiscoveryError, "next_cursor"):
+            next(bad.iter_keyset("events", "v1", closed=False))
+
+
+if __name__ == "__main__":
+    unittest.main()

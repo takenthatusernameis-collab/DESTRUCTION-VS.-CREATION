@@ -6,6 +6,7 @@ headers, private endpoints or order endpoints in this client.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import unquote, urlencode, urlsplit
@@ -27,8 +28,6 @@ def _default_opener(request: Request, timeout: int):
 
 
 class PublicJsonClient:
-    ROUTES = ("instruments", "quotes", "candles")
-
     def __init__(
         self,
         *,
@@ -43,9 +42,13 @@ class PublicJsonClient:
             raise ValueError("base_url must be an HTTPS origin without embedded credentials")
         if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
             raise ValueError("base_url must be an origin only, without path/query/fragment")
-        if set(routes) != set(self.ROUTES):
-            raise ValueError("routes must explicitly define instruments, quotes and candles")
+        if not isinstance(routes, dict) or not routes:
+            raise ValueError("routes must be a non-empty explicit allowlist")
         for key, route in routes.items():
+            if not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", key):
+                raise ValueError("route keys must be lowercase identifier strings")
+            if not isinstance(route, str):
+                raise ValueError(f"{key} route must be a string")
             parsed_route = urlsplit(route)
             decoded_path = unquote(parsed_route.path)
             if (not route.startswith("/") or route.startswith("//")

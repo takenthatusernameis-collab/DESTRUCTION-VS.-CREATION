@@ -1,0 +1,433 @@
+"""Read-only Polymarket Gamma identity and keyset-discovery contracts.
+
+This module discovers event and market metadata only. It does not retrieve
+CLOB books, value positions, submit orders or authorize paper exposure.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+
+class GammaDiscoveryError(ValueError):
+    """Raised when a Gamma response or resumable scan state is unsafe."""
+
+
+def _identifier(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise GammaDiscoveryError(f"{name} must be a non-empty string")
+    return value
+
+
+def _optional_text(value: Any, name: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise GammaDiscoveryError(f"{name} must be a string or null")
+    return value
+
+
+def _optional_bool(payload: Mapping[str, Any], key: str) -> bool | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    if type(value) is not bool:
+        raise GammaDiscoveryError(f"{key} must be a boolean or null")
+    return value
+
+
+def _canonical_json(value: Any) -> str:
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise GammaDiscoveryError("Gamma response is not canonical JSON data") from exc
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _string_array(value: Any, name: str) -> tuple[str, ...]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError as exc:
+            raise GammaDiscoveryError(f"{name} is not a valid JSON array") from exc
+    if not isinstance(value, list):
+        raise GammaDiscoveryError(f"{name} must be an array or a JSON-encoded array")
+    result = tuple(_identifier(item, f"{name}[{index}]")
+                   for index, item in enumerate(value))
+    if len(set(result)) != len(result):
+        raise GammaDiscoveryError(f"{name} contains duplicate values")
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class OutcomeTokenIdentity:
+    outcome: str
+    token_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class EventIdentity:
+    event_id: str
+    slug: str | None
+    title: str | None
+    market_ids: tuple[str, ...]
+    raw_json: str
+    raw_sha256: str
+
+    @classmethod
+    def from_payload(cls, payload: Any) -> "EventIdentity":
+        if not isinstance(payload, Mapping):
+            raise GammaDiscoveryError("Gamma event must be an object")
+        event_id = _identifier(payload.get("id"), "event.id")
+        raw_json = _canonical_json(payload)
+        markets = payload.get("markets", [])
+        if not isinstance(markets, list):
+            raise GammaDiscoveryError("event.markets must be an array")
+        market_ids = tuple(
+            _identifier(item.get("id"), f"event.markets[{index}].id")
+            for index, item in enumerate(markets)
+            if isinstance(item, Mapping)
+        )
+        if len(market_ids) != len(markets):
+            raise GammaDiscoveryError("event.markets entries must be objects")
+        if len(set(market_ids)) != len(market_ids):
+            raise GammaDiscoveryError("event.markets contains duplicate market IDs")
+        return cls(
+            event_id, _optional_text(payload.get("slug"), "event.slug"),
+            _optional_text(payload.get("title"), "event.title"),
+            market_ids, raw_json, _sha256(raw_json),
+        )
+
+
+def _outcome_tokens(payload: Mapping[str, Any]) -> tuple[OutcomeTokenIdentity, ...]:
+    outcomes = payload.get("outcomes")
+    token_ids = payload.get("clobTokenIds", payload.get("clob_token_ids"))
+    if isinstance(outcomes, Mapping):
+        result = []
+        for label, details in outcomes.items():
+            _identifier(label, "market.outcomes key")
+            if not isinstance(details, Mapping):
+                raise GammaDiscoveryError("market outcome token detail must be an object")
+            token_id = details.get("token_id", details.get("tokenId"))
+            result.append(OutcomeTokenIdentity(
+                label, _identifier(token_id, f"outcome {label} token ID")
+            ))
+        ids = [item.token_id for item in result]
+        if len(ids) != len(set(ids)):
+            raise GammaDiscoveryError("market outcome mapping contains duplicate token IDs")
+        return tuple(result)
+    if outcomes is None and token_ids is None:
+        return ()
+    if outcomes is None or token_ids is None:
+        raise GammaDiscoveryError("market outcomes and clobTokenIds must be supplied together")
+    labels = _string_array(outcomes, "market.outcomes")
+    ids = _string_array(token_ids, "market.clobTokenIds")
+    if len(labels) != len(ids):
+        raise GammaDiscoveryError("market outcomes and clobTokenIds have different lengths")
+    if len({label.casefold() for label in labels}) != len(labels):
+        raise GammaDiscoveryError("market outcomes contain duplicate labels")
+    return tuple(OutcomeTokenIdentity(label, token_id)
+                 for label, token_id in zip(labels, ids))
+
+
+@dataclass(frozen=True, slots=True)
+class MarketIdentity:
+    market_id: str
+    protocol_version: str
+    slug: str | None
+    question: str | None
+    condition_id: str | None
+    event_ids: tuple[str, ...]
+    outcome_tokens: tuple[OutcomeTokenIdentity, ...]
+    active: bool | None
+    closed: bool | None
+    archived: bool | None
+    accepting_orders: bool | None
+    enable_order_book: bool | None
+    resolution_status: str | None
+    uma_resolution_status: str | None
+    raw_json: str
+    raw_sha256: str
+
+    @property
+    def token_mapping_complete(self) -> bool:
+        return bool(self.outcome_tokens)
+
+    @classmethod
+    def from_payload(cls, payload: Any, *, requested_version: str) -> "MarketIdentity":
+        if not isinstance(payload, Mapping):
+            raise GammaDiscoveryError("Gamma market must be an object")
+        if requested_version not in {"v1", "v2"}:
+            raise GammaDiscoveryError("requested_version must be v1 or v2")
+        market_id = _identifier(payload.get("id"), "market.id")
+        actual_version = payload.get("version")
+        version = requested_version if actual_version is None else _identifier(actual_version, "market.version")
+        if version != requested_version or version not in {"v1", "v2"}:
+            raise GammaDiscoveryError("market protocol version does not match the keyset query")
+        events = payload.get("events", [])
+        if not isinstance(events, list):
+            raise GammaDiscoveryError("market.events must be an array")
+        event_ids = []
+        for index, event in enumerate(events):
+            event_id = event.get("id") if isinstance(event, Mapping) else event
+            event_ids.append(_identifier(event_id, f"market.events[{index}].id"))
+        if len(set(event_ids)) != len(event_ids):
+            raise GammaDiscoveryError("market.events contains duplicate event IDs")
+        condition_id = _optional_text(
+            payload.get("conditionId", payload.get("condition_id")), "market.conditionId"
+        )
+        raw_json = _canonical_json(payload)
+        return cls(
+            market_id=market_id, protocol_version=version,
+            slug=_optional_text(payload.get("slug"), "market.slug"),
+            question=_optional_text(payload.get("question"), "market.question"),
+            condition_id=condition_id, event_ids=tuple(event_ids),
+            outcome_tokens=_outcome_tokens(payload),
+            active=_optional_bool(payload, "active"),
+            closed=_optional_bool(payload, "closed"),
+            archived=_optional_bool(payload, "archived"),
+            accepting_orders=_optional_bool(payload, "acceptingOrders"),
+            enable_order_book=_optional_bool(payload, "enableOrderBook"),
+            resolution_status=_optional_text(payload.get("resolutionStatus"), "market.resolutionStatus"),
+            uma_resolution_status=_optional_text(payload.get("umaResolutionStatus"), "market.umaResolutionStatus"),
+            raw_json=raw_json, raw_sha256=_sha256(raw_json),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class GammaCheckpoint:
+    collection: str
+    protocol_version: str
+    closed: bool
+    page_size: int
+    after_cursor: str | None = None
+    pages_completed: int = 0
+    records_seen: int = 0
+    duplicate_records: int = 0
+    seen_fingerprints: tuple[tuple[str, str], ...] = ()
+    page_hashes: tuple[str, ...] = ()
+    cursor_history: tuple[str, ...] = ()
+    complete: bool = False
+
+    def validate(self) -> None:
+        if self.collection not in {"events", "markets"} or self.protocol_version not in {"v1", "v2"}:
+            raise GammaDiscoveryError("checkpoint collection or protocol version is invalid")
+        if type(self.closed) is not bool or type(self.complete) is not bool:
+            raise GammaDiscoveryError("checkpoint boolean fields are malformed")
+        if isinstance(self.page_size, bool) or not isinstance(self.page_size, int) or self.page_size <= 0:
+            raise GammaDiscoveryError("checkpoint page_size must be a positive integer")
+        for value, name in ((self.pages_completed, "pages_completed"),
+                            (self.records_seen, "records_seen"),
+                            (self.duplicate_records, "duplicate_records")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise GammaDiscoveryError(f"checkpoint {name} must be a nonnegative integer")
+        if self.after_cursor is not None:
+            _identifier(self.after_cursor, "checkpoint.after_cursor")
+        ids = set()
+        for pair in self.seen_fingerprints:
+            if not isinstance(pair, tuple) or len(pair) != 2:
+                raise GammaDiscoveryError("checkpoint fingerprints must be pairs")
+            record_id, digest = pair
+            _identifier(record_id, "checkpoint record ID")
+            if not isinstance(digest, str) or len(digest) != 64:
+                raise GammaDiscoveryError("checkpoint record hash must be SHA-256")
+            if record_id in ids:
+                raise GammaDiscoveryError("checkpoint contains duplicate record IDs")
+            ids.add(record_id)
+        if any(not isinstance(digest, str) or len(digest) != 64 for digest in self.page_hashes):
+            raise GammaDiscoveryError("checkpoint page hash must be SHA-256")
+        for item in self.cursor_history:
+            _identifier(item, "checkpoint cursor history item")
+        if len(set(self.cursor_history)) != len(self.cursor_history):
+            raise GammaDiscoveryError("checkpoint cursor history contains duplicates")
+        if self.records_seen != len(self.seen_fingerprints) or self.pages_completed != len(self.page_hashes):
+            raise GammaDiscoveryError("checkpoint counters do not match stored hashes")
+        if self.complete and self.after_cursor is not None:
+            raise GammaDiscoveryError("completed checkpoint cannot contain an after_cursor")
+
+    def to_json(self) -> str:
+        self.validate()
+        return _canonical_json({
+            "schema_version": 1, "collection": self.collection,
+            "protocol_version": self.protocol_version, "closed": self.closed,
+            "page_size": self.page_size, "after_cursor": self.after_cursor,
+            "pages_completed": self.pages_completed, "records_seen": self.records_seen,
+            "duplicate_records": self.duplicate_records,
+            "seen_fingerprints": [list(x) for x in self.seen_fingerprints],
+            "page_hashes": list(self.page_hashes), "cursor_history": list(self.cursor_history),
+            "complete": self.complete,
+        })
+
+    @classmethod
+    def from_json(cls, value: str) -> "GammaCheckpoint":
+        try:
+            raw = json.loads(value)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise GammaDiscoveryError("checkpoint is not valid JSON") from exc
+        expected = {
+            "schema_version", "collection", "protocol_version", "closed", "page_size",
+            "after_cursor", "pages_completed", "records_seen", "duplicate_records",
+            "seen_fingerprints", "page_hashes", "cursor_history", "complete",
+        }
+        if not isinstance(raw, dict) or set(raw) != expected or type(raw.get("schema_version")) is not int or raw["schema_version"] != 1:
+            raise GammaDiscoveryError("checkpoint schema is invalid or unsupported")
+        try:
+            result = cls(
+                collection=raw["collection"], protocol_version=raw["protocol_version"],
+                closed=raw["closed"], page_size=raw["page_size"],
+                after_cursor=raw["after_cursor"], pages_completed=raw["pages_completed"],
+                records_seen=raw["records_seen"], duplicate_records=raw["duplicate_records"],
+                seen_fingerprints=tuple(tuple(x) for x in raw["seen_fingerprints"]),
+                page_hashes=tuple(raw["page_hashes"]), cursor_history=tuple(raw["cursor_history"]),
+                complete=raw["complete"],
+            )
+        except (TypeError, ValueError) as exc:
+            raise GammaDiscoveryError("checkpoint values are malformed") from exc
+        result.validate()
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class GammaPageReceipt:
+    source_host: str
+    endpoint: str
+    protocol_version: str
+    closed: bool
+    request_cursor: str | None
+    next_cursor: str | None
+    retrieved_at: str
+    page_sha256: str
+    item_count: int
+    unique_count: int
+    duplicate_count: int
+    scan_complete: bool
+
+
+@dataclass(frozen=True, slots=True)
+class GammaScanPage:
+    records: tuple[EventIdentity | MarketIdentity, ...]
+    receipt: GammaPageReceipt
+    checkpoint: GammaCheckpoint
+    raw_json: str
+
+
+class GammaDiscoveryAdapter:
+    """Page the official Gamma keyset endpoints using the GET-only public client.
+
+    The caller owns durable storage. The on_page callback receives each raw
+    page, parsed records, provenance receipt and next checkpoint together so
+    records and checkpoint can be committed atomically by the caller.
+    """
+
+    ROUTES = {"events": "/events/keyset", "markets": "/markets/keyset"}
+
+    def __init__(self, client: Any, *, page_size: int = 100,
+                 clock: Callable[[], datetime] | None = None):
+        if getattr(client, "host", None) != "gamma-api.polymarket.com":
+            raise ValueError("Gamma client must target gamma-api.polymarket.com")
+        routes = getattr(client, "routes", None)
+        if not isinstance(routes, Mapping):
+            raise ValueError("Gamma client must expose an explicit route allowlist")
+        for key, path in self.ROUTES.items():
+            if routes.get(key) != path:
+                raise ValueError(f"Gamma route {key} must be explicitly allowlisted as {path}")
+        if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
+            raise ValueError("page_size must be a positive integer")
+        self.client, self.page_size = client, page_size
+        self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def iter_keyset(self, collection: str, protocol_version: str, *,
+                    closed: bool, checkpoint: GammaCheckpoint | None = None,
+                    on_page: Callable[[GammaScanPage], None] | None = None) -> Iterator[GammaScanPage]:
+        if collection not in self.ROUTES or protocol_version not in {"v1", "v2"}:
+            raise ValueError("collection must be events/markets and version must be v1/v2")
+        if type(closed) is not bool:
+            raise ValueError("closed must be explicitly true or false")
+        state = checkpoint or GammaCheckpoint(collection, protocol_version, closed, self.page_size)
+        state.validate()
+        if (state.collection, state.protocol_version, state.closed, state.page_size) != (
+            collection, protocol_version, closed, self.page_size
+        ):
+            raise GammaDiscoveryError("checkpoint does not match this collection/version/filter/page size")
+        if state.complete:
+            return
+
+        seen = dict(state.seen_fingerprints)
+        cursor_history = set(state.cursor_history)
+        cursor = state.after_cursor
+        while True:
+            request_cursor = cursor
+            params: dict[str, Any] = {
+                "limit": self.page_size, "version": protocol_version, "closed": closed,
+            }
+            if cursor is not None:
+                params["after_cursor"] = cursor
+            try:
+                raw_page = self.client.get_json(collection, params)
+            except Exception as exc:
+                raise GammaDiscoveryError(f"Gamma {collection} keyset request failed") from exc
+            if not isinstance(raw_page, Mapping):
+                raise GammaDiscoveryError("Gamma keyset response must be an object")
+            items = raw_page.get(collection)
+            if not isinstance(items, list):
+                raise GammaDiscoveryError(f"Gamma keyset response must contain a {collection} array")
+            next_cursor = raw_page.get("next_cursor")
+            if next_cursor is not None:
+                _identifier(next_cursor, "next_cursor")
+                if next_cursor == request_cursor or next_cursor in cursor_history:
+                    raise GammaDiscoveryError("Gamma keyset cursor repeated; scan halted to prevent looping")
+
+            records, duplicate_count = [], 0
+            for item in items:
+                record = (EventIdentity.from_payload(item) if collection == "events"
+                          else MarketIdentity.from_payload(item, requested_version=protocol_version))
+                record_id = record.event_id if isinstance(record, EventIdentity) else record.market_id
+                old_hash = seen.get(record_id)
+                if old_hash is not None:
+                    if old_hash != record.raw_sha256:
+                        raise GammaDiscoveryError(
+                            f"duplicate {collection[:-1]} ID has conflicting raw payload: {record_id}"
+                        )
+                    duplicate_count += 1
+                    continue
+                seen[record_id] = record.raw_sha256
+                records.append(record)
+
+            raw_json = _canonical_json(raw_page)
+            page_hash = _sha256(raw_json)
+            retrieved_at = self.clock()
+            if not isinstance(retrieved_at, datetime) or retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None:
+                raise GammaDiscoveryError("retrieval clock must return a timezone-aware datetime")
+            retrieved_at = retrieved_at.astimezone(timezone.utc).isoformat()
+            complete = next_cursor is None
+            if next_cursor is not None:
+                cursor_history.add(next_cursor)
+            new_state = GammaCheckpoint(
+                collection, protocol_version, closed, self.page_size, next_cursor,
+                state.pages_completed + 1, len(seen), state.duplicate_records + duplicate_count,
+                tuple(seen.items()), state.page_hashes + (page_hash,),
+                tuple(sorted(cursor_history)), complete,
+            )
+            receipt = GammaPageReceipt(
+                "gamma-api.polymarket.com", self.ROUTES[collection], protocol_version,
+                closed, request_cursor, next_cursor, retrieved_at, page_hash,
+                len(items), len(records), duplicate_count, complete,
+            )
+            scanned = GammaScanPage(tuple(records), receipt, new_state, raw_json)
+            if on_page is not None:
+                try:
+                    on_page(scanned)
+                except Exception as exc:
+                    raise GammaDiscoveryError("Gamma page/checkpoint persistence callback failed") from exc
+            yield scanned
+            if complete:
+                return
+            state, cursor = new_state, next_cursor

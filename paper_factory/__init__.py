@@ -18,6 +18,16 @@ from .market_data import (
     UnconfiguredMarketDataAdapter,
 )
 from .public_http import PublicDataTransportError, PublicJsonClient
+from .polymarket import (
+    EventIdentity,
+    GammaCheckpoint,
+    GammaDiscoveryAdapter,
+    GammaDiscoveryError,
+    GammaPageReceipt,
+    GammaScanPage,
+    MarketIdentity,
+    OutcomeTokenIdentity,
+)
 from .risk import RiskDecision, evaluate_additive_exposure, require_allowed
 from .sessions import Orientation, SessionAssignment, SessionStore
 from .simulation_policy import (
@@ -32,13 +42,21 @@ __all__ = [
     "Candle",
     "ConfigurationError",
     "ExecutionConfig",
+    "EventIdentity",
+    "GammaCheckpoint",
+    "GammaDiscoveryAdapter",
+    "GammaDiscoveryError",
+    "GammaPageReceipt",
+    "GammaScanPage",
     "Instrument",
     "LedgerEvent",
     "LedgerIntegrityError",
     "MarketDataConfig",
     "MarketDataError",
     "MarketDataGateway",
+    "MarketIdentity",
     "Orientation",
+    "OutcomeTokenIdentity",
     "PaperAccountConfig",
     "PaperAccountProjection",
     "Position",

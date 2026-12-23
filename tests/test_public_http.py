@@ -63,6 +63,23 @@ class PublicHttpTests(unittest.TestCase):
         self.assertIn("symbol=BTC%2FUSDT", opener.request.full_url)
         self.assertIn("depth=10", opener.request.full_url)
 
+    def test_custom_named_public_routes_remain_get_only_and_allowlisted(self):
+        routes = {"events": "/events/keyset", "markets": "/markets/keyset"}
+        opener = RecordingOpener(FakeResponse(url="https://data.example.com/events/keyset"))
+        client = PublicJsonClient(base_url="https://data.example.com", routes=routes, opener=opener)
+        self.assertEqual(client.get_json("events", {"version": "v1", "closed": False}), {"ok": True})
+        self.assertEqual(opener.request.get_method(), "GET")
+        self.assertIn("version=v1", opener.request.full_url)
+        self.assertIn("closed=false", opener.request.full_url)
+        with self.assertRaises(PublicDataTransportError):
+            client.get_json("orders")
+
+    def test_empty_or_malformed_route_allowlists_are_rejected(self):
+        for routes in ({}, {"Bad Route": "/events/keyset"}, {"events": None}):
+            with self.subTest(routes=routes):
+                with self.assertRaises(ValueError):
+                    PublicJsonClient(base_url="https://data.example.com", routes=routes)
+
     def test_unknown_route_rejected(self):
         client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES)
         with self.assertRaises(PublicDataTransportError):

@@ -46,12 +46,12 @@ The hash chain is a tamper-evidence check, not an external immutable backup. A t
 
 **Foundation only — not operational.**
 
-No Polymarket market data has been ingested, no Polymarket adapter has been implemented, no outcome-token paper account has been created, and no paper trades or positions exist. Existing derivatives-oriented account, configuration and risk primitives must not be treated as compatible with Polymarket or used to create exposure.
+No Polymarket market data has been ingested by a running service and no outcome-token paper account, paper trades or positions exist. Reusable read-only Gamma identity/pagination primitives are now implemented, but are not yet wired to durable catalogue storage or a running ingestion cycle. Existing derivatives-oriented account, configuration and risk primitives must not be treated as compatible with Polymarket or used to create exposure.
 
 Still required, in dependency order:
 
 1. Verify current official Polymarket API schemas, pagination/cursors, rate limits, timestamp semantics, market status and resolution fields from official documentation.
-2. Implement and test complete Gamma event/market/outcome-token discovery with pagination, restart/checkpoint behavior, identity reconciliation, deduplication and raw-response provenance.
+2. Wire the Gamma event/market/outcome-token keyset scanner into durable storage, atomically persist raw pages and resumable checkpoints, and reconcile full coverage across both protocol versions and open/closed market states.
 3. Implement public CLOB market-data decoding for books, side-aware prices, spreads and history; reject malformed, stale, incomplete or inconsistent observations.
 4. Replace or segregate the linear-derivatives account projection with exact-decimal cash and outcome-token inventory accounting, including fees, buy/sell cashflows, bounded payoff, event-level exposure, resolution, redemption and settlement.
 5. Define versioned conservative virtual account, execution and event/token risk assumptions. Clearly label them simulated, not observed market terms, user funds or a connected balance.
