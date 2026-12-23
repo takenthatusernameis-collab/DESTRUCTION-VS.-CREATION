@@ -418,9 +418,13 @@ class GammaDiscoveryAdapter:
                 old_hash = seen.get(record_id)
                 if old_hash is not None:
                     if old_hash != record.raw_sha256:
-                        raise GammaDiscoveryError(
-                            f"duplicate {collection[:-1]} ID has conflicting raw payload: {record_id}"
-                        )
+                        rejected.append(GammaRejectedRecord(
+                            item_index=item_index,
+                            raw_json=record.raw_json,
+                            reason=(f"GammaDiscoveryError: duplicate {collection[:-1]} ID "
+                                    f"has conflicting raw payload: {record_id}"),
+                        ))
+                        continue
                     duplicate_count += 1
                     continue
                 seen[record_id] = record.raw_sha256
