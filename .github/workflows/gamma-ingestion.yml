@@ -1,6 +1,12 @@
 name: Polymarket Gamma catalogue ingestion
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/gamma-ingestion.yml'
+      - 'paper_factory/gamma_*.py'
+      - 'paper_factory/polymarket.py'
   workflow_dispatch:
   schedule:
     - cron: "17 3 * * *"
