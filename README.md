@@ -45,9 +45,9 @@ The live paper simulation has not been implemented or started. No market data ha
 
 Still required:
 
-1. Explicitly confirm the venue and product scope.
-2. Implement and independently test that venue's official public market-data adapter/decoder and instrument catalogue reconciliation.
-3. Populate and validate initial virtual capital, account currency, product scope, execution assumptions and quantitative risk limits from explicit approved values.
+1. Resolve the exact official identity of **Kolshe**, the user-designated perpetual-derivatives venue, and verify its official domain, public API documentation and complete perpetual instrument catalogue. Do not substitute another venue if the identity cannot be verified.
+2. Implement and independently test Kolshe's official public market-data adapter/decoder and instrument catalogue reconciliation.
+3. Autonomously populate and validate reproducible virtual starting equity, account currency, product scope, conservative execution assumptions and quantitative risk limits. Version and explain every simulation assumption; none represents real funds or a connected exchange balance.
 4. Implement instrument-specific contract, fee, funding, precision, margin and liquidation mechanics.
 5. Implement a paper order lifecycle and conservative fill simulator with latency, spread, slippage, partial fills and restart recovery.
 6. Integrate the deterministic risk gate into every opening-order path and implement instrument-aware risk checks.
@@ -55,7 +55,7 @@ Still required:
 8. Add the research/strategy lifecycle and autonomous runtime.
 9. Add the five-minute observation loop, idempotent daily decision cycle and operational recovery tests.
 
-No venue, account values, execution assumptions or risk limits are selected by this repository. Do not invent them. Until all critical settings and tests are complete, the system must remain in a non-trading research/data-observation state.
+Kolshe is the designated venue, but its exact official identity must be verified before venue integration. The agents have standing authority to select conservative, versioned virtual-account, execution and risk defaults without further routine human guidance. These are simulation conventions, not real funds or exchange-account settings. Until the official venue identity and all critical settings/tests are complete, the system must remain in a non-trading research/data-observation state.
 
 ## Safety boundary
 
