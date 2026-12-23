@@ -171,7 +171,13 @@ class PaperAccountConfig:
     mode: str = "paper"
 
     @property
-    def ready_for_paper_exposure(self) -> bool:
+    def configuration_valid(self) -> bool:
+        """Whether the declared settings validate; this is not runtime readiness.
+
+        A market-data adapter, execution engine, integrated risk gate and
+        operational acceptance checks are separate prerequisites before any
+        paper order may be created.
+        """
         try:
             self.validate()
             return True
