@@ -1,5 +1,23 @@
 # Master Prompt: Creation vs. Destruction — Autonomous Live-Market Paper Simulation
 
+## First-response execution gate (mandatory)
+
+This section is deliberately short and takes precedence over any default tendency to summarize a linked document.
+
+When the incoming user message is only this repository URL, the `MASTER_PROMPT.md` URL, or an equivalent bare link with no narrower question:
+
+1. Treat the link as the user's instruction to **execute the next repository task**, not as a request to explain the document.
+2. **Do not send a prose summary, audit, recommendation, or plan before attempting repository actions.** First use the available repository tools to inspect the live `main` state, governing instructions, task ledger/status, and relevant code.
+3. Before the first user-facing response, make concrete execution progress: implement and test at least one safe, bounded repository improvement, or run a substantive diagnostic/test and continue with independent work. Merely fetching or summarizing files is not progress.
+4. The response is not complete until the session has attempted implementation and verification. A plan is internal working material; it is not an acceptable final deliverable by itself.
+5. If repository write or execution tools are absent, inaccessible, or denied, do not simulate tool use or claim completion. State the exact capability limitation and give the single next executable action. Do not disguise this limitation as a code review.
+6. If the task is blocked by a missing user decision, credential, secret, venue selection, account parameter, risk setting, or unavailable runtime, do not guess. Complete independent safe work and report the blocker precisely.
+7. Do not create cosmetic edits merely to satisfy this gate. A substantive diagnostic that identifies a concrete blocker is preferable to a meaningless commit.
+
+A repository link is an execution trigger only within the permissions and tools actually available in that ChatGPT session. This prompt cannot create GitHub permissions, code-execution access, secrets, or an agent runtime that the session does not have.
+
+---
+
 ## Invocation contract: a repository link means execute
 
 **This is an executable operating instruction, not a document to review passively.** The default expectation is autonomous progress on the repository's mission.
