@@ -1,0 +1,110 @@
+"""HTTPS-only JSON GET transport for explicitly configured public market data.
+
+There are intentionally no POST/PUT/PATCH/DELETE methods, authentication
+headers, private endpoints or order endpoints in this client.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+from urllib.error import URLError
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, urlopen
+
+
+class PublicDataTransportError(RuntimeError):
+    """Raised when a public market-data request fails validation or transport."""
+
+
+class PublicJsonClient:
+    ROUTES = ("instruments", "quotes", "candles")
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        routes: dict[str, str],
+        timeout_seconds: int = 10,
+        max_response_bytes: int = 2_000_000,
+        opener: Callable = urlopen,
+    ):
+        parsed = urlsplit(base_url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("base_url must be an HTTPS origin without embedded credentials")
+        if parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+            raise ValueError("base_url must be an origin only, without path/query/fragment")
+        if set(routes) != set(self.ROUTES):
+            raise ValueError("routes must explicitly define instruments, quotes and candles")
+        for key, route in routes.items():
+            parsed_route = urlsplit(route)
+            if (not route.startswith("/") or parsed_route.scheme or parsed_route.netloc
+                    or parsed_route.query or parsed_route.fragment
+                    or ".." in parsed_route.path.split("/")):
+                raise ValueError(f"{key} route must be a safe absolute path")
+        if timeout_seconds <= 0 or timeout_seconds > 120:
+            raise ValueError("timeout_seconds must be between 1 and 120")
+        if max_response_bytes < 1_024 or max_response_bytes > 50_000_000:
+            raise ValueError("max_response_bytes must be between 1024 and 50000000")
+        self.base_url = f"https://{parsed.netloc}"
+        self.host = parsed.hostname.lower()
+        self.routes = dict(routes)
+        self.timeout_seconds = timeout_seconds
+        self.max_response_bytes = max_response_bytes
+        self.opener = opener
+
+    def _url(self, route_key: str, params: dict[str, Any] | None) -> str:
+        if route_key not in self.routes:
+            raise PublicDataTransportError(f"route is not allowlisted: {route_key}")
+        query: dict[str, str] = {}
+        for key, value in (params or {}).items():
+            if not isinstance(key, str) or not key:
+                raise PublicDataTransportError("query parameter names must be non-empty strings")
+            if isinstance(value, bool):
+                query[key] = "true" if value else "false"
+            elif isinstance(value, (str, int)):
+                query[key] = str(value)
+            else:
+                raise PublicDataTransportError(f"unsupported query parameter type: {key}")
+        url = self.base_url + self.routes[route_key]
+        if query:
+            url += "?" + urlencode(sorted(query.items()))
+        return url
+
+    def get_json(self, route_key: str, params: dict[str, Any] | None = None) -> Any:
+        url = self._url(route_key, params)
+        request = Request(
+            url,
+            method="GET",
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "creation-destruction-paper/0.1",
+            },
+        )
+        try:
+            with self.opener(request, timeout=self.timeout_seconds) as response:
+                final = urlsplit(response.geturl())
+                if final.scheme != "https" or not final.hostname or final.hostname.lower() != self.host:
+                    raise PublicDataTransportError("cross-origin or non-HTTPS redirect rejected")
+                content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                if content_type != "application/json":
+                    raise PublicDataTransportError(f"expected application/json, received {content_type or 'no content type'}")
+                body = response.read(self.max_response_bytes + 1)
+        except PublicDataTransportError:
+            raise
+        except (URLError, TimeoutError, OSError) as exc:
+            raise PublicDataTransportError(f"public market-data GET failed: {exc}") from exc
+        if len(body) > self.max_response_bytes:
+            raise PublicDataTransportError("market-data response exceeds configured size limit")
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise PublicDataTransportError("market-data response is not valid UTF-8 JSON") from exc
+
+    def get_instruments(self) -> Any:
+        return self.get_json("instruments")
+
+    def get_quotes(self, params: dict[str, Any]) -> Any:
+        return self.get_json("quotes", params)
+
+    def get_candles(self, params: dict[str, Any]) -> Any:
+        return self.get_json("candles", params)
