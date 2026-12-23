@@ -1059,3 +1059,9 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
 
 - Follow-up commits `d7144c9` and `a86aa07` close the duplicate-conflict branch in the same rejection-accounting task: a repeated event/market ID with a different canonical payload is now retained as a rejected raw record with its item index and explicit conflict reason instead of aborting before page persistence. The regression test now verifies this behavior. Identical duplicate observations remain counted separately as duplicates.
 - The exact final-head CI run remains unverified; this addendum does not claim tests passed.
+
+
+#### Test addendum — rejected-record restart persistence
+
+- Added a SQLite restart regression test in commit `7505bc2`: a page with one malformed market is committed, its v2 checkpoint is reloaded, the next cursor is fetched and committed by a fresh adapter, and the test asserts that the rejected count/raw row persist while valid subsequent markets are ingested.
+- The latest repository head after this test addition is `7505bc25675a9a04fba06d0a500d248981e3aec87b01ccd20ab8beacbaba8cdc`. Exact-head CI is pending verification; no test pass is claimed.
