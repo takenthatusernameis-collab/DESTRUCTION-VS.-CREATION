@@ -96,8 +96,7 @@ class MarketDataConfig:
                           or "\\" in decoded or any(ord(char) < 32 for char in decoded)
                           or "?" in value or "#" in value):
                 blockers.append(f"market_data.{field_name} must be an absolute-path route without query, fragment or traversal")
-        _positive_int(self.quote_max_age_seconds, "market_data.quote_max_age_seconds", blockers,
-                      maximum=86_400)
+        _positive_int(self.quote_max_age_seconds, "market_data.quote_max_age_seconds", blockers)
         _positive_int(self.request_timeout_seconds, "market_data.request_timeout_seconds", blockers,
                       maximum=120)
         _positive_int(self.max_response_bytes, "market_data.max_response_bytes", blockers,
@@ -280,7 +279,7 @@ class PaperAccountConfig:
             max_position_notional=_decimal(risk.get("max_position_notional"),
                                             "risk.max_position_notional", blockers, positive=True),
             max_positions=_positive_int(risk.get("max_positions"), "risk.max_positions",
-                                        blockers, maximum=1_000),
+                                        blockers),
             max_daily_loss_fraction=_decimal(risk.get("max_daily_loss_fraction"),
                 "risk.max_daily_loss_fraction", blockers, fraction=True),
             max_drawdown_fraction=_decimal(risk.get("max_drawdown_fraction"),
