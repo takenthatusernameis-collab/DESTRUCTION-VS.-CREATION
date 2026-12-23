@@ -146,7 +146,7 @@ class RiskPolicy:
                 blockers.append(f"{name} must be finite and greater than zero")
         if self.max_position_notional > self.max_gross_notional:
             blockers.append("risk.max_position_notional cannot exceed risk.max_gross_notional")
-        _positive_int(self.max_positions, "risk.max_positions", blockers, maximum=1_000)
+        _positive_int(self.max_positions, "risk.max_positions", blockers)
         for name, value in (
             ("risk.max_daily_loss_fraction", self.max_daily_loss_fraction),
             ("risk.max_drawdown_fraction", self.max_drawdown_fraction),
