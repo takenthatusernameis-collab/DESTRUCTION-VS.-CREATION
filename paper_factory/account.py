@@ -1,0 +1,339 @@
+"""Deterministic single-currency linear-derivative paper-account projection.
+
+This projection is intentionally NOT a spot-accounting engine and does not
+perform FX conversion. It models linear derivatives where opening notional
+changes exposure but does not exchange principal cash; realized P&L, fees and
+funding affect cash. Other product types require separately validated models.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from typing import Iterable
+
+from .ledger import LedgerEvent
+
+
+class AccountIntegrityError(RuntimeError):
+    """Raised when ledger events cannot safely produce an account state."""
+
+
+_ZERO = Decimal("0")
+_ONE = Decimal("1")
+
+
+def _decimal(value: object, field_name: str, *, must_be_positive: bool = False) -> Decimal:
+    if not isinstance(value, str):
+        raise AccountIntegrityError(f"{field_name} must be a decimal string")
+    try:
+        parsed = Decimal(value)
+    except InvalidOperation as exc:
+        raise AccountIntegrityError(f"{field_name} is not a valid decimal") from exc
+    if not parsed.is_finite():
+        raise AccountIntegrityError(f"{field_name} must be finite")
+    if must_be_positive and parsed <= _ZERO:
+        raise AccountIntegrityError(f"{field_name} must be greater than zero")
+    return parsed
+
+
+def _required_text(payload: dict, key: str) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise AccountIntegrityError(f"{key} must be a non-empty string")
+    return value
+
+
+@dataclass(slots=True)
+class Position:
+    instrument: str
+    signed_quantity: Decimal = _ZERO
+    average_entry_price: Decimal = _ZERO
+    mark_price: Decimal | None = None
+    multiplier: Decimal = _ONE
+    quote_currency: str = ""
+    realized_pnl: Decimal = _ZERO
+    fees: Decimal = _ZERO
+    funding: Decimal = _ZERO
+
+    @property
+    def unrealized_pnl(self) -> Decimal:
+        if self.signed_quantity == _ZERO or self.mark_price is None:
+            return _ZERO
+        return self.signed_quantity * (self.mark_price - self.average_entry_price) * self.multiplier
+
+    @property
+    def marked_notional(self) -> Decimal:
+        if self.signed_quantity == _ZERO or self.mark_price is None:
+            return _ZERO
+        return self.signed_quantity * self.mark_price * self.multiplier
+
+    @property
+    def gross_notional(self) -> Decimal:
+        return abs(self.marked_notional)
+
+
+@dataclass(slots=True)
+class PaperAccountProjection:
+    """Replay validated ledger events into a linear-derivative account state.
+
+    Supported event types:
+      * paper_account_initialized: {"initial_capital": decimal string,
+        "account_currency": str}
+      * paper_capital_movement: {"amount": signed decimal string}
+      * paper_fill: instrument, side, quantity, price, fee, multiplier,
+        quote_currency
+      * funding_payment: {"instrument": str, "amount": signed decimal string}
+      * mark_price: instrument, price, multiplier, quote_currency
+
+    All instrument quote currencies must equal the account currency. Fill
+    events represent linear derivative exposure, not spot asset purchases.
+    Verify the ledger hash chain before constructing this projection.
+    """
+
+    account_id: str
+    account_currency: str
+    cash: Decimal = _ZERO
+    initial_capital: Decimal = _ZERO
+    account_initialized: bool = False
+    positions: dict[str, Position] = field(default_factory=dict)
+    processed_sequences: list[int] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.account_id, str) or not self.account_id.strip():
+            raise ValueError("account_id must be a non-empty string")
+        if not isinstance(self.account_currency, str) or not self.account_currency.strip():
+            raise ValueError("account_currency must be a non-empty string")
+        self.account_currency = self.account_currency.upper()
+
+    @classmethod
+    def from_events(
+        cls, account_id: str, account_currency: str, events: Iterable[LedgerEvent]
+    ) -> "PaperAccountProjection":
+        projection = cls(account_id=account_id, account_currency=account_currency)
+        for event in events:
+            projection.apply(event)
+        return projection
+
+    @classmethod
+    def from_ledger(
+        cls, account_id: str, account_currency: str, ledger
+    ) -> "PaperAccountProjection":
+        """Verify the complete ledger chain before replaying one account."""
+        ledger.verify_integrity()
+        return cls.from_events(account_id, account_currency, ledger.events(account_id))
+
+    def _currency(self, payload: dict) -> str:
+        currency = _required_text(payload, "quote_currency").upper()
+        if currency != self.account_currency:
+            raise AccountIntegrityError(
+                f"unsupported currency conversion: {currency} != {self.account_currency}"
+            )
+        return currency
+
+    def apply(self, event: LedgerEvent) -> None:
+        if event.account_id != self.account_id:
+            return
+        if self.processed_sequences and event.sequence <= self.processed_sequences[-1]:
+            raise AccountIntegrityError("ledger events must be replayed once in strictly increasing sequence order")
+        payload = event.payload
+        if not isinstance(payload, dict):
+            raise AccountIntegrityError("ledger event payload must be an object")
+
+        if event.event_type == "paper_account_initialized":
+            if self.account_initialized:
+                raise AccountIntegrityError("paper account may be initialized only once")
+            currency = _required_text(payload, "account_currency").upper()
+            if currency != self.account_currency:
+                raise AccountIntegrityError("initial account currency does not match configured currency")
+            initial_capital = _decimal(
+                payload.get("initial_capital"), "initial_capital", must_be_positive=True
+            )
+            if self.cash != _ZERO or self.positions:
+                raise AccountIntegrityError("account initialization must precede all accounting events")
+            self.initial_capital = initial_capital
+            self.cash = initial_capital
+            self.account_initialized = True
+
+        elif event.event_type == "paper_capital_movement":
+            self._require_initialized()
+            amount = _decimal(payload.get("amount"), "amount")
+            if amount == _ZERO:
+                raise AccountIntegrityError("capital movement cannot be zero")
+            if self.cash + amount < _ZERO:
+                raise AccountIntegrityError("capital withdrawal would make cash negative")
+            self.cash += amount
+
+        elif event.event_type == "paper_fill":
+            self._require_initialized()
+            instrument = _required_text(payload, "instrument")
+            side = _required_text(payload, "side").lower()
+            if side not in ("buy", "sell"):
+                raise AccountIntegrityError("side must be 'buy' or 'sell'")
+            quantity = _decimal(payload.get("quantity"), "quantity", must_be_positive=True)
+            price = _decimal(payload.get("price"), "price", must_be_positive=True)
+            fee = _decimal(payload.get("fee"), "fee")
+            if fee < _ZERO:
+                raise AccountIntegrityError("fee cannot be negative")
+            multiplier = _decimal(payload.get("multiplier"), "multiplier", must_be_positive=True)
+            currency = self._currency(payload)
+
+            position = self.positions.get(instrument)
+            if position is None:
+                position = Position(
+                    instrument=instrument,
+                    multiplier=multiplier,
+                    quote_currency=currency,
+                )
+                self.positions[instrument] = position
+            elif position.multiplier != multiplier or position.quote_currency != currency:
+                raise AccountIntegrityError("instrument multiplier or currency changed without migration")
+
+            trade_signed_quantity = quantity if side == "buy" else -quantity
+            old_quantity = position.signed_quantity
+            if old_quantity == _ZERO or (old_quantity > _ZERO) == (trade_signed_quantity > _ZERO):
+                new_abs = abs(old_quantity) + quantity
+                position.average_entry_price = (
+                    (abs(old_quantity) * position.average_entry_price + quantity * price) / new_abs
+                )
+                position.signed_quantity = old_quantity + trade_signed_quantity
+            else:
+                closing_quantity = min(abs(old_quantity), quantity)
+                direction = _ONE if old_quantity > _ZERO else -_ONE
+                realized = (
+                    closing_quantity * (price - position.average_entry_price) * direction * multiplier
+                )
+                position.realized_pnl += realized
+                self.cash += realized
+                remaining_old = abs(old_quantity) - closing_quantity
+                remaining_trade = quantity - closing_quantity
+                if remaining_old > _ZERO:
+                    position.signed_quantity = direction * remaining_old
+                elif remaining_trade > _ZERO:
+                    new_direction = _ONE if trade_signed_quantity > _ZERO else -_ONE
+                    position.signed_quantity = new_direction * remaining_trade
+                    position.average_entry_price = price
+                else:
+                    position.signed_quantity = _ZERO
+                    position.average_entry_price = _ZERO
+
+            position.fees += fee
+            self.cash -= fee
+
+        elif event.event_type == "funding_payment":
+            self._require_initialized()
+            instrument = _required_text(payload, "instrument")
+            amount = _decimal(payload.get("amount"), "amount")
+            position = self.positions.get(instrument)
+            if position is None or position.signed_quantity == _ZERO:
+                raise AccountIntegrityError("funding event references no open position")
+            position.funding += amount
+            self.cash += amount
+
+        elif event.event_type == "mark_price":
+            instrument = _required_text(payload, "instrument")
+            price = _decimal(payload.get("price"), "price", must_be_positive=True)
+            multiplier = _decimal(payload.get("multiplier"), "multiplier", must_be_positive=True)
+            currency = self._currency(payload)
+            position = self.positions.get(instrument)
+            if position is not None:
+                if position.multiplier != multiplier or position.quote_currency != currency:
+                    raise AccountIntegrityError("mark metadata does not match the position")
+                position.mark_price = price
+
+        else:
+            raise AccountIntegrityError(f"unsupported account event type: {event.event_type}")
+
+        self.processed_sequences.append(event.sequence)
+
+    def _require_initialized(self) -> None:
+        if not self.account_initialized:
+            raise AccountIntegrityError("paper account must be explicitly initialized before accounting activity")
+
+    @property
+    def unpriced_positions(self) -> tuple[str, ...]:
+        return tuple(sorted(
+            instrument
+            for instrument, position in self.positions.items()
+            if position.signed_quantity != _ZERO and position.mark_price is None
+        ))
+
+    @property
+    def mark_coverage_complete(self) -> bool:
+        return not self.unpriced_positions
+
+    @property
+    def unrealized_pnl(self) -> Decimal:
+        if not self.mark_coverage_complete:
+            raise AccountIntegrityError(
+                "cannot calculate account unrealized P&L without marks for: "
+                + ", ".join(self.unpriced_positions)
+            )
+        return sum((position.unrealized_pnl for position in self.positions.values()), _ZERO)
+
+    @property
+    def realized_pnl(self) -> Decimal:
+        return sum((position.realized_pnl for position in self.positions.values()), _ZERO)
+
+    @property
+    def fees(self) -> Decimal:
+        return sum((position.fees for position in self.positions.values()), _ZERO)
+
+    @property
+    def funding(self) -> Decimal:
+        return sum((position.funding for position in self.positions.values()), _ZERO)
+
+    @property
+    def equity(self) -> Decimal:
+        return self.cash + self.unrealized_pnl
+
+    @property
+    def gross_notional(self) -> Decimal:
+        if not self.mark_coverage_complete:
+            raise AccountIntegrityError(
+                "cannot calculate gross exposure without marks for: "
+                + ", ".join(self.unpriced_positions)
+            )
+        return sum((position.gross_notional for position in self.positions.values()), _ZERO)
+
+    @property
+    def net_notional(self) -> Decimal:
+        if not self.mark_coverage_complete:
+            raise AccountIntegrityError(
+                "cannot calculate net exposure without marks for: "
+                + ", ".join(self.unpriced_positions)
+            )
+        return sum((position.marked_notional for position in self.positions.values()), _ZERO)
+
+    def snapshot(self) -> dict[str, str | int | bool | None | dict | list]:
+        marks_complete = self.mark_coverage_complete
+        return {
+            "account_id": self.account_id,
+            "account_currency": self.account_currency,
+            "account_initialized": self.account_initialized,
+            "initial_capital": str(self.initial_capital),
+            "cash": str(self.cash),
+            "realized_pnl": str(self.realized_pnl),
+            "unrealized_pnl": str(self.unrealized_pnl) if marks_complete else None,
+            "fees": str(self.fees),
+            "funding": str(self.funding),
+            "equity": str(self.equity) if marks_complete else None,
+            "gross_notional": str(self.gross_notional) if marks_complete else None,
+            "net_notional": str(self.net_notional) if marks_complete else None,
+            "mark_coverage_complete": marks_complete,
+            "unpriced_positions": list(self.unpriced_positions),
+            "processed_events": len(self.processed_sequences),
+            "positions": {
+                instrument: {
+                    "signed_quantity": str(position.signed_quantity),
+                    "average_entry_price": str(position.average_entry_price),
+                    "mark_price": None if position.mark_price is None else str(position.mark_price),
+                    "realized_pnl": str(position.realized_pnl),
+                    "unrealized_pnl": str(position.unrealized_pnl),
+                    "fees": str(position.fees),
+                    "funding": str(position.funding),
+                }
+                for instrument, position in sorted(self.positions.items())
+                if position.signed_quantity != _ZERO
+            },
+        }
