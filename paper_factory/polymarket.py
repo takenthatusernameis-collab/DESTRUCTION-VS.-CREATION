@@ -391,7 +391,10 @@ class GammaDiscoveryAdapter:
             try:
                 raw_page = self.client.get_json(collection, params)
             except Exception as exc:
-                raise GammaDiscoveryError(f"Gamma {collection} keyset request failed") from exc
+                raise GammaDiscoveryError(
+                    f"Gamma {collection} keyset request failed: "
+                    f"{type(exc).__name__}: {exc}"
+                ) from exc
             if not isinstance(raw_page, Mapping):
                 raise GammaDiscoveryError("Gamma keyset response must be an object")
             items = raw_page.get(collection)
