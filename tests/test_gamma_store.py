@@ -70,6 +70,41 @@ class GammaStoreTests(unittest.TestCase):
                 "markets", "v1", closed=False, page_size=2
             ).complete)
 
+    def test_persists_rejected_raw_items_and_validation_reasons(self):
+        client = FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [
+                    sample_market("valid"),
+                    {"id": "broken", "version": "v1", "outcomes": '["YES"]',
+                     "clobTokenIds": '["duplicate","duplicate"]'},
+                ],
+                "next_cursor": None,
+            },
+        })
+        page = self._page(client)
+        # _page reads the first page from the supplied client and retains both
+        # the valid identity and the malformed raw record.
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            store.save_page(page)
+            counts = store.counts("markets", "v1", closed=False, page_size=2)
+            self.assertEqual(counts["markets"], 1)
+            self.assertEqual(counts["rejected_records"], 1)
+            checkpoint = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            self.assertEqual(checkpoint.rejected_records, 1)
+            import sqlite3
+            db = sqlite3.connect(Path(tmp) / "gamma.sqlite")
+            try:
+                row = db.execute(
+                    "SELECT raw_json, reason FROM gamma_rejected_records"
+                ).fetchone()
+            finally:
+                db.close()
+            self.assertEqual(json.loads(row[0])["id"], "broken")
+            self.assertIn("duplicate", row[1])
+
     def test_rejects_skipped_cursor_and_rolls_back_page(self):
         first = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {
