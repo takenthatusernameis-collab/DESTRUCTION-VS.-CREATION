@@ -1,0 +1,48 @@
+name: Polymarket Gamma catalogue ingestion
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: polymarket-gamma-ingestion
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Compile source
+        run: python -m compileall -q paper_factory
+
+      - name: Resume complete public Gamma catalogue scan
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_cli
+          --database runtime/polymarket-gamma.sqlite
+          --report runtime/polymarket-gamma-report.json
+          --page-size 100
+          --timeout 20
+
+      - name: Preserve SQLite checkpoints and completed report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            runtime/polymarket-gamma.sqlite*
+            runtime/polymarket-gamma-report.json
+          if-no-files-found: warn
+          retention-days: 30
