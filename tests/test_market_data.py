@@ -126,13 +126,13 @@ class MarketDataTests(unittest.TestCase):
                 "BTC-USDT", "1m", NOW - timedelta(seconds=90), NOW, now=NOW
             )
 
-    def test_incomplete_candle_count_rejected(self):
+    def test_leading_gap_reports_boundary_before_incomplete_count(self):
         candle = Candle(
             "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
             Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
         )
         gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
-        with self.assertRaisesRegex(MarketDataError, "expected 2 candles, got 1"):
+        with self.assertRaisesRegex(MarketDataError, "missing the leading requested interval"):
             gateway.candles(
                 "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
             )
