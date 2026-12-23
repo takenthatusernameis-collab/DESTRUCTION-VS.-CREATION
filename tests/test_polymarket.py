@@ -158,8 +158,11 @@ class KeysetTests(unittest.TestCase):
         _, adapter = self.adapter(changed)
         it = adapter.iter_keyset("events", "v1", closed=False)
         next(it)
-        with self.assertRaisesRegex(GammaDiscoveryError, "conflicting raw payload"):
-            next(it)
+        conflict_page = next(it)
+        self.assertEqual(len(conflict_page.records), 0)
+        self.assertEqual(len(conflict_page.rejected_records), 1)
+        self.assertIn("conflicting raw payload", conflict_page.rejected_records[0].reason)
+        self.assertEqual(conflict_page.checkpoint.rejected_records, 1)
 
     def test_malformed_items_are_retained_and_make_checkpoint_data_incomplete(self):
         pages = {("events", "v1", False, None): {
