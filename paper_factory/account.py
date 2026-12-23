@@ -219,6 +219,10 @@ class PaperAccountProjection:
 
             position.fees += fee
             self.cash -= fee
+            # A fill changes exposure. Require a later mark event before this
+            # position contributes to equity or exposure snapshots; never carry
+            # a pre-fill mark across a close/reopen or position-size change.
+            position.mark_price = None
 
         elif event.event_type == "funding_payment":
             self._require_initialized()
