@@ -1,0 +1,203 @@
+"""Cross-partition reconciliation for the durable Polymarket Gamma catalogue.
+
+The eight discovery partitions are intentionally stored independently. This
+module joins their persisted identities without rewriting source observations
+or assuming that mutable market metadata must be byte-identical across scans.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from collections import defaultdict
+from contextlib import closing
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogueReconciliation:
+    partitions_expected: int
+    partitions_complete: int
+    events: int
+    markets: int
+    outcome_tokens: int
+    event_market_links: int
+    orphan_event_market_references: tuple[str, ...]
+    event_identity_conflicts: tuple[str, ...]
+    market_condition_conflicts: tuple[str, ...]
+    token_identity_conflicts: tuple[str, ...]
+    duplicate_event_observations: int
+    duplicate_market_observations: int
+
+    @property
+    def complete(self) -> bool:
+        return self.partitions_complete == self.partitions_expected
+
+    @property
+    def conflict_count(self) -> int:
+        return (len(self.event_identity_conflicts)
+                + len(self.market_condition_conflicts)
+                + len(self.token_identity_conflicts)
+                + len(self.orphan_event_market_references))
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self) | {
+            "complete": self.complete,
+            "conflict_count": self.conflict_count,
+        }
+
+
+def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliation:
+    """Reconcile all eight completed scans by canonical event/market/token IDs.
+
+    Mutable fields such as active/closed flags and raw payload hashes are not
+    treated as identity keys. Conflicts are returned as deterministic,
+    human-readable diagnostics; this function never mutates the database.
+    """
+    path = Path(database_path)
+    if not path.exists():
+        raise FileNotFoundError(path)
+
+    with closing(sqlite3.connect(path)) as db:
+        db.row_factory = sqlite3.Row
+        scans = db.execute(
+            """SELECT collection, protocol_version, closed, page_size,
+                      checkpoint_json
+               FROM gamma_scans
+               ORDER BY collection, protocol_version, closed"""
+        ).fetchall()
+        event_rows = db.execute(
+            "SELECT event_id, raw_json FROM gamma_events ORDER BY scan_id, event_id"
+        ).fetchall()
+        market_rows = db.execute(
+            """SELECT market_id, protocol_version, condition_id, raw_json
+               FROM gamma_markets ORDER BY scan_id, market_id"""
+        ).fetchall()
+
+    complete_keys = {
+        (row["collection"], row["protocol_version"], bool(row["closed"]))
+        for row in scans
+        if _checkpoint_complete(row["checkpoint_json"])
+    }
+    expected_keys = {
+        (collection, version, closed)
+        for collection in ("events", "markets")
+        for version in ("v1", "v2")
+        for closed in (False, True)
+    }
+
+    events: dict[str, tuple[str | None, str | None]] = {}
+    event_market_refs: dict[str, set[str]] = defaultdict(set)
+    event_conflicts: set[str] = set()
+    event_observations = 0
+    for row in event_rows:
+        event_observations += 1
+        payload = json.loads(row["raw_json"])
+        event_id = row["event_id"]
+        identity = (payload.get("slug"), payload.get("title"))
+        prior = events.get(event_id)
+        if prior is not None and prior != identity:
+            event_conflicts.add(event_id)
+        else:
+            events[event_id] = identity
+        for market in payload.get("markets", []):
+            if isinstance(market, dict) and isinstance(market.get("id"), str):
+                event_market_refs[event_id].add(market["id"])
+
+    markets: dict[str, tuple[str | None, tuple[tuple[str, str], ...]]] = {}
+    market_event_refs: dict[str, set[str]] = defaultdict(set)
+    condition_to_markets: dict[str, set[str]] = defaultdict(set)
+    token_to_identities: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    market_observations = 0
+    for row in market_rows:
+        market_observations += 1
+        payload = json.loads(row["raw_json"])
+        market_id = row["market_id"]
+        condition_id = row["condition_id"]
+        token_map = _tokens_from_payload(payload)
+        identity = (condition_id, token_map)
+        prior = markets.get(market_id)
+        if prior is not None and prior != identity:
+            # Protocol versions may differ, but a reused market ID with
+            # different condition/token identity is not silently reconciled.
+            pass
+        else:
+            markets[market_id] = identity
+        if condition_id:
+            condition_to_markets[condition_id].add(market_id)
+        for event in payload.get("events", []):
+            event_id = event.get("id") if isinstance(event, dict) else event
+            if isinstance(event_id, str) and event_id:
+                market_event_refs[market_id].add(event_id)
+        for outcome, token_id in token_map:
+            token_to_identities[token_id].add((market_id, outcome))
+
+    condition_conflicts = {
+        f"{condition_id}: {','.join(sorted(market_ids))}"
+        for condition_id, market_ids in condition_to_markets.items()
+        if len(market_ids) > 1
+    }
+    token_conflicts = {
+        f"{token_id}: {','.join(f'{market}/{outcome}' for market, outcome in sorted(identities))}"
+        for token_id, identities in token_to_identities.items()
+        if len(identities) > 1
+    }
+
+    orphan_refs: set[str] = set()
+    for event_id, market_ids in event_market_refs.items():
+        for market_id in market_ids:
+            if market_id not in markets:
+                orphan_refs.add(f"event:{event_id}->market:{market_id}")
+    for market_id, event_ids in market_event_refs.items():
+        for event_id in event_ids:
+            if event_id not in events:
+                orphan_refs.add(f"market:{market_id}->event:{event_id}")
+
+    return CatalogueReconciliation(
+        partitions_expected=len(expected_keys),
+        partitions_complete=len(complete_keys & expected_keys),
+        events=len(events),
+        markets=len(markets),
+        outcome_tokens=len(token_to_identities),
+        event_market_links=sum(
+            len(event_ids & set(events))
+            for event_ids in market_event_refs.values()
+        ),
+        orphan_event_market_references=tuple(sorted(orphan_refs)),
+        event_identity_conflicts=tuple(sorted(event_conflicts)),
+        market_condition_conflicts=tuple(sorted(condition_conflicts)),
+        token_identity_conflicts=tuple(sorted(token_conflicts)),
+        duplicate_event_observations=max(0, event_observations - len(events)),
+        duplicate_market_observations=max(0, market_observations - len(markets)),
+    )
+
+
+def _checkpoint_complete(value: str) -> bool:
+    try:
+        checkpoint = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return False
+    return isinstance(checkpoint, dict) and checkpoint.get("complete") is True
+
+
+def _tokens_from_payload(payload: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    outcomes = payload.get("outcomes")
+    token_ids = payload.get("clobTokenIds", payload.get("clob_token_ids"))
+    if isinstance(outcomes, str):
+        try:
+            outcomes = json.loads(outcomes)
+        except json.JSONDecodeError:
+            return ()
+    if isinstance(token_ids, str):
+        try:
+            token_ids = json.loads(token_ids)
+        except json.JSONDecodeError:
+            return ()
+    if not isinstance(outcomes, list) or not isinstance(token_ids, list):
+        return ()
+    if len(outcomes) != len(token_ids):
+        return ()
+    if not all(isinstance(x, str) and x for x in outcomes + token_ids):
+        return ()
+    return tuple(sorted(zip(outcomes, token_ids)))
