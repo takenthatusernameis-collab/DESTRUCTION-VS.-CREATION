@@ -1,4 +1,5 @@
 import unittest
+from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -251,14 +252,11 @@ class MarketDataTests(unittest.TestCase):
 
 
     def test_adapter_sequences_that_fail_during_iteration_are_normalized(self):
-        class UnreadableSequence:
+        class UnreadableSequence(Sequence):
             def __len__(self):
                 return 1
 
             def __getitem__(self, index):
-                raise IndexError
-
-            def __iter__(self):
                 raise RuntimeError("private adapter detail")
 
         class SequenceAdapter:
