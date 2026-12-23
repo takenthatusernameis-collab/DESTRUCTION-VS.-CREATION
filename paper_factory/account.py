@@ -58,14 +58,22 @@ class Position:
 
     @property
     def unrealized_pnl(self) -> Decimal:
-        if self.signed_quantity == _ZERO or self.mark_price is None:
+        if self.signed_quantity == _ZERO:
             return _ZERO
+        if self.mark_price is None:
+            raise AccountIntegrityError(
+                f"cannot value unrealized P&L for unmarked position: {self.instrument}"
+            )
         return self.signed_quantity * (self.mark_price - self.average_entry_price) * self.multiplier
 
     @property
     def marked_notional(self) -> Decimal:
-        if self.signed_quantity == _ZERO or self.mark_price is None:
+        if self.signed_quantity == _ZERO:
             return _ZERO
+        if self.mark_price is None:
+            raise AccountIntegrityError(
+                f"cannot value notional for unmarked position: {self.instrument}"
+            )
         return self.signed_quantity * self.mark_price * self.multiplier
 
     @property
@@ -333,7 +341,7 @@ class PaperAccountProjection:
                     "average_entry_price": str(position.average_entry_price),
                     "mark_price": None if position.mark_price is None else str(position.mark_price),
                     "realized_pnl": str(position.realized_pnl),
-                    "unrealized_pnl": str(position.unrealized_pnl),
+                    "unrealized_pnl": None if position.mark_price is None else str(position.unrealized_pnl),
                     "fees": str(position.fees),
                     "funding": str(position.funding),
                 }
