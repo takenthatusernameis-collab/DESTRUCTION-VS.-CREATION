@@ -82,6 +82,12 @@ class ConfigurationTests(unittest.TestCase):
             PaperAccountConfig.from_mapping(raw)
         self.assertTrue(any("max_gross_leverage" in item for item in caught.exception.blockers))
 
+    def test_position_count_is_not_artificially_capped(self):
+        raw = valid_config()
+        raw["risk"]["max_positions"] = 1001
+        config = PaperAccountConfig.from_mapping(raw)
+        self.assertEqual(config.risk.max_positions, 1001)
+
     def test_position_limit_cannot_exceed_gross_limit(self):
         raw = valid_config()
         raw["risk"]["max_position_notional"] = "16000"
