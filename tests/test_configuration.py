@@ -46,7 +46,7 @@ def valid_config():
 class ConfigurationTests(unittest.TestCase):
     def test_explicit_valid_configuration_is_accepted(self):
         config = PaperAccountConfig.from_mapping(valid_config())
-        self.assertTrue(config.ready_for_paper_exposure)
+        self.assertTrue(config.configuration_valid)
         self.assertEqual(str(config.initial_capital), "10000.00")
         self.assertEqual(config.account_currency, "USDT")
 
