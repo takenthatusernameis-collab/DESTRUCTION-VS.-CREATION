@@ -161,6 +161,30 @@ class KeysetTests(unittest.TestCase):
         with self.assertRaisesRegex(GammaDiscoveryError, "conflicting raw payload"):
             next(it)
 
+    def test_malformed_items_are_retained_and_make_checkpoint_data_incomplete(self):
+        pages = {("events", "v1", False, None): {
+            "events": [
+                {"id": "valid-event", "markets": []},
+                {"id": "", "markets": []},
+                None,
+            ],
+            "next_cursor": None,
+        }}
+        _, adapter = self.adapter(pages)
+        page = next(adapter.iter_keyset("events", "v1", closed=False))
+        self.assertEqual(len(page.records), 1)
+        self.assertEqual(len(page.rejected_records), 2)
+        self.assertEqual(page.receipt.item_count, 3)
+        self.assertEqual(page.receipt.unique_count, 1)
+        self.assertEqual(page.receipt.rejected_count, 2)
+        self.assertEqual(page.checkpoint.rejected_records, 2)
+        self.assertTrue(page.checkpoint.complete)
+        self.assertEqual(page.rejected_records[0].item_index, 1)
+        self.assertIn("event.id", page.rejected_records[0].reason)
+        self.assertEqual(json.loads(page.rejected_records[0].raw_json)["id"], "")
+        restored = GammaCheckpoint.from_json(page.checkpoint.to_json())
+        self.assertEqual(restored.rejected_records, 2)
+
     def test_host_route_checkpoint_filter_and_bad_cursor_are_rejected(self):
         client = FakeGammaClient({})
         client.host = "gamma.invalid"
