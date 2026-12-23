@@ -1,4 +1,6 @@
+import io
 import unittest
+from urllib.error import HTTPError
 from urllib.request import Request
 
 from paper_factory.public_http import PublicDataTransportError, PublicJsonClient, _RejectRedirects
@@ -56,6 +58,54 @@ class PublicHttpTests(unittest.TestCase):
         self.assertIsNone(opener.request.get_header("Authorization"))
         self.assertEqual(opener.request.get_header("Accept"), "*/*")
         self.assertEqual(opener.request.get_header("User-agent"), "curl/8.5.0")
+
+    def test_http_error_includes_safe_header_and_body_diagnostics(self):
+        def rejecting_opener(request, timeout):
+            raise HTTPError(
+                request.full_url, 406, "Not Acceptable",
+                {
+                    "Content-Type": "text/html",
+                    "Server": "edge-proxy",
+                    "CF-Ray": "abc123",
+                    "Set-Cookie": "must-not-be-logged",
+                },
+                io.BytesIO(b"request rejected by upstream edge policy"),
+            )
+
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes=ROUTES,
+            opener=rejecting_opener,
+        )
+        with self.assertRaises(PublicDataTransportError) as caught:
+            client.get_instruments()
+        message = str(caught.exception)
+        self.assertIn("HTTP 406: Not Acceptable", message)
+        self.assertIn("Content-Type=text/html", message)
+        self.assertIn("Server=edge-proxy", message)
+        self.assertIn("CF-Ray=abc123", message)
+        self.assertIn("request rejected by upstream edge policy", message)
+        self.assertNotIn("Set-Cookie", message)
+        self.assertNotIn("must-not-be-logged", message)
+        self.assertNotIn("https://data.example.com", message)
+
+    def test_http_error_body_excerpt_is_bounded(self):
+        def rejecting_opener(request, timeout):
+            raise HTTPError(
+                request.full_url, 406, "Not Acceptable",
+                {"Content-Type": "text/plain"},
+                io.BytesIO(b"x" * 2048),
+            )
+
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes=ROUTES,
+            opener=rejecting_opener,
+        )
+        with self.assertRaises(PublicDataTransportError) as caught:
+            client.get_instruments()
+        self.assertIn("[truncated]", str(caught.exception))
+        self.assertLess(len(str(caught.exception)), 900)
 
     def test_query_params_are_encoded(self):
         opener = RecordingOpener()

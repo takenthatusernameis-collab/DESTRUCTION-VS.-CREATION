@@ -109,7 +109,41 @@ class PublicJsonClient:
                 body = response.read(self.max_response_bytes + 1)
         except PublicDataTransportError:
             raise
-        except (URLError, HTTPError, TimeoutError, OSError) as exc:
+        except HTTPError as exc:
+            # Keep diagnostics useful while bounding untrusted gateway output.
+            headers = getattr(exc, "headers", None)
+            header_parts = []
+            if headers is not None:
+                for name in (
+                    "Content-Type", "Server", "Via", "X-Cache",
+                    "CF-Ray", "CF-Mitigated", "Retry-After", "X-Amz-Cf-Id",
+                ):
+                    value = headers.get(name)
+                    if value:
+                        safe_value = "".join(
+                            char if char.isprintable() else " " for char in str(value)
+                        )
+                        header_parts.append(f"{name}={ ' '.join(safe_value.split())[:160] }")
+            try:
+                error_body = exc.read(513)
+            except OSError:
+                error_body = b""
+            body_excerpt = "".join(
+                char if char.isprintable() else " "
+                for char in error_body[:512].decode("utf-8", errors="replace")
+            )
+            body_excerpt = " ".join(body_excerpt.split())
+            if len(error_body) > 512:
+                body_excerpt += " [truncated]"
+            detail = f"HTTP {exc.code}: {exc.reason}"
+            if header_parts:
+                detail += "; headers=[" + ", ".join(header_parts) + "]"
+            if body_excerpt:
+                detail += f"; response={body_excerpt!r}"
+            raise PublicDataTransportError(
+                f"public market-data GET failed: {detail}"
+            ) from exc
+        except (URLError, TimeoutError, OSError) as exc:
             raise PublicDataTransportError(f"public market-data GET failed: {exc}") from exc
         if len(body) > self.max_response_bytes:
             raise PublicDataTransportError("market-data response exceeds configured size limit")
