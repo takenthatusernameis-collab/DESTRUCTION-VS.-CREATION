@@ -108,6 +108,12 @@ class MarketDataTests(unittest.TestCase):
         with self.assertRaises(MarketDataError):
             gateway.candles("BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW + timedelta(minutes=2), now=NOW)
 
+    def test_float_market_prices_are_rejected(self):
+        bad = Quote("BTC-USDT", 99.0, Decimal("100"), NOW)
+        gateway = MarketDataGateway(Adapter(quotes=[bad]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
     def test_unconfigured_adapter_fails_closed(self):
         gateway = MarketDataGateway(UnconfiguredMarketDataAdapter(), 30)
         with self.assertRaises(MarketDataError):
