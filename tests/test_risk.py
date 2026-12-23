@@ -70,6 +70,19 @@ class RiskGateTests(unittest.TestCase):
         self.assertFalse(evaluate(account_equity=Decimal("0")).allowed)
         self.assertFalse(evaluate(proposed_additional_notional=Decimal("0")).allowed)
 
+    def test_inconsistent_current_exposure_fails_closed(self):
+        result = evaluate(
+            current_instrument_notional=Decimal("5000"),
+            current_gross_notional=Decimal("4000"),
+        )
+        self.assertFalse(result.allowed)
+
+    def test_position_identity_must_match_existing_notional(self):
+        result = evaluate(current_instrument_notional=Decimal("0"), is_new_position=False)
+        self.assertFalse(result.allowed)
+        result = evaluate(current_instrument_notional=Decimal("1000"), is_new_position=True)
+        self.assertFalse(result.allowed)
+
     def test_invalid_inputs_fail_closed(self):
         result = evaluate(account_equity=Decimal("NaN"))
         self.assertFalse(result.allowed)
