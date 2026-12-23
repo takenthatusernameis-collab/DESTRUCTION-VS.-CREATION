@@ -196,6 +196,9 @@ class PaperAccountConfig:
     @classmethod
     def from_mapping(cls, raw: dict[str, Any]) -> "PaperAccountConfig":
         blockers: list[str] = []
+        allowed_sections = {"account", "market_data", "execution", "risk"}
+        for unexpected in sorted(set(raw) - allowed_sections):
+            blockers.append(f"unknown top-level configuration section: {unexpected}")
         account = raw.get("account", {})
         market = raw.get("market_data", {})
         execution = raw.get("execution", {})
@@ -204,6 +207,20 @@ class PaperAccountConfig:
                               ("execution", execution), ("risk", risk)):
             if not isinstance(section, dict):
                 blockers.append(f"{name} section must be a table")
+        if blockers:
+            raise ConfigurationError(blockers)
+        allowed_keys = {
+            "account": {"mode", "account_id", "initial_capital", "currency", "venue_id", "product_scope"},
+            "market_data": {"provider_id", "base_url", "instruments_path", "quotes_path", "candles_path",
+                            "quote_max_age_seconds", "request_timeout_seconds", "max_response_bytes"},
+            "execution": {"maker_fee_rate", "taker_fee_rate", "spread_bps", "slippage_bps", "latency_ms"},
+            "risk": {"max_gross_leverage", "max_gross_notional", "max_position_notional",
+                     "max_positions", "max_daily_loss_fraction", "max_drawdown_fraction"},
+        }
+        for section_name, section in (("account", account), ("market_data", market),
+                                      ("execution", execution), ("risk", risk)):
+            for unexpected in sorted(set(section) - allowed_keys[section_name]):
+                blockers.append(f"unknown {section_name} configuration field: {unexpected}")
         if blockers:
             raise ConfigurationError(blockers)
 
