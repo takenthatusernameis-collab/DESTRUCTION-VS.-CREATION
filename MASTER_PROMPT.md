@@ -832,3 +832,9 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   3. Design the versioned virtual-account configuration policy autonomously (simulated starting equity, account currency, conservative risk budgets, execution-cost assumptions and provenance); never represent assumptions as real funds or enable exposure before every documented safety gate passes.
   4. Synchronize README/baseline documentation only when verified capabilities materially change, then append the next evidence-based handoff at the bottom of this file.
 - **Human guidance:** None expected for routine implementation or simulation-policy decisions. Any genuinely unavailable official venue identity/API or repository permission remains an isolated external blocker; continue independent venue-neutral work.
+
+
+### 2026-12-23 — CI cancellation correction for quote-request hardening
+
+- **Correction to the preceding entry:** Foundation tests run `51281803261` was created for exact implementation/test commit `42e72045b2c0b8d60cbf5f2b6ecf15fe344b0cee8ec47c948901fc3f868bba15`, but its final conclusion is **cancelled**, not passed. The first job inspection showed compilation and unit-test steps completed successfully before the run was cancelled; that is not sufficient evidence of a successful workflow conclusion. An authorized attempt to rerun the cancelled job was accepted by the connector, but the run returned to cancelled without exposing a new executing job. Exact-head CI therefore remains unverified.
+- **Next action:** Diagnose why this run is being cancelled (including workflow concurrency and external cancellation evidence), then obtain a completed successful Foundation run for the exact implementation SHA. Do not change production code or weaken tests merely to obtain a green status. If rerun capability continues to cancel, use only another existing authorized CI route; do not make cosmetic commits or claim tests passed.
