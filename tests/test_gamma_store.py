@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -47,7 +48,7 @@ class GammaStoreTests(unittest.TestCase):
             store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
             store.save_page(page)
             self.assertEqual(store.counts("markets", "v1", closed=False, page_size=2),
-                             {"pages": 1, "events": 0, "markets": 1, "tokens": 2})
+                             {"pages": 1, "events": 0, "markets": 1, "tokens": 2, "rejected_records": 0})
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
             self.assertEqual(restored.to_json(), page.checkpoint.to_json())
 
@@ -65,7 +66,7 @@ class GammaStoreTests(unittest.TestCase):
             ))
             store.save_page(next_page)
             self.assertEqual(store.counts("markets", "v1", closed=False, page_size=2),
-                             {"pages": 2, "events": 0, "markets": 2, "tokens": 4})
+                             {"pages": 2, "events": 0, "markets": 2, "tokens": 4, "rejected_records": 0})
             self.assertTrue(store.load_checkpoint(
                 "markets", "v1", closed=False, page_size=2
             ).complete)
