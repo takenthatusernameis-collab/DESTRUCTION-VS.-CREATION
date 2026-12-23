@@ -1,0 +1,293 @@
+"""Strict configuration contract for a paper-only trading account.
+
+No financial or venue defaults are supplied. A configuration is accepted only
+when every required account, market-data, execution and risk parameter has
+been explicitly provided and validated.
+"""
+from __future__ import annotations
+
+import re
+import tomllib
+from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+
+class ConfigurationError(ValueError):
+    """Raised when paper-account configuration is incomplete or unsafe."""
+
+    def __init__(self, blockers: list[str] | tuple[str, ...]):
+        self.blockers = tuple(blockers)
+        super().__init__("Paper account is not ready: " + "; ".join(self.blockers))
+
+
+def _required_text(value: Any, name: str, blockers: list[str]) -> str:
+    if not isinstance(value, str) or not value.strip():
+        blockers.append(f"{name} must be explicitly configured")
+        return ""
+    return value.strip()
+
+
+def _decimal(value: Any, name: str, blockers: list[str], *, positive: bool = False,
+             nonnegative: bool = False, fraction: bool = False) -> Decimal:
+    if not isinstance(value, str) or not value.strip():
+        blockers.append(f"{name} must be explicitly configured as a decimal string")
+        return Decimal("0")
+    try:
+        number = Decimal(value)
+    except InvalidOperation:
+        blockers.append(f"{name} must be a valid decimal string")
+        return Decimal("0")
+    if not number.is_finite():
+        blockers.append(f"{name} must be finite")
+    elif positive and number <= 0:
+        blockers.append(f"{name} must be greater than zero")
+    elif nonnegative and number < 0:
+        blockers.append(f"{name} cannot be negative")
+    elif fraction and not (Decimal("0") < number <= Decimal("1")):
+        blockers.append(f"{name} must be greater than zero and at most one")
+    return number
+
+
+def _positive_int(value: Any, name: str, blockers: list[str], *, minimum: int = 1,
+                  maximum: int | None = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        blockers.append(f"{name} must be an integer of at least {minimum}")
+        return 0
+    if maximum is not None and value > maximum:
+        blockers.append(f"{name} must not exceed {maximum}")
+        return 0
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class MarketDataConfig:
+    provider_id: str
+    base_url: str
+    instruments_path: str
+    quotes_path: str
+    candles_path: str
+    quote_max_age_seconds: int
+    request_timeout_seconds: int
+    max_response_bytes: int
+
+    def validate(self, blockers: list[str]) -> None:
+        provider_id = _required_text(self.provider_id, "market_data.provider_id", blockers)
+        base_url = _required_text(self.base_url, "market_data.base_url", blockers)
+        if base_url:
+            parsed = urlsplit(base_url)
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                blockers.append("market_data.base_url must be an HTTPS origin without embedded credentials")
+            if parsed.query or parsed.fragment:
+                blockers.append("market_data.base_url must not contain a query or fragment")
+        for field_name, path in (
+            ("instruments_path", self.instruments_path),
+            ("quotes_path", self.quotes_path),
+            ("candles_path", self.candles_path),
+        ):
+            value = _required_text(path, f"market_data.{field_name}", blockers)
+            if value and (not value.startswith("/") or "://" in value or ".." in value.split("/")
+                          or "?" in value or "#" in value):
+                blockers.append(f"market_data.{field_name} must be an absolute-path route without query, fragment or traversal")
+        _positive_int(self.quote_max_age_seconds, "market_data.quote_max_age_seconds", blockers,
+                      maximum=86_400)
+        _positive_int(self.request_timeout_seconds, "market_data.request_timeout_seconds", blockers,
+                      maximum=120)
+        _positive_int(self.max_response_bytes, "market_data.max_response_bytes", blockers,
+                      minimum=1_024, maximum=50_000_000)
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionConfig:
+    maker_fee_rate: Decimal
+    taker_fee_rate: Decimal
+    spread_bps: Decimal
+    slippage_bps: Decimal
+    latency_ms: int
+
+    def validate(self, blockers: list[str]) -> None:
+        for name, value in (
+            ("execution.maker_fee_rate", self.maker_fee_rate),
+            ("execution.taker_fee_rate", self.taker_fee_rate),
+            ("execution.spread_bps", self.spread_bps),
+            ("execution.slippage_bps", self.slippage_bps),
+        ):
+            if not value.is_finite() or value < 0:
+                blockers.append(f"{name} must be finite and nonnegative")
+        if self.maker_fee_rate > 1 or self.taker_fee_rate > 1:
+            blockers.append("execution fee rates must not exceed 1 (100%)")
+        _positive_int(self.latency_ms, "execution.latency_ms", blockers, minimum=0,
+                      maximum=3_600_000)
+
+
+@dataclass(frozen=True, slots=True)
+class RiskPolicy:
+    max_gross_leverage: Decimal
+    max_gross_notional: Decimal
+    max_position_notional: Decimal
+    max_positions: int
+    max_daily_loss_fraction: Decimal
+    max_drawdown_fraction: Decimal
+
+    def validate(self, blockers: list[str]) -> None:
+        for name, value in (
+            ("risk.max_gross_leverage", self.max_gross_leverage),
+            ("risk.max_gross_notional", self.max_gross_notional),
+            ("risk.max_position_notional", self.max_position_notional),
+        ):
+            if not value.is_finite() or value <= 0:
+                blockers.append(f"{name} must be finite and greater than zero")
+        if self.max_position_notional > self.max_gross_notional:
+            blockers.append("risk.max_position_notional cannot exceed risk.max_gross_notional")
+        _positive_int(self.max_positions, "risk.max_positions", blockers, maximum=1_000)
+        for name, value in (
+            ("risk.max_daily_loss_fraction", self.max_daily_loss_fraction),
+            ("risk.max_drawdown_fraction", self.max_drawdown_fraction),
+        ):
+            if not value.is_finite() or not (Decimal("0") < value <= Decimal("1")):
+                blockers.append(f"{name} must be greater than zero and at most one")
+
+
+@dataclass(frozen=True, slots=True)
+class PaperAccountConfig:
+    account_id: str
+    initial_capital: Decimal
+    account_currency: str
+    venue_id: str
+    product_scope: tuple[str, ...]
+    market_data: MarketDataConfig
+    execution: ExecutionConfig
+    risk: RiskPolicy
+    mode: str = "paper"
+
+    @property
+    def ready_for_paper_exposure(self) -> bool:
+        try:
+            self.validate()
+            return True
+        except ConfigurationError:
+            return False
+
+    def validate(self) -> None:
+        blockers: list[str] = []
+        if self.mode != "paper":
+            blockers.append("account.mode must be exactly 'paper'; live trading is prohibited")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.account_id or ""):
+            blockers.append("account.account_id must be an explicit stable identifier")
+        if not self.initial_capital.is_finite() or self.initial_capital <= 0:
+            blockers.append("account.initial_capital must be finite and greater than zero")
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{1,19}", self.account_currency or ""):
+            blockers.append("account.currency must be an explicit currency code")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.venue_id or ""):
+            blockers.append("account.venue_id must be an explicit venue identifier")
+        if not self.product_scope or any(not isinstance(item, str) or not item.strip()
+                                         for item in self.product_scope):
+            blockers.append("account.product_scope must explicitly list at least one product type")
+        if len(set(self.product_scope)) != len(self.product_scope):
+            blockers.append("account.product_scope must not contain duplicates")
+        self.market_data.validate(blockers)
+        self.execution.validate(blockers)
+        self.risk.validate(blockers)
+        if blockers:
+            raise ConfigurationError(blockers)
+
+    @classmethod
+    def from_mapping(cls, raw: dict[str, Any]) -> "PaperAccountConfig":
+        blockers: list[str] = []
+        account = raw.get("account", {})
+        market = raw.get("market_data", {})
+        execution = raw.get("execution", {})
+        risk = raw.get("risk", {})
+        for name, section in (("account", account), ("market_data", market),
+                              ("execution", execution), ("risk", risk)):
+            if not isinstance(section, dict):
+                blockers.append(f"{name} section must be a table")
+        if blockers:
+            raise ConfigurationError(blockers)
+
+        mode = _required_text(account.get("mode"), "account.mode", blockers)
+        account_id = _required_text(account.get("account_id"), "account.account_id", blockers)
+        initial_capital = _decimal(account.get("initial_capital"), "account.initial_capital",
+                                   blockers, positive=True)
+        currency = _required_text(account.get("currency"), "account.currency", blockers).upper()
+        venue_id = _required_text(account.get("venue_id"), "account.venue_id", blockers)
+        product_scope_raw = account.get("product_scope")
+        if not isinstance(product_scope_raw, list) or not product_scope_raw:
+            blockers.append("account.product_scope must be a non-empty array of strings")
+            product_scope: tuple[str, ...] = ()
+        else:
+            product_scope = tuple(
+                item.strip() for item in product_scope_raw
+                if isinstance(item, str) and item.strip()
+            )
+            if len(product_scope) != len(product_scope_raw):
+                blockers.append("account.product_scope entries must be non-empty strings")
+
+        md = MarketDataConfig(
+            provider_id=_required_text(market.get("provider_id"), "market_data.provider_id", blockers),
+            base_url=_required_text(market.get("base_url"), "market_data.base_url", blockers),
+            instruments_path=_required_text(market.get("instruments_path"), "market_data.instruments_path", blockers),
+            quotes_path=_required_text(market.get("quotes_path"), "market_data.quotes_path", blockers),
+            candles_path=_required_text(market.get("candles_path"), "market_data.candles_path", blockers),
+            quote_max_age_seconds=_positive_int(market.get("quote_max_age_seconds"),
+                "market_data.quote_max_age_seconds", blockers, maximum=86_400),
+            request_timeout_seconds=_positive_int(market.get("request_timeout_seconds"),
+                "market_data.request_timeout_seconds", blockers, maximum=120),
+            max_response_bytes=_positive_int(market.get("max_response_bytes"),
+                "market_data.max_response_bytes", blockers, minimum=1_024, maximum=50_000_000),
+        )
+        ex = ExecutionConfig(
+            maker_fee_rate=_decimal(execution.get("maker_fee_rate"), "execution.maker_fee_rate",
+                                    blockers, nonnegative=True),
+            taker_fee_rate=_decimal(execution.get("taker_fee_rate"), "execution.taker_fee_rate",
+                                    blockers, nonnegative=True),
+            spread_bps=_decimal(execution.get("spread_bps"), "execution.spread_bps",
+                                blockers, nonnegative=True),
+            slippage_bps=_decimal(execution.get("slippage_bps"), "execution.slippage_bps",
+                                  blockers, nonnegative=True),
+            latency_ms=_positive_int(execution.get("latency_ms"), "execution.latency_ms",
+                                     blockers, minimum=0, maximum=3_600_000),
+        )
+        rp = RiskPolicy(
+            max_gross_leverage=_decimal(risk.get("max_gross_leverage"), "risk.max_gross_leverage",
+                                        blockers, positive=True),
+            max_gross_notional=_decimal(risk.get("max_gross_notional"), "risk.max_gross_notional",
+                                         blockers, positive=True),
+            max_position_notional=_decimal(risk.get("max_position_notional"),
+                                            "risk.max_position_notional", blockers, positive=True),
+            max_positions=_positive_int(risk.get("max_positions"), "risk.max_positions",
+                                        blockers, maximum=1_000),
+            max_daily_loss_fraction=_decimal(risk.get("max_daily_loss_fraction"),
+                "risk.max_daily_loss_fraction", blockers, fraction=True),
+            max_drawdown_fraction=_decimal(risk.get("max_drawdown_fraction"),
+                "risk.max_drawdown_fraction", blockers, fraction=True),
+        )
+        if blockers:
+            raise ConfigurationError(blockers)
+        config = cls(
+            account_id=account_id,
+            initial_capital=initial_capital,
+            account_currency=currency,
+            venue_id=venue_id,
+            product_scope=product_scope,
+            market_data=md,
+            execution=ex,
+            risk=rp,
+            mode=mode,
+        )
+        config.validate()
+        return config
+
+    @classmethod
+    def load(cls, path: str | Path) -> "PaperAccountConfig":
+        config_path = Path(path)
+        try:
+            with config_path.open("rb") as stream:
+                raw = tomllib.load(stream)
+        except FileNotFoundError as exc:
+            raise ConfigurationError([f"configuration file not found: {config_path}"]) from exc
+        except tomllib.TOMLDecodeError as exc:
+            raise ConfigurationError([f"invalid TOML configuration: {exc}"]) from exc
+        return cls.from_mapping(raw)
