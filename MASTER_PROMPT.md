@@ -716,3 +716,17 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   2. If CI passes, inspect the latest diff and continue with the next venue-neutral acceptance gap: improve market-data adapter contract tests for malformed adapter return types and exception handling without selecting a venue or enabling exposure.
   3. Keep README and this baseline synchronized with verified behavior; append the next factual handoff entry at the bottom of this file.
 - **Unavoidable user decision:** Venue/product scope and explicit paper-account/risk configuration remain unselected. Continue independent venue-neutral engineering; do not infer or fabricate these values.
+
+
+### 2026-12-23 — market-data adapter contract hardening
+
+- **Session time:** 2026-12-23 07:50 UTC. **Session identifier:** chatgpt-20261223-0950.
+- **Task and rationale:** Implement the immediately actionable next task from the prior handoff: ensure malformed adapter outputs and adapter exceptions fail through the market-data domain error instead of leaking raw Python exceptions or reaching downstream validation unpredictably.
+- **Changes:** Updated `paper_factory/market_data.py` with a shared adapter-result boundary that normalizes adapter-call exceptions, rejects non-sequence results (including strings, bytes and mappings), and validates each returned element as the expected `Instrument`, `Quote` or `Candle` before field access. Updated `tests/test_market_data.py` with regressions for malformed collection types, wrong item types across all three methods, and adapter exceptions without exposing exception messages. No venue, credentials, account settings, risk values, trading endpoints or external automations were introduced.
+- **Verification:** The prior exact `main` revision `09c7a769ae97e130ebfa33eee7885b55500ca8d7a527604653ad6c2984111d87` had a successful Foundation tests run `51279732549`. This session has no local shell/test runner; the changes below rely on the repository's existing push-triggered CI for execution. The new revision's CI outcome must be checked before calling these tests passed.
+- **Current status:** The market-data gateway now has an explicit typed collection boundary in source. The repository remains foundation-only, non-operational and paper-only; no market-data adapter is configured and no paper exposure is enabled.
+- **Next agent session — recommended actions:**
+  1. Inspect the push-triggered Foundation tests run for the exact resulting `main` SHA; inspect job steps and logs, and fix any regression before further work.
+  2. If CI passes, add adversarial tests for adapter sequences that fail during iteration and for adapter methods returning duplicate, missing, unexpected or out-of-window values, preserving existing fail-closed diagnostics.
+  3. Continue the venue-neutral market-data acceptance gaps and keep README plus the repository-specific baseline synchronized with verified behavior; append the next factual handoff entry at the bottom of this file.
+- **Unavoidable user decision:** Venue/product scope and explicit paper-account/risk configuration remain unselected. Do not infer them; continue independent venue-neutral engineering.
