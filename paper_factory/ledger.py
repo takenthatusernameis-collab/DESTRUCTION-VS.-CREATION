@@ -1,0 +1,253 @@
+"""Append-only, hash-chained event ledger for paper-account state."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+_GENESIS = "0" * 64
+
+
+class LedgerIntegrityError(RuntimeError):
+    """Raised when event history is inconsistent or an event id is reused."""
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerEvent:
+    sequence: int
+    event_id: str
+    account_id: str
+    event_type: str
+    occurred_at: str
+    payload: dict[str, Any]
+    previous_hash: str
+    event_hash: str
+
+
+class AppendOnlyLedger:
+    """SQLite event store with idempotent appends and hash-chain checks.
+
+    The ledger intentionally does not implement portfolio accounting yet.
+    Typed financial event schemas and deterministic projections must be added
+    and tested before this foundation can represent an operational account.
+    """
+
+    def __init__(self, database_path: str | Path):
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=30, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 30000")
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    def _initialize(self) -> None:
+        with closing(self._connect()) as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA synchronous = FULL")
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ledger_events (
+                    sequence INTEGER PRIMARY KEY,
+                    event_id TEXT NOT NULL UNIQUE,
+                    account_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL UNIQUE
+                )
+                """
+            )
+
+    @staticmethod
+    def _timestamp(value: datetime | None) -> str:
+        timestamp = value or datetime.now(timezone.utc)
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise ValueError("occurred_at must be timezone-aware")
+        return timestamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+    @staticmethod
+    def _canonical_payload(payload: dict[str, Any]) -> str:
+        if not isinstance(payload, dict):
+            raise TypeError("payload must be a dictionary")
+
+        def reject_floats(value: Any, path: str = "payload") -> None:
+            if isinstance(value, float):
+                raise ValueError(
+                    f"{path} contains a binary float; store exact financial values as decimal strings"
+                )
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    reject_floats(child, f"{path}.{key}")
+            elif isinstance(value, list):
+                for index, child in enumerate(value):
+                    reject_floats(child, f"{path}[{index}]")
+
+        reject_floats(payload)
+        try:
+            return json.dumps(
+                payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"payload must contain finite JSON values: {exc}") from exc
+
+    @staticmethod
+    def _hash_event(
+        sequence: int,
+        event_id: str,
+        account_id: str,
+        event_type: str,
+        occurred_at: str,
+        payload_json: str,
+        previous_hash: str,
+    ) -> str:
+        canonical = json.dumps(
+            {
+                "sequence": sequence,
+                "event_id": event_id,
+                "account_id": account_id,
+                "event_type": event_type,
+                "occurred_at": occurred_at,
+                "payload_json": payload_json,
+                "previous_hash": previous_hash,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _to_event(row: sqlite3.Row) -> LedgerEvent:
+        return LedgerEvent(
+            sequence=int(row["sequence"]),
+            event_id=row["event_id"],
+            account_id=row["account_id"],
+            event_type=row["event_type"],
+            occurred_at=row["occurred_at"],
+            payload=json.loads(row["payload_json"]),
+            previous_hash=row["previous_hash"],
+            event_hash=row["event_hash"],
+        )
+
+    def append(
+        self,
+        *,
+        event_id: str,
+        account_id: str,
+        event_type: str,
+        payload: dict[str, Any],
+        occurred_at: datetime | None = None,
+    ) -> LedgerEvent:
+        """Append an event; same-id/same-content retries return the original."""
+        for field_name, value in (
+            ("event_id", event_id),
+            ("account_id", account_id),
+            ("event_type", event_type),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+        payload_json = self._canonical_payload(payload)
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT * FROM ledger_events WHERE event_id = ?", (event_id,)
+            ).fetchone()
+            if existing is not None:
+                same_content = (
+                    existing["account_id"] == account_id
+                    and existing["event_type"] == event_type
+                    and existing["payload_json"] == payload_json
+                )
+                connection.execute("COMMIT")
+                if not same_content:
+                    raise LedgerIntegrityError(
+                        "event_id was already used with different account, type or payload"
+                    )
+                return self._to_event(existing)
+
+            last = connection.execute(
+                "SELECT sequence, event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            sequence = int(last["sequence"]) + 1 if last is not None else 1
+            previous_hash = last["event_hash"] if last is not None else _GENESIS
+            timestamp = self._timestamp(occurred_at)
+            event_hash = self._hash_event(
+                sequence, event_id, account_id, event_type, timestamp, payload_json, previous_hash
+            )
+            connection.execute(
+                """
+                INSERT INTO ledger_events(
+                    sequence, event_id, account_id, event_type, occurred_at,
+                    payload_json, previous_hash, event_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (sequence, event_id, account_id, event_type, timestamp,
+                 payload_json, previous_hash, event_hash),
+            )
+            connection.execute("COMMIT")
+
+        return LedgerEvent(
+            sequence, event_id, account_id, event_type, timestamp,
+            json.loads(payload_json), previous_hash, event_hash
+        )
+
+    def events(self, account_id: str | None = None) -> list[LedgerEvent]:
+        with closing(self._connect()) as connection:
+            if account_id is None:
+                rows = connection.execute(
+                    "SELECT * FROM ledger_events ORDER BY sequence"
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM ledger_events WHERE account_id = ? ORDER BY sequence",
+                    (account_id,),
+                ).fetchall()
+            return [self._to_event(row) for row in rows]
+
+    def verify_integrity(self) -> bool:
+        """Verify sequence continuity, previous hashes and every event digest."""
+        expected_sequence = 1
+        expected_previous_hash = _GENESIS
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT * FROM ledger_events ORDER BY sequence"
+            ).fetchall()
+
+        for row in rows:
+            sequence = int(row["sequence"])
+            if sequence != expected_sequence:
+                raise LedgerIntegrityError(
+                    f"sequence gap: expected {expected_sequence}, found {sequence}"
+                )
+            if row["previous_hash"] != expected_previous_hash:
+                raise LedgerIntegrityError(f"broken hash link at sequence {sequence}")
+            calculated = self._hash_event(
+                sequence,
+                row["event_id"],
+                row["account_id"],
+                row["event_type"],
+                row["occurred_at"],
+                row["payload_json"],
+                row["previous_hash"],
+            )
+            if calculated != row["event_hash"]:
+                raise LedgerIntegrityError(f"event digest mismatch at sequence {sequence}")
+            expected_sequence += 1
+            expected_previous_hash = calculated
+        return True
