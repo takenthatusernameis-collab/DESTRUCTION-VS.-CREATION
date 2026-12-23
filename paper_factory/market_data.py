@@ -6,7 +6,8 @@ module deliberately does not choose a venue or infer product semantics.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import re
 from decimal import Decimal, InvalidOperation
 from typing import Protocol, Sequence
 
@@ -31,6 +32,35 @@ def _aware(value: datetime, name: str) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise MarketDataError(f"{name} must be timezone-aware")
     return value.astimezone(timezone.utc)
+
+
+_FIXED_INTERVAL = re.compile(r"([1-9][0-9]*)(s|m|h|d|w)\\Z")
+_INTERVAL_SECONDS = {
+    "s": 1,
+    "m": 60,
+    "h": 60 * 60,
+    "d": 24 * 60 * 60,
+    "w": 7 * 24 * 60 * 60,
+}
+
+
+def _fixed_interval_duration(interval: str) -> timedelta:
+    """Parse a canonical fixed-duration interval (for example, 5m or 1h).
+
+    Calendar intervals such as 1M are deliberately unsupported because their
+    duration varies. A venue adapter must normalize interval labels before
+    calling the gateway; silently skipping completeness checks is unsafe.
+    """
+    if not isinstance(interval, str):
+        raise MarketDataError("candle interval must be a canonical fixed-duration string")
+    match = _FIXED_INTERVAL.fullmatch(interval)
+    if match is None:
+        raise MarketDataError(
+            f"unsupported candle interval {interval!r}; use a fixed interval such as 1m, 5m, 1h, 1d or 1w"
+        )
+    count = int(match.group(1))
+    unit = match.group(2)
+    return timedelta(seconds=count * _INTERVAL_SECONDS[unit])
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,15 +222,31 @@ class MarketDataGateway:
         end_utc = _aware(end, "end")
         if end_utc <= start_utc:
             raise MarketDataError("candle query end must be after start")
+        expected_duration = _fixed_interval_duration(interval)
         candles = tuple(self.adapter.get_candles(instrument_id, interval, start_utc, end_utc))
         previous_close: datetime | None = None
         for candle in candles:
             if candle.instrument_id != instrument_id or candle.interval != interval:
                 raise MarketDataError("adapter returned a candle for an unexpected instrument or interval")
             candle.validate(now=now)
-            if candle.opened_at.astimezone(timezone.utc) < start_utc or candle.closed_at.astimezone(timezone.utc) > end_utc:
+            opened = candle.opened_at.astimezone(timezone.utc)
+            closed = candle.closed_at.astimezone(timezone.utc)
+            if opened < start_utc or closed > end_utc:
                 raise MarketDataError("adapter returned candle outside requested time window")
-            if previous_close is not None and candle.opened_at.astimezone(timezone.utc) < previous_close:
-                raise MarketDataError("candles overlap or are out of chronological order")
-            previous_close = candle.closed_at.astimezone(timezone.utc)
+            if closed - opened != expected_duration:
+                raise MarketDataError(
+                    f"candle duration does not match interval {interval}: "
+                    f"expected {expected_duration}, got {closed - opened}"
+                )
+            if previous_close is not None:
+                if opened < previous_close:
+                    raise MarketDataError("candles overlap or are out of chronological order")
+                if opened > previous_close:
+                    gap = opened - previous_close
+                    raise MarketDataError(
+                        f"missing candle interval(s) detected between "
+                        f"{previous_close.isoformat()} and {opened.isoformat()} "
+                        f"(gap={gap})"
+                    )
+            previous_close = closed
         return candles
