@@ -1,6 +1,7 @@
 import unittest
+from urllib.request import Request
 
-from paper_factory.public_http import PublicDataTransportError, PublicJsonClient
+from paper_factory.public_http import PublicDataTransportError, PublicJsonClient, _RejectRedirects
 
 
 class FakeHeaders(dict):
@@ -85,6 +86,14 @@ class PublicHttpTests(unittest.TestCase):
         routes["quotes"] = "/public/%2e%2e/private/orders"
         with self.assertRaises(ValueError):
             PublicJsonClient(base_url="https://data.example.com", routes=routes)
+
+    def test_default_redirect_handler_refuses_redirects_before_following(self):
+        handler = _RejectRedirects()
+        request = Request("https://data.example.com/public/instruments")
+        redirected = handler.redirect_request(
+            request, None, 302, "Found", {}, "https://other.example.net/redirect"
+        )
+        self.assertIsNone(redirected)
 
     def test_cross_origin_redirect_rejected(self):
         opener = RecordingOpener(FakeResponse(url="https://other.example.net/redirect"))
