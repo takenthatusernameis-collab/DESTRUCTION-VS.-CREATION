@@ -216,6 +216,7 @@ class GammaCheckpoint:
     page_hashes: tuple[str, ...] = ()
     cursor_history: tuple[str, ...] = ()
     complete: bool = False
+    rejected_records: int = 0
 
     def validate(self) -> None:
         if self.collection not in {"events", "markets"} or self.protocol_version not in {"v1", "v2"}:
@@ -248,6 +249,8 @@ class GammaCheckpoint:
             _identifier(item, "checkpoint cursor history item")
         if len(set(self.cursor_history)) != len(self.cursor_history):
             raise GammaDiscoveryError("checkpoint cursor history contains duplicates")
+        if isinstance(self.rejected_records, bool) or not isinstance(self.rejected_records, int) or self.rejected_records < 0:
+            raise GammaDiscoveryError("checkpoint rejected_records must be a nonnegative integer")
         if self.records_seen != len(self.seen_fingerprints) or self.pages_completed != len(self.page_hashes):
             raise GammaDiscoveryError("checkpoint counters do not match stored hashes")
         if self.complete and self.after_cursor is not None:
@@ -256,14 +259,14 @@ class GammaCheckpoint:
     def to_json(self) -> str:
         self.validate()
         return _canonical_json({
-            "schema_version": 1, "collection": self.collection,
+            "schema_version": 2, "collection": self.collection,
             "protocol_version": self.protocol_version, "closed": self.closed,
             "page_size": self.page_size, "after_cursor": self.after_cursor,
             "pages_completed": self.pages_completed, "records_seen": self.records_seen,
             "duplicate_records": self.duplicate_records,
             "seen_fingerprints": [list(x) for x in self.seen_fingerprints],
             "page_hashes": list(self.page_hashes), "cursor_history": list(self.cursor_history),
-            "complete": self.complete,
+            "complete": self.complete, "rejected_records": self.rejected_records,
         })
 
     @classmethod
@@ -277,7 +280,12 @@ class GammaCheckpoint:
             "after_cursor", "pages_completed", "records_seen", "duplicate_records",
             "seen_fingerprints", "page_hashes", "cursor_history", "complete",
         }
-        if not isinstance(raw, dict) or set(raw) != expected or type(raw.get("schema_version")) is not int or raw["schema_version"] != 1:
+        expected_v2 = expected | {"rejected_records"}
+        if (not isinstance(raw, dict) or set(raw) not in (expected, expected_v2)
+                or type(raw.get("schema_version")) is not int
+                or raw["schema_version"] not in (1, 2)
+                or (raw["schema_version"] == 1 and set(raw) != expected)
+                or (raw["schema_version"] == 2 and set(raw) != expected_v2)):
             raise GammaDiscoveryError("checkpoint schema is invalid or unsupported")
         try:
             result = cls(
@@ -287,7 +295,7 @@ class GammaCheckpoint:
                 records_seen=raw["records_seen"], duplicate_records=raw["duplicate_records"],
                 seen_fingerprints=tuple(tuple(x) for x in raw["seen_fingerprints"]),
                 page_hashes=tuple(raw["page_hashes"]), cursor_history=tuple(raw["cursor_history"]),
-                complete=raw["complete"],
+                complete=raw["complete"], rejected_records=raw.get("rejected_records", 0),
             )
         except (TypeError, ValueError) as exc:
             raise GammaDiscoveryError("checkpoint values are malformed") from exc
@@ -308,7 +316,16 @@ class GammaPageReceipt:
     item_count: int
     unique_count: int
     duplicate_count: int
+    rejected_count: int
     scan_complete: bool
+
+
+@dataclass(frozen=True, slots=True)
+class GammaRejectedRecord:
+    """One malformed raw catalogue item retained with page-local provenance."""
+    item_index: int
+    raw_json: str
+    reason: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,6 +334,7 @@ class GammaScanPage:
     receipt: GammaPageReceipt
     checkpoint: GammaCheckpoint
     raw_json: str
+    rejected_records: tuple[GammaRejectedRecord, ...] = ()
 
 
 class GammaDiscoveryAdapter:
@@ -385,10 +403,17 @@ class GammaDiscoveryAdapter:
                 if next_cursor == request_cursor or next_cursor in cursor_history:
                     raise GammaDiscoveryError("Gamma keyset cursor repeated; scan halted to prevent looping")
 
-            records, duplicate_count = [], 0
-            for item in items:
-                record = (EventIdentity.from_payload(item) if collection == "events"
-                          else MarketIdentity.from_payload(item, requested_version=protocol_version))
+            records, rejected, duplicate_count = [], [], 0
+            for item_index, item in enumerate(items):
+                try:
+                    record = (EventIdentity.from_payload(item) if collection == "events"
+                              else MarketIdentity.from_payload(item, requested_version=protocol_version))
+                except (GammaDiscoveryError, TypeError, ValueError) as exc:
+                    rejected.append(GammaRejectedRecord(
+                        item_index=item_index, raw_json=_canonical_json(item),
+                        reason=f"{type(exc).__name__}: {exc}",
+                    ))
+                    continue
                 record_id = record.event_id if isinstance(record, EventIdentity) else record.market_id
                 old_hash = seen.get(record_id)
                 if old_hash is not None:
@@ -415,13 +440,14 @@ class GammaDiscoveryAdapter:
                 state.pages_completed + 1, len(seen), state.duplicate_records + duplicate_count,
                 tuple(seen.items()), state.page_hashes + (page_hash,),
                 tuple(sorted(cursor_history)), complete,
+                rejected_records=state.rejected_records + len(rejected),
             )
             receipt = GammaPageReceipt(
                 "gamma-api.polymarket.com", self.ROUTES[collection], protocol_version,
                 closed, request_cursor, next_cursor, retrieved_at, page_hash,
-                len(items), len(records), duplicate_count, complete,
+                len(items), len(records), duplicate_count, len(rejected), complete,
             )
-            scanned = GammaScanPage(tuple(records), receipt, new_state, raw_json)
+            scanned = GammaScanPage(tuple(records), receipt, new_state, raw_json, tuple(rejected))
             if on_page is not None:
                 try:
                     on_page(scanned)
