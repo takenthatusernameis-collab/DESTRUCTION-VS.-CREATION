@@ -1,0 +1,106 @@
+import sqlite3
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+from paper_factory.ledger import AppendOnlyLedger, LedgerIntegrityError
+
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.db = Path(self.temp_dir.name) / "ledger.sqlite3"
+        self.ledger = AppendOnlyLedger(self.db)
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_append_and_verify_chain(self):
+        first = self.ledger.append(
+            event_id="evt-1", account_id="paper-1", event_type="capital_configured",
+            payload={"amount": "1000.00", "currency": "USDT"},
+            occurred_at=datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        second = self.ledger.append(
+            event_id="evt-2", account_id="paper-1", event_type="observation_recorded",
+            payload={"mark": "12.50"},
+        )
+        self.assertEqual(first.sequence, 1)
+        self.assertEqual(second.sequence, 2)
+        self.assertEqual(second.previous_hash, first.event_hash)
+        self.assertTrue(self.ledger.verify_integrity())
+
+    def test_same_event_retry_is_idempotent(self):
+        args = dict(
+            event_id="evt-dup", account_id="paper-1", event_type="paper_fill",
+            payload={"quantity": "2", "price": "10.00"},
+        )
+        first = self.ledger.append(**args)
+        retry = self.ledger.append(**args)
+        self.assertEqual(first, retry)
+        self.assertEqual(len(self.ledger.events()), 1)
+
+    def test_concurrent_duplicate_appends_are_idempotent(self):
+        args = dict(
+            event_id="evt-concurrent", account_id="paper-1", event_type="paper_fill",
+            payload={"quantity": "2", "price": "10.00"},
+        )
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: self.ledger.append(**args), range(16)))
+        self.assertTrue(all(result == results[0] for result in results))
+        self.assertEqual(len(self.ledger.events()), 1)
+        self.assertTrue(self.ledger.verify_integrity())
+
+    def test_reusing_event_id_with_different_payload_is_rejected(self):
+        self.ledger.append(
+            event_id="evt-conflict", account_id="paper-1", event_type="paper_fill",
+            payload={"quantity": "2"},
+        )
+        with self.assertRaises(LedgerIntegrityError):
+            self.ledger.append(
+                event_id="evt-conflict", account_id="paper-1", event_type="paper_fill",
+                payload={"quantity": "3"},
+            )
+
+    def test_tampering_is_detected(self):
+        self.ledger.append(
+            event_id="evt-tamper", account_id="paper-1", event_type="observation",
+            payload={"price": "20.00"},
+        )
+        with sqlite3.connect(self.db) as connection:
+            connection.execute(
+                "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
+                ('{"price":"999.00"}', "evt-tamper"),
+            )
+        with self.assertRaises(LedgerIntegrityError):
+            self.ledger.verify_integrity()
+
+    def test_rejects_non_json_and_binary_float_values(self):
+        with self.assertRaises(ValueError):
+            self.ledger.append(
+                event_id="evt-nan", account_id="paper-1", event_type="bad",
+                payload={"value": float("nan")},
+            )
+        with self.assertRaises(ValueError):
+            self.ledger.append(
+                event_id="evt-object", account_id="paper-1", event_type="bad",
+                payload={"value": object()},
+            )
+        with self.assertRaises(ValueError):
+            self.ledger.append(
+                event_id="evt-float", account_id="paper-1", event_type="bad",
+                payload={"value": 1.25},
+            )
+
+    def test_rejects_naive_event_timestamp(self):
+        with self.assertRaises(ValueError):
+            self.ledger.append(
+                event_id="evt-time", account_id="paper-1", event_type="observation",
+                payload={}, occurred_at=datetime(2026, 12, 23),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
