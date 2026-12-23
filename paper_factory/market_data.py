@@ -224,6 +224,8 @@ class MarketDataGateway:
             raise MarketDataError("candle query end must be after start")
         expected_duration = _fixed_interval_duration(interval)
         candles = tuple(self.adapter.get_candles(instrument_id, interval, start_utc, end_utc))
+        if not candles:
+            raise MarketDataError("no candles returned for requested time window")
         previous_close: datetime | None = None
         for candle in candles:
             if candle.instrument_id != instrument_id or candle.interval != interval:
