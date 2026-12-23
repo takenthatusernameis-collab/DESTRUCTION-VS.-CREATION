@@ -1,15 +1,26 @@
 # Destruction vs. Creation
 
-An autonomous, paper-only quantitative trading system governed by two session orientations:
+An autonomous, paper-only quantitative research and trading-simulation factory governed by two session orientations:
 
 - **Creation — 1/3 probability:** discover, test and introduce justified opportunities.
 - **Destruction — 2/3 probability:** challenge, falsify, prune and retire what no longer deserves capital or complexity.
 
-Both orientations act on the same persistent live-market paper account. The probability weighting controls the primary focus of a decision session; it does not prescribe trade frequency, liquidation frequency, capital allocation or a quota of changes.
+Both orientations act on the same persistent paper-simulation account. The probability weighting controls session focus only; it does not prescribe trade frequency, liquidation frequency, capital allocation or a quota of changes.
 
 ## Governing specification
 
-See [MASTER_PROMPT.md](MASTER_PROMPT.md). It is the authoritative implementation and operating prompt for this repository.
+See [MASTER_PROMPT.md](MASTER_PROMPT.md). It is the authoritative mission, architecture, safety and execution specification.
+
+## Current venue mandate
+
+**Polymarket public prediction-market data only.** This supersedes all historical Kolshe/perpetual-exchange references. Polymarket markets represent contingent event outcomes through outcome tokens; they are not perpetual futures.
+
+- Gamma API: event/market discovery, metadata, outcomes, token IDs, market status and resolution metadata.
+- CLOB public market-data API: token books, side-aware prices, spreads, last trades and historical prices.
+- Public market WebSocket: live book, price and lifecycle updates where implemented.
+- Data API: supplemental public activity/market research where documented and relevant.
+
+The permitted venue integration is public and read-only. No wallet, authenticated trading, order submission, signing, deposits, withdrawals or external account mutation is permitted.
 
 ## Implemented foundation
 
@@ -17,50 +28,44 @@ See [MASTER_PROMPT.md](MASTER_PROMPT.md). It is the authoritative implementation
 - A session retry or restart reuses the previously persisted assignment. Concurrent duplicate starts are idempotent.
 - SQLite event ledger with unique event IDs, idempotent appends, ordered events and a SHA-256 hash chain.
 - Exact-value discipline: ledger payloads reject binary floating-point values; financial values are stored as decimal strings.
-- Deterministic account projection for **single-currency linear derivatives only**: explicit paper-account initialization, fills, average entry price, partial closes, position reversals, realized/unrealized P&L, fees, funding and gross/net notional. Every fill invalidates the affected position's previous mark; equity and exposure valuation remain unavailable until a later mark event is recorded.
-- Strict account, market-data, execution and risk configuration validation. Capital, currency, venue, product scope, public data routes, execution costs and risk limits must be explicitly supplied. Unknown keys, live mode, invalid values and unsafe URLs are rejected.
-- The example TOML is intentionally incomplete; it is a template, not an active configuration. Passing configuration validation is not equivalent to runtime readiness.
-- Venue-neutral normalized instrument, quote and candle contracts with duplicate catalogue/quote checks, complete coverage of requested quotes, timestamp/freshness checks, OHLC validation, exact fixed-interval candle-duration checks, interval-aligned query windows, exact expected candle counts, first/last boundary coverage, and fail-closed detection of gaps, overlaps and out-of-order candles. Calendar intervals must be normalized by a venue adapter before validation. The generic gateway still does not prove venue pagination/source completeness.
+- Deterministic account projection for **single-currency linear derivatives only**. It is not a Polymarket account model.
+- Strict account, market-data, execution and risk configuration validation. Passing configuration validation is not equivalent to runtime readiness.
+- Venue-neutral normalized instrument, quote and candle contracts with duplicate catalogue/quote checks, timestamp/freshness checks, OHLC validation, exact fixed-interval candle-duration checks, interval-aligned query windows, exact expected candle counts, first/last boundary coverage, and fail-closed detection of gaps, overlaps and out-of-order candles. The generic gateway does not prove venue pagination/source completeness.
 - HTTPS-only public JSON GET transport with configured-route allowlisting, no authentication header, no write methods, no redirects and response-size/content-type checks.
-- Deterministic additive-exposure risk gate for gross leverage, gross notional, per-position notional, maximum open positions, daily loss and drawdown. It grants no offset/hedge credit.
+- Deterministic additive-exposure risk gate. It is not yet integrated with a Polymarket paper order/execution engine.
 - Red-team tests cover session persistence/concurrency, ledger idempotency/tamper detection, account P&L and replay, strict configuration, market-data integrity, transport restrictions and pre-trade risk limits.
 
 Run the suite from the repository root:
 
+    python -m compileall -q paper_factory tests
     PYTHONPATH=. python -m unittest discover -s tests -v
 
 The hash chain is a tamper-evidence check, not an external immutable backup. A trusted out-of-band checkpoint is still required to detect an attacker rewriting or truncating the entire database history.
-
-The account projection is not a spot-accounting engine, does not support FX conversion, does not enforce margin or order risk limits, and is not an execution simulator. The additive risk gate is not yet integrated with an order/execution engine. The public JSON transport does not itself decode any venue's response schema into normalized market-data models. These components are foundation primitives, not a complete account system.
-
-## Continuous integration
-
-GitHub Actions runs Python compilation and the unit suite on pushes to main, pull requests to main, and manual workflow dispatch. Check the Actions tab for the latest run; do not infer success from the existence of the workflow.
 
 ## Current operational status
 
 **Foundation only — not operational.**
 
-The live paper simulation has not been implemented or started. No market data has been ingested and no paper trades have been created.
+No Polymarket market data has been ingested, no Polymarket adapter has been implemented, no outcome-token paper account has been created, and no paper trades or positions exist. Existing derivatives-oriented account, configuration and risk primitives must not be treated as compatible with Polymarket or used to create exposure.
 
-Still required:
+Still required, in dependency order:
 
-1. Resolve the exact official identity of **Kolshe**, the user-designated perpetual-derivatives venue, and verify its official domain, public API documentation and complete perpetual instrument catalogue. Do not substitute another venue if the identity cannot be verified.
-2. Implement and independently test Kolshe's official public market-data adapter/decoder and instrument catalogue reconciliation.
-3. Reconcile the provisional versioned policy with the verified Kolshe product, quote/settlement currency, fee schedule and contract mechanics. Any change must create a new policy version. Do not promote it to active account configuration until the official venue, data, execution and risk prerequisites are verified.
-4. Implement instrument-specific contract, fee, funding, precision, margin and liquidation mechanics.
-5. Implement a paper order lifecycle and conservative fill simulator with latency, spread, slippage, partial fills and restart recovery.
-6. Integrate the deterministic risk gate into every opening-order path and implement instrument-aware risk checks.
-7. Produce complete equity, exposure, drawdown and strategy attribution reports.
-8. Add the research/strategy lifecycle and autonomous runtime.
-9. Add the five-minute observation loop, idempotent daily decision cycle and operational recovery tests.
+1. Verify current official Polymarket API schemas, pagination/cursors, rate limits, timestamp semantics, market status and resolution fields from official documentation.
+2. Implement and test complete Gamma event/market/outcome-token discovery with pagination, restart/checkpoint behavior, identity reconciliation, deduplication and raw-response provenance.
+3. Implement public CLOB market-data decoding for books, side-aware prices, spreads and history; reject malformed, stale, incomplete or inconsistent observations.
+4. Replace or segregate the linear-derivatives account projection with exact-decimal cash and outcome-token inventory accounting, including fees, buy/sell cashflows, bounded payoff, event-level exposure, resolution, redemption and settlement.
+5. Define versioned conservative virtual account, execution and event/token risk assumptions. Clearly label them simulated, not observed market terms, user funds or a connected balance.
+6. Implement a paper order/fill lifecycle using executable depth, spread, fees, partial fills, latency and stale-book safeguards; integrate risk checks into every opening path.
+7. Add end-to-end recovery, reconciliation, performance reporting and adversarial tests.
+8. Start paper exposure only after every required configuration, data, accounting, execution and risk gate has passed.
 
-Kolshe is the designated venue, but its exact official identity must be verified before venue integration. The agents have standing authority to select conservative, versioned virtual-account, execution and risk defaults without further routine human guidance. These are simulation conventions, not real funds or exchange-account settings. Until the official venue identity and all critical settings/tests are complete, the system must remain in a non-trading research/data-observation state.
+The historical `config/simulation-policy-v1.toml` is a provisional Kolshe/linear-perpetual policy artifact. Preserve it as historical evidence; do not activate it or reinterpret it as a Polymarket policy. Create a new versioned policy for Polymarket only after its assumptions and accounting semantics are independently specified and tested.
 
 ## Safety boundary
 
-- Paper trading only. No real-money orders, transfers or withdrawals.
-- No new paper exposure until initial capital, account currency, venue, risk policy, data source and execution assumptions are explicitly configured and validated.
+- Paper simulation only. No real-money orders, transfers, withdrawals, wallet connections or signing.
+- Polymarket integration must remain public/read-only.
+- No paper exposure until initial virtual equity, accounting currency, venue data, market constraints, execution assumptions and risk controls are explicitly configured and validated.
 - Never store credentials or secret values in source control.
 - Preserve all historical account events and performance records.
-- Any eventual live-market adapter must be separated from real trading endpoints and credentials.
+- Do not infer successful CI from workflow existence; verify a completed run for the exact commit.
