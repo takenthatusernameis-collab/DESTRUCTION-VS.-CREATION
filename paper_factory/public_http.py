@@ -7,13 +7,23 @@ from __future__ import annotations
 
 import json
 from typing import Any, Callable
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class PublicDataTransportError(RuntimeError):
     """Raised when a public market-data request fails validation or transport."""
+
+
+class _RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _default_opener(request: Request, timeout: int):
+    # Reject redirects before following them; post-response checks would be too late.
+    return build_opener(_RejectRedirects()).open(request, timeout=timeout)
 
 
 class PublicJsonClient:
@@ -26,7 +36,7 @@ class PublicJsonClient:
         routes: dict[str, str],
         timeout_seconds: int = 10,
         max_response_bytes: int = 2_000_000,
-        opener: Callable = urlopen,
+        opener: Callable | None = None,
     ):
         parsed = urlsplit(base_url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -47,10 +57,11 @@ class PublicJsonClient:
             raise ValueError("max_response_bytes must be between 1024 and 50000000")
         self.base_url = f"https://{parsed.netloc}"
         self.host = parsed.hostname.lower()
+        self.netloc = parsed.netloc.lower()
         self.routes = dict(routes)
         self.timeout_seconds = timeout_seconds
         self.max_response_bytes = max_response_bytes
-        self.opener = opener
+        self.opener = opener or _default_opener
 
     def _url(self, route_key: str, params: dict[str, Any] | None) -> str:
         if route_key not in self.routes:
@@ -83,7 +94,7 @@ class PublicJsonClient:
         try:
             with self.opener(request, timeout=self.timeout_seconds) as response:
                 final = urlsplit(response.geturl())
-                if final.scheme != "https" or not final.hostname or final.hostname.lower() != self.host:
+                if final.scheme != "https" or not final.hostname or final.netloc.lower() != self.netloc:
                     raise PublicDataTransportError("cross-origin or non-HTTPS redirect rejected")
                 content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
                 if content_type != "application/json":
@@ -91,7 +102,7 @@ class PublicJsonClient:
                 body = response.read(self.max_response_bytes + 1)
         except PublicDataTransportError:
             raise
-        except (URLError, TimeoutError, OSError) as exc:
+        except (URLError, HTTPError, TimeoutError, OSError) as exc:
             raise PublicDataTransportError(f"public market-data GET failed: {exc}") from exc
         if len(body) > self.max_response_bytes:
             raise PublicDataTransportError("market-data response exceeds configured size limit")
