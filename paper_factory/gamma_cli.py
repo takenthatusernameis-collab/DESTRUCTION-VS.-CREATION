@@ -1,0 +1,125 @@
+"""Run a resumable, public-read-only Polymarket Gamma catalogue scan."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Callable
+
+from .gamma_scan import run_gamma_catalogue
+from .gamma_store import GammaDiscoveryStore
+from .polymarket import GammaDiscoveryAdapter
+from .public_http import PublicJsonClient
+
+GAMMA_BASE_URL = "https://gamma-api.polymarket.com"
+GAMMA_ROUTES = {
+    "events": "/events/keyset",
+    "markets": "/markets/keyset",
+}
+
+
+def write_report_atomic(path: str | Path, payload: dict[str, Any]) -> None:
+    """Replace a JSON report atomically; never expose a partially written file."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(
+        payload, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False
+    ) + "\n"
+    temporary_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n",
+            dir=destination.parent, prefix=f".{destination.name}.",
+            suffix=".tmp", delete=False,
+        ) as handle:
+            temporary_name = handle.name
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_name, destination)
+        temporary_name = None
+    finally:
+        if temporary_name is not None:
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
+
+
+def run_and_write_report(
+    adapter_factory: Callable[[], GammaDiscoveryAdapter],
+    database_path: str | Path,
+    report_path: str | Path,
+) -> dict[str, Any]:
+    """Run/resume all eight partitions and persist only a completed scan report."""
+    store = GammaDiscoveryStore(database_path)
+    catalogue = run_gamma_catalogue(adapter_factory, store)
+    payload = {
+        "schema_version": 1,
+        "venue": "polymarket",
+        "source": "gamma-api.polymarket.com",
+        "access": "public-read-only",
+        "database_path": str(database_path),
+        "report": catalogue.to_dict(),
+    }
+    write_report_atomic(report_path, payload)
+    return payload
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Resume and reconcile all eight public Polymarket Gamma discovery partitions."
+    )
+    parser.add_argument("--database", default="runtime/polymarket-gamma.sqlite")
+    parser.add_argument("--report", default="runtime/polymarket-gamma-report.json")
+    parser.add_argument("--page-size", type=int, default=100)
+    parser.add_argument("--timeout", type=int, default=20)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.page_size <= 0:
+        print("--page-size must be positive", file=sys.stderr)
+        return 2
+    if not 1 <= args.timeout <= 120:
+        print("--timeout must be between 1 and 120 seconds", file=sys.stderr)
+        return 2
+
+    def adapter_factory() -> GammaDiscoveryAdapter:
+        client = PublicJsonClient(
+            base_url=GAMMA_BASE_URL,
+            routes=GAMMA_ROUTES,
+            timeout_seconds=args.timeout,
+        )
+        return GammaDiscoveryAdapter(client, page_size=args.page_size)
+
+    try:
+        payload = run_and_write_report(
+            adapter_factory, args.database, args.report
+        )
+    except Exception as exc:
+        # The SQLite checkpoint remains the restart source. Do not overwrite a
+        # previous successful report with a partial or failed scan.
+        print(
+            f"Gamma scan incomplete; committed pages remain resumable: "
+            f"{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+
+    report = payload["report"]
+    print(json.dumps({
+        "complete": report["complete"],
+        "partitions": len(report["partitions"]),
+        "raw_page_hash_count": report["raw_page_hash_count"],
+        "report_path": str(args.report),
+    }, sort_keys=True))
+    return 0 if report["complete"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
