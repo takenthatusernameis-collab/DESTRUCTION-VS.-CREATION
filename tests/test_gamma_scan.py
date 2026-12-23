@@ -4,7 +4,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from paper_factory.gamma_store import GammaDiscoveryStore
-from paper_factory.gamma_scan import run_all_gamma_partitions, run_gamma_partition
+from paper_factory.gamma_scan import (run_all_gamma_partitions, run_gamma_partition,
+                                       run_gamma_catalogue)
 from paper_factory.polymarket import GammaDiscoveryAdapter
 
 
@@ -114,6 +115,31 @@ class GammaScanTests(unittest.TestCase):
                  for v in ("v1", "v2") for closed in (False, True)},
             )
             self.assertTrue(all(result.complete for result in results))
+
+
+    def test_catalogue_runner_reconciles_all_partitions_and_reports_page_hashes(self):
+        class EmptyClient(FakeGammaClient):
+            def get_json(self, route, params):
+                self.calls.append((route, params["version"], params["closed"], None))
+                return {route: [], "next_cursor": None}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            clients = []
+            def factory():
+                client = EmptyClient({})
+                clients.append(client)
+                return self.adapter(client)
+
+            report = run_gamma_catalogue(factory, store)
+            payload = report.to_dict()
+            self.assertTrue(report.complete)
+            self.assertTrue(payload["reconciliation"]["complete"])
+            self.assertEqual(len(payload["partitions"]), 8)
+            self.assertEqual(payload["raw_page_hash_count"], 8)
+            self.assertTrue(all(len(item["page_hashes"]) == 1
+                                for item in payload["partitions"]))
+            self.assertEqual(payload["reconciliation"]["conflict_count"], 0)
 
 
 if __name__ == "__main__":

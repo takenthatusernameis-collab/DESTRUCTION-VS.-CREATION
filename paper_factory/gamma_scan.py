@@ -5,10 +5,11 @@ orders, creates positions, or enables paper exposure.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from .gamma_store import GammaDiscoveryStore
+from .gamma_reconcile import CatalogueReconciliation, reconcile_gamma_catalogue
 from .polymarket import GammaDiscoveryAdapter
 
 
@@ -23,6 +24,7 @@ class GammaPartitionResult:
     unique_events: int
     unique_markets: int
     unique_tokens: int
+    page_hashes: tuple[str, ...]
     complete: bool
 
 
@@ -72,6 +74,7 @@ def run_gamma_partition(
         unique_events=counts["events"],
         unique_markets=counts["markets"],
         unique_tokens=counts["tokens"],
+        page_hashes=final.page_hashes,
         complete=final.complete,
     )
 
@@ -98,3 +101,43 @@ def run_all_gamma_partitions(
                     adapter, store, collection, version, closed=closed,
                 ))
     return tuple(results)
+
+
+@dataclass(frozen=True, slots=True)
+class GammaCatalogueResult:
+    """One deterministic report joining all eight scans to reconciliation."""
+
+    partitions: tuple[GammaPartitionResult, ...]
+    reconciliation: CatalogueReconciliation
+
+    @property
+    def complete(self) -> bool:
+        return (len(self.partitions) == 8
+                and all(partition.complete for partition in self.partitions)
+                and self.reconciliation.complete)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return JSON-compatible coverage, provenance and conflict evidence."""
+        return {
+            "complete": self.complete,
+            "partitions": [asdict(partition) for partition in self.partitions],
+            "reconciliation": self.reconciliation.to_dict(),
+            "raw_page_hash_count": sum(
+                len(partition.page_hashes) for partition in self.partitions
+            ),
+        }
+
+
+def run_gamma_catalogue(
+    adapter_factory: Any,
+    store: GammaDiscoveryStore,
+) -> GammaCatalogueResult:
+    """Run/resume all eight partitions, then reconcile the persisted catalogue.
+
+    Reconciliation runs only after every partition has completed successfully.
+    Incomplete scans or request/persistence failures raise and remain resumable;
+    identity conflicts are retained in the returned report, never suppressed.
+    """
+    partitions = run_all_gamma_partitions(adapter_factory, store)
+    reconciliation = reconcile_gamma_catalogue(store.database_path)
+    return GammaCatalogueResult(partitions, reconciliation)
