@@ -80,6 +80,16 @@ class GammaDiscoveryStore:
                     raw_sha256 TEXT NOT NULL,
                     PRIMARY KEY(scan_id, market_id)
                 );
+                CREATE TABLE IF NOT EXISTS gamma_rejected_records (
+                    scan_id TEXT NOT NULL REFERENCES gamma_scans(scan_id),
+                    page_number INTEGER NOT NULL,
+                    item_index INTEGER NOT NULL,
+                    raw_json TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, page_number, item_index),
+                    FOREIGN KEY(scan_id, page_number)
+                        REFERENCES gamma_pages(scan_id, page_number)
+                );
                 CREATE TABLE IF NOT EXISTS gamma_market_events (
                     scan_id TEXT NOT NULL,
                     market_id TEXT NOT NULL,
@@ -149,8 +159,9 @@ class GammaDiscoveryStore:
             raise GammaStoreError("page, receipt and checkpoint hashes do not agree")
         if (receipt.next_cursor != checkpoint.after_cursor
                 or checkpoint.pages_completed < 1
-                or receipt.item_count != receipt.unique_count + receipt.duplicate_count
-                or receipt.unique_count != len(page.records)):
+                or receipt.item_count != receipt.unique_count + receipt.duplicate_count + receipt.rejected_count
+                or receipt.unique_count != len(page.records)
+                or receipt.rejected_count != len(page.rejected_records)):
             raise GammaStoreError("page receipt counters or cursor do not match the checkpoint")
         if (receipt.source_host != "gamma-api.polymarket.com"
                 or receipt.endpoint not in {"/events/keyset", "/markets/keyset"}
@@ -173,7 +184,8 @@ class GammaDiscoveryStore:
             "request_cursor": receipt.request_cursor, "next_cursor": receipt.next_cursor,
             "retrieved_at": receipt.retrieved_at, "page_sha256": receipt.page_sha256,
             "item_count": receipt.item_count, "unique_count": receipt.unique_count,
-            "duplicate_count": receipt.duplicate_count, "scan_complete": receipt.scan_complete,
+            "duplicate_count": receipt.duplicate_count, "rejected_count": receipt.rejected_count,
+            "scan_complete": receipt.scan_complete,
         }, sort_keys=True, separators=(",", ":"))
 
         with closing(self._connect()) as db:
@@ -212,6 +224,14 @@ class GammaDiscoveryStore:
                     (scan_id, page_number, receipt.request_cursor, receipt.next_cursor,
                      page.raw_json, digest, receipt_json, receipt.retrieved_at),
                 )
+                for rejected in page.rejected_records:
+                    db.execute(
+                        """INSERT INTO gamma_rejected_records
+                        (scan_id, page_number, item_index, raw_json, reason)
+                        VALUES (?, ?, ?, ?, ?)""",
+                        (scan_id, page_number, rejected.item_index,
+                         rejected.raw_json, rejected.reason),
+                    )
                 for record in page.records:
                     if isinstance(record, EventIdentity):
                         old = db.execute(
@@ -265,6 +285,7 @@ class GammaDiscoveryStore:
             result = {}
             for name, table in (
                 ("pages", "gamma_pages"), ("events", "gamma_events"),
+                ("rejected_records", "gamma_rejected_records"),
                 ("markets", "gamma_markets"), ("tokens", "gamma_tokens"),
             ):
                 row = db.execute(
