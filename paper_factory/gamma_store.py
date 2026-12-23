@@ -147,6 +147,11 @@ class GammaDiscoveryStore:
         if (receipt.page_sha256 != digest or not checkpoint.page_hashes
                 or checkpoint.page_hashes[-1] != digest):
             raise GammaStoreError("page, receipt and checkpoint hashes do not agree")
+        if (receipt.next_cursor != checkpoint.after_cursor
+                or checkpoint.pages_completed < 1
+                or receipt.item_count != receipt.unique_count + receipt.duplicate_count
+                or receipt.unique_count != len(page.records)):
+            raise GammaStoreError("page receipt counters or cursor do not match the checkpoint")
         if (receipt.source_host != "gamma-api.polymarket.com"
                 or receipt.endpoint not in {"/events/keyset", "/markets/keyset"}
                 or receipt.protocol_version != checkpoint.protocol_version

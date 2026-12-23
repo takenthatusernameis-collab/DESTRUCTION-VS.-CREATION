@@ -102,6 +102,9 @@ class GammaStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(GammaStoreError, "hashes do not agree"):
                 store.save_page(replace(page, raw_json='{"markets":[]}'))
             self.assertEqual(store.counts("markets", "v1", closed=False, page_size=2)["pages"], 0)
+            bad_receipt = replace(page.receipt, next_cursor="unrelated-cursor")
+            with self.assertRaisesRegex(GammaStoreError, "counters or cursor"):
+                store.save_page(replace(page, receipt=bad_receipt))
 
 
 if __name__ == "__main__":
