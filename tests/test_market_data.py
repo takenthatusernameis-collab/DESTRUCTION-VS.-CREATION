@@ -114,6 +114,56 @@ class MarketDataTests(unittest.TestCase):
         with self.assertRaises(MarketDataError):
             gateway.quotes(["BTC-USDT"], now=NOW)
 
+    def test_missing_candle_interval_rejected(self):
+        first = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=3), NOW - timedelta(minutes=2),
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        third = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[first, third]), 30)
+        with self.assertRaisesRegex(MarketDataError, "missing candle interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=3), NOW, now=NOW
+            )
+
+    def test_candle_duration_must_match_interval(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "duration does not match"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_calendar_month_interval_is_rejected_until_normalized(self):
+        gateway = MarketDataGateway(Adapter(candles=[]), 30)
+        with self.assertRaisesRegex(MarketDataError, "unsupported candle interval"):
+            gateway.candles(
+                "BTC-USDT", "1M", NOW - timedelta(days=31), NOW, now=NOW
+            )
+
+    def test_contiguous_candles_are_accepted(self):
+        first = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW - timedelta(minutes=1),
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        second = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[first, second]), 30)
+        self.assertEqual(
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            ),
+            (first, second),
+        )
+
     def test_unconfigured_adapter_fails_closed(self):
         gateway = MarketDataGateway(UnconfiguredMarketDataAdapter(), 30)
         with self.assertRaises(MarketDataError):
