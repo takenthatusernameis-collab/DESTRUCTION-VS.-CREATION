@@ -118,8 +118,8 @@ class ExecutionConfig:
             ("execution.spread_bps", self.spread_bps),
             ("execution.slippage_bps", self.slippage_bps),
         ):
-            if not value.is_finite() or value < 0:
-                blockers.append(f"{name} must be finite and nonnegative")
+            if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+                blockers.append(f"{name} must be a finite nonnegative Decimal")
         if self.maker_fee_rate > 1 or self.taker_fee_rate > 1:
             blockers.append("execution fee rates must not exceed 1 (100%)")
         _positive_int(self.latency_ms, "execution.latency_ms", blockers, minimum=0,
@@ -141,9 +141,11 @@ class RiskPolicy:
             ("risk.max_gross_notional", self.max_gross_notional),
             ("risk.max_position_notional", self.max_position_notional),
         ):
-            if not value.is_finite() or value <= 0:
-                blockers.append(f"{name} must be finite and greater than zero")
-        if self.max_position_notional > self.max_gross_notional:
+            if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
+                blockers.append(f"{name} must be a finite Decimal greater than zero")
+        if (isinstance(self.max_position_notional, Decimal)
+                and isinstance(self.max_gross_notional, Decimal)
+                and self.max_position_notional > self.max_gross_notional):
             blockers.append("risk.max_position_notional cannot exceed risk.max_gross_notional")
         _positive_int(self.max_positions, "risk.max_positions", blockers)
         for name, value in (
@@ -178,13 +180,17 @@ class PaperAccountConfig:
         blockers: list[str] = []
         if self.mode != "paper":
             blockers.append("account.mode must be exactly 'paper'; live trading is prohibited")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.account_id or ""):
+        if (not isinstance(self.account_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.account_id)):
             blockers.append("account.account_id must be an explicit stable identifier")
-        if not self.initial_capital.is_finite() or self.initial_capital <= 0:
-            blockers.append("account.initial_capital must be finite and greater than zero")
-        if not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{1,19}", self.account_currency or ""):
+        if (not isinstance(self.initial_capital, Decimal)
+                or not self.initial_capital.is_finite() or self.initial_capital <= 0):
+            blockers.append("account.initial_capital must be a finite Decimal greater than zero")
+        if (not isinstance(self.account_currency, str)
+                or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{1,19}", self.account_currency)):
             blockers.append("account.currency must be an explicit currency code")
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.venue_id or ""):
+        if (not isinstance(self.venue_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.venue_id)):
             blockers.append("account.venue_id must be an explicit venue identifier")
         if not self.product_scope or any(not isinstance(item, str) or not item.strip()
                                          for item in self.product_scope):
@@ -253,7 +259,7 @@ class PaperAccountConfig:
             quotes_path=_required_text(market.get("quotes_path"), "market_data.quotes_path", blockers),
             candles_path=_required_text(market.get("candles_path"), "market_data.candles_path", blockers),
             quote_max_age_seconds=_positive_int(market.get("quote_max_age_seconds"),
-                "market_data.quote_max_age_seconds", blockers, maximum=86_400),
+                "market_data.quote_max_age_seconds", blockers),
             request_timeout_seconds=_positive_int(market.get("request_timeout_seconds"),
                 "market_data.request_timeout_seconds", blockers, maximum=120),
             max_response_bytes=_positive_int(market.get("max_response_bytes"),
