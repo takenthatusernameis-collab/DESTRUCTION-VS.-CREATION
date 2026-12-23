@@ -180,7 +180,8 @@ def _checkpoint_complete(value: str) -> bool:
         checkpoint = json.loads(value)
     except (TypeError, json.JSONDecodeError):
         return False
-    return isinstance(checkpoint, dict) and checkpoint.get("complete") is True
+    return (isinstance(checkpoint, dict) and checkpoint.get("complete") is True
+            and checkpoint.get("rejected_records", 0) == 0)
 
 
 def _tokens_from_payload(payload: dict[str, Any]) -> tuple[tuple[str, str], ...]:
