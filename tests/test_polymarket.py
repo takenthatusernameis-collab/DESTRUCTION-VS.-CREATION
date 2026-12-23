@@ -168,7 +168,7 @@ class KeysetTests(unittest.TestCase):
             GammaDiscoveryAdapter(client)
         client.host = "gamma-api.polymarket.com"
         client.routes = {"events": "/events"}
-        with self.assertRaisesRegex(ValueError, "markets must be explicitly allowlisted"):
+        with self.assertRaisesRegex(ValueError, "Gamma route events must be explicitly allowlisted"):
             GammaDiscoveryAdapter(client)
 
         _, adapter = self.adapter({})
