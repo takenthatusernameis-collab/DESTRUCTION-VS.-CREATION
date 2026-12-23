@@ -1053,3 +1053,9 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   3. Inspect the first actual Gamma ingestion workflow run and verify cache restore/save, SQLite integrity, artifact presence, eight partition states, page hashes and rejected-record totals. Do not claim a live scan until the run and artifacts prove it.
   4. After a complete live catalogue with zero unaccounted exclusions is evidenced, implement public CLOB GET order-book and side-aware price decoding with source/retrieval timestamps, depth, tick/minimum-size and market-state checks.
 - **External boundary:** This session cannot dispatch GitHub Actions or execute a shell/networked live scan. Use the existing scheduled ingestion workflow as the authorized runtime route. No routine human guidance is expected; keep paper exposure disabled until all data, accounting, resolution, execution and risk gates pass.
+
+
+#### Implementation addendum — duplicate identity conflicts
+
+- Follow-up commits `d7144c9` and `a86aa07` close the duplicate-conflict branch in the same rejection-accounting task: a repeated event/market ID with a different canonical payload is now retained as a rejected raw record with its item index and explicit conflict reason instead of aborting before page persistence. The regression test now verifies this behavior. Identical duplicate observations remain counted separately as duplicates.
+- The exact final-head CI run remains unverified; this addendum does not claim tests passed.
