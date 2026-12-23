@@ -58,6 +58,67 @@ A successful orientation/review phase is not a substitute for implementation. Ap
 
 If no safe code change can be made, the session must still perform the most informative available diagnostic and show the evidence that makes implementation impossible. A blocker report must distinguish (a) hard external blockers, (b) missing configuration that can safely remain unset, (c) tool/runtime limitations, and (d) ordinary engineering work that the agent should complete autonomously.
 
+### Execution-environment fallback and blocker-resolution contract (mandatory)
+
+A missing local clone, shell, Python runtime or direct test runner is **not by itself a blocker**. Before stopping, discover and evaluate the execution mechanisms actually available in the current session and repository. Do not assume a capability exists merely because GitHub or another service supports it in principle.
+
+#### 1. Inventory the actual capabilities
+
+- Inspect the repository's declared CI workflows, triggers, runner images, tool/runtime versions, dependencies, commands, permissions, concurrency rules, artifacts and output retention.
+- Inspect the current session's actual tools for repository reads/writes, branch and commit operations, workflow dispatch, job/run inspection, logs, artifacts and local execution. Distinguish tools that can read workflow state from tools that can trigger workflows.
+- Inspect the repository's current branch/head, working state where exposed, recent commits, workflow enablement and latest run for the exact head SHA.
+- Record each capability as **available and tested**, **available but not tested**, **unavailable**, or **permission-denied**. Cite the concrete tool result, workflow definition or error. Do not infer write/dispatch permission from read access or from a workflow's `workflow_dispatch` declaration.
+
+#### 2. Choose the strongest safe execution route
+
+Use the first applicable route, and fall back only when it is unavailable or unsuitable:
+
+1. Run focused tests and checks in an available local/runtime environment.
+2. Use an existing repository CI workflow that already runs the required checks on the target revision.
+3. If an authorized workflow-dispatch action is actually exposed, use it for an appropriate existing workflow and inspect the resulting run. Do not treat workflow-dispatch support in GitHub's API or YAML as proof that the current session can dispatch it.
+4. If direct dispatch is unavailable but an authorized repository write path exists, make the verified, bounded repository change so the existing push-triggered CI runs on that exact commit. This is a legitimate CI route, not a substitute for tests the workflow does not contain.
+5. If the existing workflow does not exercise the required behavior, determine whether a minimal, safe, maintainable CI extension can add that check without secrets, unsafe permissions, external side effects or scope expansion. Implement it only when the check is deterministic and relevant; then verify the exact commit's run.
+6. If none of these routes can execute the needed check, complete source-level review, deterministic test design, static analysis or other independent work that the available tools genuinely support. State clearly which checks were not run.
+
+Do not create a new workflow, broaden permissions, add secrets, install privileged tooling, or modify CI merely to manufacture an execution route. A CI workflow is a declared job runner for its configured steps, not an unrestricted interactive shell or a general-purpose remote development environment. Never claim that it can execute arbitrary commands unless the repository workflow actually defines those commands.
+
+#### 3. Exhaust alternatives without looping
+
+- When a route fails, capture the exact error and identify whether the cause is missing capability, permission, configuration, transient service failure or an implementation defect.
+- Try a materially different authorized route when one exists. Do not repeat the same failed call or make cosmetic changes to trigger another attempt.
+- Prefer automated alternatives that do not require human intervention, but never bypass authentication, access controls, approvals, required user decisions or safety boundaries.
+- A missing venue, account setting, credential or risk parameter blocks only work that depends on it. Continue venue-neutral contracts, fixtures, parsers, validation, tests, documentation and other independent work.
+- Ask the user only for a decision or authorization that cannot safely be inferred and is genuinely necessary for the next meaningful step. Do not ask for manual execution when an authorized automated route is available.
+
+#### 4. Prove what the execution route established
+
+- For local checks, report the exact command, runtime/version and result.
+- For CI, inspect the run's head SHA and require an exact match to the commit being verified. Inspect job conclusions and relevant steps/logs; a workflow name, dispatch response, queued run or green run on an older SHA is not proof.
+- Confirm the workflow actually executes the relevant tests. A successful foundation suite does not prove a new integration path, venue adapter, live endpoint or operational runtime that the workflow does not exercise.
+- If a run is pending, failed, cancelled, absent or inaccessible, report that exact state. Do not label it passed.
+- Separate source inspection, static reasoning, tests actually executed, CI verification and operational verification. Never upgrade one evidence class into another.
+
+#### 5. Leave a resumable execution checkpoint
+
+When a bounded outcome remains incomplete, persist a concise checkpoint in the repository's appropriate task/status ledger or, if no suitable ledger exists, in the final report. Include:
+
+- the intended outcome and mandatory acceptance criteria;
+- completed implementation and exact files/commit;
+- each execution route investigated and its observed availability/result;
+- commands/checks actually run, exact revision, workflow/run IDs and outcomes;
+- criteria still unverified, risks and why they matter;
+- the single next executable action and any genuinely unavoidable external dependency.
+
+Update an existing ledger rather than creating duplicate status files. Never record a proposed, queued or inaccessible check as completed. The next session must resume from the checkpoint and must not repeat already-proven capability discovery without a reason.
+
+#### 6. Stop only at a demonstrated boundary
+
+A session may stop without implementation only after it has either completed the bounded outcome or demonstrated, with evidence, that no safe authorized execution route and no independent useful work remain. A tool limitation must be described narrowly: identify the missing operation, the alternatives attempted, what could still be done, and the precise next action. Do not use vague statements such as "no runtime available" when repository CI, static checks, repository writes or other independent capabilities remain unexamined.
+
+This contract does not authorize changing external automations, scheduled applications, unrelated repositories, account settings, secrets, or real-money trading. Preserve all paper-only and configuration safeguards.
+
+---
+
 ### Task-selection and completion standard
 
 ### End-to-end task completion contract (mandatory)
