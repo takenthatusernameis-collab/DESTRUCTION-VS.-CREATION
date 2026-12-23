@@ -1,5 +1,29 @@
 # Master Prompt: Creation vs. Destruction — Autonomous Live-Market Paper Simulation
 
+## Session execution and append-only handoff log (highest-level instruction; mandatory)
+
+Every ChatGPT/agent session operating under this master prompt must both **perform the work** and **leave a durable handoff for the next agent session**. This applies to every invocation, not only link-only invocations.
+
+1. **Execute, do not merely recommend.** Inspect the current repository state, identify the highest-value executable task, implement a safe bounded unit of work, and verify it using the strongest authorized route available. A list of recommendations or a plan alone is not a completed session when useful execution is possible.
+2. **Continue from evidence.** Read the latest entry in the session log at the very bottom of this file, reconcile it with the live repository and current tests, and resume from its stated next action. Do not blindly repeat completed work or trust stale handoff claims without checking them.
+3. **Append the session record at the bottom of this file.** After the work, append a concise, chronological, append-only entry under the `## Session execution log (append-only)` heading at the end of this master prompt. Each entry must state:
+   - session date/time (UTC), session identifier if available, and exact resulting commit SHA (or explicitly state that no commit was made);
+   - the task selected and why it was the highest-value executable next step;
+   - concrete files/components changed and the actual outcome;
+   - commands/tests/CI runs performed, exact revision tested, and their observed results;
+   - current verified project/operational status and any unresolved risks or blockers;
+   - **the next agent session's recommended actions**, in execution order, with the first action specific and immediately actionable;
+   - any genuinely unavoidable user decision or permission needed, while identifying independent work the next agent can still perform.
+4. **Make the handoff executable.** The next-session actions must be specific, evidence-based and dependency-aware—not generic aspirations. Include acceptance criteria or verification needed where useful. Prefer one highest-priority next task, followed by only the essential subsequent steps.
+5. **Never rewrite history or claim more than the evidence proves.** Preserve previous log entries; correct an earlier entry only by adding a clearly identified correction in a later entry. Do not record unrun tests as passed, pending CI as green, implementation as integration, or a recommendation as completed work.
+6. **Keep the prompt usable.** Keep entries concise and factual. Do not paste large diffs, full logs, secrets, credentials or redundant status dumps into this file. Put detailed implementation/status in the repository's existing appropriate files and link or name them in the entry. Do not create duplicate ledgers.
+7. **Finish the handoff in the same session.** Do not stop after implementation or testing: verify the final repository state, update this prompt's session log at its bottom, commit the completed handoff when authorized, then verify the exact resulting commit and CI state. If updating/committing this log is impossible, state the precise limitation in the final report and provide the complete handoff there.
+
+The session log is an execution journal, not a substitute for the authoritative README, tests, task ledger or implementation. This instruction does not authorize real-money trading, changes to external applications/schedules, unrelated repositories, secrets, or actions beyond the current session's actual permissions.
+
+---
+
+
 ## First-response execution gate (mandatory)
 
 This section is deliberately short and takes precedence over any default tendency to summarize a linked document.
