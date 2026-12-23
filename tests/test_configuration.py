@@ -111,6 +111,12 @@ class ConfigurationTests(unittest.TestCase):
                 with self.assertRaises(ConfigurationError):
                     PaperAccountConfig.from_mapping(raw)
 
+    def test_encoded_traversal_in_public_route_is_rejected(self):
+        raw = valid_config()
+        raw["market_data"]["quotes_path"] = "/public/%2e%2e/private/orders"
+        with self.assertRaises(ConfigurationError):
+            PaperAccountConfig.from_mapping(raw)
+
     def test_duplicate_product_scope_is_rejected(self):
         raw = valid_config()
         raw["account"]["product_scope"] = ["linear", "linear"]
