@@ -5,9 +5,9 @@ module deliberately does not choose a venue or infer product semantics.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-import re
 from decimal import Decimal, InvalidOperation
 from typing import Protocol, Sequence
 
@@ -34,7 +34,7 @@ def _aware(value: datetime, name: str) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-_FIXED_INTERVAL = re.compile(r"([1-9][0-9]*)(s|m|h|d|w)\\Z")
+_FIXED_INTERVAL = re.compile(r"([1-9][0-9]*)(s|m|h|d|w)\Z")
 _INTERVAL_SECONDS = {
     "s": 1,
     "m": 60,
