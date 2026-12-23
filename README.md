@@ -18,12 +18,12 @@ See [MASTER_PROMPT.md](MASTER_PROMPT.md). It is the authoritative implementation
 - SQLite event ledger with unique event IDs, idempotent appends, ordered events and a SHA-256 hash chain.
 - Exact-value discipline: ledger payloads reject binary floating-point values; financial values are stored as decimal strings.
 - Deterministic account projection for **single-currency linear derivatives only**: explicit paper-account initialization, fills, average entry price, partial closes, position reversals, realized/unrealized P&L, fees, funding and gross/net notional.
-- Strict account/risk/execution configuration contract. Capital, currency, venue, product scope, public data routes, execution costs and risk limits are all explicit requirements. Unknown keys, live mode, invalid values and unsafe URLs are rejected.
-- The example TOML is intentionally incomplete; it is a template, not an active configuration.
+- Strict account, market-data, execution and risk configuration validation. Capital, currency, venue, product scope, public data routes, execution costs and risk limits must be explicitly supplied. Unknown keys, live mode, invalid values and unsafe URLs are rejected.
+- The example TOML is intentionally incomplete; it is a template, not an active configuration. Passing configuration validation is not equivalent to runtime readiness.
 - Venue-neutral normalized instrument, quote and candle contracts with duplicate, timestamp, freshness, OHLC and completeness checks.
 - HTTPS-only public JSON GET transport with configured-route allowlisting, no authentication header, no write methods, no redirects and response-size/content-type checks.
 - Deterministic additive-exposure risk gate for gross leverage, gross notional, per-position notional, maximum open positions, daily loss and drawdown. It grants no offset/hedge credit.
-- Tests cover session persistence/concurrency, ledger idempotency/tamper detection, account P&L and replay, strict configuration, market-data integrity, transport restrictions and pre-trade risk limits.
+- Red-team tests cover session persistence/concurrency, ledger idempotency/tamper detection, account P&L and replay, strict configuration, market-data integrity, transport restrictions and pre-trade risk limits.
 
 Run the suite from the repository root:
 
@@ -31,7 +31,7 @@ Run the suite from the repository root:
 
 The hash chain is a tamper-evidence check, not an external immutable backup. A trusted out-of-band checkpoint is still required to detect an attacker rewriting or truncating the entire database history.
 
-The account projection is not a spot-accounting engine, does not support FX conversion, does not enforce margin or order risk limits, and is not an execution simulator. The additive risk gate is not yet integrated with an order/execution engine. The public JSON transport does not itself decode any venue's proprietary payload into the normalized market-data models. Those functions require separate instrument-aware implementations and tests.
+The account projection is not a spot-accounting engine, does not support FX conversion, does not enforce margin or order risk limits, and is not an execution simulator. The additive risk gate is not yet integrated with an order/execution engine. The public JSON transport does not itself decode any venue's response schema into normalized market-data models. These components are foundation primitives, not a complete account system.
 
 ## Continuous integration
 
@@ -45,16 +45,15 @@ The live paper simulation has not been implemented or started. No market data ha
 
 Still required:
 
-- Explicitly selected venue and validated, venue-specific public market-data adapter/decoder.
-- Reconciled instrument catalogue and production data-quality/coverage manifest.
-- Configured initial virtual capital, account currency, product scope and risk limits.
-- Instrument-specific contract, fee, funding, margin and liquidation mechanics.
-- Paper order lifecycle and conservative fill simulator with partial fills, latency and slippage.
-- Integration of configuration and deterministic risk checks into every opening order path.
-- Complete equity, exposure, drawdown and strategy attribution reporting.
-- Research/strategy lifecycle and autonomous agent runtime.
-- Durable scheduler, five-minute observation loop and idempotent daily decision cycle.
-- End-to-end recovery, outage and no-real-order red-team tests.
+1. Explicitly confirm the venue and product scope.
+2. Implement and independently test that venue's official public market-data adapter/decoder and instrument catalogue reconciliation.
+3. Populate and validate initial virtual capital, account currency, product scope, execution assumptions and quantitative risk limits from explicit approved values.
+4. Implement instrument-specific contract, fee, funding, precision, margin and liquidation mechanics.
+5. Implement a paper order lifecycle and conservative fill simulator with latency, spread, slippage, partial fills and restart recovery.
+6. Integrate the deterministic risk gate into every opening-order path and implement instrument-aware risk checks.
+7. Produce complete equity, exposure, drawdown and strategy attribution reports.
+8. Add the research/strategy lifecycle and autonomous runtime.
+9. Add the five-minute observation loop, idempotent daily decision cycle and operational recovery tests.
 
 No venue, account values, execution assumptions or risk limits are selected by this repository. Do not invent them. Until all critical settings and tests are complete, the system must remain in a non-trading research/data-observation state.
 
