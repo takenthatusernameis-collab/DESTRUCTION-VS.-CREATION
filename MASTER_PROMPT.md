@@ -800,3 +800,20 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   3. Continue independent research on the exact Kolshe identity using authoritative exchange-owned sources. If no authoritative perpetual venue can be verified, record the evidence gap and leave venue-specific integration disabled; do not ask the user to resolve routine ambiguity.
   4. Keep README and the implementation baseline synchronized with verified behavior, then append a new evidence-based handoff at the bottom of this file.
 - **Human guidance:** None expected for routine implementation. Genuine external identity/API or permission limitations remain isolated blockers; no manual intervention is requested.
+
+
+### 2026-12-23 — reject scalar quote-request containers
+
+- **Session time:** 2026-12-23 08:02 UTC. **Implementation commits:** `a0a3835d194bca6480153429b61c77ad434177457369a7622743ec7464647861` (gateway validation) and `42e72045b2c0b8d60cbf5f2b6ecf15fe344b0cee8ec47c948901fc3f868bba15` (regression tests).
+- **Task and rationale:** Continue the latest market-data hardening work after verifying the preceding exact-head CI. The gateway accepted a scalar string as `Sequence[str]`, silently interpreting `"BTC-USDT"` as seven separate instrument identifiers. It also accepted bytes/bytearray and non-sequence iterables inconsistently with the declared contract.
+- **Changes:** `MarketDataGateway.quotes` now rejects non-sequence containers and scalar string/bytes/bytearray inputs before tuple conversion. Added regression coverage for string, bytes, bytearray, `None` and integer inputs. Existing valid list/tuple requests and downstream quote validation are unchanged.
+- **Verification:** Prior main commit `858c0c283d44f4395f2bc1a968b0a4e0800f836173647ce9550c3d5d4267e9d9` had Foundation tests run `51281652874` completed successfully; its job steps confirmed both compilation and unit tests passed. The new implementation/test commits are on main, but no push-triggered workflow run was returned for exact test commit `42e72045b2c0b8d60cbf5f2b6ecf15fe344b0cee8ec47c948901fc3f868bba15` at handoff time. No local test runner is available in this session. Do not claim the new regression passed until exact-head CI is observed.
+- **Kolshe identity research:** Current search results surfaced authoritative Kalshi documentation at https://docs.kalshi.com/welcome describing a Perps API (REST, WebSocket and FIX), and Kalshi's institutional site describes perpetual futures. However, the verified name is **Kalshi**, not the user-designated spelling **Kolshe**. This is not sufficient evidence that they are the same entity. Preserve Kolshe as the mandate, do not silently substitute Kalshi, and keep venue-specific integration/exposure disabled unless authoritative evidence resolves the exact identity.
+- **Current status:** The quote request boundary is hardened in source and has dedicated regression tests; their execution is pending exact-head CI. The repository remains foundation-only, non-operational and paper-only. No exchange integration, credentials, real-money capability or external automation was changed.
+- **Next agent session — recommended actions:**
+  1. Inspect push-triggered Foundation tests for exact commit `42e72045b2c0b8d60cbf5f2b6ecf15fe344b0cee8ec47c948901fc3f868bba15`; inspect compile and unit-test steps/logs and repair any failure before proceeding.
+  2. If exact-head CI passes, continue with distinct market-data model-field and timestamp edge cases; avoid duplicating existing invariants.
+  3. Continue authoritative Kolshe identity research. Treat Kalshi as a spelling-near-match only, not a confirmed venue identity; do not build a Kalshi adapter without evidence that it is the user's intended Kolshe.
+  4. Continue venue-neutral virtual-account policy and accounting/execution acceptance work without enabling exposure.
+  5. Append the next evidence-based handoff at the bottom of this file.
+- **Human guidance:** None expected for routine implementation. The exact Kolshe identity is an external evidence blocker, not a request for routine user intervention.
