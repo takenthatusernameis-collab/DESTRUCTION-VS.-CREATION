@@ -17,10 +17,10 @@ See [MASTER_PROMPT.md](MASTER_PROMPT.md). It is the authoritative implementation
 - A session retry or restart reuses the previously persisted assignment. Concurrent duplicate starts are idempotent.
 - SQLite event ledger with unique event IDs, idempotent appends, ordered events and a SHA-256 hash chain.
 - Exact-value discipline: ledger payloads reject binary floating-point values; financial values are stored as decimal strings.
-- Deterministic account projection for **single-currency linear derivatives only**: explicit paper-account initialization, fills, average entry price, partial closes, position reversals, realized/unrealized P&L, fees, funding and gross/net notional.
+- Deterministic account projection for **single-currency linear derivatives only**: explicit paper-account initialization, fills, average entry price, partial closes, position reversals, realized/unrealized P&L, fees, funding and gross/net notional. Every fill invalidates the affected position's previous mark; equity and exposure valuation remain unavailable until a later mark event is recorded.
 - Strict account, market-data, execution and risk configuration validation. Capital, currency, venue, product scope, public data routes, execution costs and risk limits must be explicitly supplied. Unknown keys, live mode, invalid values and unsafe URLs are rejected.
 - The example TOML is intentionally incomplete; it is a template, not an active configuration. Passing configuration validation is not equivalent to runtime readiness.
-- Venue-neutral normalized instrument, quote and candle contracts with duplicate, timestamp, freshness, OHLC and completeness checks.
+- Venue-neutral normalized instrument, quote and candle contracts with duplicate catalogue/quote checks, complete coverage of requested quotes, timestamp/freshness checks, OHLC validation, and chronological non-overlap checks for candles. The generic candle gateway does not infer missing intervals or prove pagination/source completeness.
 - HTTPS-only public JSON GET transport with configured-route allowlisting, no authentication header, no write methods, no redirects and response-size/content-type checks.
 - Deterministic additive-exposure risk gate for gross leverage, gross notional, per-position notional, maximum open positions, daily loss and drawdown. It grants no offset/hedge credit.
 - Red-team tests cover session persistence/concurrency, ledger idempotency/tamper detection, account P&L and replay, strict configuration, market-data integrity, transport restrictions and pre-trade risk limits.
