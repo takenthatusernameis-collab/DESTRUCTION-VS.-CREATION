@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
@@ -47,9 +47,13 @@ class PublicJsonClient:
             raise ValueError("routes must explicitly define instruments, quotes and candles")
         for key, route in routes.items():
             parsed_route = urlsplit(route)
-            if (not route.startswith("/") or parsed_route.scheme or parsed_route.netloc
+            decoded_path = unquote(parsed_route.path)
+            if (not route.startswith("/") or route.startswith("//")
+                    or parsed_route.scheme or parsed_route.netloc
                     or parsed_route.query or parsed_route.fragment
-                    or ".." in parsed_route.path.split("/")):
+                    or "\\" in decoded_path
+                    or any(ord(char) < 32 for char in decoded_path)
+                    or any(segment in (".", "..") for segment in decoded_path.split("/"))):
                 raise ValueError(f"{key} route must be a safe absolute path")
         if timeout_seconds <= 0 or timeout_seconds > 120:
             raise ValueError("timeout_seconds must be between 1 and 120")
