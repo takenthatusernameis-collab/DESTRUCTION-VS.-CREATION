@@ -1065,3 +1065,9 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
 
 - Added a SQLite restart regression test in commit `7505bc2`: a page with one malformed market is committed, its v2 checkpoint is reloaded, the next cursor is fetched and committed by a fresh adapter, and the test asserts that the rejected count/raw row persist while valid subsequent markets are ingested.
 - The latest repository head after this test addition is `7505bc25675a9a04fba06d0a500d248981e3aec87b01ccd20ab8beacbaba8cdc`. Exact-head CI is pending verification; no test pass is claimed.
+
+
+#### Verification correction — exact-head Foundation CI
+
+- GitHub Actions Foundation run **51300803810** (#141) completed successfully for exact implementation/handoff SHA `100054cbeb5ec636c3389d5093c01a6a5eec7b25d02c77464cb90035b418ae52`. The workflow's compile step passed and the full unit suite reported **140 tests passed** (`Ran 140 tests`, success). This validates the parser, SQLite rejection persistence, restart regression, partition/reconciliation completeness changes and documentation as of that exact SHA. No local test run is claimed.
+- The separate live Gamma ingestion workflow has not been dispatched or verified; no live catalogue completeness or runtime artifact is claimed.
