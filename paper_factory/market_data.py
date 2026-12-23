@@ -186,8 +186,36 @@ class MarketDataGateway:
         self.adapter = adapter
         self.quote_max_age_seconds = quote_max_age_seconds
 
+    def _adapter_items(self, method_name: str, expected_type: type, *args) -> tuple:
+        """Normalize adapter failures and reject malformed collection contracts."""
+        try:
+            method = getattr(self.adapter, method_name)
+            result = method(*args)
+        except Exception as exc:
+            raise MarketDataError(
+                f"market-data adapter {method_name} failed ({type(exc).__name__})"
+            ) from exc
+        if not isinstance(result, Sequence) or isinstance(result, (str, bytes, bytearray)):
+            raise MarketDataError(
+                f"market-data adapter {method_name} must return a sequence"
+            )
+        try:
+            items = tuple(result)
+        except Exception as exc:
+            raise MarketDataError(
+                f"market-data adapter {method_name} returned an unreadable sequence "
+                f"({type(exc).__name__})"
+            ) from exc
+        for index, item in enumerate(items):
+            if not isinstance(item, expected_type):
+                raise MarketDataError(
+                    f"market-data adapter {method_name} item {index} must be "
+                    f"{expected_type.__name__}"
+                )
+        return items
+
     def instruments(self) -> tuple[Instrument, ...]:
-        items = tuple(self.adapter.get_instruments())
+        items = self._adapter_items("get_instruments", Instrument)
         seen: set[str] = set()
         for item in items:
             item.validate()
@@ -202,7 +230,7 @@ class MarketDataGateway:
             raise MarketDataError("requested instrument_ids must be a non-empty sequence")
         if len(set(requested)) != len(requested):
             raise MarketDataError("requested instrument_ids contain duplicates")
-        quotes = tuple(self.adapter.get_quotes(requested))
+        quotes = self._adapter_items("get_quotes", Quote, requested)
         by_id: dict[str, Quote] = {}
         for quote in quotes:
             if quote.instrument_id in by_id:
@@ -230,7 +258,7 @@ class MarketDataGateway:
                 "candle query window must contain an exact whole number of intervals"
             )
         expected_count = int(window_seconds // interval_seconds)
-        candles = tuple(self.adapter.get_candles(instrument_id, interval, start_utc, end_utc))
+        candles = self._adapter_items("get_candles", Candle, instrument_id, interval, start_utc, end_utc)
         if not candles:
             raise MarketDataError("no candles returned for requested time window")
         first_open = _aware(candles[0].opened_at, "first candle opened_at")
