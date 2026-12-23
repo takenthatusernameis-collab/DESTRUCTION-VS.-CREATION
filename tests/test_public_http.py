@@ -4,7 +4,12 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request
 
-from paper_factory.public_http import PublicDataTransportError, PublicJsonClient, _RejectRedirects
+from paper_factory.public_http import (
+    PublicDataTransportError,
+    PublicJsonClient,
+    PublicResponseSizeLimitError,
+    _RejectRedirects,
+)
 
 
 class FakeHeaders(dict):
@@ -135,7 +140,7 @@ class PublicHttpTests(unittest.TestCase):
             opener=opener,
         )
         with self.assertRaisesRegex(
-            PublicDataTransportError, "decompressed.*size limit"
+            PublicResponseSizeLimitError, "decompressed.*size limit"
         ):
             client.get_instruments()
 

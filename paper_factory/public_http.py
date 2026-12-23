@@ -20,6 +20,10 @@ class PublicDataTransportError(RuntimeError):
     """Raised when a public market-data request fails validation or transport."""
 
 
+class PublicResponseSizeLimitError(PublicDataTransportError):
+    """Raised when a public response exceeds its compressed or expanded size cap."""
+
+
 class _RejectRedirects(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -34,7 +38,7 @@ def _read_bounded_body(response: Any, max_bytes: int) -> bytes:
     """Read identity/gzip JSON bodies with compressed and expanded size bounds."""
     encoded = response.read(max_bytes + 1)
     if len(encoded) > max_bytes:
-        raise PublicDataTransportError("compressed market-data response exceeds configured size limit")
+        raise PublicResponseSizeLimitError("compressed market-data response exceeds configured size limit")
 
     content_encoding = response.headers.get("Content-Encoding", "").strip().lower()
     if content_encoding in ("", "identity"):
@@ -54,7 +58,7 @@ def _read_bounded_body(response: Any, max_bytes: int) -> bytes:
                     break
                 total += len(chunk)
                 if total > max_bytes:
-                    raise PublicDataTransportError(
+                    raise PublicResponseSizeLimitError(
                         "decompressed market-data response exceeds configured size limit"
                     )
                 chunks.append(chunk)

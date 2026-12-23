@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from .public_http import PublicResponseSizeLimitError
+
 
 class GammaDiscoveryError(ValueError):
     """Raised when a Gamma response or resumable scan state is unsafe."""
@@ -313,6 +315,7 @@ class GammaPageReceipt:
     next_cursor: str | None
     retrieved_at: str
     page_sha256: str
+    request_limit: int
     item_count: int
     unique_count: int
     duplicate_count: int
@@ -381,20 +384,35 @@ class GammaDiscoveryAdapter:
         seen = dict(state.seen_fingerprints)
         cursor_history = set(state.cursor_history)
         cursor = state.after_cursor
+        effective_page_size = self.page_size
         while True:
-            request_cursor = cursor
-            params: dict[str, Any] = {
-                "limit": self.page_size, "version": protocol_version, "closed": closed,
-            }
-            if cursor is not None:
-                params["after_cursor"] = cursor
-            try:
-                raw_page = self.client.get_json(collection, params)
-            except Exception as exc:
-                raise GammaDiscoveryError(
-                    f"Gamma {collection} keyset request failed: "
-                    f"{type(exc).__name__}: {exc}"
-                ) from exc
+                request_cursor = cursor
+            # Keep the durable scan identity/page_size stable while allowing
+            # individual oversized pages to be retried with a smaller limit.
+            # The opaque keyset cursor is reused unchanged for every retry.
+            while True:
+                params: dict[str, Any] = {
+                    "limit": effective_page_size,
+                    "version": protocol_version,
+                    "closed": closed,
+                }
+                if cursor is not None:
+                    params["after_cursor"] = cursor
+                try:
+                    raw_page = self.client.get_json(collection, params)
+                    break
+                except PublicResponseSizeLimitError as exc:
+                    if effective_page_size <= 1:
+                        raise GammaDiscoveryError(
+                            f"Gamma {collection} keyset page exceeds the configured "
+                            f"response-size limit even at limit=1: {exc}"
+                        ) from exc
+                    effective_page_size = max(1, effective_page_size // 2)
+                except Exception as exc:
+                    raise GammaDiscoveryError(
+                        f"Gamma {collection} keyset request failed: "
+                        f"{type(exc).__name__}: {exc}"
+                    ) from exc
             if not isinstance(raw_page, Mapping):
                 raise GammaDiscoveryError("Gamma keyset response must be an object")
             items = raw_page.get(collection)
@@ -450,9 +468,20 @@ class GammaDiscoveryAdapter:
                 rejected_records=state.rejected_records + len(rejected),
             )
             receipt = GammaPageReceipt(
-                "gamma-api.polymarket.com", self.ROUTES[collection], protocol_version,
-                closed, request_cursor, next_cursor, retrieved_at, page_hash,
-                len(items), len(records), duplicate_count, len(rejected), complete,
+                source_host="gamma-api.polymarket.com",
+                endpoint=self.ROUTES[collection],
+                protocol_version=protocol_version,
+                closed=closed,
+                request_cursor=request_cursor,
+                next_cursor=next_cursor,
+                retrieved_at=retrieved_at,
+                page_sha256=page_hash,
+                request_limit=effective_page_size,
+                item_count=len(items),
+                unique_count=len(records),
+                duplicate_count=duplicate_count,
+                rejected_count=len(rejected),
+                scan_complete=complete,
             )
             scanned = GammaScanPage(tuple(records), receipt, new_state, raw_json, tuple(rejected))
             if on_page is not None:

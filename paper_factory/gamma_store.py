@@ -163,6 +163,12 @@ class GammaDiscoveryStore:
                 or receipt.unique_count != len(page.records)
                 or receipt.rejected_count != len(page.rejected_records)):
             raise GammaStoreError("page receipt counters or cursor do not match the checkpoint")
+        if (isinstance(receipt.request_limit, bool)
+                or not isinstance(receipt.request_limit, int)
+                or receipt.request_limit < 1
+                or receipt.request_limit > checkpoint.page_size
+                or receipt.item_count > receipt.request_limit):
+            raise GammaStoreError("page receipt request_limit is inconsistent with the scan")
         if (receipt.source_host != "gamma-api.polymarket.com"
                 or receipt.endpoint not in {"/events/keyset", "/markets/keyset"}
                 or receipt.protocol_version != checkpoint.protocol_version
@@ -183,6 +189,7 @@ class GammaDiscoveryStore:
             "protocol_version": receipt.protocol_version, "closed": receipt.closed,
             "request_cursor": receipt.request_cursor, "next_cursor": receipt.next_cursor,
             "retrieved_at": receipt.retrieved_at, "page_sha256": receipt.page_sha256,
+            "request_limit": receipt.request_limit,
             "item_count": receipt.item_count, "unique_count": receipt.unique_count,
             "duplicate_count": receipt.duplicate_count, "rejected_count": receipt.rejected_count,
             "scan_complete": receipt.scan_complete,

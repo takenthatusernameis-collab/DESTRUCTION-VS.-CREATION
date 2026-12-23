@@ -6,6 +6,7 @@ from pathlib import Path
 
 from paper_factory.polymarket import GammaDiscoveryAdapter
 from paper_factory.gamma_store import GammaDiscoveryStore, GammaStoreError
+from paper_factory.public_http import PublicResponseSizeLimitError
 
 
 class FakeGammaClient:
@@ -70,6 +71,76 @@ class GammaStoreTests(unittest.TestCase):
             self.assertTrue(store.load_checkpoint(
                 "markets", "v1", closed=False, page_size=2
             ).complete)
+
+    def test_adaptive_request_limit_is_audited_and_checkpoint_resumes(self):
+        class SizeLimitedClient(FakeGammaClient):
+            def __init__(self, pages):
+                super().__init__(pages)
+                self.calls = []
+
+            def get_json(self, route, params):
+                self.calls.append(dict(params))
+                if params["limit"] > 25:
+                    raise PublicResponseSizeLimitError("decompressed response too large")
+                return super().get_json(route, params)
+
+        clock = lambda: datetime(2026, 12, 23, tzinfo=timezone.utc)
+        first_client = SizeLimitedClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market("m1")],
+                "next_cursor": "cursor-1",
+            },
+        })
+        first_adapter = GammaDiscoveryAdapter(first_client, page_size=100, clock=clock)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            first_page = next(first_adapter.iter_keyset(
+                "markets", "v1", closed=False, on_page=store.save_page
+            ))
+            self.assertEqual(first_client.calls and
+                             [call["limit"] for call in first_client.calls],
+                             [100, 50, 25])
+            self.assertEqual(first_page.receipt.request_limit, 25)
+            self.assertEqual(first_page.checkpoint.page_size, 100)
+
+            import sqlite3
+            db = sqlite3.connect(Path(tmp) / "gamma.sqlite")
+            try:
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages"
+                ).fetchone()[0])
+            finally:
+                db.close()
+            self.assertEqual(receipt["request_limit"], 25)
+
+            checkpoint = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=100
+            )
+            resumed_client = SizeLimitedClient({
+                ("markets", "v1", False, "cursor-1"): {
+                    "markets": [sample_market("m2")],
+                    "next_cursor": None,
+                },
+            })
+            resumed_adapter = GammaDiscoveryAdapter(
+                resumed_client, page_size=100, clock=clock
+            )
+            second_page = next(resumed_adapter.iter_keyset(
+                "markets", "v1", closed=False,
+                checkpoint=checkpoint, on_page=store.save_page,
+            ))
+            self.assertEqual(
+                [call["limit"] for call in resumed_client.calls],
+                [100, 50, 25],
+            )
+            self.assertEqual(resumed_client.calls[-1]["after_cursor"], "cursor-1")
+            self.assertEqual(second_page.receipt.request_limit, 25)
+            self.assertTrue(second_page.checkpoint.complete)
+            self.assertEqual(
+                store.counts("markets", "v1", closed=False, page_size=100)["markets"],
+                2,
+            )
 
     def test_persists_rejected_raw_items_and_validation_reasons(self):
         client = FakeGammaClient({

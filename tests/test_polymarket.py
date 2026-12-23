@@ -6,6 +6,7 @@ from paper_factory.polymarket import (
     EventIdentity, GammaCheckpoint, GammaDiscoveryAdapter,
     GammaDiscoveryError, MarketIdentity,
 )
+from paper_factory.public_http import PublicResponseSizeLimitError
 
 
 class FakeGammaClient:
@@ -131,6 +132,39 @@ class KeysetTests(unittest.TestCase):
         self.assertEqual(resumed[0].receipt.duplicate_count, 1)
         self.assertEqual(resumed[0].checkpoint.duplicate_records, 1)
         self.assertEqual(client2.calls[0][1]["after_cursor"], "next-1")
+
+    def test_oversized_keyset_page_adapts_limit_and_preserves_cursor(self):
+        class SizeLimitedClient:
+            host = "gamma-api.polymarket.com"
+            routes = {"events": "/events/keyset", "markets": "/markets/keyset"}
+
+            def __init__(self):
+                self.calls = []
+
+            def get_json(self, route, params):
+                self.calls.append(dict(params))
+                if params["limit"] > 25:
+                    raise PublicResponseSizeLimitError("decompressed response too large")
+                if params.get("after_cursor") is None:
+                    return {
+                        "events": [{"id": "e1", "markets": []}],
+                        "next_cursor": "cursor-1",
+                    }
+                return {
+                    "events": [{"id": "e2", "markets": []}],
+                    "next_cursor": None,
+                }
+
+        client = SizeLimitedClient()
+        adapter = GammaDiscoveryAdapter(client, page_size=100)
+        pages = list(adapter.iter_keyset("events", "v1", closed=False))
+
+        self.assertEqual([call["limit"] for call in client.calls], [100, 50, 25, 25])
+        self.assertEqual(client.calls[3]["after_cursor"], "cursor-1")
+        self.assertEqual([page.receipt.request_limit for page in pages], [25, 25])
+        self.assertEqual([page.checkpoint.page_size for page in pages], [100, 100])
+        self.assertEqual([page.checkpoint.pages_completed for page in pages], [1, 2])
+        self.assertTrue(pages[-1].checkpoint.complete)
 
     def test_request_error_includes_safe_cause_diagnostic(self):
         class FailingClient:
