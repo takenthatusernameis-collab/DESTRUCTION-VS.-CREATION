@@ -3,7 +3,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from paper_factory.gamma_cli import run_and_write_report, write_report_atomic
+from paper_factory.gamma_cli import (
+    GAMMA_MAX_RESPONSE_BYTES,
+    build_gamma_adapter,
+    run_and_write_report,
+    write_report_atomic,
+)
 
 
 class FakeCatalogue:
@@ -34,6 +39,31 @@ class GammaCliTests(unittest.TestCase):
             self.assertEqual(
                 [item.name for item in path.parent.iterdir()], ["report.json"]
             )
+
+    def test_gamma_adapter_uses_explicit_bounded_large_page_limit(self):
+        import paper_factory.gamma_cli as cli
+
+        captured = {}
+
+        class RecordingPublicClient:
+            host = "gamma-api.polymarket.com"
+            routes = cli.GAMMA_ROUTES
+
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+        original_client = cli.PublicJsonClient
+        try:
+            cli.PublicJsonClient = RecordingPublicClient
+            adapter = build_gamma_adapter(page_size=100, timeout_seconds=20)
+        finally:
+            cli.PublicJsonClient = original_client
+
+        self.assertEqual(adapter.page_size, 100)
+        self.assertEqual(captured["base_url"], "https://gamma-api.polymarket.com")
+        self.assertEqual(captured["timeout_seconds"], 20)
+        self.assertEqual(captured["max_response_bytes"], GAMMA_MAX_RESPONSE_BYTES)
+        self.assertEqual(GAMMA_MAX_RESPONSE_BYTES, 50_000_000)
 
     def test_run_writes_report_only_after_catalogue_returns(self):
         with tempfile.TemporaryDirectory() as tmp:

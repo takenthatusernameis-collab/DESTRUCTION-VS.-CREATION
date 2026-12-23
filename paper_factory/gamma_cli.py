@@ -20,6 +20,21 @@ GAMMA_ROUTES = {
     "markets": "/markets/keyset",
 }
 
+# Gamma keyset event pages embed nested markets and can exceed the generic
+# 2 MB response default. Keep a strict 50 MB compressed/decompressed ceiling.
+GAMMA_MAX_RESPONSE_BYTES = 50_000_000
+
+
+def build_gamma_adapter(*, page_size: int, timeout_seconds: int) -> GammaDiscoveryAdapter:
+    """Build the public Gamma adapter with an explicit bounded page-size limit."""
+    client = PublicJsonClient(
+        base_url=GAMMA_BASE_URL,
+        routes=GAMMA_ROUTES,
+        timeout_seconds=timeout_seconds,
+        max_response_bytes=GAMMA_MAX_RESPONSE_BYTES,
+    )
+    return GammaDiscoveryAdapter(client, page_size=page_size)
+
 
 def write_report_atomic(path: str | Path, payload: dict[str, Any]) -> None:
     """Replace a JSON report atomically; never expose a partially written file."""
@@ -90,12 +105,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     def adapter_factory() -> GammaDiscoveryAdapter:
-        client = PublicJsonClient(
-            base_url=GAMMA_BASE_URL,
-            routes=GAMMA_ROUTES,
+        return build_gamma_adapter(
+            page_size=args.page_size,
             timeout_seconds=args.timeout,
         )
-        return GammaDiscoveryAdapter(client, page_size=args.page_size)
 
     try:
         payload = run_and_write_report(
