@@ -718,7 +718,7 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   1. Read this entry, inspect the live `main` branch and current README/task state, and resume the highest-priority incomplete implementation task rather than repeating prompt edits.
   2. Resolve the known failing market-data regression test by inspecting its fixture and the current validation order; preserve the more-specific boundary diagnostic where correct, and do not weaken production validation to satisfy a stale assertion.
   3. Run focused and full tests, then verify CI against the exact resulting commit SHA; record exact outcomes in a new entry at the bottom of this file.
-- **Unavoidable user decision:** Kolshe is the designated perpetual venue; official identity verification and safe virtual account/risk configuration are agent-owned tasks. Do not request routine user guidance.
+- **Unavoidable user decision:** Venue/product scope and explicit paper-account/risk configuration remain user decisions. Continue venue-neutral work that does not depend on them.
 
 ### 2026-12-23 — candle coverage regression aligned with boundary validation
 
@@ -745,14 +745,14 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   1. Inspect the push-triggered Foundation tests run for the exact resulting `main` SHA; inspect job steps and logs, and fix any regression before further work.
   2. If CI passes, add adversarial tests for adapter sequences that fail during iteration and for adapter methods returning duplicate, missing, unexpected or out-of-window values, preserving existing fail-closed diagnostics.
   3. Continue the venue-neutral market-data acceptance gaps and keep README plus the repository-specific baseline synchronized with verified behavior; append the next factual handoff entry at the bottom of this file.
-- **Unavoidable user decision:** Kolshe is the designated perpetual venue; official identity verification and safe virtual account/risk configuration are agent-owned tasks. Do not request routine user guidance.
+- **Unavoidable user decision:** Venue/product scope and explicit paper-account/risk configuration remain unselected. Do not infer them; continue independent venue-neutral engineering.
 
 
 ### 2026-12-23 — verification update for adapter contract hardening
 
 - **Correction to the preceding entry:** The exact resulting `main` commit `bbe37cda6bb326d8f175553b2321e16b4db82f29e05091cffa4e46277f45aa38` was verified by Foundation tests run `51280098327`: completed successfully. Both `Compile source and tests` and `Run unit tests` steps completed successfully. The run's `head_sha` exactly matches the resulting `main` commit. The earlier statement that the CI outcome still needed checking is superseded by this verified result.
 - **Repository change set:** `paper_factory/market_data.py`, `tests/test_market_data.py`, and this prompt's append-only handoff. No README change was required because the implemented contract boundary is already consistent with its description of normalized venue-neutral validation.
-- **Next agent session:** Begin by inspecting the live `main` and this handoff. Continue with iterator-failure and adapter semantic-integrity regression tests (duplicate, missing, unexpected and out-of-window records); preserve existing specific diagnostics and rerun exact-head CI. Use Kolshe as the designated perpetual venue; verify its official identity before integration and keep exposure disabled until the safety gates pass.
+- **Next agent session:** Begin by inspecting the live `main` and this handoff. Continue with iterator-failure and adapter semantic-integrity regression tests (duplicate, missing, unexpected and out-of-window records); preserve existing specific diagnostics and rerun exact-head CI. Do not select a venue or enable paper exposure.
 
 
 ### 2026-12-23 — Kolshe venue mandate and autonomous factory delegation
