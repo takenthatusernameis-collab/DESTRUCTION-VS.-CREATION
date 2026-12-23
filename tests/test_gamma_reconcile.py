@@ -1,0 +1,100 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from paper_factory.gamma_store import GammaDiscoveryStore
+from paper_factory.gamma_reconcile import reconcile_gamma_catalogue
+
+
+class GammaReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "gamma.sqlite"
+        GammaDiscoveryStore(self.path)
+        self.db = sqlite3.connect(self.path)
+        self.addCleanup(self.db.close)
+        self.db.execute("PRAGMA foreign_keys = ON")
+        for collection in ("events", "markets"):
+            for version in ("v1", "v2"):
+                for closed in (0, 1):
+                    scan_id = f"{collection}:{version}:closed={closed}:limit=2"
+                    checkpoint = json.dumps({"complete": True})
+                    self.db.execute(
+                        """INSERT INTO gamma_scans
+                        (scan_id, collection, protocol_version, closed, page_size,
+                         checkpoint_json, updated_at)
+                        VALUES (?, ?, ?, ?, 2, ?, '2026-12-23T00:00:00+00:00')""",
+                        (scan_id, collection, version, closed, checkpoint),
+                    )
+        self.db.commit()
+
+    def add_event(self, scan_closed, event_id="e1", markets=None, slug="event"):
+        scan_id = f"events:v1:closed={scan_closed}:limit=2"
+        payload = {"id": event_id, "slug": slug, "title": "Event",
+                   "markets": [{"id": x} for x in (markets or [])]}
+        self.db.execute(
+            "INSERT INTO gamma_events VALUES (?, ?, ?, ?)",
+            (scan_id, event_id, json.dumps(payload), "a" * 64),
+        )
+
+    def add_market(self, scan_closed, market_id="m1", condition="c1",
+                   events=None, token="t1"):
+        scan_id = f"markets:v1:closed={scan_closed}:limit=2"
+        payload = {
+            "id": market_id, "conditionId": condition,
+            "events": [{"id": x} for x in (events or [])],
+            "outcomes": '["YES","NO"]',
+            "clobTokenIds": json.dumps([token, token + "-no"]),
+        }
+        self.db.execute(
+            """INSERT INTO gamma_markets
+            VALUES (?, ?, 'v1', ?, ?, ?)""",
+            (scan_id, market_id, condition, json.dumps(payload), "b" * 64),
+        )
+
+    def test_reconciles_cross_partition_links_and_duplicate_observations(self):
+        self.add_event(0, markets=["m1"])
+        self.add_event(1, markets=["m1"])
+        self.add_market(0, events=["e1"])
+        self.add_market(1, events=["e1"])
+        self.db.commit()
+
+        result = reconcile_gamma_catalogue(self.path)
+        self.assertTrue(result.complete)
+        self.assertEqual((result.partitions_expected, result.partitions_complete), (8, 8))
+        self.assertEqual((result.events, result.markets, result.outcome_tokens), (1, 1, 2))
+        self.assertEqual(result.event_market_links, 1)
+        self.assertEqual(result.orphan_event_market_references, ())
+        self.assertEqual(result.duplicate_event_observations, 1)
+        self.assertEqual(result.duplicate_market_observations, 1)
+        self.assertEqual(result.conflict_count, 0)
+
+    def test_detects_market_token_and_orphan_reference_conflicts(self):
+        self.add_event(0, markets=["m1", "missing"])
+        self.add_market(0, events=["unknown"])
+        self.add_market(1, condition="different-condition")
+        self.add_market(1, market_id="m2", condition="c2", token="t1")
+        self.db.commit()
+
+        result = reconcile_gamma_catalogue(self.path)
+        self.assertIn("m1", result.market_identity_conflicts)
+        self.assertTrue(result.token_identity_conflicts)
+        self.assertIn("event:e1->market:missing", result.orphan_event_market_references)
+        self.assertIn("market:m1->event:unknown", result.orphan_event_market_references)
+
+    def test_incomplete_partition_is_not_reported_complete(self):
+        self.db.execute(
+            "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
+            (json.dumps({"complete": False}), "markets:v2:closed=1:limit=2"),
+        )
+        self.db.commit()
+        result = reconcile_gamma_catalogue(self.path)
+        self.assertFalse(result.complete)
+        self.assertEqual(result.partitions_complete, 7)
+
+
+if __name__ == "__main__":
+    unittest.main()
