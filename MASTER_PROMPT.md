@@ -407,6 +407,24 @@ Before any recurring live-market paper session is enabled, verify that the venue
 
 The first useful implementation must make the account auditable and safe before it makes the account active.
 
+### Repository-specific implementation baseline
+
+The current repository already contains these tested foundation components:
+
+- `paper_factory/sessions.py`: uniform one-draw-per-session 1:3 Creation/Destruction assignment, persisted and idempotent across retries.
+- `paper_factory/ledger.py`: append-only SQLite event ledger with idempotent event IDs and hash-chain verification.
+- `paper_factory/account.py`: deterministic account projection for single-currency linear derivatives, including basic fills, position averaging, partial closes, reversals, fees, funding and mark-to-market. It does not support spot, FX conversion, margin or exchange-specific liquidation mechanics.
+- `paper_factory/configuration.py`: strict TOML account, venue, data, execution and risk configuration validation. `configuration_valid` means only that supplied settings pass schema/value checks; it does not mean the runtime is ready or authorized to create orders.
+- `paper_factory/market_data.py`: venue-neutral instrument, quote and candle contracts plus freshness, timestamp, duplicate and OHLC validation. It is an interface/validation layer, not a venue-specific data decoder.
+- `paper_factory/public_http.py`: configured-route HTTPS JSON GET transport with no authentication header, no write methods, no redirects and bounded responses.
+- `paper_factory/risk.py`: a conservative additive-exposure gate. It does not grant hedge/netting credit and is not yet a complete order, margin or liquidation risk engine.
+
+The blank `config/paper.example.toml` is deliberately a template. It contains no selected venue, funded starting balance or risk values. Never interpret placeholders as configured values.
+
+The next implementation tasks are to obtain/confirm the explicitly selected venue and product scope, implement and validate its official public market-data adapter, connect the configured data stream to the account, implement instrument-aware paper order execution and margin mechanics, and integrate all risk checks into every order-opening path. The current foundation must not be described as a running simulation. Until the venue and account/risk configuration are explicit and the end-to-end red-team checklist passes, no paper exposure may be opened.
+
+Keep this baseline current when material architecture changes are completed; keep the concise operational status in README.md.
+
 ## 18. Public research and standards informing this charter
 
 Use these as public methodological references, not as claims of access to proprietary institutional processes:
