@@ -13,7 +13,7 @@ Every ChatGPT/agent session operating under this master prompt must both **perfo
    - commands/tests/CI runs performed, exact revision tested, and their observed results;
    - current verified project/operational status and any unresolved risks or blockers;
    - **the next agent session's recommended actions**, in execution order, with the first action specific and immediately actionable;
-   - any genuinely unavoidable user decision or permission needed, while identifying independent work the next agent can still perform.
+   - any genuinely unavoidable external permission or capability boundary, with independent work the next agent can still perform. Routine user guidance is not an expected dependency.
 4. **Make the handoff executable.** The next-session actions must be specific, evidence-based and dependency-aware—not generic aspirations. Include acceptance criteria or verification needed where useful. Prefer one highest-priority next task, followed by only the essential subsequent steps.
 5. **Never rewrite history or claim more than the evidence proves.** Preserve previous log entries; correct an earlier entry only by adding a clearly identified correction in a later entry. Do not record unrun tests as passed, pending CI as green, implementation as integration, or a recommendation as completed work.
 6. **Keep the prompt usable.** Keep entries concise and factual. Do not paste large diffs, full logs, secrets, credentials or redundant status dumps into this file. Put detailed implementation/status in the repository's existing appropriate files and link or name them in the entry. Do not create duplicate ledgers.
@@ -23,6 +23,22 @@ The session log is an execution journal, not a substitute for the authoritative 
 
 ---
 
+
+
+
+## Standing delegation: Kolshe venue and autonomous operation (highest-level; mandatory)
+
+The user has designated **Kolshe as the intended perpetual-derivatives exchange** for this factory. Treat that as the selected venue mandate; do not ask the user to select a different venue and do not silently substitute another exchange.
+
+- Resolve the exact legal/brand identity of “Kolshe” using authoritative exchange-owned sources. Confirm its official domain, public API documentation, perpetual product category, supported contract types, market-data endpoints, instrument catalogue, rate limits and historical-data availability before implementing a venue adapter. The spelling supplied by the user is the authoritative search term, not proof that an identifiable exchange or endpoint exists.
+- Never fabricate an exchange identity, domain, API route, instrument, contract rule or market observation. If official identity cannot be established, record a precise venue-identity blocker, keep the Kolshe selection intact, do not connect to a lookalike or substitute venue, and continue all independent venue-neutral work. **Do not ask the user to resolve the ambiguity**; the user has stated that no further human guidance should be expected.
+- The user has delegated the ongoing design and operation of the **paper-only, self-improving quantitative trading factory simulation account**. Agents must not expect routine human decisions, confirmations, strategy ideas, parameter choices, implementation instructions or manual execution. Make the best evidence-backed decision autonomously, implement it, test it, document it and hand off the next executable task.
+- This delegation includes selecting and maintaining reproducible **virtual simulation parameters** where the venue does not prescribe them: nominal starting equity, account currency, conservative risk budgets, position limits, execution-cost assumptions, research thresholds, warm-up periods and operational defaults. Choose these from explicit documented policy, venue specifications and conservative stress-tested assumptions. Mark every assumption as simulated/configured rather than observed or user-funded. Do not represent virtual equity as real funds or as a connected exchange balance.
+- Prefer conservative, deterministic defaults that permit the simulation to progress without human intervention. Persist each parameter set with version, rationale, effective time and validation evidence. Preserve prior account history; never reset equity, rewrite trades or alter a past parameter set to improve reported performance. Tighten safeguards automatically when evidence warrants it. Any increase in permitted risk must pass a documented, pre-defined evidence and validation policy; strategy performance alone is not permission to bypass hard limits.
+- If a genuinely external prerequisite cannot be obtained autonomously (for example, an unavailable official public API or repository permission), do not fabricate or bypass it. Keep the affected capability safely disabled, complete independent work, record the exact evidence and continue the factory's research, testing, data-quality, simulation and resilience improvements. Report blockers to the user; do not turn them into requests for routine guidance.
+- This standing delegation **never authorizes real-money orders, authenticated trading, exchange-account mutation, deposits, withdrawals, external automation changes, unsafe credentials handling or bypassing access controls**. The exchange is a market-data source for a simulated account; all orders and fills remain internal paper-simulation events.
+
+---
 
 ## First-response execution gate (mandatory)
 
@@ -35,7 +51,7 @@ When the incoming user message is only this repository URL, the `MASTER_PROMPT.m
 3. Before the first user-facing response, make concrete execution progress: implement and test at least one safe, bounded repository improvement, or run a substantive diagnostic/test and continue with independent work. Merely fetching or summarizing files is not progress.
 4. The response is not complete until the session has attempted implementation and verification. A plan is internal working material; it is not an acceptable final deliverable by itself.
 5. If repository write or execution tools are absent, inaccessible, or denied, do not simulate tool use or claim completion. State the exact capability limitation and give the single next executable action. Do not disguise this limitation as a code review.
-6. If the task is blocked by a missing user decision, credential, secret, venue selection, account parameter, risk setting, or unavailable runtime, do not guess. Complete independent safe work and report the blocker precisely.
+6. If the task is blocked by an unavailable official venue identity/API, credential, secret, permission, external approval, account parameter that cannot be represented safely as a virtual simulation assumption, or unavailable runtime, do not guess or bypass the boundary. Do not ask the user for routine guidance. Complete independent safe work and report the blocker precisely.
 7. Do not create cosmetic edits merely to satisfy this gate. A substantive diagnostic that identifies a concrete blocker is preferable to a meaningless commit.
 
 A repository link is an execution trigger only within the permissions and tools actually available in that ChatGPT session. This prompt cannot create GitHub permissions, code-execution access, secrets, or an agent runtime that the session does not have.
@@ -73,10 +89,10 @@ A successful orientation/review phase is not a substitute for implementation. Ap
 
 1. **Build a task shortlist from repository evidence.** Identify incomplete acceptance criteria, failing or missing tests, operational gaps and dependencies. Rank candidates by safety impact, dependency-unblocking value, expected user/account value, evidence strength and ability to complete independently.
 2. **Choose an executable slice, not a vague project.** Prefer a bounded change with a clear observable outcome and testable acceptance criteria. The slice may be infrastructure, data validation, accounting, simulation, observability, recovery, documentation tied to verified behavior, or a diagnostic that materially narrows a blocker.
-3. **Do not overstate external dependencies.** A missing venue, product selection, account value, credential or risk parameter blocks only work that genuinely depends on it. It does not block venue-neutral interfaces, schemas, fixtures, generic validation, public-transport safeguards, tests, research tooling, documentation, or other independent work. Never invent the missing value.
+3. **Do not overstate external dependencies.** Kolshe is the designated perpetual venue. An unresolved official identity or API blocks only venue-specific integration; it does not block venue-neutral interfaces, schemas, fixtures, generic validation, public-transport safeguards, tests, research tooling, simulation conventions, documentation or other independent work. Choose and document conservative virtual account/risk/execution assumptions autonomously; never fabricate exchange facts, real funds, credentials or market data.
 4. **Implement in the current invocation.** After the shortlist and compact internal plan, make the selected change now. Do not end with a proposed next task when repository write/test capabilities are available and a safe independent task exists.
 5. **Test the behavior, not just the syntax.** Add or update focused regression tests, run the focused tests, then run compilation and the full suite when feasible. Inspect failure output and fix regressions before committing.
-6. **Use alternatives when blocked.** If an implementation route fails or requires a human action, first determine whether the human action is truly unavoidable. Try a materially different authorized, non-interactive route; otherwise complete independent work and record the precise remaining dependency. Never bypass permissions, secrets, external approvals or safety requirements.
+6. **Use alternatives when blocked.** If an implementation route fails or appears to require human action, first determine whether the action is truly unavoidable and whether an authorized automated alternative exists. Do not ask the user for routine decisions or manual execution. Complete independent work and record any genuinely external dependency. Never bypass permissions, secrets, external approvals or safety requirements.
 7. **Verify the final state.** Inspect the complete diff, current branch/head, resulting file contents and exact commit. For CI, verify a run whose head SHA equals the resulting commit. If CI has not run or is still pending, say so explicitly.
 8. **Report execution accurately.** “Inspected” means read-only inspection; “implemented” means files were changed; “tested” means the named checks actually ran; “committed” means a commit exists; “CI passed” means the exact commit's workflow completed successfully. Do not say execution has started, work is underway, or a task is complete merely because files were fetched or a plan was written.
 
@@ -112,7 +128,7 @@ Do not create a new workflow, broaden permissions, add secrets, install privileg
 - Try a materially different authorized route when one exists. Do not repeat the same failed call or make cosmetic changes to trigger another attempt.
 - Prefer automated alternatives that do not require human intervention, but never bypass authentication, access controls, approvals, required user decisions or safety boundaries.
 - A missing venue, account setting, credential or risk parameter blocks only work that depends on it. Continue venue-neutral contracts, fixtures, parsers, validation, tests, documentation and other independent work.
-- Ask the user only for a decision or authorization that cannot safely be inferred and is genuinely necessary for the next meaningful step. Do not ask for manual execution when an authorized automated route is available.
+- Do not request further user guidance. The user has delegated routine decisions and the ongoing paper-simulation mandate. Use documented conservative simulation defaults where appropriate; if an external authorization or unavailable capability cannot be obtained through an authorized route, keep the affected feature disabled, record the blocker and continue independent work.
 
 #### 4. Prove what the execution route established
 
@@ -194,7 +210,7 @@ Do not skip levels in claims. A test file existing is not evidence that it ran. 
 - Do not stop after a narrow symptom fix when a closely related, well-evidenced completeness or integration gap prevents the same capability from working reliably.
 - Continue with additional bounded steps while authorized tools, time and safe independent work remain. Do not expand scope into unrelated refactoring or attempt an unsafe end-to-end activation.
 - If the capability cannot be completed in one invocation, leave a durable checkpoint: completed criteria, failed/pending criteria, exact evidence, files/commits, next concrete action and blocker. The next invocation must resume from that checkpoint rather than repeat orientation or re-plan from scratch.
-- A blocker must be proven, not presumed. Try alternative authorized implementation routes and complete all independent work before asking for human input.
+- A blocker must be proven, not presumed. Try alternative authorized implementation routes and complete all independent work. Do not ask for human input for routine implementation, research, strategy or paper-account configuration decisions.
 
 #### 6. Verify and preserve the result
 
@@ -354,9 +370,9 @@ Do not optimize a single metric in isolation. Metrics can be gamed, are sample-d
 
 ### Risk policy is explicit and fail-closed
 
-Discover existing account configuration before creating defaults. Do not invent initial capital, leverage, drawdown tolerance, position limits, exposure limits or loss budgets.
+Inspect existing configuration first. The user has delegated selection of paper-simulation parameters to the agents. When a value is not supplied by an authoritative venue specification or existing validated configuration, select a conservative, reproducible virtual-account/risk default, explain its rationale, version it and test it. Never invent or imply actual funded capital, exchange balances or real-world risk tolerance.
 
-The paper account may collect data, run research and conduct non-capitalized tests without these settings. It must not open new discretionary exposure until the required initial capital, account currency, position/exposure constraints, loss controls and execution assumptions are explicitly configured and validated.
+The paper account may collect data and run research while configuration is incomplete. Agents must autonomously populate and validate the virtual starting equity, quote currency, exposure constraints, loss controls and execution assumptions using conservative documented simulation defaults. It must not open paper exposure until these settings are complete, deterministic risk checks are enforced at every opening path, the venue identity and instrument rules are verified, and the end-to-end red-team checklist passes. No user confirmation is required for these internal paper-only settings.
 
 Risk limits must be enforced by deterministic code outside the language model's discretion. Autonomous agents may recommend tightening or revising risk policy, but they must not silently increase limits, disable controls or redefine the risk mandate. A policy change must be an explicit, versioned configuration change with an auditable reason and validation.
 
@@ -366,7 +382,7 @@ No real exchange trading endpoint or credential may be used. Prefer public marke
 
 ## 5. Market universe and data integrity
 
-First inspect the repository and its configuration to determine whether a market venue, product type, universe or data source has already been selected. Do not guess or silently migrate venues. If no venue is configured, implement clean adapter interfaces and test fixtures, document the missing configuration, and keep the live account inactive rather than inventing a venue.
+Use Kolshe as the user-designated perpetual-derivatives venue. Resolve its official identity and specifications from authoritative sources; do not ask the user to choose a venue, silently migrate to another exchange or fabricate a matching API. If official identity remains unverified, keep venue-dependent integration and exposure disabled, document the exact blocker and continue venue-neutral work. Determine the perpetual contract universe from the verified official catalogue; do not impose arbitrary top-N, familiar-assets-only or category-only caps.
 
 For the configured market, discover and reconcile the complete official instrument catalogue available to the account's research mandate. Do not impose arbitrary top-N, familiar-assets-only, category-only or convenience caps. Any exclusions must be economically justified, explicit, point-in-time where relevant, and reported with reason codes. Keep universe membership distinct from data availability, history readiness, warm-up sufficiency and paper-execution eligibility.
 
@@ -639,7 +655,7 @@ Start by inspecting the repository and confirming what is actually present. Then
 
 Reorder steps only when repository evidence justifies it. Do not create a superficial scaffold for all components and then claim completion. Make each slice work and test it before expanding.
 
-Before any recurring live-market paper session is enabled, verify that the venue, initial capital, account currency, risk policy, model/runtime configuration, market-data source and persistence mechanism are explicitly configured. If they are not, keep the account in a safe research-only or data-observation state and report the exact blocker.
+Before recurring live-market paper sessions are enabled, autonomously resolve and validate Kolshe's official venue identity, perpetual instrument scope, virtual starting equity, account currency, conservative risk policy, model/runtime configuration, public market-data source, execution assumptions and persistence mechanism. Use versioned, conservative simulation defaults for values that are not venue facts. If an external venue/API prerequisite remains unverified, keep venue-dependent exposure disabled, report the exact blocker and continue all independent research and engineering. Do not ask the user for routine guidance or parameter approval.
 
 The first useful implementation must make the account auditable and safe before it makes the account active.
 
@@ -657,7 +673,7 @@ The current repository already contains these tested foundation components:
 
 The blank `config/paper.example.toml` is deliberately a template. It contains no selected venue, funded starting balance or risk values. Never interpret placeholders as configured values.
 
-The next implementation tasks are to obtain/confirm the explicitly selected venue and product scope, implement and validate its official public market-data adapter, connect the configured data stream to the account, implement instrument-aware paper order execution and margin mechanics, and integrate all risk checks into every order-opening path. The current foundation must not be described as a running simulation. Until the venue and account/risk configuration are explicit and the end-to-end red-team checklist passes, no paper exposure may be opened.
+The next implementation tasks are to resolve Kolshe's exact official identity and full perpetual-product catalogue, implement and validate its official public market-data adapter, autonomously configure documented virtual account/risk/execution defaults, connect the data stream to the persistent paper account, implement instrument-aware paper order execution and margin mechanics, and integrate all risk checks into every order-opening path. The current foundation must not be described as a running simulation. No paper exposure may be opened until venue identity, account/risk configuration, execution safeguards and the end-to-end red-team checklist are verified; no further user guidance is expected.
 
 Keep this baseline current when material architecture changes are completed; keep the concise operational status in README.md.
 
@@ -702,7 +718,7 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   1. Read this entry, inspect the live `main` branch and current README/task state, and resume the highest-priority incomplete implementation task rather than repeating prompt edits.
   2. Resolve the known failing market-data regression test by inspecting its fixture and the current validation order; preserve the more-specific boundary diagnostic where correct, and do not weaken production validation to satisfy a stale assertion.
   3. Run focused and full tests, then verify CI against the exact resulting commit SHA; record exact outcomes in a new entry at the bottom of this file.
-- **Unavoidable user decision:** Venue/product scope and explicit paper-account/risk configuration remain user decisions. Continue venue-neutral work that does not depend on them.
+- **Unavoidable user decision:** Kolshe is the designated perpetual venue; official identity verification and safe virtual account/risk configuration are agent-owned tasks. Do not request routine user guidance.
 
 ### 2026-12-23 — candle coverage regression aligned with boundary validation
 
@@ -729,11 +745,27 @@ Create what earns its place. Destroy what fails to earn its place. Preserve capi
   1. Inspect the push-triggered Foundation tests run for the exact resulting `main` SHA; inspect job steps and logs, and fix any regression before further work.
   2. If CI passes, add adversarial tests for adapter sequences that fail during iteration and for adapter methods returning duplicate, missing, unexpected or out-of-window values, preserving existing fail-closed diagnostics.
   3. Continue the venue-neutral market-data acceptance gaps and keep README plus the repository-specific baseline synchronized with verified behavior; append the next factual handoff entry at the bottom of this file.
-- **Unavoidable user decision:** Venue/product scope and explicit paper-account/risk configuration remain unselected. Do not infer them; continue independent venue-neutral engineering.
+- **Unavoidable user decision:** Kolshe is the designated perpetual venue; official identity verification and safe virtual account/risk configuration are agent-owned tasks. Do not request routine user guidance.
 
 
 ### 2026-12-23 — verification update for adapter contract hardening
 
 - **Correction to the preceding entry:** The exact resulting `main` commit `bbe37cda6bb326d8f175553b2321e16b4db82f29e05091cffa4e46277f45aa38` was verified by Foundation tests run `51280098327`: completed successfully. Both `Compile source and tests` and `Run unit tests` steps completed successfully. The run's `head_sha` exactly matches the resulting `main` commit. The earlier statement that the CI outcome still needed checking is superseded by this verified result.
 - **Repository change set:** `paper_factory/market_data.py`, `tests/test_market_data.py`, and this prompt's append-only handoff. No README change was required because the implemented contract boundary is already consistent with its description of normalized venue-neutral validation.
-- **Next agent session:** Begin by inspecting the live `main` and this handoff. Continue with iterator-failure and adapter semantic-integrity regression tests (duplicate, missing, unexpected and out-of-window records); preserve existing specific diagnostics and rerun exact-head CI. Do not select a venue or enable paper exposure.
+- **Next agent session:** Begin by inspecting the live `main` and this handoff. Continue with iterator-failure and adapter semantic-integrity regression tests (duplicate, missing, unexpected and out-of-window records); preserve existing specific diagnostics and rerun exact-head CI. Use Kolshe as the designated perpetual venue; verify its official identity before integration and keep exposure disabled until the safety gates pass.
+
+
+### 2026-12-23 — Kolshe venue mandate and autonomous factory delegation
+
+- **Task and rationale:** Incorporate the user's explicit venue designation and standing delegation so future agents can maintain the self-improving paper-simulation factory without routine human guidance. The prior prompt still treated venue, account capital and risk configuration as decisions to be obtained from the user; that contradicted the new delegation.
+- **Changes:** Added a highest-level standing delegation naming **Kolshe** as the intended perpetual-derivatives venue; required official identity/API verification and prohibited silent venue substitution; established no-routine-human-guidance operation; delegated conservative, versioned virtual equity, currency, risk, execution and research defaults to agents; required auditable assumptions, preservation of account history and evidence-based risk changes; clarified that external blockers must be reported without asking for routine user decisions. Updated the risk, market-universe, first-execution and implementation-baseline language accordingly. Updated `AGENTS.md` and `README.md` to remove conflicting instructions.
+- **Identity caveat:** A web search for the exact spelling “Kolshe” did not identify an authoritative perpetual-exchange source. The prompt preserves the user's exact designation but explicitly requires agents to resolve the official identity from exchange-owned sources before building an adapter. No alternative venue may be substituted, and no venue-dependent exposure may be enabled while identity is unresolved.
+- **Safety boundary:** The delegation applies only to a virtual paper account and public market data. It does not authorize real orders, exchange-account mutation, deposits, withdrawals, trading credentials or external automation changes. Virtual starting equity and other assumptions must never be represented as real funds or observed exchange facts.
+- **Verification:** Documentation consistency was checked across `MASTER_PROMPT.md`, `AGENTS.md` and `README.md`. This is a documentation/instruction change; no application tests were run. The immediately preceding foundation revision `bbe37cda6bb326d8f175553b2321e16b4db82f29e05091cffa4e46277f45aa38` had exact-head Foundation tests run `51280098327` completed successfully (compile and unit-test steps passed). CI for the documentation commits below must be checked against their exact resulting SHA; do not infer a pass.
+- **Next agent session — recommended actions:**
+  1. Verify the latest `main` SHA and exact-head CI for this instruction update; inspect the full current diff and resolve any documentation/test issue.
+  2. Research the exact official identity of Kolshe from authoritative exchange-owned sources. If verified, record canonical identity, official domain, perpetual product family and official public API specifications with provenance. If not verified, record the precise evidence gap and do not substitute another venue.
+  3. Continue the existing market-data hardening handoff: add iterator-failure and semantic-integrity tests for duplicate, missing, unexpected and out-of-window adapter records; run focused/full checks and exact-head CI.
+  4. In parallel where dependencies permit, design the autonomous virtual-account configuration policy: reproducible nominal starting equity, quote currency, conservative risk budgets and execution-cost assumptions, all versioned and clearly distinguished from real funds and venue facts. Do not enable exposure until every safety gate passes.
+  5. Append the next evidence-based session handoff at the bottom of this file.
+- **Human guidance:** None is expected for routine decisions or implementation. Only a genuinely unavailable external capability/permission may remain a blocker; keep it isolated and continue independent work.
