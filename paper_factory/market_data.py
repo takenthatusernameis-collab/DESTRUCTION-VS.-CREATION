@@ -240,11 +240,11 @@ class MarketDataGateway:
         quotes = self._adapter_items("get_quotes", Quote, requested)
         by_id: dict[str, Quote] = {}
         for quote in quotes:
+            quote.validate(now=now, max_age_seconds=self.quote_max_age_seconds)
             if quote.instrument_id in by_id:
                 raise MarketDataError(f"duplicate quote: {quote.instrument_id}")
             if quote.instrument_id not in requested:
                 raise MarketDataError(f"unexpected quote instrument: {quote.instrument_id}")
-            quote.validate(now=now, max_age_seconds=self.quote_max_age_seconds)
             by_id[quote.instrument_id] = quote
         missing = sorted(set(requested) - set(by_id))
         if missing:
