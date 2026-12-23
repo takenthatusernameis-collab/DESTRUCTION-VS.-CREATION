@@ -117,6 +117,16 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(ConfigurationError):
             PaperAccountConfig.from_mapping(raw)
 
+    def test_unknown_configuration_fields_are_rejected(self):
+        raw = valid_config()
+        raw["account"]["initial_capital_usd"] = "10000"
+        with self.assertRaises(ConfigurationError):
+            PaperAccountConfig.from_mapping(raw)
+        raw = valid_config()
+        raw["unexpected_section"] = {"enabled": True}
+        with self.assertRaises(ConfigurationError):
+            PaperAccountConfig.from_mapping(raw)
+
     def test_toml_parse_errors_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "broken.toml"
