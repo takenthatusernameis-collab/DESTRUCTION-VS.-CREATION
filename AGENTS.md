@@ -14,8 +14,8 @@ Follow any more-specific instruction files discovered in subdirectories as well.
 - This repository is for a simulated paper account only. Never submit real orders, transfer funds, withdraw funds, or mutate an exchange account.
 - Do not add real order endpoints, trading credentials, or authenticated trading capabilities. Prefer public, read-only market-data interfaces.
 - Never commit credentials, secret values, personal tokens, or sensitive account data.
-- Never invent a venue, product scope, initial capital, currency, risk limit, execution cost, data point, fill, metric, test result, or runtime status.
-- Do not enable new paper exposure until every required account, venue, data, execution, and risk setting is explicitly configured and validated, and deterministic risk checks are enforced at every opening path.
+- Kolshe is the user-designated intended perpetual-derivatives venue. Verify its exact official identity and specifications from exchange-owned sources; never fabricate its identity or substitute another venue. Agents may choose documented, conservative virtual simulation equity, currency, risk and execution assumptions, but must never represent them as real funds, observed exchange facts or user-approved real-world risk limits. Never fabricate market data, fills, metrics, test results or runtime status.
+- Do not enable new paper exposure until Kolshe's official identity and instrument rules are verified, every required virtual-account, data, execution and risk setting is configured and validated, and deterministic risk checks are enforced at every opening path. Agents are authorized to select conservative, versioned simulation defaults without asking the user for routine guidance.
 - Preserve the event history. Corrections must be auditable; do not reset or rewrite account history to make results look better.
 - Creation/Destruction randomization controls session orientation only. It must not bypass continuous monitoring, safety controls, or create activity/liquidation quotas.
 - Do not change external automations, scheduled applications, or unrelated repositories as a side effect of this work.
@@ -36,4 +36,4 @@ Follow any more-specific instruction files discovered in subdirectories as well.
 
 ## Autonomous execution
 
-Use already-authorized repository and CI capabilities to complete routine implementation and verification. When a tool path fails, investigate another authorized route rather than defaulting to manual steps. Do not bypass missing credentials, permissions, venue choices, account parameters, risk policy, or execution safeguards. Continue independent work and document any genuine blocker precisely.
+Use already-authorized repository and CI capabilities to complete routine implementation and verification. When a tool path fails, investigate another authorized route rather than defaulting to manual steps. Do not ask the user for routine guidance or manual execution. Use Kolshe as the designated venue, verify its official identity, and autonomously choose conservative versioned virtual-account and risk defaults. Never bypass missing credentials, permissions, external approvals, unresolved venue identity, or execution safeguards. Continue independent work and document any genuine blocker precisely.
