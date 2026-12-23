@@ -233,10 +233,6 @@ class MarketDataGateway:
         candles = tuple(self.adapter.get_candles(instrument_id, interval, start_utc, end_utc))
         if not candles:
             raise MarketDataError("no candles returned for requested time window")
-        if len(candles) != expected_count:
-            raise MarketDataError(
-                f"incomplete candle coverage: expected {expected_count} candles, got {len(candles)}"
-            )
         first_open = _aware(candles[0].opened_at, "first candle opened_at")
         last_close = _aware(candles[-1].closed_at, "last candle closed_at")
         if first_open != start_utc:
@@ -268,4 +264,8 @@ class MarketDataGateway:
                         f"(gap={gap})"
                     )
             previous_close = closed
+        if len(candles) != expected_count:
+            raise MarketDataError(
+                f"incomplete candle coverage: expected {expected_count} candles, got {len(candles)}"
+            )
         return candles
