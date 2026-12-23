@@ -145,6 +145,11 @@ class PaperAccountProjectionTests(unittest.TestCase):
         self.assertIsNone(snapshot["equity"])
         self.assertIsNone(snapshot["gross_notional"])
         self.assertFalse(snapshot["mark_coverage_complete"])
+        self.assertIsNone(snapshot["positions"]["X"]["unrealized_pnl"])
+        with self.assertRaises(AccountIntegrityError):
+            _ = p.positions["X"].unrealized_pnl
+        with self.assertRaises(AccountIntegrityError):
+            _ = p.positions["X"].gross_notional
 
     def test_fill_invalidates_old_mark_across_full_close_and_reopen(self):
         self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
@@ -170,6 +175,7 @@ class PaperAccountProjectionTests(unittest.TestCase):
         self.assertEqual(reopened.unpriced_positions, ("X",))
         self.assertFalse(reopened.mark_coverage_complete)
         self.assertIsNone(reopened.snapshot()["equity"])
+        self.assertIsNone(reopened.snapshot()["positions"]["X"]["unrealized_pnl"])
         with self.assertRaises(AccountIntegrityError):
             _ = reopened.equity
 
