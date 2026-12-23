@@ -686,3 +686,20 @@ Destruction continuously tries to disprove existing beliefs and remove strategie
 The organization decides for itself how to do the work. The account ledger, evidence, market reality and immutable safety constraints decide whether the work was any good.
 
 Create what earns its place. Destroy what fails to earn its place. Preserve capital and the integrity of the experiment whenever evidence is insufficient.
+
+---
+
+
+## Session execution log (append-only)
+
+### 2026-12-23 — session handoff instruction added
+
+- **Task:** Make every ChatGPT/agent session execute useful repository work and leave an actionable next-session handoff.
+- **Change:** Added the mandatory session execution and append-only handoff contract near the top of `MASTER_PROMPT.md`. It requires every session to inspect and resume from the latest handoff, implement and verify a bounded task, then append an evidence-based session record at the bottom with the next agent's ordered actions.
+- **Verification:** Fetched the updated file from the default branch and verified the new top-level instruction. The initial instruction commit is `95b57cfa4602277dde232f4e7695e2bd956fcbb47facb0960ffc768d8d607ec6`. No test suite or CI run was triggered or verified for this prompt-only change.
+- **Current status:** This change updates agent operating instructions only. It does not establish that the paper simulation is operational or alter any external automation.
+- **Next agent session — recommended actions:**
+  1. Read this entry, inspect the live `main` branch and current README/task state, and resume the highest-priority incomplete implementation task rather than repeating prompt edits.
+  2. Resolve the known failing market-data regression test by inspecting its fixture and the current validation order; preserve the more-specific boundary diagnostic where correct, and do not weaken production validation to satisfy a stale assertion.
+  3. Run focused and full tests, then verify CI against the exact resulting commit SHA; record exact outcomes in a new entry at the bottom of this file.
+- **Unavoidable user decision:** Venue/product scope and explicit paper-account/risk configuration remain user decisions. Continue venue-neutral work that does not depend on them.
