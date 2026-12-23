@@ -45,6 +45,25 @@ def evaluate_additive_exposure(
     expressed in the account's currency, after valid contract normalization.
     """
     violations: list[str] = []
+    if not isinstance(policy, RiskPolicy):
+        return RiskDecision(False, ("risk policy is missing or has an invalid type",))
+    policy_values = (
+        policy.max_gross_leverage,
+        policy.max_gross_notional,
+        policy.max_position_notional,
+        policy.max_daily_loss_fraction,
+        policy.max_drawdown_fraction,
+    )
+    if any(not isinstance(value, Decimal) or not value.is_finite() for value in policy_values):
+        return RiskDecision(False, ("risk policy contains missing, non-Decimal or non-finite limits",))
+    if (policy.max_gross_leverage <= 0 or policy.max_gross_notional <= 0
+            or policy.max_position_notional <= 0
+            or policy.max_position_notional > policy.max_gross_notional
+            or not isinstance(policy.max_positions, int) or isinstance(policy.max_positions, bool)
+            or policy.max_positions < 1
+            or not (Decimal("0") < policy.max_daily_loss_fraction <= Decimal("1"))
+            or not (Decimal("0") < policy.max_drawdown_fraction <= Decimal("1"))):
+        return RiskDecision(False, ("risk policy is internally invalid",))
     values = (
         (account_equity, "account_equity"),
         (current_gross_notional, "current_gross_notional"),
