@@ -1,0 +1,190 @@
+import tempfile
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+from paper_factory.account import AccountIntegrityError, PaperAccountProjection
+from paper_factory.ledger import AppendOnlyLedger
+
+
+class PaperAccountProjectionTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.ledger = AppendOnlyLedger(Path(self.temp_dir.name) / "account.sqlite3")
+        self.counter = 0
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def add(self, event_type, payload):
+        self.counter += 1
+        return self.ledger.append(
+            event_id=f"event-{self.counter}",
+            account_id="paper-1",
+            event_type=event_type,
+            payload=payload,
+        )
+
+    def projection(self):
+        self.assertTrue(self.ledger.verify_integrity())
+        return PaperAccountProjection.from_events("paper-1", "USDT", self.ledger.events("paper-1"))
+
+    def test_long_fill_mark_fee_and_unrealized_pnl(self):
+        self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "BTC-USDT-SWAP", "side": "buy", "quantity": "2",
+            "price": "100", "fee": "1", "multiplier": "1", "quote_currency": "USDT"
+        })
+        self.add("mark_price", {
+            "instrument": "BTC-USDT-SWAP", "price": "110", "multiplier": "1", "quote_currency": "USDT"
+        })
+        p = self.projection()
+        self.assertEqual(p.cash, Decimal("999"))
+        self.assertEqual(p.unrealized_pnl, Decimal("20"))
+        self.assertEqual(p.equity, Decimal("1019"))
+        self.assertEqual(p.gross_notional, Decimal("220"))
+
+    def test_partial_close_and_full_close_realize_pnl(self):
+        self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "4", "price": "100",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        self.add("paper_fill", {
+            "instrument": "X", "side": "sell", "quantity": "1", "price": "110",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        p = self.projection()
+        self.assertEqual(p.positions["X"].signed_quantity, Decimal("3"))
+        self.assertEqual(p.positions["X"].average_entry_price, Decimal("100"))
+        self.assertEqual(p.positions["X"].realized_pnl, Decimal("10"))
+        self.add("paper_fill", {
+            "instrument": "X", "side": "sell", "quantity": "3", "price": "90",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        p = self.projection()
+        self.assertEqual(p.positions["X"].signed_quantity, Decimal("0"))
+        self.assertEqual(p.positions["X"].realized_pnl, Decimal("-20"))
+        self.assertEqual(p.cash, Decimal("980"))
+
+    def test_reversal_closes_old_side_and_opens_remainder(self):
+        self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "2", "price": "100",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        self.add("paper_fill", {
+            "instrument": "X", "side": "sell", "quantity": "3", "price": "90",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        p = self.projection()
+        self.assertEqual(p.positions["X"].signed_quantity, Decimal("-1"))
+        self.assertEqual(p.positions["X"].average_entry_price, Decimal("90"))
+        self.assertEqual(p.positions["X"].realized_pnl, Decimal("-20"))
+
+    def test_short_position_mark_to_market(self):
+        self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "X", "side": "sell", "quantity": "2", "price": "100",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        self.add("mark_price", {
+            "instrument": "X", "price": "80", "multiplier": "1", "quote_currency": "USDT"
+        })
+        p = self.projection()
+        self.assertEqual(p.unrealized_pnl, Decimal("40"))
+        self.assertEqual(p.net_notional, Decimal("-160"))
+        self.assertEqual(p.gross_notional, Decimal("160"))
+
+    def test_fees_and_funding_are_accounted_separately(self):
+        self.add("paper_account_initialized", {"initial_capital": "100", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "1", "price": "10",
+            "fee": "0.25", "multiplier": "1", "quote_currency": "USDT"
+        })
+        self.add("funding_payment", {"instrument": "X", "amount": "-0.10"})
+        p = self.projection()
+        self.assertEqual(p.cash, Decimal("99.65"))
+        self.assertEqual(p.positions["X"].fees, Decimal("0.25"))
+        self.assertEqual(p.positions["X"].funding, Decimal("-0.10"))
+
+    def test_mixed_currency_is_rejected(self):
+        self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "1", "price": "10",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDC"
+        })
+        with self.assertRaises(AccountIntegrityError):
+            self.projection()
+
+    def test_mismatched_multiplier_is_rejected(self):
+        self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "1", "price": "10",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        self.add("mark_price", {
+            "instrument": "X", "price": "11", "multiplier": "10", "quote_currency": "USDT"
+        })
+        with self.assertRaises(AccountIntegrityError):
+            self.projection()
+
+    def test_missing_position_mark_blocks_equity_and_exposure_valuation(self):
+        self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "1", "price": "10",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        p = self.projection()
+        self.assertEqual(p.unpriced_positions, ("X",))
+        with self.assertRaises(AccountIntegrityError):
+            _ = p.equity
+        with self.assertRaises(AccountIntegrityError):
+            _ = p.gross_notional
+        snapshot = p.snapshot()
+        self.assertIsNone(snapshot["equity"])
+        self.assertIsNone(snapshot["gross_notional"])
+        self.assertFalse(snapshot["mark_coverage_complete"])
+
+    def test_fill_before_initialization_is_rejected(self):
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "1", "price": "10",
+            "fee": "0", "multiplier": "1", "quote_currency": "USDT"
+        })
+        with self.assertRaises(AccountIntegrityError):
+            self.projection()
+
+    def test_duplicate_account_initialization_is_rejected(self):
+        args = {"initial_capital": "100", "account_currency": "USDT"}
+        self.add("paper_account_initialized", args)
+        self.add("paper_account_initialized", args)
+        with self.assertRaises(AccountIntegrityError):
+            self.projection()
+
+    def test_account_currency_mismatch_is_rejected(self):
+        self.add("paper_account_initialized", {"initial_capital": "100", "account_currency": "USDC"})
+        with self.assertRaises(AccountIntegrityError):
+            self.projection()
+
+    def test_replay_rejects_non_increasing_sequence(self):
+        self.add("paper_account_initialized", {"initial_capital": "100", "account_currency": "USDT"})
+        event = self.ledger.events("paper-1")[0]
+        projection = PaperAccountProjection("paper-1", "USDT")
+        projection.apply(event)
+        with self.assertRaises(AccountIntegrityError):
+            projection.apply(event)
+
+    def test_from_ledger_verifies_hash_chain(self):
+        self.add("paper_account_initialized", {"initial_capital": "100", "account_currency": "USDT"})
+        p = PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
+        self.assertTrue(p.account_initialized)
+        self.assertEqual(p.cash, Decimal("100"))
+
+    def test_unknown_event_type_fails_closed(self):
+        self.add("mystery", {})
+        with self.assertRaises(AccountIntegrityError):
+            self.projection()
+
+
+if __name__ == "__main__":
+    unittest.main()
