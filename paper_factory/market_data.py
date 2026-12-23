@@ -1,0 +1,202 @@
+"""Venue-neutral, read-only market-data contracts and validation.
+
+A venue-specific adapter must normalize its payloads into these models. This
+module deliberately does not choose a venue or infer product semantics.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from typing import Protocol, Sequence
+
+
+class MarketDataError(RuntimeError):
+    """Raised when market data cannot safely support a decision."""
+
+
+def _positive_decimal(value: Decimal | str, name: str) -> Decimal:
+    try:
+        parsed = value if isinstance(value, Decimal) else Decimal(value)
+    except (InvalidOperation, TypeError) as exc:
+        raise MarketDataError(f"{name} must be an exact decimal") from exc
+    if not parsed.is_finite() or parsed <= 0:
+        raise MarketDataError(f"{name} must be finite and greater than zero")
+    return parsed
+
+
+def _aware(value: datetime, name: str) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise MarketDataError(f"{name} must be timezone-aware")
+    return value.astimezone(timezone.utc)
+
+
+@dataclass(frozen=True, slots=True)
+class Instrument:
+    instrument_id: str
+    product_type: str
+    base_currency: str
+    quote_currency: str
+    status: str
+    contract_multiplier: Decimal
+
+    def validate(self) -> None:
+        for name, value in (
+            ("instrument_id", self.instrument_id),
+            ("product_type", self.product_type),
+            ("base_currency", self.base_currency),
+            ("quote_currency", self.quote_currency),
+            ("status", self.status),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise MarketDataError(f"{name} must be non-empty")
+        _positive_decimal(self.contract_multiplier, "contract_multiplier")
+
+
+@dataclass(frozen=True, slots=True)
+class Quote:
+    instrument_id: str
+    bid: Decimal
+    ask: Decimal
+    observed_at: datetime
+    source_timestamp: str = ""
+
+    def validate(self, *, now: datetime, max_age_seconds: int) -> None:
+        if not self.instrument_id:
+            raise MarketDataError("quote instrument_id must be non-empty")
+        bid = _positive_decimal(self.bid, "bid")
+        ask = _positive_decimal(self.ask, "ask")
+        if ask < bid:
+            raise MarketDataError("quote ask cannot be below bid")
+        observed = _aware(self.observed_at, "quote observed_at")
+        current = _aware(now, "validation now")
+        if observed > current:
+            raise MarketDataError("future-dated quote rejected")
+        age = (current - observed).total_seconds()
+        if max_age_seconds <= 0 or age > max_age_seconds:
+            raise MarketDataError(f"stale quote rejected: age={age:.3f}s limit={max_age_seconds}s")
+
+
+@dataclass(frozen=True, slots=True)
+class Candle:
+    instrument_id: str
+    interval: str
+    opened_at: datetime
+    closed_at: datetime
+    open: Decimal
+    high: Decimal
+    low: Decimal
+    close: Decimal
+    volume: Decimal
+
+    def validate(self, *, now: datetime, allow_unclosed: bool = False) -> None:
+        if not self.instrument_id or not self.interval:
+            raise MarketDataError("candle instrument_id and interval must be non-empty")
+        opened = _aware(self.opened_at, "candle opened_at")
+        closed = _aware(self.closed_at, "candle closed_at")
+        current = _aware(now, "validation now")
+        if closed <= opened:
+            raise MarketDataError("candle close time must be after open time")
+        if opened > current or closed > current:
+            if not (allow_unclosed and opened <= current):
+                raise MarketDataError("future or unfinished candle rejected")
+        o = _positive_decimal(self.open, "open")
+        h = _positive_decimal(self.high, "high")
+        l = _positive_decimal(self.low, "low")
+        c = _positive_decimal(self.close, "close")
+        try:
+            volume = self.volume if isinstance(self.volume, Decimal) else Decimal(self.volume)
+        except (InvalidOperation, TypeError) as exc:
+            raise MarketDataError("volume must be an exact decimal") from exc
+        if not volume.is_finite() or volume < 0:
+            raise MarketDataError("volume must be finite and nonnegative")
+        if h < max(o, c, l) or l > min(o, c, h):
+            raise MarketDataError("OHLC invariants violated")
+
+
+class MarketDataAdapter(Protocol):
+    """Venue-specific implementation; methods must be public, read-only calls."""
+
+    def get_instruments(self) -> Sequence[Instrument]: ...
+
+    def get_quotes(self, instrument_ids: Sequence[str]) -> Sequence[Quote]: ...
+
+    def get_candles(
+        self, instrument_id: str, interval: str, start: datetime, end: datetime
+    ) -> Sequence[Candle]: ...
+
+
+class UnconfiguredMarketDataAdapter:
+    """Fail-closed placeholder used until a venue is explicitly configured."""
+
+    def _blocked(self):
+        raise MarketDataError("no market venue/adapter configured; live data is unavailable")
+
+    def get_instruments(self) -> Sequence[Instrument]:
+        self._blocked()
+
+    def get_quotes(self, instrument_ids: Sequence[str]) -> Sequence[Quote]:
+        self._blocked()
+
+    def get_candles(self, instrument_id: str, interval: str,
+                    start: datetime, end: datetime) -> Sequence[Candle]:
+        self._blocked()
+
+
+class MarketDataGateway:
+    """Validate normalized adapter output before allowing it downstream."""
+
+    def __init__(self, adapter: MarketDataAdapter, quote_max_age_seconds: int):
+        if quote_max_age_seconds <= 0:
+            raise ValueError("quote_max_age_seconds must be positive")
+        self.adapter = adapter
+        self.quote_max_age_seconds = quote_max_age_seconds
+
+    def instruments(self) -> tuple[Instrument, ...]:
+        items = tuple(self.adapter.get_instruments())
+        seen: set[str] = set()
+        for item in items:
+            item.validate()
+            if item.instrument_id in seen:
+                raise MarketDataError(f"duplicate instrument in catalogue: {item.instrument_id}")
+            seen.add(item.instrument_id)
+        return items
+
+    def quotes(self, instrument_ids: Sequence[str], *, now: datetime) -> tuple[Quote, ...]:
+        requested = tuple(instrument_ids)
+        if not requested or any(not isinstance(item, str) or not item for item in requested):
+            raise MarketDataError("requested instrument_ids must be a non-empty sequence")
+        if len(set(requested)) != len(requested):
+            raise MarketDataError("requested instrument_ids contain duplicates")
+        quotes = tuple(self.adapter.get_quotes(requested))
+        by_id: dict[str, Quote] = {}
+        for quote in quotes:
+            if quote.instrument_id in by_id:
+                raise MarketDataError(f"duplicate quote: {quote.instrument_id}")
+            if quote.instrument_id not in requested:
+                raise MarketDataError(f"unexpected quote instrument: {quote.instrument_id}")
+            quote.validate(now=now, max_age_seconds=self.quote_max_age_seconds)
+            by_id[quote.instrument_id] = quote
+        missing = sorted(set(requested) - set(by_id))
+        if missing:
+            raise MarketDataError("missing quotes: " + ", ".join(missing))
+        return tuple(by_id[item] for item in requested)
+
+    def candles(self, instrument_id: str, interval: str, start: datetime,
+                end: datetime, *, now: datetime) -> tuple[Candle, ...]:
+        start_utc = _aware(start, "start")
+        end_utc = _aware(end, "end")
+        if end_utc <= start_utc:
+            raise MarketDataError("candle query end must be after start")
+        candles = tuple(self.adapter.get_candles(instrument_id, interval, start_utc, end_utc))
+        previous_close: datetime | None = None
+        for candle in candles:
+            if candle.instrument_id != instrument_id or candle.interval != interval:
+                raise MarketDataError("adapter returned a candle for an unexpected instrument or interval")
+            candle.validate(now=now)
+            if candle.opened_at.astimezone(timezone.utc) < start_utc or candle.closed_at.astimezone(timezone.utc) > end_utc:
+                raise MarketDataError("adapter returned candle outside requested time window")
+            if previous_close is not None and candle.opened_at.astimezone(timezone.utc) < previous_close:
+                raise MarketDataError("candles overlap or are out of chronological order")
+            previous_close = candle.closed_at.astimezone(timezone.utc)
+        return candles
