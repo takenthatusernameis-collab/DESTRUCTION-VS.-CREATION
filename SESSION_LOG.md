@@ -606,3 +606,8 @@
 
 - **Correction:** Final file inspection counted 15 test methods, while the README and prior handoff described 16. Added a distinct regression for non-string experiment metadata, bringing the research-contract suite to 16 methods and keeping the README claim accurate. This adds coverage for the manifest's required text boundary; no production code changed.
 - **Verification:** Push-triggered Foundation CI for the new exact commit is required; the previous successful 184-test run predates this additional test.
+
+
+### 2026-12-26 — exact-head regression suite verification
+
+- **Verification:** Foundation run [51865803887](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51865803887) completed successfully on exact source/test SHA `d1066440829e1984d74762079b8ffc2016a9632f218ab63a6eb89baa2cc0123e`. Source/test compilation passed and **185 unit tests passed**. The research-contract file contains 16 test methods, including the added non-string manifest metadata regression. This run verifies the exact source and tests; this subsequent session-log-only commit is documentation and is not represented as the tested SHA.
