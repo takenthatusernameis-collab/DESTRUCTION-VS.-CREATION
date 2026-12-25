@@ -1,0 +1,281 @@
+import tempfile
+import unittest
+from decimal import Decimal
+from pathlib import Path
+
+from paper_factory.ledger import AppendOnlyLedger
+from paper_factory.polymarket_account import (
+    PolymarketAccountIntegrityError,
+    PolymarketPaperAccountProjection,
+)
+
+
+class PolymarketPaperAccountTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.ledger = AppendOnlyLedger(Path(self.temp_dir.name) / "paper.sqlite3")
+        self.counter = 0
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def add(self, event_type, payload):
+        self.counter += 1
+        return self.ledger.append(
+            event_id=f"event-{self.counter}",
+            account_id="pm-paper",
+            event_type=event_type,
+            payload=payload,
+        )
+
+    def initialize(self, capital="1000", currency="USDC"):
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": capital, "account_currency": currency,
+        })
+
+    def fill(
+        self, side, quantity, price, fee="0", *,
+        market_id="market-1", token_id="token-yes", outcome="YES",
+        fee_currency="USDC",
+    ):
+        return self.add("polymarket_token_fill", {
+            "market_id": market_id, "token_id": token_id, "outcome": outcome,
+            "side": side, "quantity": quantity, "price": price, "fee": fee,
+            "fee_currency": fee_currency,
+        })
+
+    def mark(
+        self, price, basis="best_bid", *,
+        market_id="market-1", token_id="token-yes", outcome="YES",
+    ):
+        return self.add("polymarket_token_mark", {
+            "market_id": market_id, "token_id": token_id, "outcome": outcome,
+            "mark_price": price, "mark_basis": basis,
+        })
+
+    def settlement(
+        self, payout, *, market_id="market-1", token_id="token-yes",
+        outcome="YES", resolution_id="resolution-1",
+    ):
+        return self.add("polymarket_token_settlement", {
+            "market_id": market_id, "token_id": token_id, "outcome": outcome,
+            "resolution_id": resolution_id, "payout_per_token": payout,
+        })
+
+    def projection(self):
+        self.assertTrue(self.ledger.verify_integrity())
+        return PolymarketPaperAccountProjection.from_events(
+            "pm-paper", "USDC", self.ledger.events("pm-paper")
+        )
+
+    def test_buy_mark_and_equity_use_cash_plus_token_market_value(self):
+        self.initialize()
+        self.fill("buy", "10", "0.60", "0.02")
+        self.mark("0.75")
+        account = self.projection()
+        self.assertEqual(account.cash, Decimal("993.98"))
+        self.assertEqual(account.market_value, Decimal("7.50"))
+        self.assertEqual(account.unrealized_pnl, Decimal("1.50"))
+        self.assertEqual(account.equity, Decimal("1001.48"))
+        self.assertEqual(account.net_pnl, Decimal("1.48"))
+        self.assertEqual(account.positions["token-yes"].cost_basis, Decimal("6.00"))
+        self.assertEqual(account.positions["token-yes"].mark_basis, "best_bid")
+
+    def test_partial_sell_realizes_gross_pnl_and_deducts_both_fees(self):
+        self.initialize()
+        self.fill("buy", "10", "0.40", "0.10")
+        self.fill("sell", "4", "0.60", "0.05")
+        account = self.projection()
+        self.assertEqual(account.cash, Decimal("998.25"))
+        self.assertEqual(account.positions["token-yes"].quantity, Decimal("6"))
+        self.assertEqual(
+            account.positions["token-yes"].average_entry_price, Decimal("0.40")
+        )
+        self.assertEqual(account.realized_pnl, Decimal("0.80"))
+        self.assertEqual(account.fees, Decimal("0.15"))
+        self.assertEqual(account.unmarked_tokens, ("token-yes",))
+
+    def test_a_fill_invalidates_a_previous_mark(self):
+        self.initialize()
+        self.fill("buy", "2", "0.40")
+        self.mark("0.50")
+        self.fill("buy", "1", "0.60")
+        account = self.projection()
+        self.assertFalse(account.mark_coverage_complete)
+        self.assertIsNone(account.snapshot()["equity"])
+        self.assertIsNone(account.snapshot()["positions"]["token-yes"]["market_value"])
+
+    def test_multiple_outcomes_are_separate_long_only_positions(self):
+        self.initialize()
+        self.fill("buy", "2", "0.30", token_id="token-a", outcome="A")
+        self.fill("buy", "3", "0.20", token_id="token-b", outcome="B")
+        self.mark("0.35", token_id="token-a", outcome="A")
+        self.mark("0.25", token_id="token-b", outcome="B")
+        account = self.projection()
+        self.assertEqual(account.market_value, Decimal("1.45"))
+        self.assertEqual(len(account.positions), 2)
+        self.assertEqual(account.cash, Decimal("998.80"))
+
+    def test_losing_resolution_pays_zero_and_realizes_full_cost_loss(self):
+        self.initialize()
+        self.fill("buy", "3", "0.40", "0.03")
+        self.settlement("0")
+        account = self.projection()
+        self.assertEqual(account.cash, Decimal("998.77"))
+        self.assertEqual(account.positions["token-yes"].quantity, Decimal("0"))
+        self.assertEqual(account.positions["token-yes"].settled_quantity, Decimal("3"))
+        self.assertEqual(account.realized_pnl, Decimal("-1.20"))
+        self.assertEqual(account.fees, Decimal("0.03"))
+        self.assertEqual(account.net_pnl, Decimal("-1.23"))
+        self.assertEqual(account.equity, Decimal("998.77"))
+
+    def test_winning_resolution_pays_one_per_token(self):
+        self.initialize()
+        self.fill("buy", "3", "0.40")
+        self.settlement("1")
+        account = self.projection()
+        self.assertEqual(account.cash, Decimal("1001.80"))
+        self.assertEqual(account.realized_pnl, Decimal("1.80"))
+        self.assertEqual(account.equity, Decimal("1001.80"))
+        self.assertEqual(account.net_pnl, Decimal("1.80"))
+
+    def test_settlement_cannot_be_repeated_or_followed_by_another_fill(self):
+        self.initialize()
+        self.fill("buy", "1", "0.30")
+        self.settlement("1")
+        self.settlement("1", resolution_id="resolution-2")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+        self.temp_dir.cleanup()
+        self.setUp()
+        self.initialize()
+        self.fill("buy", "1", "0.30")
+        self.settlement("1")
+        self.fill("buy", "1", "0.40")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+    def test_selling_more_than_inventory_or_shorting_is_rejected(self):
+        self.initialize()
+        self.fill("sell", "1", "0.50")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+        self.temp_dir.cleanup()
+        self.setUp()
+        self.initialize()
+        self.fill("buy", "2", "0.50")
+        self.fill("sell", "3", "0.60")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+    def test_buy_cannot_spend_more_than_available_cash(self):
+        self.initialize(capital="1")
+        self.fill("buy", "3", "0.40", "0.01")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+    def test_prices_are_bounded_and_fees_are_nonnegative(self):
+        self.initialize()
+        self.fill("buy", "1", "1.01")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+        self.temp_dir.cleanup()
+        self.setUp()
+        self.initialize()
+        self.fill("buy", "1", "0.50", "-0.01")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+    def test_fee_currency_must_match_collateral(self):
+        self.initialize()
+        self.fill("buy", "1", "0.50", fee_currency="USDT")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+    def test_market_outcome_and_token_identity_are_immutable(self):
+        self.initialize()
+        self.fill("buy", "1", "0.50", token_id="token-a", outcome="YES")
+        self.fill(
+            "buy", "1", "0.40", token_id="token-a",
+            market_id="another-market", outcome="YES",
+        )
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+        self.temp_dir.cleanup()
+        self.setUp()
+        self.initialize()
+        self.fill("buy", "1", "0.50", token_id="token-a", outcome="YES")
+        self.fill("buy", "1", "0.40", token_id="token-b", outcome="YES")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+    def test_mark_requires_existing_inventory_and_valid_basis(self):
+        self.initialize()
+        self.mark("0.5")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+        self.temp_dir.cleanup()
+        self.setUp()
+        self.initialize()
+        self.fill("buy", "1", "0.5")
+        self.mark("0.6", basis="ask")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+    def test_mark_metadata_must_match_token_identity(self):
+        self.initialize()
+        self.fill("buy", "1", "0.5", token_id="token-a", outcome="YES")
+        self.mark("0.6", token_id="token-a", outcome="NO")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+    def test_unmarked_open_inventory_blocks_equity_and_is_visible_in_snapshot(self):
+        self.initialize()
+        self.fill("buy", "1", "0.5")
+        account = self.projection()
+        self.assertEqual(account.unmarked_tokens, ("token-yes",))
+        self.assertFalse(account.mark_coverage_complete)
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            _ = account.equity
+        snapshot = account.snapshot()
+        self.assertIsNone(snapshot["equity"])
+        self.assertEqual(snapshot["unmarked_tokens"], ["token-yes"])
+
+    def test_initialization_and_exact_decimal_strings_are_required(self):
+        self.fill("buy", "1", "0.5")
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+        self.temp_dir.cleanup()
+        self.setUp()
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": 1000, "account_currency": "USDC",
+        })
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            self.projection()
+
+    def test_from_ledger_verifies_hash_chain(self):
+        self.initialize("50")
+        self.fill("buy", "2", "0.25")
+        account = PolymarketPaperAccountProjection.from_ledger(
+            "pm-paper", "USDC", self.ledger
+        )
+        self.assertEqual(account.cash, Decimal("49.50"))
+        self.assertTrue(self.ledger.verify_integrity())
+
+    def test_event_replay_order_is_strict(self):
+        self.initialize()
+        event = self.ledger.events("pm-paper")[0]
+        account = PolymarketPaperAccountProjection("pm-paper", "USDC")
+        account.apply(event)
+        with self.assertRaises(PolymarketAccountIntegrityError):
+            account.apply(event)
+
+
+if __name__ == "__main__":
+    unittest.main()
