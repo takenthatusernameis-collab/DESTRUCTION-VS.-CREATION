@@ -28,7 +28,7 @@ def obs(day, *, available_day=None, price="0.5", token="yes"):
         token_id=token,
         observed_at=stamp,
         available_at=available,
-        price=Decimal(price),
+        price=price if isinstance(price, (Decimal, float, bool)) else Decimal(price),
         source="official-polymarket-public-data",
         source_hash=f"sha256:{day}:{token}",
     )
