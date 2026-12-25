@@ -22,6 +22,25 @@ See [MASTER_PROMPT.md](MASTER_PROMPT.md) for the authoritative mission, safety, 
 
 The permitted venue integration is public and read-only. No wallet, authenticated trading, order submission, signing, deposits, withdrawals or external account mutation is permitted.
 
+
+
+## First-class quantitative research lifecycle
+
+This factory is **not limited to operating a live paper account**. Historical hypothesis research is a continuous, independent workstream and must continue whenever validated historical/public data permits, even while catalogue ingestion, live market data or paper-account integration is blocked.
+
+The required strategy lifecycle is:
+
+1. Record a falsifiable hypothesis and freeze its research design.
+2. Validate data coverage, point-in-time universe/instrument eligibility and methodology.
+3. Run a reproducible historical backtest with realistic fees, spreads, slippage, liquidity and other relevant costs.
+4. Validate on chronologically later, genuinely unseen out-of-sample data; use walk-forward/rolling and robustness checks where appropriate, and account for multiple testing and leakage.
+5. Only after documented historical and OOS evidence passes the promotion review may a candidate enter shadow or forward paper testing.
+6. Keep historical, OOS, shadow and forward-paper results separately recorded; retain rejected trials and their reasons.
+
+Insufficient history or OOS evidence means **research-only / exploratory**, not permission to skip validation. A promising in-sample result is not eligible for forward testing. No research activity may create paper positions or bypass the public-read-only and paper-only boundaries.
+
+**Implementation status:** These are mandatory operating requirements. The currently verified repository baseline does not yet establish a complete historical backtesting engine, OOS validation pipeline or automated strategy-promotion gate. Do not describe those capabilities as implemented until source, tests, reproducible artifacts and exact-head CI prove them.
+
 ## Implemented foundation
 
 - Durable, uniform session assignment: 1 selects Creation; 2 or 3 selects Destruction.
