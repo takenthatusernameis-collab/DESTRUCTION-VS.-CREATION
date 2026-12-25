@@ -59,6 +59,10 @@ The hash chain is a tamper-evidence check, not an external immutable backup. A t
 - The last independently inspectable older artifact (run **51314222693**, earlier code SHA) contained 35 pages / 3,500 unique events in the single `events:v1:closed=false` partition, with zero markets, market-event links, tokens and rejected records. SQLite `PRAGMA integrity_check` returned `ok`, but the checkpoint was incomplete. This is partial event-discovery evidence, not a complete catalogue.
 - No CLOB order-book/price decoder, integrated paper order/fill lifecycle, event-level risk gate, paper positions or paper equity curve have been verified. The accounting projection is a tested foundation only. **Paper exposure must remain disabled.**
 
+### Active Gamma run — refreshed observation (2026-12-25 21:20 UTC)
+
+Run [51817590776](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51817590776) remains `in_progress` on code SHA `a63eab9ad2b1202bf017a7707ab03c61e621c8a756ff9c5e79af10d5ab1d083a`. Job `ingest` / `160196801283` still reports the catalogue scan as in progress; checkpoint-save and artifact-upload steps remain pending. The artifact inventory is empty. A fresh live job-log request returned HTTP 404 / BlobNotFound. This is unavailable log evidence while the job remains active, not proof of failure or absent checkpoint data. Do not start a duplicate or alter workflow controls. Reconcile only after the run becomes terminal.
+
 ### Implemented Gamma ingestion safeguards
 
 - Official Gamma host/path allowlisting and public-read-only requests.
