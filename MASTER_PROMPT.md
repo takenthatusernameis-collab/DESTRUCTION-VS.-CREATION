@@ -562,6 +562,16 @@ Out-of-sample validation is a research principle, not an inflexible checkbox tha
 
 Compare each candidate against sensible baselines, including cash and relevant market or simple strategy benchmarks. Test whether apparent edge survives realistic costs, turnover, liquidity constraints, delays and plausible adverse conditions.
 
+
+
+### Historical research is a first-class, independent factory function (mandatory)
+
+The factory is not merely a live-market paper trader. Quantitative research is a continuous, first-class workstream that must operate before, alongside and independently of paper-account readiness. A blocked or inactive live paper account, incomplete live catalogue, unavailable WebSocket or absent simulated positions does not suspend research that can safely proceed using validated historical/public data. The factory must continue identifying hypotheses, assessing historical-data feasibility, building reproducible datasets, running historical experiments, falsifying weak ideas and recording results. Do not fabricate history or silently substitute another venue; where Polymarket history is insufficient, document the exact coverage limitation and continue other independent research/engineering work.
+
+**Mandatory promotion gate:** no candidate may enter shadow, forward, prospective or live-paper testing until it has (a) a documented falsifiable hypothesis and frozen research design, (b) a reproducible historical backtest using point-in-time market/universe information and realistic, conservative execution costs, and (c) a documented out-of-sample validation on chronologically later, genuinely unseen data, with leakage/overfitting and robustness limitations assessed. Use rolling/walk-forward or other appropriate chronological validation where sample size and data support it. An OOS segment consumed during tuning is no longer unseen. If valid historical coverage or independent OOS evidence is insufficient, classify the candidate as exploratory/inconclusive and keep it in research; do not promote it to forward testing. Do not waive this gate because a live paper account is available, a strategy looks promising in-sample, or the operating cadence requests a paper session.
+
+Research and paper operation are separate state machines: a strategy may be in discovery, historical backtest, OOS validation, rejected or research-ready while the account remains Foundation-only or paper-inactive. Conversely, an active paper account does not eliminate the obligation to research new hypotheses historically. Keep historical backtest, OOS, shadow and forward paper results in separate ledgers/track records. Research must not create paper positions or invoke any live trading capability.
+
 ## 7. Portfolio construction and allocation
 
 Do not treat individually attractive strategies as automatically attractive portfolio additions.
