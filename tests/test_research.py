@@ -126,6 +126,11 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, "exact finite Decimal"):
             manifest(fee_rate=0.01)
 
+
+    def test_manifest_rejects_non_string_metadata(self):
+        with self.assertRaisesRegex(ResearchValidationError, "experiment_id"):
+            manifest(experiment_id=None)
+
     def test_manifest_rejects_malformed_embargo_type(self):
         with self.assertRaisesRegex(ResearchValidationError, "nonnegative timedelta"):
             manifest(embargo=1)

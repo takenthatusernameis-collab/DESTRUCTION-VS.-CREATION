@@ -600,3 +600,9 @@
 
 - **Verification correction:** Foundation run [51865727075](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51865727075) completed successfully on exact source/test commit `3d4bcc23a9f83eec7aa389dd6e343c27b767eba7519a47fc0800fd470960a36f`. Compilation passed and **184 unit tests passed**. The job log confirms the new exact-decimal float/bool rejection, malformed observation/manifest type checks and fail-closed promotion-evidence tests were included in the full suite. This exact-head result verifies the source and tests; this subsequent session-log-only commit is documentation and is not represented as the tested SHA.
 - **Current main before this log-only commit:** `3d4bcc23a9f83eec7aa389dd6e343c27b767eba7519a47fc0800fd470960a36f`. No application source or test changes are made in this entry.
+
+
+### 2026-12-26 — complete research-contract test-count alignment
+
+- **Correction:** Final file inspection counted 15 test methods, while the README and prior handoff described 16. Added a distinct regression for non-string experiment metadata, bringing the research-contract suite to 16 methods and keeping the README claim accurate. This adds coverage for the manifest's required text boundary; no production code changed.
+- **Verification:** Push-triggered Foundation CI for the new exact commit is required; the previous successful 184-test run predates this additional test.
