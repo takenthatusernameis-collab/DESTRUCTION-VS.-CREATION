@@ -32,8 +32,10 @@ class CatalogueReconciliation:
     duplicate_market_observations: int
 
     @property
-    def complete(self) -> bool:
-        return self.partitions_complete == self.partitions_expected
+    def ingestion_complete(self) -> bool:
+        """Whether every expected discovery partition reached its completion cursor."""
+        return (self.partitions_expected > 0
+                and self.partitions_complete == self.partitions_expected)
 
     @property
     def conflict_count(self) -> int:
@@ -43,19 +45,27 @@ class CatalogueReconciliation:
                 + len(self.token_identity_conflicts)
                 + len(self.orphan_event_market_references))
 
+    @property
+    def complete(self) -> bool:
+        """Whether ingestion completed and cross-partition identity checks are clean."""
+        return self.ingestion_complete and self.conflict_count == 0
+
     def to_dict(self) -> dict[str, Any]:
         return asdict(self) | {
+            "ingestion_complete": self.ingestion_complete,
             "complete": self.complete,
             "conflict_count": self.conflict_count,
         }
 
 
 def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliation:
-    """Reconcile all eight completed scans by canonical event/market/token IDs.
+    """Reconcile all eight scans by canonical event/market/token IDs.
 
-    Mutable fields such as active/closed flags and raw payload hashes are not
-    treated as identity keys. Conflicts are returned as deterministic,
-    human-readable diagnostics; this function never mutates the database.
+    The report distinguishes full partition ingestion from a catalogue that
+    is safe to accept: any identity conflict or orphan relationship blocks
+    the complete state while remaining visible in diagnostic fields. Mutable
+    fields such as active/closed flags and raw payload hashes are not identity
+    keys. This function never mutates the database.
     """
     path = Path(database_path)
     if not path.exists():

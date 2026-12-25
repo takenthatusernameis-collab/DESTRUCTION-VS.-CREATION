@@ -66,7 +66,10 @@ class GammaReconciliationTests(unittest.TestCase):
         self.db.commit()
 
         result = reconcile_gamma_catalogue(self.path)
+        self.assertTrue(result.ingestion_complete)
         self.assertTrue(result.complete)
+        self.assertTrue(result.to_dict()["ingestion_complete"])
+        self.assertTrue(result.to_dict()["complete"])
         self.assertEqual((result.partitions_expected, result.partitions_complete), (8, 8))
         self.assertEqual((result.events, result.markets, result.outcome_tokens), (1, 1, 2))
         self.assertEqual(result.event_market_links, 1)
@@ -87,6 +90,11 @@ class GammaReconciliationTests(unittest.TestCase):
         self.assertTrue(result.token_identity_conflicts)
         self.assertIn("event:e1->market:missing", result.orphan_event_market_references)
         self.assertIn("market:m1->event:unknown", result.orphan_event_market_references)
+        self.assertTrue(result.ingestion_complete)
+        self.assertGreater(result.conflict_count, 0)
+        self.assertFalse(result.complete)
+        self.assertTrue(result.to_dict()["ingestion_complete"])
+        self.assertFalse(result.to_dict()["complete"])
 
     def test_incomplete_partition_is_not_reported_complete(self):
         self.db.execute(
@@ -156,6 +164,7 @@ class GammaReconciliationTests(unittest.TestCase):
         result = reconcile_gamma_catalogue(self.path)
         self.assertEqual(result.outcome_tokens, 2)
         self.assertTrue(any("shared-token" in item for item in result.token_identity_conflicts))
+        self.assertFalse(result.complete)
 
 
 if __name__ == "__main__":
