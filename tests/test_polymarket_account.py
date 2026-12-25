@@ -77,6 +77,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.market_value, Decimal("7.50"))
         self.assertEqual(account.unrealized_pnl, Decimal("1.50"))
         self.assertEqual(account.equity, Decimal("1001.48"))
+        self.assertEqual(account.net_pnl, Decimal("1.48"))
         self.assertEqual(account.positions["token-yes"].cost_basis, Decimal("6.00"))
         self.assertEqual(account.positions["token-yes"].mark_basis, "best_bid")
 
@@ -125,6 +126,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.positions["token-yes"].settled_quantity, Decimal("3"))
         self.assertEqual(account.realized_pnl, Decimal("-1.20"))
         self.assertEqual(account.fees, Decimal("0.03"))
+        self.assertEqual(account.net_pnl, Decimal("-1.23"))
         self.assertEqual(account.equity, Decimal("998.77"))
 
     def test_winning_resolution_pays_one_per_token(self):
@@ -135,6 +137,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.cash, Decimal("1001.80"))
         self.assertEqual(account.realized_pnl, Decimal("1.80"))
         self.assertEqual(account.equity, Decimal("1001.80"))
+        self.assertEqual(account.net_pnl, Decimal("1.80"))
 
     def test_settlement_cannot_be_repeated_or_followed_by_another_fill(self):
         self.initialize()
