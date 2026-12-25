@@ -451,6 +451,11 @@ class PolymarketPaperAccountProjection:
     def equity(self) -> Decimal:
         return self.cash + self.market_value
 
+    @property
+    def net_pnl(self) -> Decimal:
+        """Net account P&L after all fees; requires complete marks."""
+        return self.equity - self.initial_capital
+
     def snapshot(self) -> dict[str, str | int | bool | None | dict | list]:
         marks_complete = self.mark_coverage_complete
         return {
@@ -464,6 +469,7 @@ class PolymarketPaperAccountProjection:
             "fees": str(self.fees),
             "market_value": str(self.market_value) if marks_complete else None,
             "equity": str(self.equity) if marks_complete else None,
+            "net_pnl": str(self.net_pnl) if marks_complete else None,
             "mark_coverage_complete": marks_complete,
             "unmarked_tokens": list(self.unmarked_tokens),
             "processed_events": len(self.processed_sequences),
