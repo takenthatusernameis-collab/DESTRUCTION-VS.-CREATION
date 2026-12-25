@@ -1,0 +1,115 @@
+import unittest
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from paper_factory.research import (
+    ExperimentManifest,
+    HistoricalObservation,
+    PromotionEvidence,
+    ResearchValidationError,
+    chronological_split,
+    validate_observations,
+)
+
+
+UTC = timezone.utc
+
+
+def dt(day):
+    return datetime(2026, 1, day, tzinfo=UTC)
+
+
+def obs(day, *, available_day=None, price="0.5", token="yes"):
+    stamp = dt(day)
+    available = dt(available_day if available_day is not None else day)
+    return HistoricalObservation(
+        market_id="market-1",
+        token_id=token,
+        observed_at=stamp,
+        available_at=available,
+        price=Decimal(price),
+        source="official-polymarket-public-data",
+        source_hash=f"sha256:{day}:{token}",
+    )
+
+
+def manifest(**overrides):
+    values = dict(
+        experiment_id="exp-001",
+        hypothesis="A frozen signal predicts net outcome-token returns",
+        strategy_version="strategy-v1",
+        dataset_id="dataset-001",
+        decision_cutoff=dt(3),
+        oos_start=dt(5),
+        oos_end=dt(8),
+        embargo=timedelta(days=1),
+        fee_rate=Decimal("0.02"),
+        slippage_rate=Decimal("0.01"),
+    )
+    values.update(overrides)
+    return ExperimentManifest(**values)
+
+
+class HistoricalResearchContractTests(unittest.TestCase):
+    def test_chronological_split_is_disjoint_and_point_in_time(self):
+        rows = [obs(1), obs(2), obs(3), obs(5), obs(6), obs(8)]
+        split = chronological_split(rows, manifest())
+        self.assertEqual([x.observed_at.day for x in split.training], [1, 2, 3])
+        self.assertEqual([x.observed_at.day for x in split.out_of_sample], [5, 6, 8])
+        self.assertLess(max(x.observed_at for x in split.training),
+                        min(x.observed_at for x in split.out_of_sample))
+
+    def test_late_arriving_training_observation_is_excluded(self):
+        rows = [obs(1), obs(2, available_day=4), obs(3), obs(5), obs(6)]
+        split = chronological_split(rows, manifest())
+        self.assertNotIn(2, [x.observed_at.day for x in split.training])
+
+    def test_duplicate_identity_timestamp_rejected(self):
+        with self.assertRaisesRegex(ResearchValidationError, "duplicate"):
+            validate_observations([obs(1), obs(1)], dataset_as_of=dt(8))
+
+    def test_out_of_order_rows_rejected(self):
+        with self.assertRaisesRegex(ResearchValidationError, "chronologically"):
+            validate_observations([obs(2), obs(1)], dataset_as_of=dt(8))
+
+    def test_future_available_data_rejected(self):
+        with self.assertRaisesRegex(ResearchValidationError, "not available"):
+            validate_observations([obs(1, available_day=9)], dataset_as_of=dt(8))
+
+    def test_naive_timestamp_rejected(self):
+        with self.assertRaisesRegex(ResearchValidationError, "timezone-aware"):
+            obs(1).__class__("m", "t", datetime(2026, 1, 1), dt(1),
+                             Decimal("0.5"), "source", "hash")
+
+    def test_outcome_price_must_be_bounded(self):
+        with self.assertRaisesRegex(ResearchValidationError, r"\[0, 1\]"):
+            obs(1, price="1.01")
+
+    def test_no_oos_data_fails_closed(self):
+        with self.assertRaisesRegex(ResearchValidationError, "unseen OOS"):
+            chronological_split([obs(1), obs(2), obs(3)], manifest())
+
+    def test_oos_promotion_requires_every_gate(self):
+        evidence = PromotionEvidence(
+            manifest_id="exp-001", training_complete=True, oos_complete=True,
+            costs_included=True, leakage_checks_passed=True,
+            robustness_checks_passed=True, multiple_testing_accounted_for=True,
+            oos_observations=100, oos_net_return=Decimal("0.08"),
+            oos_max_drawdown=Decimal("0.12"),
+        )
+        self.assertTrue(evidence.eligible_for_forward_testing())
+        blocked = PromotionEvidence(
+            **{**evidence.__dict__, "leakage_checks_passed": False}
+        )
+        self.assertFalse(blocked.eligible_for_forward_testing())
+
+    def test_negative_net_oos_return_blocks_promotion(self):
+        evidence = PromotionEvidence(
+            "exp", True, True, True, True, True, True, 50,
+            Decimal("-0.01"), Decimal("0.1")
+        )
+        self.assertFalse(evidence.eligible_for_forward_testing())
+
+
+if __name__ == "__main__":
+    unittest.main()
