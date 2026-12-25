@@ -50,9 +50,10 @@ The hash chain is a tamper-evidence check, not an external immutable backup. A t
 
 ### Latest verified CI and ingestion state (2026-12-25)
 
-- The code-bearing main revision before this documentation update was `581c42ba9aff7542c4d37a07eabbdde83b1253ccc0327e2c01c3d08babcbabc6`.
-- Foundation run [51457688251](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51457688251) completed successfully on that exact SHA: compilation passed and **151 unit tests passed**.
-- Scheduled Gamma runs [51563149300](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51563149300) and [51769779869](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51769779869) on the same SHA ended **cancelled**. Each restored the latest cache and compiled source successfully; the catalogue scan was cancelled and the checkpoint-save step reported success. Artifact lookup returned no artifacts, and the job-log endpoint returned 404. The final SQLite contents and actual checkpoint continuity are therefore unverified.
+- The code-bearing main revision at this checkpoint is `a63eab9ad2b1202bf017a7707ab03c61e621c8a756ff9c5e79af10d5ab1d083a`.
+- Foundation run [51817590894](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51817590894) completed successfully on that exact SHA: compilation passed and **151 unit tests passed**.
+- Gamma run [51817590776](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51817590776) is running on the same SHA. Cache restore and source compilation passed; the catalogue scan is in progress. No artifact or complete live catalogue has been verified.
+- The two preceding scheduled Gamma runs [51563149300](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51563149300) and [51769779869](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51769779869), on parent SHA `581c42ba9aff7542c4d37a07eabbdde83b1253ccc0327e2c01c3d08babcbabc6`, ended **cancelled** after approximately 6 hours and 5 minutes each. Their checkpoint-save steps reported success, but neither published an artifact; job-log retrieval returned 404. This duration is consistent with the configured 360-minute timeout, but the recorded Actions conclusion is cancelled, so the exact cause is unconfirmed. Each restored the latest cache and compiled source successfully; the catalogue scan was cancelled and the checkpoint-save step reported success. Artifact lookup returned no artifacts, and the job-log endpoint returned 404. The final SQLite contents and actual checkpoint continuity are therefore unverified.
 - The last independently inspectable older artifact (run **51314222693**, earlier code SHA) contained 35 pages / 3,500 unique events in the single `events:v1:closed=false` partition, with zero markets, market-event links, tokens and rejected records. SQLite `PRAGMA integrity_check` returned `ok`, but the checkpoint was incomplete. This is partial event-discovery evidence, not a complete catalogue.
 - No CLOB order-book/price decoder, Polymarket cash/outcome-token account projection, paper order/fill lifecycle, paper positions or paper equity curve have been verified. **Paper exposure must remain disabled.**
 
@@ -64,11 +65,12 @@ The hash chain is a tamper-evidence check, not an external immutable backup. A t
 - Durable checkpoint schema v3 with backward-compatible v1/v2 reads and persisted effective page size.
 - Raw malformed/conflicting record retention with page/item provenance and rejection reasons; rejected counts survive restart and prevent false catalogue completion.
 - Eight event/market × v1/v2 × open/closed partitions and cross-partition reconciliation.
+- Catalogue acceptance distinguishes ingestion_complete from conflict-free complete; nonzero event/market/condition/token identity conflicts or orphan event-market references block completion. Identical duplicate observations are allowed when canonical identities agree.
 
 ### Next required work
 
 1. Diagnose why the scheduled Gamma scan is cancelled; inspect cache/database contents and obtain a terminal, inspectable artifact without resetting checkpoints.
-2. Verify SQLite integrity, cursor continuity, all eight partition completion flags, page hashes/counts, token identity mapping, rejection/exclusion accounting and cross-partition reconciliation.
+2. Verify SQLite integrity, cursor continuity, all eight partition completion flags, page hashes/counts, token identity mapping, rejection/exclusion accounting and cross-partition reconciliation. Require ingestion_complete=true, complete=true, and conflict_count=0 before accepting the catalogue.
 3. If the six-hour runner limit recurs, use artifact evidence to isolate the bottleneck and implement a bounded, tested recovery/performance improvement. Do not weaken response limits, bypass edge controls, use proxies or switch venues.
 4. Only after complete catalogue reconciliation, implement public-read-only CLOB book/price decoding with timestamp, depth, freshness, tick-size, minimum-size and market-state validation.
 5. Implement exact-decimal cash/token accounting, resolution/settlement, simulated fills and integrated risk gates. Enable paper exposure only after end-to-end acceptance tests pass.
