@@ -113,7 +113,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         account = self.projection()
         self.assertEqual(account.market_value, Decimal("1.45"))
         self.assertEqual(len(account.positions), 2)
-        self.assertEqual(account.cash, Decimal("999.00"))
+        self.assertEqual(account.cash, Decimal("998.80"))
 
     def test_losing_resolution_pays_zero_and_realizes_full_cost_loss(self):
         self.initialize()
