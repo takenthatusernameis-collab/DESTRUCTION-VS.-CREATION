@@ -29,17 +29,21 @@ class HistoricalObservation:
     resolved: bool = False
 
     def __post_init__(self) -> None:
-        if not self.market_id.strip() or not self.token_id.strip():
-            raise ResearchValidationError("market_id and token_id are required")
+        for field_name, value in (
+            ("market_id", self.market_id), ("token_id", self.token_id),
+            ("source", self.source), ("source_hash", self.source_hash),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ResearchValidationError(f"{field_name} must be a non-empty string")
         for field_name, value in (("observed_at", self.observed_at), ("available_at", self.available_at)):
-            if value.tzinfo is None or value.utcoffset() is None:
-                raise ResearchValidationError(f"{field_name} must be timezone-aware")
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                raise ResearchValidationError(f"{field_name} must be a timezone-aware datetime")
         if self.available_at < self.observed_at:
             raise ResearchValidationError("available_at cannot precede observed_at")
-        if not self.price.is_finite() or not Decimal("0") <= self.price <= Decimal("1"):
+        if not isinstance(self.price, Decimal) or not self.price.is_finite():
+            raise ResearchValidationError("outcome-token price must be an exact finite Decimal")
+        if not Decimal("0") <= self.price <= Decimal("1"):
             raise ResearchValidationError("outcome-token price must be finite and within [0, 1]")
-        if not self.source.strip() or not self.source_hash.strip():
-            raise ResearchValidationError("source and source_hash provenance are required")
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,19 +61,22 @@ class ExperimentManifest:
 
     def __post_init__(self) -> None:
         for name in ("experiment_id", "hypothesis", "strategy_version", "dataset_id"):
-            if not getattr(self, name).strip():
-                raise ResearchValidationError(f"{name} is required")
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ResearchValidationError(f"{name} must be a non-empty string")
         for name, value in (("decision_cutoff", self.decision_cutoff), ("oos_start", self.oos_start), ("oos_end", self.oos_end)):
-            if value.tzinfo is None or value.utcoffset() is None:
-                raise ResearchValidationError(f"{name} must be timezone-aware")
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                raise ResearchValidationError(f"{name} must be a timezone-aware datetime")
         if self.oos_start <= self.decision_cutoff:
             raise ResearchValidationError("OOS must begin strictly after the training cutoff")
         if self.oos_end <= self.oos_start:
             raise ResearchValidationError("OOS end must be after OOS start")
-        if self.embargo < timedelta(0):
-            raise ResearchValidationError("embargo cannot be negative")
+        if not isinstance(self.embargo, timedelta) or self.embargo < timedelta(0):
+            raise ResearchValidationError("embargo must be a nonnegative timedelta")
         for name, value in (("fee_rate", self.fee_rate), ("slippage_rate", self.slippage_rate)):
-            if not value.is_finite() or not Decimal("0") <= value < Decimal("1"):
+            if not isinstance(value, Decimal) or not value.is_finite():
+                raise ResearchValidationError(f"{name} must be an exact finite Decimal")
+            if not Decimal("0") <= value < Decimal("1"):
                 raise ResearchValidationError(f"{name} must be finite and in [0, 1)")
 
 
@@ -150,17 +157,29 @@ class PromotionEvidence:
     oos_max_drawdown: Decimal
 
     def eligible_for_forward_testing(self) -> bool:
+        # Malformed evidence must block promotion rather than leak AttributeError
+        # or coerce truthy non-boolean values into a passing gate.
+        if not isinstance(self.manifest_id, str) or not self.manifest_id.strip():
+            return False
+        for flag in (
+            self.training_complete, self.oos_complete, self.costs_included,
+            self.leakage_checks_passed, self.robustness_checks_passed,
+            self.multiple_testing_accounted_for,
+        ):
+            if type(flag) is not bool:
+                return False
+        if isinstance(self.oos_observations, bool) or not isinstance(self.oos_observations, int):
+            return False
+        if (not isinstance(self.oos_net_return, Decimal)
+                or not isinstance(self.oos_max_drawdown, Decimal)
+                or not self.oos_net_return.is_finite()
+                or not self.oos_max_drawdown.is_finite()):
+            return False
         return all((
-            bool(self.manifest_id.strip()),
-            self.training_complete,
-            self.oos_complete,
-            self.costs_included,
-            self.leakage_checks_passed,
-            self.robustness_checks_passed,
+            self.training_complete, self.oos_complete, self.costs_included,
+            self.leakage_checks_passed, self.robustness_checks_passed,
             self.multiple_testing_accounted_for,
             self.oos_observations > 0,
-            self.oos_net_return.is_finite(),
-            self.oos_max_drawdown.is_finite(),
             self.oos_net_return > Decimal("0"),
             Decimal("0") <= self.oos_max_drawdown <= Decimal("1"),
         ))

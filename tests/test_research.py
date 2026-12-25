@@ -110,5 +110,35 @@ class HistoricalResearchContractTests(unittest.TestCase):
         self.assertFalse(evidence.eligible_for_forward_testing())
 
 
+    def test_float_and_boolean_prices_are_rejected_as_inexact(self):
+        for value in (0.5, True):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ResearchValidationError, "exact finite Decimal"):
+                    obs(1, price=value)
+
+    def test_malformed_identity_and_timestamp_types_raise_domain_error(self):
+        with self.assertRaisesRegex(ResearchValidationError, "market_id"):
+            replace(obs(1), market_id=None)
+        with self.assertRaisesRegex(ResearchValidationError, "observed_at"):
+            replace(obs(1), observed_at="2026-01-01T00:00:00Z")
+
+    def test_manifest_rejects_float_cost_assumptions(self):
+        with self.assertRaisesRegex(ResearchValidationError, "exact finite Decimal"):
+            manifest(fee_rate=0.01)
+
+    def test_manifest_rejects_malformed_embargo_type(self):
+        with self.assertRaisesRegex(ResearchValidationError, "nonnegative timedelta"):
+            manifest(embargo=1)
+
+    def test_malformed_promotion_metrics_fail_closed(self):
+        evidence = PromotionEvidence(
+            "exp", True, True, True, True, True, True, 50,
+            Decimal("0.05"), Decimal("0.1")
+        )
+        self.assertFalse(replace(evidence, oos_net_return=0.05).eligible_for_forward_testing())
+        self.assertFalse(replace(evidence, oos_observations=True).eligible_for_forward_testing())
+        self.assertFalse(replace(evidence, costs_included=1).eligible_for_forward_testing())
+
+
 if __name__ == "__main__":
     unittest.main()
