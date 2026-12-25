@@ -594,3 +594,9 @@
 - **Correction:** Post-commit review found the shared observation test helper converted float inputs to `Decimal` before the new type guard, so the float test did not exercise the intended malformed-input path. Updated the helper to preserve float and boolean values verbatim while continuing to parse string fixtures as exact Decimals. This is a test-fixture correction only; production behavior is unchanged.
 - **Verification:** New correction committed; exact-head Foundation CI remains required. No test result is claimed until that run completes.
 - **Next action:** Inspect the exact-head run and confirm the float/bool, malformed field, and promotion-evidence regressions all execute and pass.
+
+
+### 2026-12-26 — exact-head research contract CI verification
+
+- **Verification correction:** Foundation run [51865727075](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51865727075) completed successfully on exact source/test commit `3d4bcc23a9f83eec7aa389dd6e343c27b767eba7519a47fc0800fd470960a36f`. Compilation passed and **184 unit tests passed**. The job log confirms the new exact-decimal float/bool rejection, malformed observation/manifest type checks and fail-closed promotion-evidence tests were included in the full suite. This exact-head result verifies the source and tests; this subsequent session-log-only commit is documentation and is not represented as the tested SHA.
+- **Current main before this log-only commit:** `3d4bcc23a9f83eec7aa389dd6e343c27b767eba7519a47fc0800fd470960a36f`. No application source or test changes are made in this entry.
