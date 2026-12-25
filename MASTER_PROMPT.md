@@ -93,6 +93,8 @@ The user has replaced the target-exchange perpetuals data source with **Polymark
 **Product-model correction:** Polymarket is a prediction-market platform, not a perpetual-futures exchange. Its tradable instruments are outcome tokens representing contingent event outcomes, generally priced between 0 and 1 (or $0 and $1). This mandate therefore replaces the former perpetual-derivatives research universe and requires the factory's market model, accounting, portfolio construction, execution simulation and risk controls to be adapted to prediction-market outcome tokens. Do not model Polymarket instruments as perpetual contracts; do not invent leverage, funding payments, perpetual contract multipliers, margin or liquidation mechanics.
 
 - Use official Polymarket documentation and official Polymarket-owned API hosts as the source of truth. Start with:
+
+- **Current public SDK option (verify at implementation time):** Polymarket's official documentation currently describes unauthenticated `PublicClient` / `AsyncPublicClient` interfaces and paginated market/event listing. These are optional read-path conveniences, not a mandate to replace the repository's bounded HTTPS transport. Any SDK adoption must be pinned, reviewed and tested to preserve the explicit public-only route/method allowlist, response-size limits, cursor/provenance handling, no-authentication invariant and zero order/account mutation capability. Never import or instantiate a secure/trading client in this factory.
   - Documentation: https://docs.polymarket.com/
   - Gamma API (public event/market discovery and metadata): https://gamma-api.polymarket.com
   - CLOB API (public market data): https://clob.polymarket.com
