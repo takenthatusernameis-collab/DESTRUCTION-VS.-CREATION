@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -98,9 +99,7 @@ class HistoricalResearchContractTests(unittest.TestCase):
             oos_max_drawdown=Decimal("0.12"),
         )
         self.assertTrue(evidence.eligible_for_forward_testing())
-        blocked = PromotionEvidence(
-            **{**evidence.__dict__, "leakage_checks_passed": False}
-        )
+        blocked = replace(evidence, leakage_checks_passed=False)
         self.assertFalse(blocked.eligible_for_forward_testing())
 
     def test_negative_net_oos_return_blocks_promotion(self):
