@@ -39,7 +39,7 @@ The required strategy lifecycle is:
 
 Insufficient history or OOS evidence means **research-only / exploratory**, not permission to skip validation. A promising in-sample result is not eligible for forward testing. No research activity may create paper positions or bypass the public-read-only and paper-only boundaries.
 
-**Implementation status:** These are mandatory operating requirements. The currently verified repository baseline does not yet establish a complete historical backtesting engine, OOS validation pipeline or automated strategy-promotion gate. Do not describe those capabilities as implemented until source, tests, reproducible artifacts and exact-head CI prove them.
+**Implementation status:** The first independently testable research-contract slice is implemented in `paper_factory/research.py`: provenance-bearing outcome-token observations, point-in-time availability checks, immutable experiment manifests, chronological non-overlapping training/OOS splits with embargo, and a fail-closed promotion-evidence gate. Ten deterministic regression tests cover duplicate identities, out-of-order/future data, late-arriving observations, invalid prices, absent OOS data and missing promotion gates. This is a research foundation, **not yet a complete backtesting engine**: there is no verified strategy execution/portfolio accounting loop, historical data ingestion/coverage report, walk-forward runner, or persisted experiment/result registry. No candidate can be promoted from synthetic test fixtures. Continue to state these remaining capabilities as unimplemented until source, genuine data, reproducible artifacts and exact-head CI establish them.
 
 ## Implemented foundation
 
@@ -52,6 +52,7 @@ Insufficient history or OOS evidence means **research-only / exploratory**, not 
 - Strict account, market-data, execution and risk configuration validation. Passing configuration validation is not equivalent to runtime readiness.
 - Venue-neutral normalized instrument, quote and candle contracts with duplicate catalogue/quote checks, timestamp/freshness checks, OHLC validation, exact fixed-interval candle-duration checks, interval-aligned query windows, exact expected candle counts, first/last boundary coverage, and fail-closed detection of gaps, overlaps and out-of-order candles. The generic gateway does not prove venue pagination/source completeness.
 - HTTPS-only public JSON GET transport with configured-route allowlisting, no authentication header, no write methods, no redirects and response-size/content-type checks.
+- `paper_factory/research.py`: provenance-bearing historical observations; timezone and [0,1] outcome-token price validation; duplicate and chronology checks; point-in-time availability; immutable experiment manifests with explicit fee/slippage assumptions; chronological training/OOS split with embargo; and a fail-closed promotion-evidence gate. This is not a strategy backtest engine and does not fetch or fabricate data.
 - Deterministic additive-exposure risk gate. It is not yet integrated with a Polymarket paper order/execution engine.
 - Red-team tests cover session persistence/concurrency, ledger idempotency/tamper detection, account P&L and replay, strict configuration, market-data integrity, transport restrictions and pre-trade risk limits.
 
@@ -66,7 +67,7 @@ The hash chain is a tamper-evidence check, not an external immutable backup. A t
 
 **Status: Foundation only — not operational.**
 
-**No complete, reconciled Polymarket catalogue or operational outcome-token paper account has been verified.** A separate deterministic cash/token accounting projection is now implemented and covered by regression tests, but it is not connected to verified CLOB marks, simulated order/fill execution, market-resolution data or integrated risk controls. The repository also has reusable Gamma identity/pagination logic, an atomic SQLite page/checkpoint store, eight-partition resumable orchestration, cross-partition reconciliation, rejected-record accounting, adaptive page-size checkpoints and a CLI. These foundations do not prove a completed live catalogue or an operational account.
+**No complete, reconciled Polymarket catalogue or operational outcome-token paper account has been verified.** A separate deterministic cash/token accounting projection is implemented and covered by regression tests, but it is not connected to verified CLOB marks, simulated order/fill execution, market-resolution data or integrated risk controls. The new historical research contracts are implemented and tested, but a full historical strategy backtester, genuine Polymarket historical dataset, OOS performance report and automated persisted experiment registry are not yet present. The repository also has reusable Gamma identity/pagination logic, an atomic SQLite page/checkpoint store, eight-partition resumable orchestration, cross-partition reconciliation, rejected-record accounting, adaptive page-size checkpoints and a CLI. These foundations do not prove a completed live catalogue or an operational account.
 
 ### Latest verified CI and ingestion state (2026-12-25)
 
