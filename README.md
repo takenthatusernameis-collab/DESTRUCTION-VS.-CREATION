@@ -18,7 +18,7 @@ See [MASTER_PROMPT.md](MASTER_PROMPT.md) for the authoritative mission, safety, 
 - Gamma API: event/market discovery, metadata, outcomes, token IDs, market status and resolution metadata.
 - CLOB public market-data API: token books, side-aware prices, spreads, last trades and historical prices.
 - Public market WebSocket: live book, price and lifecycle updates where implemented.
-- Data API: supplemental public activity/market research where documented and relevant.
+- Data API: supplemental public activity/market research where documented and relevant. New Data API integrations use `/v2` only: v1 retired 2026-11-02; v2 uses a `data` envelope, `snake_case` fields and opaque `pagination.next_cursor` cursors. The v1 accounting snapshot has no equivalent v2 ZIP export.
 
 The permitted venue integration is public and read-only. No wallet, authenticated trading, order submission, signing, deposits, withdrawals or external account mutation is permitted.
 
