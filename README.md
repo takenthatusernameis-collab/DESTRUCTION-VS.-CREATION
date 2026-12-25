@@ -9,7 +9,7 @@ Both orientations act on the same persistent paper-simulation account. The proba
 
 ## Governing specification
 
-See [MASTER_PROMPT.md](MASTER_PROMPT.md). It is the authoritative mission, architecture, safety and execution specification.
+See [MASTER_PROMPT.md](MASTER_PROMPT.md) for the authoritative mission, safety, architecture and execution specification. The chronological append-only handoff history is in [SESSION_LOG.md](SESSION_LOG.md).
 
 ## Current venue mandate
 
@@ -44,25 +44,36 @@ The hash chain is a tamper-evidence check, not an external immutable backup. A t
 
 ## Current operational status
 
-**Foundation only — not operational.**
+**Status: Foundation only — not operational.**
 
-No Polymarket market data has been ingested by a running service and no outcome-token paper account, paper trades or positions exist. Reusable read-only Gamma identity/pagination primitives, the atomic SQLite page store, eight-partition resumable orchestration, cross-partition reconciliation and a CLI entry point are implemented. Run `PYTHONPATH=. python -m paper_factory.gamma_cli --database runtime/polymarket-gamma.sqlite --report runtime/polymarket-gamma-report.json` to resume all eight public Gamma partitions and atomically write a report only after the catalogue run returns. A failed/interrupted run leaves committed SQLite checkpoints available for restart and does not replace a prior successful report. The CLI has been CI-tested but has not yet been run against the live full catalogue; no market data has been ingested by a running service. A repository-owned GitHub Actions workflow runs the same CLI daily at 03:17 UTC (and supports manual dispatch). It restores the latest runner cache containing the SQLite database/WAL sidecars before scanning, saves a run-specific cache afterward (including on failure), and uploads the database/WAL sidecars plus any completed report as a 30-day artifact. The cache is intended to provide cross-run restart continuity; artifacts provide inspectable run outputs. The first live GitHub Actions Gamma attempts (including runs 51312966120, 51313256789 and 51313663051) initially failed with HTTP 406. Bounded response diagnostics established the exact endpoint requirement: CloudFront returns `gzip_required` for `/events/keyset` pages with limit above 50 unless the client sends `Accept-Encoding: gzip`. The client now requests gzip and safely streams decompression under a strict response-size cap. Run 51313896543 passed the 406 stage but exceeded the generic 2 MB decompressed limit; run 51314222693 then persisted 35 event pages and 3,500 unique events before the next nested event page exceeded the 50 MB decompressed cap. Its 47,611,638-byte artifact contained a 521,269,248-byte SQLite database; `PRAGMA integrity_check` returned `ok`, the checkpoint remained incomplete at page 35, and no rejected records were stored. The markets partitions had not started. Foundation run 51314222844 passed on exact implementation SHA `08c4ce64246c2a8a9ec48b23af0dada7632dcd4f003cb9f25399d10c21519f5f` with **148 tests passed**. The adapter is being extended to halve the per-request `limit` only when the typed response-size exception occurs, retry the same opaque cursor without advancing state, and persist the actual per-page request limit in the receipt. The configured 50 MB compressed/decompressed ceiling remains in place. Adaptive resume is committed in implementation SHA `71b514596c1e1038a53b58b9f8332c966b55b34764a49f89add69db872ca30bd`. Foundation run 51315201149 passed on that exact SHA with **150 tests passed**. Gamma run 51315201257 was initially reported as still scanning at 2026-12-23 10:58:42 UTC. Its later terminal state was reconciled on 2026-12-23: the scan step was cancelled at 17:03:19 UTC, checkpoint-cache save succeeded, artifact upload did not complete, and the run published zero artifacts. Its final SQLite contents are therefore not verified. Preserve the official Polymarket-only, public-read-only scope; do not bypass endpoint behavior with proxies or another venue. Malformed records and conflicting duplicate identities are now retained in a dedicated SQLite rejection table with their raw JSON, page number, item index and validation reason. Rejected-record counts persist in version-2 checkpoints (with backward-compatible loading of version 1), survive restart, and force the affected partition and catalogue reconciliation to remain incomplete. This does not yet verify a live full-catalogue ingestion. Existing derivatives-oriented account, configuration and risk primitives must not be treated as compatible with Polymarket or used to create exposure.
+**No complete, reconciled Polymarket catalogue or working outcome-token paper account has been verified.** The repository has reusable Gamma identity/pagination logic, an atomic SQLite page/checkpoint store, eight-partition resumable orchestration, cross-partition reconciliation, rejected-record accounting, adaptive page-size checkpoints and a CLI. These are implemented foundations; they do not prove a completed live catalogue.
 
+### Latest verified CI and ingestion state (2026-12-25)
 
-**Latest recovery update (2026-12-23 22:52 UTC):** Commit `10c57fd964d1eaf30f6fb5f3a8578247098fa93fa1b9c48c6f6a9eb1ff098e08` makes adaptive Gamma page-size reductions durable. Checkpoint schema v3 records `effective_page_size` while keeping the original scan `page_size` and cursor identity stable; v1/v2 checkpoints remain readable. When a response exceeds the configured cap, the reduced limit is persisted atomically before retrying the same cursor. A restarted scan reuses that lower limit rather than repeating failed oversized requests. This improves interruption recovery; it does not by itself prove faster total ingestion or catalogue completion. Foundation run **51457455736** passed on the exact commit: compilation succeeded and **151 tests passed**. Gamma run **51457455808** is running on the same SHA; checkpoint-restore and compile steps passed, the catalogue scan step is still executing, and no artifact has been published yet. Keep paper exposure disabled until the complete eight-partition scan and reconciliation are verified.
+- The code-bearing main revision before this documentation update was `581c42ba9aff7542c4d37a07eabbdde83b1253ccc0327e2c01c3d08babcbabc6`.
+- Foundation run [51457688251](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51457688251) completed successfully on that exact SHA: compilation passed and **151 unit tests passed**.
+- Scheduled Gamma runs [51563149300](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51563149300) and [51769779869](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51769779869) on the same SHA ended **cancelled**. Each restored the latest cache and compiled source successfully; the catalogue scan was cancelled and the checkpoint-save step reported success. Artifact lookup returned no artifacts, and the job-log endpoint returned 404. The final SQLite contents and actual checkpoint continuity are therefore unverified.
+- The last independently inspectable older artifact (run **51314222693**, earlier code SHA) contained 35 pages / 3,500 unique events in the single `events:v1:closed=false` partition, with zero markets, market-event links, tokens and rejected records. SQLite `PRAGMA integrity_check` returned `ok`, but the checkpoint was incomplete. This is partial event-discovery evidence, not a complete catalogue.
+- No CLOB order-book/price decoder, Polymarket cash/outcome-token account projection, paper order/fill lifecycle, paper positions or paper equity curve have been verified. **Paper exposure must remain disabled.**
 
-Still required, in dependency order:
+### Implemented Gamma ingestion safeguards
 
-1. Verify current official Polymarket API schemas, pagination/cursors, rate limits, timestamp semantics, market status and resolution fields from official documentation.
-2. Integrate the Gamma keyset scanner with the new SQLite store, then run and reconcile every event/market × v1/v2 × open/closed discovery partition with restart, count, hash-coverage and duplicate/exclusion reports.
-3. Implement public CLOB market-data decoding for books, side-aware prices, spreads and history; reject malformed, stale, incomplete or inconsistent observations.
-4. Replace or segregate the linear-derivatives account projection with exact-decimal cash and outcome-token inventory accounting, including fees, buy/sell cashflows, bounded payoff, event-level exposure, resolution, redemption and settlement.
-5. Define versioned conservative virtual account, execution and event/token risk assumptions. Clearly label them simulated, not observed market terms, user funds or a connected balance.
-6. Implement a paper order/fill lifecycle using executable depth, spread, fees, partial fills, latency and stale-book safeguards; integrate risk checks into every opening path.
-7. Add end-to-end recovery, reconciliation, performance reporting and adversarial tests.
-8. Start paper exposure only after every required configuration, data, accounting, execution and risk gate has passed.
+- Official Gamma host/path allowlisting and public-read-only requests.
+- Gzip-aware bounded response handling; preserve the 50 MB compressed/decompressed response limit.
+- Adaptive request-limit reduction only for the typed response-size error, retrying the same opaque cursor.
+- Durable checkpoint schema v3 with backward-compatible v1/v2 reads and persisted effective page size.
+- Raw malformed/conflicting record retention with page/item provenance and rejection reasons; rejected counts survive restart and prevent false catalogue completion.
+- Eight event/market × v1/v2 × open/closed partitions and cross-partition reconciliation.
 
-The historical `config/simulation-policy-v1.toml` is a provisional Kolshe/linear-perpetual policy artifact. Preserve it as historical evidence; do not activate it or reinterpret it as a Polymarket policy. Create a new versioned policy for Polymarket only after its assumptions and accounting semantics are independently specified and tested.
+### Next required work
+
+1. Diagnose why the scheduled Gamma scan is cancelled; inspect cache/database contents and obtain a terminal, inspectable artifact without resetting checkpoints.
+2. Verify SQLite integrity, cursor continuity, all eight partition completion flags, page hashes/counts, token identity mapping, rejection/exclusion accounting and cross-partition reconciliation.
+3. If the six-hour runner limit recurs, use artifact evidence to isolate the bottleneck and implement a bounded, tested recovery/performance improvement. Do not weaken response limits, bypass edge controls, use proxies or switch venues.
+4. Only after complete catalogue reconciliation, implement public-read-only CLOB book/price decoding with timestamp, depth, freshness, tick-size, minimum-size and market-state validation.
+5. Implement exact-decimal cash/token accounting, resolution/settlement, simulated fills and integrated risk gates. Enable paper exposure only after end-to-end acceptance tests pass.
+
+The Gamma workflow runs daily at 03:17 UTC and supports manual dispatch plus relevant-code push triggers. It restores a runner cache, saves a run-specific cache after the scan step and attempts to upload SQLite/WAL files and any completed report as a 30-day artifact. Workflow existence, a successful restore, or a successful cache-save step is not proof of a complete or independently verified database.
 
 ## Safety boundary
 

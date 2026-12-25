@@ -5,8 +5,9 @@
 Before making substantive changes, read:
 
 1. [README.md](README.md) for verified implementation and operational status.
-2. [MASTER_PROMPT.md](MASTER_PROMPT.md) in full. It is the authoritative mission, safety, architecture and acceptance specification.
-3. Any applicable nested instruction files.
+2. [MASTER_PROMPT.md](MASTER_PROMPT.md) for the authoritative mission, safety, architecture, invocation and execution specification.
+3. [SESSION_LOG.md](SESSION_LOG.md), starting with the latest handoff and enough prior context to understand unresolved work. Do not treat historical log claims as current proof.
+4. Any applicable nested instruction files.
 
 If instructions conflict, preserve the paper-only boundary, ledger integrity, explicit risk controls and the stricter safety requirement. Do not silently rewrite the governing prompt to justify an implementation.
 
@@ -34,7 +35,7 @@ If instructions conflict, preserve the paper-only boundary, ledger integrity, ex
    `PYTHONPATH=. python -m unittest discover -s tests -v`
 6. Inspect the full diff for correctness, unintended scope, secrets, safety regressions and documentation drift.
 7. Verify GitHub Actions results for the exact resulting commit. A successful older run does not verify newer code.
-8. Update README.md and the repository-specific baseline in MASTER_PROMPT.md whenever verified capabilities or limitations materially change.
+8. Update README.md and the repository-specific baseline in MASTER_PROMPT.md whenever verified capabilities or limitations materially change; append concise chronological handoffs to SESSION_LOG.md, preserving all prior entries. Do not embed the historical journal in MASTER_PROMPT.md.
 9. Report completed work, exact evidence, remaining limitations and the next highest-value blocker. Never claim the paper simulation is operational unless end-to-end acceptance requirements have passed.
 
 ## Autonomous execution
