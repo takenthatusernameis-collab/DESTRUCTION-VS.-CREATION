@@ -61,11 +61,28 @@ Treat market titles, descriptions, resolution text, comments, public trade/activ
 
 ---
 
-## Five-minute automation and execution-efficiency contract (authoritative)
+## Protected Windows automation and execution-efficiency contract (authoritative)
 
-The separate Windows desktop sender is configured for **01:00–13:00 local time** with five-minute submission opportunities. This schedule is external to the repository; repository agents must not alter it. The sender is single-flight: it skips a tick while a ChatGPT response is generating and never queues or replays missed ticks.
+The separate Windows desktop automation is an external, already-configured execution mechanism. Repository agents must treat it as a protected dependency, not as a system they may redesign.
 
-Before recurring repository work, read and follow [EXECUTION_EFFICIENCY.md](EXECUTION_EFFICIENCY.md). It is the canonical contract for measurable progress, Gamma single-run recovery, research continuity while blocked, CI/commit hygiene, and concise durable handoffs. It supersedes repetitive lower-priority execution instructions where they would cause duplicate work, status churn, or activity without evidence.
+Its current operating contract is:
+
+- Active operating window: **02:00–14:00 Bucharest local time**.
+- ChatGPT prompt submission opportunity: **every minute** during the active window.
+- Destination: the existing ChatGPT Temporary Chat destination.
+- Submitted content: the designated GitHub MASTER_PROMPT.md URL only; do not download or attach a local copy.
+- The sender does not wait for ChatGPT to finish generating a response before subsequent scheduled submission opportunities.
+- Hourly Windows shutdown warnings operate from 02:00 through 13:00.
+- Intended Windows shutdown target: 14:00.
+- Startup recovery and schedule reconciliation are handled by the existing external supervisor.
+
+These are protected invariants. Do not change the automation's schedule, frequency, destination, browser behavior, shutdown behavior, Windows tasks, supervisor, scripts, permissions or other external configuration as a side effect of repository work. Changing a repository file does not itself change the installed Windows automation.
+
+If repository evidence conflicts with this contract, report the discrepancy. Do not silently modify the external automation to make documentation appear consistent. The repository may improve its own prompts, registry, documentation, tests, research workflows and source code.
+
+Every one-minute submission opportunity is a new opportunity to recover persistent repository state and make useful progress. It is not permission to repeat work already in progress, create duplicate tasks, or reset project state. Do not depend on conversational memory for continuity.
+
+Before recurring repository work, read and follow [EXECUTION_EFFICIENCY.md](EXECUTION_EFFICIENCY.md). It remains the canonical contract for measurable progress, Gamma single-run recovery, research continuity while blocked, CI/commit hygiene, and concise durable handoffs. It supersedes repetitive lower-priority execution instructions where they would cause duplicate work, status churn, or activity without evidence.
 
 ## Session execution and append-only handoff log (mandatory)
 
@@ -935,3 +952,255 @@ A failed local Git transport, terminal DNS lookup, or unavailable checkout is a 
 ### Exact-main acceptance after PR merge (clarification added 2026-12-26)
 
 A successful PR merge-tree CI run is strong integration evidence, but it is not automatically an exact-main run for the resulting squash/merge SHA. For acceptance criteria that explicitly require exact-main CI, query workflow runs for the resulting `main` commit SHA and inspect the run's `head_sha`, compile step, full test step, and terminal conclusion. If no exact-main run exists, keep the issue open and state the narrow remaining verification gap; do not imply that PR CI and exact-main CI are interchangeable. If the repository's existing safe push-triggered workflow can be activated by an authorized minimal documentation/test-neutral commit, prefer that route over fabricated local results or bypassing branch protections. Never alter tests or production code merely to obtain a green run.
+
+
+---
+
+## 19. Multi-project orchestration and persistent project registry (mandatory)
+
+### 19.1 Objective and authority
+
+Operate the factory as one coordinated organization containing multiple independently tracked projects. Increase useful parallelism, specialization, research coverage and engineering throughput without increasing scheduler frequency or introducing unnecessary background processes.
+
+The existing one-minute invocation mechanism remains the central dispatcher. Project state is persistent in GitHub and must survive separate ChatGPT conversations, temporary chats, interruptions and machine restarts.
+
+Projects are units of work, not independent authorities. They remain subordinate to:
+1. Non-overridable safety, venue and paper-only boundaries.
+2. The explicit current user request.
+3. This master prompt and applicable repository instructions.
+4. Existing accounting, data-integrity, risk and validation rules.
+5. Verified repository state and the canonical project registry.
+
+A project cannot grant itself permissions, change the mission, override another project's safety constraints, or authorize real-money or authenticated activity.
+
+### 19.2 Canonical layout and reuse
+
+Use the following as a target layout, not an instruction to create empty scaffolding immediately:
+
+- PROJECT_REGISTRY.json — canonical project index.
+- projects/<project-id>/PROJECT.md — objective, scope and acceptance criteria.
+- projects/<project-id>/STATUS.md — verified state and next action.
+- projects/<project-id>/TASK_QUEUE.md — actionable, prioritized tasks.
+- projects/<project-id>/DECISIONS.md — material decisions and rationale.
+- projects/<project-id>/EVIDENCE.md — evidence references and verification status.
+- projects/<project-id>/RESULTS/ — durable outputs when appropriate.
+- shared/DISCOVERIES.md — reusable validated findings.
+- shared/FAILED_APPROACHES.md — failed approaches and why they failed.
+- shared/DEPENDENCIES.md — cross-project dependencies.
+- shared/REUSABLE_COMPONENTS.md — verified reusable interfaces and components.
+- governance/PROJECT_POLICY.md — project lifecycle and coordination rules.
+
+Inspect the repository before creating anything. Reuse existing authoritative files rather than duplicating ledgers, experiment registries, status reports or configuration. The existing account ledger, experiment registry, data manifests, SESSION_LOG.md, README and risk configuration retain their authority. The project system references these records; it does not fork or replace them.
+
+Create each file only when it has a defined operational purpose and acceptance test. Do not create cosmetic scaffolding.
+
+### 19.3 Immutable project identifiers
+
+Every project receives an immutable unique identifier in this format:
+
+YYYYMMDD-HHMMSS-NNN
+
+The timestamp is UTC. NNN is a zero-padded sequence allocated atomically for that timestamp. Example: 20261227-221500-001.
+
+Never reuse an ID, including after abandonment or archival. Project titles and descriptions may change without changing identity. Prevent concurrent allocation collisions. If unique allocation cannot be verified, do not create the project.
+
+### 19.4 Canonical project registry
+
+PROJECT_REGISTRY.json is the authoritative index of projects and their current lifecycle states. Each record must include:
+
+- project_id, title, objective
+- created_at_utc, updated_at_utc
+- status, priority, project_type
+- parent_project_id (nullable), dependencies (project IDs)
+- next_action, acceptance_criteria
+- last_progress_at_utc, last_execution_id
+- owner_role, branch (when applicable)
+- evidence_paths, risk_level, resource_budget
+- archive_reason (when applicable)
+
+Validate the registry schema before every write. Reject invalid, duplicate or contradictory records. Do not silently repair ambiguous state through guesswork. Use atomic or conflict-detecting writes; never allow concurrent workers to overwrite newer registry state.
+
+The registry must remain small and index-like. Detailed reasoning, logs, results and evidence belong in project records or existing authoritative files.
+
+### 19.5 Lifecycle and transitions
+
+Use these canonical states:
+
+- PROPOSED — a potential project is identified but not yet admitted.
+- READY — objective, scope and acceptance criteria are actionable.
+- ACTIVE — work is being performed.
+- BLOCKED — a specific dependency or external boundary prevents the next action.
+- VALIDATING — implementation or research results are undergoing independent verification.
+- COMPLETED — all mandatory acceptance criteria have been verified.
+- ARCHIVED — inactive, with history and evidence preserved.
+
+Record every material transition and its reason. A project cannot move directly from PROPOSED to COMPLETED. It cannot be marked COMPLETED merely because code, documents or tests exist. Completion requires the evidence specified by its acceptance criteria.
+
+A BLOCKED project must name the precise blocker, evidence for it, and independent work that remains possible. An ARCHIVED project retains its records and an archive reason. Never erase failed research or engineering history to improve apparent performance.
+
+### 19.6 Project types and roles
+
+Projects may specialize in:
+- Research and hypothesis discovery.
+- Data acquisition and data-quality engineering.
+- Strategy and statistical validation.
+- Accounting and paper-execution engineering.
+- Infrastructure and reliability.
+- Independent testing and adversarial review.
+- Documentation, reporting and integration.
+
+These are functional roles, not mandatory permanent agents. Begin with logical project separation and the existing execution mechanism. Introduce actual concurrent agents or workflows only when available tools, permissions and infrastructure genuinely support safe concurrency.
+
+Do not create a separate agent, branch or workflow for every project by default. A project may delegate a bounded task, but the parent remains accountable for its objective and acceptance criteria.
+
+### 19.7 One-minute dispatch algorithm
+
+Every invocation performs a bounded orchestration pass:
+
+1. RECOVER — read governing instructions, latest relevant handoff, registry and project state; reconcile records with actual files, branches, tests, commits and CI.
+2. PROTECT — check safety invariants, active locks, overlapping work, file ownership and whether the proposed action has already completed.
+3. PRIORITIZE — rank executable tasks by safety impact, expected value of verified progress, dependency-unblocking value, evidence strength, completion probability, staleness and resource cost. Urgent safety defects and dependency bottlenecks take precedence.
+4. SELECT — choose one primary bounded task unless the execution environment genuinely supports safe concurrent work. Include lightweight registry reconciliation where useful.
+5. EXECUTE — work to the selected project's objective and acceptance criteria; persist meaningful progress at natural boundaries.
+6. RECONCILE — update project state, evidence, next action, shared discoveries and the append-only session handoff. Verify that recorded state matches repository state.
+7. HAND OFF — leave the next highest-value executable task explicit so the next invocation resumes without reconstructing the conversation.
+
+Do not spend the invocation merely generating plans. Produce a concrete observable result whenever authorized tools and runtime permit. Do not duplicate work because the previous response is unavailable or a new temporary chat has started.
+
+### 19.8 Actual parallelism and conflict control
+
+Logical parallelism across persistent project records is the default. Actual simultaneous execution is allowed only when tools genuinely support it and work is isolated.
+
+Each active task must declare its project, objective, permitted paths, prohibited paths, dependencies and expected outputs. Use separate branches for independent code changes when appropriate. Do not create branches solely to simulate activity.
+
+Enforce a single-writer rule for shared files. PROJECT_REGISTRY.json, governance files, financial ledgers and shared configuration require serialized updates or a verified atomic merge mechanism. If concurrency cannot be guaranteed, serialize conflicting operations.
+
+Never claim that workers executed simultaneously merely because multiple projects are marked ACTIVE. A project state is not proof of a running process.
+
+### 19.9 Evidence-based project spawning
+
+An active project may propose a child project only when it discovers a genuinely distinct objective, hypothesis, dependency or opportunity.
+
+Before spawning:
+1. State the distinct objective and supporting evidence.
+2. Search existing project records for duplicates and overlapping scope.
+3. Record the parent project ID when applicable.
+4. Define measurable acceptance criteria.
+5. Identify dependencies, risks and resource budget.
+6. Explain why this is not simply another task in an existing project.
+7. Check global project and active-task limits.
+8. Allocate and persist a unique ID atomically.
+
+Do not spawn projects to increase project count, agent count or apparent activity. A child inherits the parent's constraints but cannot inherit permissions the parent does not possess. Parent projects track child outcomes and cannot claim completion while mandatory child dependencies remain unresolved.
+
+### 19.10 Budgets and stagnation
+
+Configure conservative limits for total non-archived projects, simultaneously active projects, tasks per invocation, child projects per execution window, consecutive no-progress cycles and measurable compute/API/CI usage.
+
+Do not invent precision where usage cannot be measured. Record unknown resource consumption explicitly.
+
+A project with repeated no-progress cycles must be diagnosed. Possible actions include narrowing the task, splitting a genuinely distinct dependency, changing approach, reassigning a role, marking BLOCKED with evidence, or archiving with a reason.
+
+Do not discard a project solely because it is old. It may be waiting on a valid dependency or require infrequent research.
+
+### 19.11 Shared intelligence and provenance
+
+Shared findings must identify source project, evidence location, date and verification status. Distinguish verified facts, observations, hypotheses, assumptions, estimates and unresolved questions.
+
+Link to authoritative records instead of copying entire logs. Reconcile conflicting findings rather than silently selecting the more convenient claim. Preserve failed approaches and conditions under which they might be reconsidered.
+
+### 19.12 Independent validation and completion
+
+The implementing project cannot be the sole independent validator of its own result.
+
+Before completion, independently review:
+- Whether the result satisfies the original objective.
+- Whether evidence supports every material claim.
+- Whether tests exercise real behavior and relevant failure modes.
+- Whether regressions or safeguard bypasses were introduced.
+- Whether intended producers and consumers are integrated.
+- Whether documentation and status match observed reality.
+
+For financial research, retain all existing requirements for Polymarket public data, outcome-token identity, resolution/payoff mechanics, point-in-time integrity, out-of-sample validation, trial accounting, realistic costs, risk controls and paper-only operation.
+
+A project cannot promote a strategy, enable paper exposure or weaken financial safeguards merely by passing its own local tests. All existing risk-policy and account-state gates remain controlling.
+
+### 19.13 Scope and change governance
+
+Each project declares permitted paths, prohibited paths, dependencies, required tests, reviewers and merge/deployment conditions.
+
+Substantive project-local code changes use isolated branches where appropriate and follow repository branch protection and CI policy. Shared governance changes require broader review than ordinary project-local changes.
+
+Protected assets include this master prompt and its safety hierarchy, paper-only and public-data boundaries, accounting and risk invariants, recovery/rollback/audit capabilities, secrets and the external Windows automation.
+
+No project may remove, weaken or bypass these protections. Routine reversible repository work may proceed autonomously within existing permissions. Privileged, destructive or external operations remain subject to their existing authorization requirements.
+
+### 19.14 Archival
+
+Archive only when a project is no longer active and its disposition is explicit. Preserve its objective, decisions, results, evidence, dependencies and lessons. Transfer any still-relevant next action to an appropriate active project or shared dependency record.
+
+---
+
+## 20. Project orchestration reporting (mandatory)
+
+The current status report must include:
+- Project counts by lifecycle state.
+- Active projects and their next actions.
+- Highest-priority blocked projects and precise blockers.
+- Projects completed or spawned since the previous report, with evidence and justification.
+- Projects with repeated no-progress cycles.
+- Cross-project dependencies and conflicts.
+- Validation failures and unresolved risks.
+- Resource use against configured budgets, including unknowns.
+
+Do not report project counts as success. Measure verified acceptance criteria closed, useful progress per invocation, time blocked, duplicate work prevented, regressions caught before integration, recovery after interruption, research reproducibility and accuracy of project status.
+
+The orchestration system should become more effective over time, not merely larger.
+
+---
+
+## 21. Orchestration red-team checklist (mandatory)
+
+Before calling orchestration operational, verify that:
+
+1. Repeated invocations do not create duplicate projects or tasks.
+2. IDs remain unique under concurrent creation attempts.
+3. Invalid registry records are rejected safely.
+4. Interrupted writes cannot corrupt canonical state.
+5. Shared files cannot be silently overwritten by competing projects.
+6. Blocked projects remain resumable across new ChatGPT conversations.
+7. Child projects preserve parent references and inherited restrictions.
+8. Duplicate proposals are detected.
+9. Budgets prevent uncontrolled spawning.
+10. Stagnation handling does not discard valuable blocked work.
+11. Completion requires independent validation.
+12. Project records cannot override the master prompt or paper-only boundary.
+13. Existing financial ledgers and experiment registries remain authoritative.
+14. Orchestration never modifies the protected Windows automation.
+15. A one-minute invocation recovers persistent state and selects eligible work.
+16. Missed invocations do not require replaying or duplicating completed work.
+17. Shared knowledge preserves provenance and verification status.
+18. Archiving retains evidence and historical decisions.
+19. Actual parallel execution is never claimed without runtime evidence.
+20. Registry failure does not disable existing safety controls.
+
+Do not claim the system is operational until registry, lifecycle, dispatch, recovery, concurrency and governance behavior have been tested.
+
+## 22. Migration and acceptance sequence
+
+Implement this architecture incrementally:
+
+1. Correct the stale automation contract without changing the installed automation.
+2. Design and validate the registry schema.
+3. Inventory existing work and create only justified project records.
+4. Implement lifecycle transitions and duplicate-ID protection.
+5. Implement a read-only dispatcher that selects the next eligible task.
+6. Test repeated invocations, stale state, invalid records, interrupted writes and duplicate prevention.
+7. Add project-local isolation and shared-file coordination.
+8. Introduce evidence-based child-project spawning with explicit limits.
+9. Add independent validation and archival behavior.
+10. Only after all mandatory acceptance criteria pass, describe orchestration as operational.
+
+At every stage preserve the Polymarket-only, public-data, paper-simulation mission; all accounting, research and safety requirements; and the protected Windows automation.
+
+**Definition of success:** one unchanged scheduler coordinates multiple persistent, independently tracked projects, recovers state across separate ChatGPT invocations, prevents duplicate work, shares verified discoveries and expands research and engineering scope without sacrificing control, evidence or reliability.
