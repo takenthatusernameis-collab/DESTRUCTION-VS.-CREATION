@@ -89,6 +89,26 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(decision_times, [dt(3)])
         self.assertEqual(result.folds[0].oos_late_arrivals, 1)
 
+    def test_resolution_before_oos_window_blocks_later_token_trade(self):
+        class CountStrategy:
+            def __init__(self):
+                self.calls = 0
+            def decide(self, context):
+                self.calls += 1
+                return {"yes": D("1")}
+        strategies = []
+        def fit(rows, fold):
+            strategy = CountStrategy()
+            strategies.append(strategy)
+            return strategy
+        result = run_walk_forward(
+            protocol=protocol(), observations=[obs(1), obs(2)],
+            strategy_factory=fit,
+            resolutions=[Resolution("m1", "yes", dt(1), D("0"), "resolved-before-oos", "fixture", "resolution-pre")],
+        )
+        self.assertEqual(strategies[0].calls, 0)
+        self.assertEqual(result.folds[0].as_dict()["backtest"]["fills"], [])
+
     def test_insufficient_oos_history_fails_closed(self):
         with self.assertRaisesRegex(WalkForwardError, "insufficient OOS"):
             run_walk_forward(
