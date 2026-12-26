@@ -80,6 +80,14 @@ class IdentityTests(unittest.TestCase):
                          (("YES", "protocol_v2_position_id", "pos-yes"),
                           ("NO", "protocol_v2_position_id", "pos-no")))
 
+    def test_rejects_conflicting_v2_position_id_array_and_outcome_map(self):
+        with self.assertRaisesRegex(GammaDiscoveryError, "conflicts"):
+            MarketIdentity.from_payload({
+                "id": "v2-conflict", "version": "v2",
+                "outcomes": {"YES": {"positionId": "p1"}, "NO": {"positionId": "p2"}},
+                "positionIds": ["p2", "p1"],
+            }, requested_version="v2")
+
     def test_protocol_mismatch_rejects_v1_token_field_in_v2(self):
         with self.assertRaises(GammaDiscoveryError):
             MarketIdentity.from_payload({
