@@ -124,3 +124,12 @@ The previously active Gamma run [51817590776](https://github.com/takenthatuserna
 
 - Foundation run [51871392648](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51871392648) completed successfully on exact source/test SHA `a4d9961fbd030b29ad8df2ddcce8b8657a8bcd21aa47544f96a2ca1d874301aa`. Source/test compilation passed and **196 unit tests passed**, including all eleven `test_polymarket_history.py` cases. The final adapter tests also verify explicit start/end boundary enforcement and return the exact opaque cursor chain plus normalized request parameters in coverage metadata.
 - This verifies adapter mechanics against deterministic fixtures only. No live Data API history was fetched, no genuine dataset or persistent historical store exists, and no backtest/OOS result is established.
+
+
+### Historical dataset persistence foundation (2026-12-26)
+
+- Added `paper_factory/polymarket_history_store.py`: atomic SQLite persistence for completed Data API v2 history results, including the normalized request manifest, exact cursor chain, per-page canonical response hashes, observation timestamps/prices, retrieval timestamps, page indices and source-page references.
+- The store rejects incomplete coverage, inconsistent point counts, duplicate/out-of-order observations, invalid token/price/provenance fields and non-identical retries. It exposes manifest/observation reads and SQLite integrity/foreign-key checks.
+- Added six deterministic regression tests for persistence, provenance, idempotency, invalid inputs, chronological ordering and reopening the database.
+- **Scope limitation:** this is a durable completed-dataset registry, not yet an interrupted-download resume engine. The current adapter still accumulates a complete cursor scan before persistence; page-level checkpoint callbacks and resume-from-cursor integration remain unimplemented. No live Data API request or genuine dataset has been acquired, and no backtest/OOS result exists.
+- Initial push-triggered CI for the new source was cancelled when the test commit arrived before the test step completed. A final exact-head run is required; do not treat the implementation as verified until that run passes.
