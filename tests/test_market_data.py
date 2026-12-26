@@ -275,7 +275,7 @@ class MarketDataTests(unittest.TestCase):
                 raise RuntimeError("adapter internal detail")
 
         gateway = MarketDataGateway(RaisingAdapter(), 30)
-        with self.assertRaisesRegex(MarketDataError, "get_instruments failed \(RuntimeError\)") as caught:
+        with self.assertRaisesRegex(MarketDataError, r"get_instruments failed \(RuntimeError\)") as caught:
             gateway.instruments()
         self.assertNotIn("adapter internal detail", str(caught.exception))
 
