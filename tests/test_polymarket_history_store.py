@@ -1,0 +1,89 @@
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+from paper_factory.polymarket_history import (
+    PriceHistoryCoverage, PriceHistoryPoint,
+)
+from paper_factory.polymarket_history_store import (
+    PriceHistoryDatasetStore, PriceHistoryStoreError,
+)
+
+
+class PriceHistoryDatasetStoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "history.sqlite"
+        self.store = PriceHistoryDatasetStore(self.path)
+        self.retrieved = datetime(2026, 12, 26, tzinfo=timezone.utc)
+        self.hashes = ("a" * 64, "b" * 64)
+        self.points = (
+            PriceHistoryPoint("token-1", 100, Decimal("0.4"), 60,
+                              self.retrieved, self.hashes[0], 0),
+            PriceHistoryPoint("token-1", 200, Decimal("0.6"), 60,
+                              self.retrieved, self.hashes[1], 1),
+        )
+        self.coverage = PriceHistoryCoverage(
+            token_id="token-1", requested_window="interval:1d", pages=2,
+            point_count=2, first_timestamp=100, last_timestamp=200,
+            terminal_cursor_reached=True, response_hashes=self.hashes,
+            cursor_chain=("opaque-next",),
+            request_parameters=(("interval", "1d"), ("token_id", "token-1")),
+        )
+
+    def test_saves_manifest_and_observations_with_provenance(self):
+        dataset_id = self.store.save(self.points, self.coverage)
+        manifest = self.store.load_manifest(dataset_id)
+        rows = self.store.load_points(dataset_id)
+        self.assertEqual(manifest["response_hashes"], list(self.hashes))
+        self.assertEqual(manifest["cursor_chain"], ["opaque-next"])
+        self.assertEqual([row["timestamp"] for row in rows], [100, 200])
+        self.assertEqual(rows[1]["response_sha256"], self.hashes[1])
+        self.assertEqual(self.store.integrity_check(), "ok")
+
+    def test_identical_retry_is_idempotent(self):
+        first = self.store.save(self.points, self.coverage)
+        second = self.store.save(self.points, self.coverage)
+        self.assertEqual(first, second)
+        self.assertEqual(len(self.store.load_points(first)), 2)
+
+    def test_rejects_incomplete_coverage(self):
+        incomplete = PriceHistoryCoverage(
+            token_id="token-1", requested_window="interval:1d", pages=2,
+            point_count=2, first_timestamp=100, last_timestamp=200,
+            terminal_cursor_reached=False, response_hashes=self.hashes,
+            cursor_chain=("opaque-next",),
+            request_parameters=(("interval", "1d"),),
+        )
+        with self.assertRaisesRegex(PriceHistoryStoreError, "incomplete"):
+            self.store.save(self.points, incomplete)
+
+    def test_rejects_wrong_count_duplicate_and_bad_provenance(self):
+        with self.assertRaisesRegex(PriceHistoryStoreError, "point count"):
+            self.store.save(self.points[:1], self.coverage)
+        duplicate = (self.points[0], self.points[0])
+        with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
+            self.store.save(duplicate, self.coverage)
+        bad_hash = (PriceHistoryPoint(
+            "token-1", 100, Decimal("0.4"), 60, self.retrieved,
+            "c" * 64, 0), self.points[1])
+        with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
+            self.store.save(bad_hash, self.coverage)
+
+    def test_rejects_out_of_order_observations(self):
+        with self.assertRaisesRegex(PriceHistoryStoreError, "chronological"):
+            self.store.save(tuple(reversed(self.points)), self.coverage)
+
+    def test_restart_reopens_durable_database(self):
+        dataset_id = self.store.save(self.points, self.coverage)
+        reopened = PriceHistoryDatasetStore(self.path)
+        self.assertEqual(reopened.load_manifest(dataset_id)["point_count"], 2)
+        self.assertEqual(len(reopened.load_points(dataset_id)), 2)
+        self.assertEqual(reopened.integrity_check(), "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()
