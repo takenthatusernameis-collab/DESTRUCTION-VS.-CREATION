@@ -1,0 +1,210 @@
+"""Multiple-testing corrections and descriptive OOS robustness diagnostics.
+
+All inputs are caller-supplied research outputs. This module does not infer
+p-values from returns, manufacture missing trials, or make promotion decisions.
+Unreported members of a declared hypothesis family are conservatively treated
+as p=1 for multiplicity adjustments.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Iterable, Mapping
+
+
+class ResearchStatisticsError(ValueError):
+    """Raised when statistical evidence is malformed or incomplete."""
+
+
+def _decimal(value: object, name: str) -> Decimal:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise ResearchStatisticsError(f"{name} must be an exact finite Decimal")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class AdjustedPValue:
+    hypothesis_id: str
+    raw_p_value: Decimal
+    adjusted_p_value: Decimal
+    reject_null: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MultipleTestingResult:
+    method: str
+    family_size: int
+    alpha: Decimal
+    tested_count: int
+    unreported_count: int
+    results: tuple[AdjustedPValue, ...]
+
+    def as_dict(self) -> dict:
+        return {
+            "method": self.method,
+            "family_size": self.family_size,
+            "alpha": str(self.alpha),
+            "tested_count": self.tested_count,
+            "unreported_count": self.unreported_count,
+            "unreported_trials_assumed_p_value": "1",
+            "results": [
+                {
+                    "hypothesis_id": row.hypothesis_id,
+                    "raw_p_value": str(row.raw_p_value),
+                    "adjusted_p_value": str(row.adjusted_p_value),
+                    "reject_null": row.reject_null,
+                }
+                for row in self.results
+            ],
+            "interpretation": (
+                "Adjustment applies to the declared family size. Unreported trials "
+                "are conservatively assigned p=1; this does not repair selection "
+                "bias, invalid p-values, dependence misspecification, or data leakage."
+            ),
+        }
+
+
+def adjust_p_values(
+    p_values: Mapping[str, Decimal] | Iterable[tuple[str, Decimal]],
+    *,
+    method: str,
+    family_size: int | None = None,
+    alpha: Decimal = Decimal("0.05"),
+) -> MultipleTestingResult:
+    """Adjust a frozen family of p-values using Bonferroni, Holm, or BH.
+
+    family_size must include every hypothesis tried, including failed or
+    unreported trials. If omitted it equals the supplied count. Missing family
+    members are conservatively represented as p=1 in the correction.
+    """
+    pairs = list(p_values.items()) if isinstance(p_values, Mapping) else list(p_values)
+    if not pairs:
+        raise ResearchStatisticsError("at least one p-value is required")
+    if method not in {"bonferroni", "holm", "benjamini-hochberg"}:
+        raise ResearchStatisticsError("method must be bonferroni, holm, or benjamini-hochberg")
+    alpha = _decimal(alpha, "alpha")
+    if not Decimal(0) < alpha < Decimal(1):
+        raise ResearchStatisticsError("alpha must be strictly between 0 and 1")
+    seen: set[str] = set()
+    rows: list[tuple[str, Decimal]] = []
+    for hypothesis_id, raw in pairs:
+        if not isinstance(hypothesis_id, str) or not hypothesis_id.strip():
+            raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
+        if hypothesis_id in seen:
+            raise ResearchStatisticsError("hypothesis IDs must be unique")
+        seen.add(hypothesis_id)
+        p = _decimal(raw, f"p-value for {hypothesis_id}")
+        if not Decimal(0) <= p <= Decimal(1):
+            raise ResearchStatisticsError("p-values must be within [0, 1]")
+        rows.append((hypothesis_id, p))
+    rows.sort(key=lambda item: (item[1], item[0]))
+    n = len(rows)
+    m = n if family_size is None else family_size
+    if isinstance(m, bool) or not isinstance(m, int) or m < n:
+        raise ResearchStatisticsError("family_size must be an integer >= supplied p-value count")
+
+    adjusted: dict[str, Decimal] = {}
+    if method == "bonferroni":
+        for key, p in rows:
+            adjusted[key] = min(Decimal(1), p * Decimal(m))
+    elif method == "holm":
+        running = Decimal(0)
+        for index, (key, p) in enumerate(rows):
+            candidate = min(Decimal(1), p * Decimal(m - index))
+            running = max(running, candidate)
+            adjusted[key] = running
+    else:
+        running = Decimal(1)
+        for index in range(n - 1, -1, -1):
+            key, p = rows[index]
+            rank = index + 1
+            candidate = min(Decimal(1), p * Decimal(m) / Decimal(rank))
+            running = min(running, candidate)
+            adjusted[key] = running
+
+    output = tuple(
+        AdjustedPValue(key, p, adjusted[key], adjusted[key] <= alpha)
+        for key, p in sorted(rows, key=lambda item: item[0])
+    )
+    return MultipleTestingResult(
+        method=method, family_size=m, alpha=alpha, tested_count=n,
+        unreported_count=m - n, results=output,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class OOSRobustnessSummary:
+    fold_count: int
+    positive_fold_count: int
+    positive_fold_fraction: Decimal
+    mean_fold_return: Decimal
+    median_fold_return: Decimal
+    worst_fold_return: Decimal
+    best_fold_return: Decimal
+    compounded_return: Decimal
+    leave_one_fold_out_min_compounded_return: Decimal | None
+    leave_one_fold_out_max_compounded_return: Decimal | None
+
+    def as_dict(self) -> dict:
+        return {
+            "fold_count": self.fold_count,
+            "positive_fold_count": self.positive_fold_count,
+            "positive_fold_fraction": str(self.positive_fold_fraction),
+            "mean_fold_return": str(self.mean_fold_return),
+            "median_fold_return": str(self.median_fold_return),
+            "worst_fold_return": str(self.worst_fold_return),
+            "best_fold_return": str(self.best_fold_return),
+            "compounded_return": str(self.compounded_return),
+            "leave_one_fold_out_min_compounded_return": (
+                None if self.leave_one_fold_out_min_compounded_return is None
+                else str(self.leave_one_fold_out_min_compounded_return)
+            ),
+            "leave_one_fold_out_max_compounded_return": (
+                None if self.leave_one_fold_out_max_compounded_return is None
+                else str(self.leave_one_fold_out_max_compounded_return)
+            ),
+            "interpretation": (
+                "Descriptive fold-stability diagnostics only. Folds may be dependent; "
+                "these statistics are not confidence intervals, significance tests, "
+                "or a promotion verdict."
+            ),
+        }
+
+
+def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSummary:
+    """Summarize already-computed, chronological OOS fold net returns."""
+    values = tuple(_decimal(value, "fold return") for value in fold_returns)
+    if not values:
+        raise ResearchStatisticsError("at least one OOS fold return is required")
+    if any(value < Decimal(-1) for value in values):
+        raise ResearchStatisticsError("a fold return cannot be below -100%")
+    ordered = sorted(values)
+    count = len(values)
+    middle = count // 2
+    median = ordered[middle] if count % 2 else (
+        ordered[middle - 1] + ordered[middle]
+    ) / Decimal(2)
+    compounded_factor = Decimal(1)
+    for value in values:
+        compounded_factor *= Decimal(1) + value
+    loo = []
+    if count >= 2:
+        for omitted in range(count):
+            factor = Decimal(1)
+            for index, value in enumerate(values):
+                if index != omitted:
+                    factor *= Decimal(1) + value
+            loo.append(factor - Decimal(1))
+    positive = sum(value > 0 for value in values)
+    return OOSRobustnessSummary(
+        fold_count=count,
+        positive_fold_count=positive,
+        positive_fold_fraction=Decimal(positive) / Decimal(count),
+        mean_fold_return=sum(values, Decimal(0)) / Decimal(count),
+        median_fold_return=median,
+        worst_fold_return=min(values),
+        best_fold_return=max(values),
+        compounded_return=compounded_factor - Decimal(1),
+        leave_one_fold_out_min_compounded_return=min(loo) if loo else None,
+        leave_one_fold_out_max_compounded_return=max(loo) if loo else None,
+    )
