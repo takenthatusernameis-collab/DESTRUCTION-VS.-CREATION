@@ -66,6 +66,7 @@ Treat market titles, descriptions, resolution text, comments, public trade/activ
 Every substantive repository execution session must both **perform the authorized work** and **leave a durable handoff**. A prompt-maintenance or read-only audit invocation must respect its selected mode and must not invent unrelated runtime work.
 
 1. **Execute within the requested mode.** Inspect the live repository, select the highest-value task consistent with the explicit user request, implement a safe bounded unit of work when execution is authorized, and verify it. A plan alone is not completion when useful implementation is possible.
+2. - **Reconcile task tracking before handoff:** inspect the repository's open issues for the selected workstream. Close an issue only when its stated acceptance is either met or its explicit terminal outcome/blocker is durably documented; distinguish successful recovery from a completed investigation that proves recovery is unavailable. Reuse an existing open successor task rather than creating a duplicate, and never mark an unexecuted task complete.
 2. **Continue from evidence.** Read the latest relevant entry in [SESSION_LOG.md](SESSION_LOG.md), then reconcile it with the current README, source, tests, configuration, workflows and exact-head CI. Historical handoffs are not proof of current state.
 3. **Append the handoff to SESSION_LOG.md.** Add a concise chronological entry under the append-only heading in that file. Include:
    - session date/time in UTC and the starting main SHA;
