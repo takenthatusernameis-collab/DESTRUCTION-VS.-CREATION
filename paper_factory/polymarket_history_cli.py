@@ -57,7 +57,7 @@ def verify_catalogue_token(database_path: str | Path, token_id: str) -> dict[str
             f"ingestion_complete={catalogue.ingestion_complete}, "
             f"complete={catalogue.complete}, conflicts={catalogue.conflict_count}"
         )
-    market_id, outcome, condition_id, protocol_version = rows[0]
+    market_id, outcome, condition_id, protocol_version, identifier_kind = rows[0]
     if not condition_id:
         raise ValueError("verified token market has no condition ID")
     return {
@@ -65,7 +65,8 @@ def verify_catalogue_token(database_path: str | Path, token_id: str) -> dict[str
         "market_id": market_id,
         "outcome": outcome,
         "condition_id": condition_id,
-        "protocol_version": protocol_version,\n        "identifier_kind": rows[0][4],
+        "protocol_version": protocol_version,
+        "identifier_kind": identifier_kind,
     }
 
 
