@@ -147,6 +147,7 @@ class BacktestFill:
     fee: Decimal
     slippage_cost: Decimal
     notional: Decimal
+    realized_pnl: Decimal
     execution_basis: str
 
     def as_dict(self) -> dict[str, str]:
@@ -160,6 +161,7 @@ class BacktestFill:
             "fee": str(self.fee),
             "slippage_cost": str(self.slippage_cost),
             "notional": str(self.notional),
+            "realized_pnl": str(self.realized_pnl),
             "execution_basis": self.execution_basis,
         }
 
@@ -173,6 +175,9 @@ class BacktestResult:
     ending_cash: Decimal
     ending_equity: Decimal
     net_return: Decimal
+    realized_pnl: Decimal
+    unrealized_pnl: Decimal
+    accounting_reconciled: bool
     max_drawdown: Decimal
     turnover: Decimal
     total_fees: Decimal
@@ -198,6 +203,9 @@ class BacktestResult:
             "ending_cash": str(self.ending_cash),
             "ending_equity": str(self.ending_equity),
             "net_return": str(self.net_return),
+            "realized_pnl": str(self.realized_pnl),
+            "unrealized_pnl": str(self.unrealized_pnl),
+            "accounting_reconciled": self.accounting_reconciled,
             "max_drawdown": str(self.max_drawdown),
             "turnover": str(self.turnover),
             "total_fees": str(self.total_fees),
@@ -283,8 +291,9 @@ def run_backtest(
     timeline = sorted(decision_times | {item.resolved_at for item in resolution_rows})
     latest: dict[str, HistoricalObservation] = {}
     positions: dict[str, Decimal] = {}
-    average_cost: dict[str, Decimal] = {}
+    lots: dict[str, list[tuple[Decimal, Decimal]]] = {}
     cash = config.initial_cash
+    realized_total = _ZERO
     fees = _ZERO
     slippage_total = _ZERO
     turnover = _ZERO
@@ -309,7 +318,7 @@ def run_backtest(
 
     def execute(token_id: str, target: Decimal, timestamp: datetime,
                 observation: HistoricalObservation) -> None:
-        nonlocal cash, fees, slippage_total, turnover, any_fill, all_quote_fills
+        nonlocal cash, realized_total, fees, slippage_total, turnover, any_fill, all_quote_fills
         current = positions.get(token_id, _ZERO)
         delta = target - current
         if delta == _ZERO:
@@ -331,6 +340,9 @@ def run_backtest(
                                      "side": side, "reason": "insufficient_visible_depth",
                                      "requested": str(requested), "available": str(depth)})
                     return
+                unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
+                                 "side": side, "reason": "partially_filled",
+                                 "requested": str(requested), "available": str(depth)})
                 requested = depth
             fill_price = price
             slip_cost = _ZERO
@@ -356,27 +368,35 @@ def run_backtest(
             debit = notional + fee
             if debit > cash:
                 raise BacktestError("buy target exceeds available cash after fees")
-            old_quantity = current
-            new_quantity = old_quantity + requested
-            old_cost = old_quantity * average_cost.get(token_id, _ZERO)
-            average_cost[token_id] = (old_cost + notional) / new_quantity
-            positions[token_id] = new_quantity
+            positions[token_id] = current + requested
+            lots.setdefault(token_id, []).append((requested, fill_price))
             cash -= debit
+            realized_trade_pnl = _ZERO
         else:
             if requested > current:
                 raise BacktestError("sell target exceeds long inventory; shorting is disabled")
+            remaining_to_sell = requested
+            remaining_lots: list[tuple[Decimal, Decimal]] = []
+            for lot_quantity, lot_price in lots.get(token_id, []):
+                consumed = min(lot_quantity, remaining_to_sell)
+                realized_trade_pnl += consumed * (fill_price - lot_price)
+                remaining_to_sell -= consumed
+                if lot_quantity > consumed:
+                    remaining_lots.append((lot_quantity - consumed, lot_price))
+            if remaining_to_sell != _ZERO:
+                raise BacktestError("inventory lot ledger does not reconcile to token quantity")
+            lots[token_id] = remaining_lots
+            realized_total += realized_trade_pnl
             proceeds = notional - fee
             positions[token_id] = current - requested
             cash += proceeds
-            if positions[token_id] == _ZERO:
-                average_cost[token_id] = _ZERO
         fees += fee
         slippage_total += slip_cost
         turnover += notional
         any_fill = True
         fills.append(BacktestFill(
             timestamp, observation.market_id, token_id, side, requested,
-            fill_price, fee, slip_cost, notional, basis,
+            fill_price, fee, slip_cost, notional, realized_trade_pnl, basis,
         ))
 
     for timestamp in timeline:
@@ -386,9 +406,14 @@ def run_backtest(
             quantity = positions.get(item.token_id, _ZERO)
             if quantity > _ZERO:
                 cash += quantity * item.payout_per_token
+                realized_total += sum(
+                    (lot_quantity * (item.payout_per_token - lot_price)
+                     for lot_quantity, lot_price in lots.get(item.token_id, [])),
+                    _ZERO,
+                )
+                lots[item.token_id] = []
                 settled[item.token_id] = settled.get(item.token_id, _ZERO) + quantity
                 positions[item.token_id] = _ZERO
-                average_cost[item.token_id] = _ZERO
             resolved.add(item.token_id)
 
         newly_available = [row for row in rows if row.available_at == timestamp]
@@ -401,7 +426,7 @@ def run_backtest(
             ):
                 latest[row.token_id] = row
 
-        if newly_available:
+        if any(row.token_id not in resolved for row in newly_available):
             visible_history = tuple(sorted(
                 (row for row in rows
                  if row.available_at <= timestamp and row.observed_at <= timestamp
@@ -448,6 +473,22 @@ def run_backtest(
         if peak > _ZERO:
             max_drawdown = max(max_drawdown, (peak - equity) / peak)
     net_return = ending_equity / config.initial_cash - _ONE
+    unrealized_total = sum(
+        (lot_quantity * (latest[token_id].price - lot_price)
+         for token_id, token_lots in lots.items()
+         for lot_quantity, lot_price in token_lots
+         if lot_quantity > _ZERO),
+        _ZERO,
+    )
+    reconciliation_difference = (
+        ending_equity - config.initial_cash
+        - (realized_total + unrealized_total - fees)
+    )
+    if reconciliation_difference != _ZERO:
+        raise BacktestError(
+            "cash, inventory, realized/unrealized P&L and fee reconciliation failed: "
+            + str(reconciliation_difference)
+        )
     unresolved = {k: v for k, v in sorted(positions.items()) if v > _ZERO}
     maximum_exposure = max(exposure_values, default=_ZERO)
     average_exposure = (
@@ -477,6 +518,9 @@ def run_backtest(
         ending_cash=cash,
         ending_equity=ending_equity,
         net_return=net_return,
+        realized_pnl=realized_total,
+        unrealized_pnl=unrealized_total,
+        accounting_reconciled=True,
         max_drawdown=max_drawdown,
         turnover=turnover,
         total_fees=fees,

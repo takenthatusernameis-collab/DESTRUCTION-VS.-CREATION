@@ -89,6 +89,9 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.ending_equity, D("104.84900"))
         self.assertEqual(result.net_return, D("0.0484900"))
         self.assertEqual(result.total_fees, D("0.05100"))
+        self.assertEqual(result.realized_pnl, D("4.900"))
+        self.assertEqual(result.unrealized_pnl, D("0"))
+        self.assertTrue(result.accounting_reconciled)
         self.assertEqual(result.settled_inventory, {"yes": D("10")})
         self.assertEqual(result.unresolved_inventory, {})
         self.assertEqual(result.execution_classification, "mark_based_exploratory")
@@ -124,7 +127,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
         self.assertEqual(result.fills[0].quantity, D("2"))
         self.assertEqual(result.unresolved_inventory, {"yes": D("2")})
-        self.assertEqual(result.execution_classification, "mark_based_exploratory")
+        self.assertEqual(result.execution_classification, "executable_quote_backed_with_unfilled_orders")
 
     def test_executable_mode_fails_when_quote_is_missing(self):
         with self.assertRaisesRegex(BacktestExecutionError, "no fresh side-aware"):
@@ -139,7 +142,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         strategy = FixedTarget({"yes": D("1")})
         with self.assertRaises(BacktestExecutionError):
             run_backtest(
-                manifest=manifest(), observations=[observation(1, available_day=1)],
+                manifest=manifest(), observations=[observation(2)],
                 strategy=strategy,
                 config=config(require_executable=True, max_quote_age=timedelta(seconds=1)),
                 quotes=[stale],
