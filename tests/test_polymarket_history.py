@@ -85,6 +85,9 @@ class PriceHistoryClientTests(unittest.TestCase):
         self.assertEqual(coverage.point_count, 2)
         self.assertTrue(coverage.terminal_cursor_reached)
         self.assertEqual(len(set(coverage.response_hashes)), 2)
+        self.assertEqual(coverage.cursor_chain, ("opaque-cursor",))
+        self.assertIn(("token_id", "123"), coverage.request_parameters)
+        self.assertIn(("interval", "1d"), coverage.request_parameters)
         second_query = parse_qs(urlsplit(opener.requests[1].full_url).query)
         self.assertEqual(second_query["cursor"], ["opaque-cursor"])
         self.assertNotIn("offset", second_query)
@@ -132,6 +135,22 @@ class PriceHistoryClientTests(unittest.TestCase):
         with self.assertRaisesRegex(PriceHistoryError, "future-dated"):
             PolymarketPriceHistoryClient(opener=opener).fetch_all(
                 PriceHistoryQuery("123", interval="1d")
+            )
+
+    def test_rejects_points_outside_explicit_window(self):
+        before_start = SequenceOpener([
+            {"data": [point(99)], "pagination": {"next_cursor": None}}
+        ])
+        with self.assertRaisesRegex(PriceHistoryError, "precedes requested start"):
+            PolymarketPriceHistoryClient(opener=before_start).fetch_all(
+                PriceHistoryQuery("123", start=100, end=200)
+            )
+        at_exclusive_end = SequenceOpener([
+            {"data": [point(200)], "pagination": {"next_cursor": None}}
+        ])
+        with self.assertRaisesRegex(PriceHistoryError, "exclusive end"):
+            PolymarketPriceHistoryClient(opener=at_exclusive_end).fetch_all(
+                PriceHistoryQuery("123", start=100, end=200)
             )
 
     def test_empty_history_is_not_reported_as_coverage(self):
