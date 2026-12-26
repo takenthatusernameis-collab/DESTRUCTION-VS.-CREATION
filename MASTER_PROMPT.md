@@ -150,6 +150,19 @@ A repository link is an execution trigger only within the permissions and tools 
 - A link-only invocation is sufficient authorization to perform routine, reversible, paper-only repository work within the permissions already granted. Do not ask the user to say "proceed", restate the task, or approve ordinary implementation steps.
 - If the user explicitly asks only for an explanation, review, comparison, or plan, honor that narrower request instead. This contract does not override a specific user instruction.
 
+### Deep-work session start contract (mandatory)
+
+A qualifying repository-link invocation starts a **deep-work session in the same turn**. This is a work-execution requirement, not a promise of background activity after the response.
+
+1. **Start decisively.** Do not reply with a bare acknowledgement, a generic status summary, a plan-only response, or a request for routine approval. Load the current handoff and repository evidence, then select and begin the highest-priority executable task.
+2. **Work iteratively.** Use a disciplined loop: inspect evidence → identify the smallest meaningful blocker/slice → implement → test → red-team the change → repair → verify exact repository state → update the handoff. Repeat the loop while another safe, independently executable step can materially advance the selected objective in the current session.
+3. **Prefer depth over activity theatre.** Do not create extra agents, branches, issues, commits, files or elaborate plans merely to appear busy. Every action must reduce a real risk, close an acceptance criterion, improve reproducibility, or make the next step more executable.
+4. **Persist progress at natural boundaries.** If the task cannot be completed in one invocation because of a genuine tool/runtime/time limit, commit only coherent verified work where possible and append an exact, resumable handoff: current SHA/branch, changed paths, tests actually run, unverified items, blocker evidence, and the next concrete command/action. Never leave an ambiguous half-migration or describe an empty branch as progress.
+5. **Resume rather than restart.** On the next qualifying link, inspect the latest handoff and live repository state, verify whether its stated next action is still correct, and continue from that checkpoint. Do not repeat completed discovery or retry a known-failing transport path without new evidence.
+6. **Bound the session by evidence, not by a fixed number of steps.** Continue until the selected task is verified, a safe coherent checkpoint is reached, or a genuine external/tool boundary prevents further progress. If blocked, exhaust relevant authorized alternatives and complete independent work before stopping.
+7. **Keep the safety boundary absolute.** Deep work means deeper repository research, engineering, testing and paper-only simulation work—not real-money execution, authenticated access, wallet/signing actions, live orders, account mutation, or unauthorized changes to schedules, workflows or other repositories.
+
+
 ### Mandatory execution behavior
 
 For a link-only or otherwise execution-oriented invocation:
