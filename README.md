@@ -251,3 +251,11 @@ Protocol V2 typed identity implementation is merged in [PR #9](https://github.co
 - Issue [#8](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/8) is now closed as completed. Its parser, typed persistence, reconciliation, CTF-only Data API history gate, successful legacy migration/reopen, forced migration rollback regression, and exact-main 253-test Foundation verification are recorded above. The typed outcome object exposes the protocol-selected `identifier_value` and `identifier_kind`; there is not yet a CLOB request adapter. Actual public CLOB order-book integration remains a separate future task and is gated on complete Gamma catalogue acceptance.
 - Successor issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) now owns the next dependency: reconcile the latest scheduled Gamma run(s), recover/inspect a durable SQLite checkpoint without duplicate dispatch, verify all eight partitions and typed cross-partition identity, and only then consider CLOB read integration.
 - Current main handoff SHA before this README correction: `b3414e79a39a47ef4910684b40e17170ab099f6dbf5d5029d12e5320ebfa6b7f`. Issue #11 is open. Catalogue acceptance and paper exposure remain disabled.
+
+
+### Final handoff-head Foundation verification — 2026-12-26
+
+- Exact current main SHA at this verification: `7719f4582ebc7cb365ab1b291394186fea8dbeba75a64fced9a7ced0f75c44ff`.
+- Foundation run [51973485473](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51973485473) completed successfully on that exact SHA. Compilation and the full unit suite passed; job logs report **253 tests, OK**.
+- Protocol V2 typed-identity issue [#8](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/8) is closed. The next open assignment is [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11), focused on evidence-based Gamma catalogue recovery. The prior cancelled run and incomplete artifact remain the starting evidence; inspect the latest scheduled run before taking action and do not dispatch a duplicate.
+- Catalogue acceptance, CLOB integration, genuine historical data, paper-account readiness and paper exposure remain unverified/disabled.
