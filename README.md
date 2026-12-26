@@ -210,3 +210,12 @@ Foundation run [51880048098](https://github.com/takenthatusernameis-collab/DESTR
 The same module summarizes chronological OOS fold net returns with positive-fold share, mean/median, worst/best fold, compounded return and leave-one-fold-out sensitivity. These are descriptive stability diagnostics, not confidence intervals, significance tests or promotion decisions; OOS folds may be dependent.
 
 Issue [#7](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/7) implemented and tested these safeguards. Foundation run [51881091755](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51881091755) passed compilation and **244 unit tests** on exact code/test SHA `eb128114bdef1978f75b8a9945abc2490338f8792ffa4a031a314b0a6110955e`. All tests use deterministic fixtures; no genuine data or empirical performance is claimed.
+
+
+## Latest execution handoff — 2026-12-26
+
+The master prompt now explicitly requires an alternative GitHub-connector branch/edit/CI route when local Git transport or DNS fails, rather than treating that failure as a global blocker or repeating identical probes. This instruction was committed in `MASTER_PROMPT.md` (commit `3eb714f0705b8fe7aa09a0c80b961fe17bb6ced5b359b57b49b0b323673fafca`) and documented in the append-only `SESSION_LOG.md` (commit `bb3d74470fb171f81f9a42c91f746e798a884d4eb3c614b1b30177267691d0a1`).
+
+**Current active blocker:** issue [#8](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/8), protocol-aware outcome identity. A task branch `agent/protocol-v2-typed-identity-2026-12-26` was created as an execution scaffold, but no implementation was committed to it. The next agent must implement a coordinated typed-ID migration across parser, SQLite persistence, reconciliation and history CLI; add official-shape and migration/restart/adversarial tests; then run exact-head Foundation CI. The branch is empty and is not evidence of progress toward acceptance.
+
+No new source-code verification, genuine market dataset, catalogue completion, CLOB integration, paper-account readiness or paper exposure is claimed. Preserve all paper-only and public-read-only boundaries.
