@@ -122,5 +122,5 @@ The previously active Gamma run [51817590776](https://github.com/takenthatuserna
 
 ### Historical price adapter exact-head verification (2026-12-26)
 
-- Foundation run [51871278688](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51871278688) completed successfully on exact final main SHA `2b94f2911a55d05c8323e0f85cd50a5a547dbb500b6d3ded80a1eb39fc11e110`. Source/test compilation passed and **195 unit tests passed**, including all ten new `test_polymarket_history.py` cases.
+- Foundation run [51871392648](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51871392648) completed successfully on exact source/test SHA `a4d9961fbd030b29ad8df2ddcce8b8657a8bcd21aa47544f96a2ca1d874301aa`. Source/test compilation passed and **196 unit tests passed**, including all eleven `test_polymarket_history.py` cases. The final adapter tests also verify explicit start/end boundary enforcement and return the exact opaque cursor chain plus normalized request parameters in coverage metadata.
 - This verifies adapter mechanics against deterministic fixtures only. No live Data API history was fetched, no genuine dataset or persistent historical store exists, and no backtest/OOS result is established.
