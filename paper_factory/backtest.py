@@ -364,6 +364,7 @@ def run_backtest(
 
         notional = requested * fill_price
         fee = notional * config.fee_rate
+        realized_trade_pnl = _ZERO
         if side == "buy":
             debit = notional + fee
             if debit > cash:
@@ -496,8 +497,8 @@ def run_backtest(
         if exposure_values else _ZERO
     )
     classification = (
-        "executable_quote_backed"
-        if any_fill and all_quote_fills and not unfilled
+        ("executable_quote_backed_with_unfilled_orders" if unfilled else "executable_quote_backed")
+        if any_fill and all_quote_fills
         else "mark_based_exploratory"
     )
     provenance = {
