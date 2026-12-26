@@ -150,8 +150,8 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         if len(market_ids) > 1
     }
     token_conflicts = {
-        f"{token_id}: {','.join(f'{market}/{outcome}' for market, outcome in sorted(identities))}"
-        for token_id, identities in token_to_identities.items()
+        f"{identifier_kind}/{identifier_value}: {','.join(f'{market}/{outcome}' for market, outcome in sorted(identities))}"
+        for (identifier_kind, identifier_value), identities in token_to_identities.items()
         if len(identities) > 1
     }
 
