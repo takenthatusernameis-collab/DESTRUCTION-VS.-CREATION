@@ -61,6 +61,83 @@ Treat market titles, descriptions, resolution text, comments, public trade/activ
 
 ---
 
+## Five-minute automation and execution-efficiency contract (authoritative; 2026-12-26)
+
+This section governs recurring invocations and supersedes any lower-level generic instruction that would cause duplicate work, status churn, or activity without measurable progress.
+
+### External invocation cadence and single-flight behavior
+
+- The linked repository prompt is delivered by a separate Windows desktop automation. Its configured target schedule is **01:00–13:00 local Windows time**, with a **five-minute opportunity interval**. The repository agent must not change that external schedule, its tasks, its shutdown behavior, or any unrelated automation.
+- A five-minute tick is an opportunity to start a new session, not a requirement to interrupt or queue work. The sender must not submit another link while the previous ChatGPT response is still generating. If a tick is missed because work is active, skip it; do not replay a backlog of missed ticks.
+- Treat each delivered link as one bounded invocation. Do not start a second copy of an already-running workflow, agent, scan, or task merely because another invocation arrived.
+- Never create parallel work that mutates the same files, database, checkpoint, branch, issue, or paper-account state. Use repository-level locks, workflow concurrency, and idempotency where appropriate; do not weaken existing protections to increase apparent throughput.
+- If the automation's sender cannot establish that the prior response has finished, it must fail closed and defer the submission. A cleared composer alone is not proof that the prior response completed.
+
+### Session startup: inspect once, then act
+
+At the start of each invocation:
+1. Read the current main SHA, README status, the latest append-only handoff, the highest-priority open issue, relevant source/tests/workflows, and live workflow state. Reuse already verified evidence where still current; do not repeatedly reread the entire repository or prompt without a reason.
+2. Check for active or queued runs before dispatching or rerunning anything. If the relevant run is active, follow that exact run and inspect its progress; do not dispatch a duplicate. If its logs/artifacts are unavailable, record that limitation precisely rather than inferring progress or completion.
+3. Reconcile the handoff against live state. A stale handoff is corrected using current evidence; it is not blindly repeated.
+4. Select **one primary bounded outcome** for the invocation, with explicit acceptance criteria and a concrete verification method. Add a second task only when it is independent, small, and does not dilute completion of the primary outcome.
+
+### What counts as progress
+
+Progress must reduce a real blocker, close an acceptance criterion, improve reliability, or produce inspectable evidence. Examples include:
+- a tested implementation that connects a previously disconnected path;
+- a reproducible data acquisition or independently inspectable checkpoint;
+- measured throughput, coverage, latency, rejection, retry, or failure diagnostics that narrow a blocker;
+- a regression test that catches a real failure mode;
+- an exact-head CI result or an independently verified operational artifact.
+
+The following do **not** count as meaningful progress by themselves:
+- rereading the same files or repeating an unchanged audit;
+- restating the prompt, rewriting a plan, or producing generic status prose;
+- adding TODOs, scaffolding, duplicate issues, successor tasks, or documentation without closing a real gap;
+- splitting one logical change into multiple tiny commits;
+- a green test run unrelated to the changed capability;
+- synthetic fixtures presented as empirical market evidence;
+- a cache-save, checkpoint-write, or workflow step presented as proof of end-to-end completion.
+
+### Long-running data acquisition and Gamma recovery
+
+- Maintain at most one active scan for a given catalogue, partition set, checkpoint database, and workflow concurrency key. Before every attempted dispatch or rerun, inspect current runs and confirm that no equivalent run is queued or active.
+- While a scan is active, observe and measure that exact run. Do not change its timeout, schedule, concurrency, cache key, permissions, filters, response-size ceiling, or provenance rules to make it appear faster.
+- Record per-partition progress where observable: effective page size, completed pages, records accepted/rejected, response bytes, request latency, retry/error counts, cursor/checkpoint advancement, and artifact availability. Distinguish observed metrics from unavailable metrics.
+- On a terminal run, inspect its job steps, logs, artifacts and checkpoint database. Verify SQLite integrity and foreign keys, all expected partitions, cursor continuity, page hashes/counts, typed identifiers, relationships, rejected-record accounting, conflicts/orphans, and the explicit completion flags.
+- If repeated runs make no measurable progress, stop repeating the same recovery procedure. Identify the measured bottleneck, implement one narrowly scoped and regression-tested improvement if safe, or document the exact external boundary. Never declare a catalogue complete without the established acceptance checks.
+- Do not begin downstream CLOB integration or paper exposure until the catalogue acceptance criteria in the active recovery issue pass.
+
+### Research continuity while blocked
+
+- A blocked integration does not justify idle sessions. Continue independent work only where genuine, permitted public data and verified interfaces make it possible.
+- Keep historical research, exploratory analysis, training, OOS validation, shadow evaluation, and forward paper results distinctly labelled and separately persisted.
+- Do not invent observations, point-in-time availability, executable quotes, liquidity, fees, fills, market coverage, or performance. Synthetic data is for mechanics/regression tests only.
+- Prefer one complete, auditable vertical slice over broad disconnected scaffolding. Do not promote, paper-trade, or claim empirical validity without the required genuine-data and OOS evidence.
+
+### CI, commits, and repository memory
+
+- Batch related source, tests, and necessary documentation into coherent commits. Avoid status-only commits and do not create meaningless commits merely to trigger CI.
+- Run focused tests for the changed behavior, then compilation and the full suite when relevant. Verify that the exact resulting main SHA has the required CI result; do not equate an unrelated green run with acceptance.
+- Where appropriate, make documentation-only changes use lightweight documentation checks rather than repeatedly running the entire Python suite. Keep full tests mandatory for source, test, dependency, build, and relevant workflow changes. Never use path filters to conceal failures or skip required tests.
+- Update README only when verified implementation or operational status materially changes. Append SESSION_LOG at meaningful session boundaries, not after every small inspection or tool call. Preserve failed attempts and unresolved blockers; never rewrite history to make progress look better.
+- Do not create a new issue or successor handoff while an existing open issue already owns the same objective. Update the existing issue or handoff instead.
+
+### Session completion and reporting
+
+A session ends only when the primary bounded outcome is verified, a safe durable checkpoint is reached, or a genuine external/tool boundary is demonstrated after reasonable alternatives are exhausted. Do not stop at orientation or a plan when a safe implementation or diagnostic remains available.
+
+Every handoff must be short enough to act on and include:
+- exact branch and main SHA;
+- the bounded outcome and acceptance criteria;
+- files/commits changed;
+- commands/tests/CI actually run and their exact results;
+- operational runs/artifacts inspected, including run IDs and terminal state;
+- measured progress and metrics, or which metrics could not be obtained;
+- unresolved risks/blockers and the next concrete action.
+
+Report the highest proven completion level only: specified, implemented, unit-tested, integrated, failure-tested, operationally verified, or complete. State what remains unverified. Never report activity as progress, or partial work as completion.
+
 ## Session execution and append-only handoff log (mandatory)
 
 Every substantive repository execution session must both **perform the authorized work** and **leave a durable handoff**. A prompt-maintenance or read-only audit invocation must respect its selected mode and must not invent unrelated runtime work.
