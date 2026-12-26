@@ -101,6 +101,8 @@ class PriceHistoryCoverage:
     last_timestamp: int | None
     terminal_cursor_reached: bool
     response_hashes: tuple[str, ...]
+    cursor_chain: tuple[str, ...]
+    request_parameters: tuple[tuple[str, str], ...]
 
 
 def _canonical_hash(payload: Any) -> str:
@@ -148,6 +150,7 @@ class PolymarketPriceHistoryClient:
         seen_cursors: set[str] = set()
         points: list[PriceHistoryPoint] = []
         hashes: list[str] = []
+        cursor_chain: list[str] = []
         page_count = 0
         previous_timestamp: int | None = None
         seen_timestamps: set[int] = set()
@@ -174,6 +177,12 @@ class PolymarketPriceHistoryClient:
                     raise PriceHistoryError("price-history points must be strictly oldest-first")
                 if point.timestamp > int(retrieved_at.timestamp()):
                     raise PriceHistoryError("future-dated price-history point rejected")
+                if query.start is not None and point.timestamp < query.start:
+                    raise PriceHistoryError("price-history point precedes requested start boundary")
+                if query.end is not None and point.timestamp >= query.end:
+                    raise PriceHistoryError("price-history point reaches/exceeds exclusive end boundary")
+                if query.as_of is not None and point.timestamp > query.as_of:
+                    raise PriceHistoryError("price-history point exceeds requested as_of boundary")
                 seen_timestamps.add(point.timestamp)
                 previous_timestamp = point.timestamp
                 points.append(point)
@@ -195,6 +204,7 @@ class PolymarketPriceHistoryClient:
             if next_cursor in seen_cursors:
                 raise PriceHistoryError("price-history cursor loop detected")
             seen_cursors.add(next_cursor)
+            cursor_chain.append(next_cursor)
             cursor = next_cursor
 
         if not points:
@@ -208,6 +218,7 @@ class PolymarketPriceHistoryClient:
             token_id=query.token_id, requested_window=requested_window, pages=page_count,
             point_count=len(points), first_timestamp=points[0].timestamp,
             last_timestamp=points[-1].timestamp, terminal_cursor_reached=True,
-            response_hashes=tuple(hashes),
+            response_hashes=tuple(hashes), cursor_chain=tuple(cursor_chain),
+            request_parameters=tuple(sorted((key, str(value)) for key, value in query.params().items())),
         )
         return tuple(points), coverage
