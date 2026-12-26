@@ -115,7 +115,7 @@ class GammaReconciliationTests(unittest.TestCase):
         }
         self.assertEqual(
             _tokens_from_payload(payload),
-            (("NO", "token-no"), ("YES", "token-yes")),
+            (("NO", "ctf_token_id", "token-no"), ("YES", "ctf_token_id", "token-yes")),
         )
 
     def test_rejects_malformed_v2_outcome_mapping(self):
