@@ -221,7 +221,7 @@ def run_walk_forward(
                             and fold.oos_start <= q.observed_at <= fold.oos_end
                             and q.available_at <= fold.oos_end)
         fold_resolutions = tuple(x for x in resolutions if x.token_id in token_ids
-                                 and fold.oos_start <= x.resolved_at <= fold.oos_end)
+                                 and x.resolved_at <= fold.oos_end)
         manifest = ExperimentManifest(
             experiment_id=f"{protocol.experiment_id}:{fold.fold_id}",
             hypothesis=protocol.hypothesis, strategy_version=protocol.strategy_family,
