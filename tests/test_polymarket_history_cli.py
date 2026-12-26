@@ -65,7 +65,7 @@ class HistoryCliTests(unittest.TestCase):
         self.assertEqual(identity, {
             "token_id": "token-1", "market_id": "market-1",
             "outcome": "Yes", "condition_id": "condition-1",
-            "protocol_version": "v1",
+            "protocol_version": "v1", "identifier_kind": "ctf_token_id",
         })
         with self.assertRaisesRegex(ValueError, "exactly one"):
             verify_catalogue_token(self.catalogue, "unknown-token")
