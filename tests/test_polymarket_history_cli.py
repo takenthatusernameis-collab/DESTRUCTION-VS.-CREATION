@@ -70,6 +70,20 @@ class HistoryCliTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly one"):
             verify_catalogue_token(self.catalogue, "unknown-token")
 
+    def test_v2_position_id_is_not_accepted_as_history_token_id(self):
+        with sqlite3.connect(self.catalogue) as db:
+            db.execute("""INSERT INTO gamma_markets VALUES(?,?,?,?,?,?)""", (
+                "markets:v2:closed=0:limit=100", "v2-market", "v2", "v2-condition",
+                json.dumps({"id":"v2-market","version":"v2","conditionId":"v2-condition",
+                           "outcomes":["Yes"],"positionIds":["position-77"]}), "3"*64))
+            db.execute("""INSERT INTO gamma_tokens
+                (scan_id,market_id,outcome,identifier_kind,identifier_value,token_id)
+                VALUES(?,?,?,?,?,NULL)""", (
+                "markets:v2:closed=0:limit=100", "v2-market", "Yes",
+                "protocol_v2_position_id", "position-77"))
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            verify_catalogue_token(self.catalogue, "position-77")
+
     def test_incomplete_catalogue_fails_closed(self):
         with sqlite3.connect(self.catalogue) as db:
             db.execute("UPDATE gamma_scans SET checkpoint_json='{}' WHERE scan_id=?",
