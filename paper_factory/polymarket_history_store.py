@@ -1,0 +1,192 @@
+"""Immutable SQLite registry for acquired Polymarket price-history datasets.
+
+This stores completed adapter results and their page-level provenance. It does
+not claim interrupted HTTP-page resume; that requires a page callback/checkpoint
+contract in the acquisition client and remains a separate integration step.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+
+from .polymarket_history import PriceHistoryCoverage, PriceHistoryPoint
+
+
+class PriceHistoryStoreError(RuntimeError):
+    """Raised when a historical dataset cannot be stored without ambiguity."""
+
+
+class PriceHistoryDatasetStore:
+    """Atomic, immutable and idempotent storage for completed price-history runs."""
+
+    def __init__(self, database_path: str | Path):
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self):
+        db = sqlite3.connect(self.database_path, timeout=30, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA busy_timeout = 30000")
+        db.execute("PRAGMA foreign_keys = ON")
+        return db
+
+    def _initialize(self):
+        with closing(self._connect()) as db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.execute("PRAGMA synchronous = FULL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS price_datasets (
+                    dataset_id TEXT PRIMARY KEY,
+                    token_id TEXT NOT NULL,
+                    manifest_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS price_observations (
+                    dataset_id TEXT NOT NULL REFERENCES price_datasets(dataset_id),
+                    timestamp INTEGER NOT NULL CHECK(timestamp > 0),
+                    price TEXT NOT NULL,
+                    resolution_seconds INTEGER NOT NULL CHECK(resolution_seconds > 0),
+                    retrieved_at TEXT NOT NULL,
+                    response_sha256 TEXT NOT NULL,
+                    page_index INTEGER NOT NULL CHECK(page_index >= 0),
+                    PRIMARY KEY(dataset_id, timestamp)
+                );
+                CREATE INDEX IF NOT EXISTS price_observations_token_time
+                    ON price_datasets(token_id, dataset_id);
+            """)
+
+    @staticmethod
+    def _manifest(coverage: PriceHistoryCoverage) -> dict:
+        if not isinstance(coverage, PriceHistoryCoverage):
+            raise PriceHistoryStoreError("coverage must be a PriceHistoryCoverage")
+        if (not coverage.token_id or coverage.pages < 1 or coverage.point_count < 1
+                or not coverage.terminal_cursor_reached
+                or len(coverage.response_hashes) != coverage.pages
+                or len(coverage.cursor_chain) != coverage.pages - 1
+                or not coverage.request_parameters):
+            raise PriceHistoryStoreError("coverage is incomplete or internally inconsistent")
+        for digest in coverage.response_hashes:
+            if (not isinstance(digest, str) or len(digest) != 64
+                    or any(ch not in "0123456789abcdef" for ch in digest)):
+                raise PriceHistoryStoreError("invalid response hash in coverage")
+        return {
+            "token_id": coverage.token_id,
+            "requested_window": coverage.requested_window,
+            "pages": coverage.pages,
+            "point_count": coverage.point_count,
+            "first_timestamp": coverage.first_timestamp,
+            "last_timestamp": coverage.last_timestamp,
+            "terminal_cursor_reached": coverage.terminal_cursor_reached,
+            "response_hashes": list(coverage.response_hashes),
+            "cursor_chain": list(coverage.cursor_chain),
+            "request_parameters": [list(item) for item in coverage.request_parameters],
+        }
+
+    def save(self, points: tuple[PriceHistoryPoint, ...],
+             coverage: PriceHistoryCoverage) -> str:
+        """Commit a complete result atomically; identical retries are no-ops."""
+        manifest = self._manifest(coverage)
+        if not isinstance(points, tuple) or len(points) != coverage.point_count:
+            raise PriceHistoryStoreError("point count does not match coverage")
+        ordered = tuple(sorted(points, key=lambda point: point.timestamp))
+        if ordered != points:
+            raise PriceHistoryStoreError("observations must be in strict chronological order")
+        timestamps = set()
+        for point in points:
+            if (not isinstance(point, PriceHistoryPoint)
+                    or point.token_id != coverage.token_id
+                    or point.timestamp in timestamps
+                    or not isinstance(point.price, Decimal)
+                    or not point.price.is_finite()
+                    or not Decimal("0") <= point.price <= Decimal("1")
+                    or point.page_index < 0 or point.page_index >= coverage.pages
+                    or point.response_sha256 not in coverage.response_hashes
+                    or point.retrieved_at.tzinfo is None):
+                raise PriceHistoryStoreError("observation identity or provenance is invalid")
+            timestamps.add(point.timestamp)
+        if (points[0].timestamp != coverage.first_timestamp
+                or points[-1].timestamp != coverage.last_timestamp
+                or len({point.page_index for point in points}) > coverage.pages):
+            raise PriceHistoryStoreError("observation boundaries do not match coverage")
+
+        manifest_json = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+        dataset_id = hashlib.sha256(manifest_json.encode("utf-8")).hexdigest()
+        created_at = datetime.now(timezone.utc).isoformat()
+        with closing(self._connect()) as db:
+            try:
+                db.execute("BEGIN IMMEDIATE")
+                existing = db.execute(
+                    "SELECT manifest_json FROM price_datasets WHERE dataset_id = ?",
+                    (dataset_id,),
+                ).fetchone()
+                if existing is not None:
+                    if existing["manifest_json"] != manifest_json:
+                        raise PriceHistoryStoreError("dataset identifier collision")
+                    stored = db.execute(
+                        "SELECT timestamp, price, resolution_seconds, retrieved_at, "
+                        "response_sha256, page_index FROM price_observations "
+                        "WHERE dataset_id = ? ORDER BY timestamp",
+                        (dataset_id,),
+                    ).fetchall()
+                    expected = [
+                        (p.timestamp, str(p.price), p.resolution_seconds,
+                         p.retrieved_at.isoformat(), p.response_sha256, p.page_index)
+                        for p in points
+                    ]
+                    actual = [tuple(row) for row in stored]
+                    if actual != expected:
+                        raise PriceHistoryStoreError("existing dataset differs from retry")
+                    db.execute("COMMIT")
+                    return dataset_id
+
+                db.execute(
+                    "INSERT INTO price_datasets(dataset_id, token_id, manifest_json, created_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (dataset_id, coverage.token_id, manifest_json, created_at),
+                )
+                db.executemany(
+                    "INSERT INTO price_observations "
+                    "(dataset_id, timestamp, price, resolution_seconds, retrieved_at, "
+                    "response_sha256, page_index) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [(dataset_id, p.timestamp, str(p.price), p.resolution_seconds,
+                      p.retrieved_at.isoformat(), p.response_sha256, p.page_index)
+                     for p in points],
+                )
+                db.execute("COMMIT")
+                return dataset_id
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+
+    def load_manifest(self, dataset_id: str) -> dict | None:
+        with closing(self._connect()) as db:
+            row = db.execute(
+                "SELECT manifest_json FROM price_datasets WHERE dataset_id = ?",
+                (dataset_id,),
+            ).fetchone()
+        return json.loads(row["manifest_json"]) if row else None
+
+    def load_points(self, dataset_id: str) -> tuple[dict, ...]:
+        with closing(self._connect()) as db:
+            rows = db.execute(
+                "SELECT timestamp, price, resolution_seconds, retrieved_at, "
+                "response_sha256, page_index FROM price_observations "
+                "WHERE dataset_id = ? ORDER BY timestamp",
+                (dataset_id,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
+
+    def integrity_check(self) -> str:
+        with closing(self._connect()) as db:
+            result = db.execute("PRAGMA integrity_check").fetchone()[0]
+            foreign_key_errors = db.execute("PRAGMA foreign_key_check").fetchall()
+        if result != "ok" or foreign_key_errors:
+            raise PriceHistoryStoreError("SQLite integrity or foreign-key check failed")
+        return result
