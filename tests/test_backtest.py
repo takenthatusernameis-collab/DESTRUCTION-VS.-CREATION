@@ -1,0 +1,222 @@
+import unittest
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from paper_factory.backtest import (
+    BacktestConfig, BacktestError, BacktestExecutionError, ExecutionQuote,
+    Resolution, run_backtest,
+)
+from paper_factory.research import ExperimentManifest, HistoricalObservation
+
+
+UTC = timezone.utc
+D = Decimal
+
+
+def dt(day, hour=0):
+    return datetime(2026, 1, day, hour, tzinfo=UTC)
+
+
+def observation(day, price="0.5", *, available_day=None, token="yes", market="m1",
+                source_hash=None):
+    stamp = dt(day)
+    return HistoricalObservation(
+        market_id=market, token_id=token, observed_at=stamp,
+        available_at=dt(available_day if available_day is not None else day),
+        price=D(price), source="fixture-chart-mark",
+        source_hash=source_hash or f"obs-{day}-{token}",
+    )
+
+
+def manifest():
+    return ExperimentManifest(
+        experiment_id="exp-1", hypothesis="test hypothesis",
+        strategy_version="strategy-v1", dataset_id="dataset-1",
+        decision_cutoff=dt(1), oos_start=dt(2), oos_end=dt(5),
+        fee_rate=D("0.01"), slippage_rate=D("0.02"),
+    )
+
+
+def config(**kwargs):
+    values = dict(initial_cash=D("100"), fee_rate=D("0.01"),
+                  slippage_rate=D("0.02"))
+    values.update(kwargs)
+    return BacktestConfig(**values)
+
+
+class FixedTarget:
+    def __init__(self, targets):
+        self.targets = targets
+        self.contexts = []
+
+    def decide(self, context):
+        self.contexts.append(context)
+        return self.targets(context) if callable(self.targets) else self.targets
+
+
+def quote(day, *, bid="0.48", ask="0.52", bid_size="100", ask_size="100",
+          token="yes", observed_hour=0, available_hour=None):
+    stamp = dt(day, observed_hour)
+    return ExecutionQuote(
+        market_id="m1", token_id=token, observed_at=stamp,
+        available_at=dt(day, observed_hour if available_hour is None else available_hour),
+        bid=D(bid), ask=D(ask), bid_size=D(bid_size), ask_size=D(ask_size),
+        source="fixture-l2", source_hash=f"quote-{day}-{observed_hour}-{token}",
+    )
+
+
+def resolution(day, payout="1", token="yes"):
+    return Resolution(
+        market_id="m1", token_id=token, resolved_at=dt(day),
+        payout_per_token=D(payout), resolution_id=f"resolution-{day}-{token}",
+        source="fixture-resolution", source_hash=f"resolution-hash-{day}-{token}",
+    )
+
+
+class DeterministicBacktestTests(unittest.TestCase):
+    def test_exact_hand_calculated_buy_fee_slippage_and_resolution(self):
+        rows = [observation(1, "0.5"), observation(2, "0.6")]
+        result = run_backtest(
+            manifest=manifest(), observations=rows, strategy=FixedTarget({"yes": D("10")}),
+            config=config(slippage_rate=D("0.02")), resolutions=[resolution(3)],
+        )
+        self.assertEqual(result.fills[0].price, D("0.510"))
+        self.assertEqual(result.fills[0].notional, D("5.100"))
+        self.assertEqual(result.fills[0].fee, D("0.05100"))
+        self.assertEqual(result.fills[0].slippage_cost, D("0.100"))
+        self.assertEqual(result.ending_cash, D("104.84900"))
+        self.assertEqual(result.ending_equity, D("104.84900"))
+        self.assertEqual(result.net_return, D("0.0484900"))
+        self.assertEqual(result.total_fees, D("0.05100"))
+        self.assertEqual(result.settled_inventory, {"yes": D("10")})
+        self.assertEqual(result.unresolved_inventory, {})
+        self.assertEqual(result.execution_classification, "mark_based_exploratory")
+
+    def test_buy_uses_ask_sell_uses_bid_and_visible_depth(self):
+        rows = [observation(1, "0.5"), observation(2, "0.5")]
+        result = run_backtest(
+            manifest=manifest(), observations=rows,
+            strategy=FixedTarget(lambda c: {"yes": D("5")} if c.decision_at == dt(1) else {"yes": D("0")}),
+            config=config(), quotes=[quote(1, ask_size="5"), quote(2, bid="0.47", ask="0.53")],
+        )
+        self.assertEqual([f.side for f in result.fills], ["buy", "sell"])
+        self.assertEqual([f.price for f in result.fills], [D("0.52"), D("0.47")])
+        self.assertEqual(result.execution_classification, "executable_quote_backed")
+        self.assertEqual(result.unresolved_inventory, {})
+
+    def test_insufficient_depth_rejects_order_by_default(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1, ask_size="2")],
+        )
+        self.assertEqual(result.fills, ())
+        self.assertEqual(result.unfilled_orders[0]["reason"], "insufficient_visible_depth")
+        self.assertEqual(result.execution_classification, "mark_based_exploratory")
+
+    def test_partial_depth_policy_caps_fill(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(insufficient_liquidity_policy="partial"),
+            quotes=[quote(1, ask_size="2")],
+        )
+        self.assertEqual(result.fills[0].quantity, D("2"))
+        self.assertEqual(result.unresolved_inventory, {"yes": D("2")})
+        self.assertEqual(result.execution_classification, "mark_based_exploratory")
+
+    def test_executable_mode_fails_when_quote_is_missing(self):
+        with self.assertRaisesRegex(BacktestExecutionError, "no fresh side-aware"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({"yes": D("1")}),
+                config=config(require_executable=True),
+            )
+
+    def test_stale_quote_is_not_executable(self):
+        stale = quote(1, observed_hour=0)
+        strategy = FixedTarget({"yes": D("1")})
+        with self.assertRaises(BacktestExecutionError):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1, available_day=1)],
+                strategy=strategy,
+                config=config(require_executable=True, max_quote_age=timedelta(seconds=1)),
+                quotes=[stale],
+            )
+
+    def test_late_arriving_observation_is_not_visible_before_available_at(self):
+        late = observation(1, "0.5", available_day=3)
+        strategy = FixedTarget(lambda c: {"yes": D("1")})
+        run_backtest(
+            manifest=manifest(), observations=[late], strategy=strategy, config=config(),
+        )
+        self.assertEqual(len(strategy.contexts), 1)
+        self.assertEqual(strategy.contexts[0].decision_at, dt(3))
+        self.assertEqual(strategy.contexts[0].observations, (late,))
+
+    def test_resolution_at_decision_timestamp_prevents_trade(self):
+        strategy = FixedTarget({"yes": D("1")})
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1), observation(2)],
+            strategy=strategy, config=config(), resolutions=[resolution(2)],
+        )
+        self.assertEqual(len(strategy.contexts), 1)
+        self.assertEqual(result.fills, ())
+
+    def test_same_timestamp_observations_have_stable_order(self):
+        rows = [
+            observation(1, token="z", source_hash="z"),
+            observation(1, token="a", source_hash="a"),
+        ]
+        strategy = FixedTarget({})
+        run_backtest(manifest=manifest(), observations=rows, strategy=strategy, config=config())
+        self.assertEqual([r.token_id for r in strategy.contexts[0].observations], ["a", "z"])
+
+    def test_cash_shorting_and_price_identity_fail_closed(self):
+        with self.assertRaisesRegex(BacktestError, "exceeds available cash"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1, "0.9")],
+                strategy=FixedTarget({"yes": D("200")}), config=config(),
+            )
+        with self.assertRaisesRegex(BacktestError, "token_id is reused"):
+            run_backtest(
+                manifest=manifest(),
+                observations=[observation(1, token="yes", market="m1"),
+                              observation(2, token="yes", market="m2")],
+                strategy=FixedTarget({}), config=config(),
+            )
+
+    def test_deterministic_replay_produces_identical_canonical_json(self):
+        rows = [observation(1), observation(2, "0.6")]
+        kwargs = dict(
+            manifest=manifest(), observations=rows,
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            resolutions=[resolution(3)],
+        )
+        first = run_backtest(**kwargs).to_json()
+        second = run_backtest(**kwargs).to_json()
+        self.assertEqual(first, second)
+
+    def test_resolution_payout_is_binary_and_identity_checked(self):
+        with self.assertRaisesRegex(BacktestError, "exactly zero or one"):
+            resolution(3, payout="0.5")
+        with self.assertRaisesRegex(BacktestError, "unknown or conflicting"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(),
+                resolutions=[replace(resolution(3), market_id="other")],
+            )
+
+    def test_missing_observations_and_malformed_targets_rejected(self):
+        with self.assertRaisesRegex(BacktestError, "observations are empty"):
+            run_backtest(manifest=manifest(), observations=[], strategy=FixedTarget({}), config=config())
+        with self.assertRaisesRegex(BacktestError, "exact finite Decimal"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({"yes": 1.0}), config=config(),
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

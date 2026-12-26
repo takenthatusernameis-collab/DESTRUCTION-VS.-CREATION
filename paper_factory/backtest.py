@@ -1,0 +1,507 @@
+"""Deterministic historical simulation for long-only Polymarket outcome tokens.
+
+This engine consumes caller-supplied, provenance-bearing observations. It does
+not fetch data, infer historical order-book depth, submit orders, or create
+paper-account events. Chart-price executions are explicitly exploratory.
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from typing import Mapping, Protocol, Sequence
+
+from .research import HistoricalObservation, ResearchValidationError, validate_observations
+
+
+_ZERO = Decimal("0")
+_ONE = Decimal("1")
+
+
+class BacktestError(ValueError):
+    """Raised when a backtest cannot be evaluated without unsafe assumptions."""
+
+
+class BacktestExecutionError(BacktestError):
+    """Raised when the requested execution-evidence standard is unavailable."""
+
+
+def _aware(value: datetime, field_name: str) -> None:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise BacktestError(f"{field_name} must be a timezone-aware datetime")
+
+
+def _decimal(value: object, field_name: str, *, minimum: Decimal | None = None,
+             maximum: Decimal | None = None) -> Decimal:
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise BacktestError(f"{field_name} must be an exact finite Decimal")
+    if minimum is not None and value < minimum:
+        raise BacktestError(f"{field_name} must be at least {minimum}")
+    if maximum is not None and value > maximum:
+        raise BacktestError(f"{field_name} must be at most {maximum}")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionQuote:
+    """Caller-supplied side-aware quote with explicit visible size and provenance."""
+    market_id: str
+    token_id: str
+    observed_at: datetime
+    available_at: datetime
+    bid: Decimal
+    ask: Decimal
+    bid_size: Decimal
+    ask_size: Decimal
+    source: str
+    source_hash: str
+
+    def __post_init__(self) -> None:
+        for name in ("market_id", "token_id", "source", "source_hash"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise BacktestError(f"{name} must be a non-empty string")
+        _aware(self.observed_at, "quote observed_at")
+        _aware(self.available_at, "quote available_at")
+        if self.available_at < self.observed_at:
+            raise BacktestError("quote available_at cannot precede observed_at")
+        _decimal(self.bid, "bid", minimum=_ZERO, maximum=_ONE)
+        _decimal(self.ask, "ask", minimum=_ZERO, maximum=_ONE)
+        _decimal(self.bid_size, "bid_size", minimum=_ZERO)
+        _decimal(self.ask_size, "ask_size", minimum=_ZERO)
+        if self.bid > self.ask:
+            raise BacktestError("quote bid cannot exceed ask")
+
+
+@dataclass(frozen=True, slots=True)
+class Resolution:
+    """Verified caller-supplied terminal outcome-token payout."""
+    market_id: str
+    token_id: str
+    resolved_at: datetime
+    payout_per_token: Decimal
+    resolution_id: str
+    source: str
+    source_hash: str
+
+    def __post_init__(self) -> None:
+        for name in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise BacktestError(f"{name} must be a non-empty string")
+        _aware(self.resolved_at, "resolved_at")
+        _decimal(self.payout_per_token, "payout_per_token", minimum=_ZERO, maximum=_ONE)
+        if self.payout_per_token not in {_ZERO, _ONE}:
+            raise BacktestError("resolved outcome-token payout must be exactly zero or one")
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestConfig:
+    initial_cash: Decimal
+    fee_rate: Decimal
+    slippage_rate: Decimal
+    max_quote_age: timedelta = timedelta(minutes=5)
+    insufficient_liquidity_policy: str = "reject"
+    require_executable: bool = False
+
+    def __post_init__(self) -> None:
+        _decimal(self.initial_cash, "initial_cash")
+        if self.initial_cash <= _ZERO:
+            raise BacktestError("initial_cash must be greater than zero")
+        _decimal(self.fee_rate, "fee_rate", minimum=_ZERO)
+        _decimal(self.slippage_rate, "slippage_rate", minimum=_ZERO)
+        if self.fee_rate >= _ONE or self.slippage_rate >= _ONE:
+            raise BacktestError("fee_rate and slippage_rate must be below one")
+        if not isinstance(self.max_quote_age, timedelta) or self.max_quote_age < timedelta(0):
+            raise BacktestError("max_quote_age must be a nonnegative timedelta")
+        if self.insufficient_liquidity_policy not in {"reject", "partial"}:
+            raise BacktestError("insufficient_liquidity_policy must be reject or partial")
+        if type(self.require_executable) is not bool:
+            raise BacktestError("require_executable must be a boolean")
+
+
+@dataclass(frozen=True, slots=True)
+class StrategyContext:
+    decision_at: datetime
+    observations: tuple[HistoricalObservation, ...]
+    latest_by_token: Mapping[str, HistoricalObservation]
+    positions: Mapping[str, Decimal]
+    cash: Decimal
+
+
+class TargetQuantityStrategy(Protocol):
+    """A pure strategy returns desired long token quantities at each decision."""
+    def decide(self, context: StrategyContext) -> Mapping[str, Decimal]:
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestFill:
+    timestamp: datetime
+    market_id: str
+    token_id: str
+    side: str
+    quantity: Decimal
+    price: Decimal
+    fee: Decimal
+    slippage_cost: Decimal
+    notional: Decimal
+    execution_basis: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "timestamp": self.timestamp.isoformat(),
+            "market_id": self.market_id,
+            "token_id": self.token_id,
+            "side": self.side,
+            "quantity": str(self.quantity),
+            "price": str(self.price),
+            "fee": str(self.fee),
+            "slippage_cost": str(self.slippage_cost),
+            "notional": str(self.notional),
+            "execution_basis": self.execution_basis,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class BacktestResult:
+    experiment_id: str
+    strategy_version: str
+    dataset_id: str
+    initial_cash: Decimal
+    ending_cash: Decimal
+    ending_equity: Decimal
+    net_return: Decimal
+    max_drawdown: Decimal
+    turnover: Decimal
+    total_fees: Decimal
+    total_slippage_cost: Decimal
+    maximum_exposure: Decimal
+    average_exposure: Decimal
+    fills: tuple[BacktestFill, ...]
+    equity_curve: tuple[tuple[datetime, Decimal], ...]
+    unresolved_inventory: Mapping[str, Decimal]
+    settled_inventory: Mapping[str, Decimal]
+    unfilled_orders: tuple[Mapping[str, str], ...]
+    execution_classification: str
+    provenance: tuple[Mapping[str, str], ...]
+    assumptions: Mapping[str, str]
+
+    def as_dict(self) -> dict:
+        return {
+            "schema_version": 1,
+            "experiment_id": self.experiment_id,
+            "strategy_version": self.strategy_version,
+            "dataset_id": self.dataset_id,
+            "initial_cash": str(self.initial_cash),
+            "ending_cash": str(self.ending_cash),
+            "ending_equity": str(self.ending_equity),
+            "net_return": str(self.net_return),
+            "max_drawdown": str(self.max_drawdown),
+            "turnover": str(self.turnover),
+            "total_fees": str(self.total_fees),
+            "total_slippage_cost": str(self.total_slippage_cost),
+            "maximum_exposure": str(self.maximum_exposure),
+            "average_exposure": str(self.average_exposure),
+            "fills": [fill.as_dict() for fill in self.fills],
+            "equity_curve": [
+                {"timestamp": stamp.isoformat(), "equity": str(value)}
+                for stamp, value in self.equity_curve
+            ],
+            "unresolved_inventory": {k: str(v) for k, v in sorted(self.unresolved_inventory.items())},
+            "settled_inventory": {k: str(v) for k, v in sorted(self.settled_inventory.items())},
+            "unfilled_orders": [dict(item) for item in self.unfilled_orders],
+            "execution_classification": self.execution_classification,
+            "provenance": [dict(item) for item in self.provenance],
+            "assumptions": dict(sorted(self.assumptions.items())),
+        }
+
+    def to_json(self) -> str:
+        """Canonical deterministic JSON; contains no wall-clock/run-generated fields."""
+        return json.dumps(self.as_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def run_backtest(
+    *,
+    manifest,
+    observations: Sequence[HistoricalObservation],
+    strategy: TargetQuantityStrategy,
+    config: BacktestConfig,
+    quotes: Sequence[ExecutionQuote] = (),
+    resolutions: Sequence[Resolution] = (),
+) -> BacktestResult:
+    """Run a deterministic long-only simulation on validated caller data.
+
+    Decisions occur only when new observations become available. At a shared
+    timestamp, resolutions are applied before strategy decisions. The strategy
+    receives only rows observed and available by that timestamp. Missing
+    executable quotes either fail closed (require_executable=True) or use a
+    clearly classified chart-mark execution with the configured slippage.
+    """
+    for name in ("experiment_id", "strategy_version", "dataset_id"):
+        value = getattr(manifest, name, None)
+        if not isinstance(value, str) or not value.strip():
+            raise BacktestError(f"manifest {name} must be a non-empty string")
+    rows = tuple(observations)
+    if not rows:
+        raise BacktestError("observations are empty")
+    as_of = max(row.available_at for row in rows)
+    try:
+        rows = validate_observations(rows, dataset_as_of=as_of)
+    except ResearchValidationError as exc:
+        raise BacktestError(str(exc)) from exc
+
+    token_identity: dict[str, str] = {}
+    for row in rows:
+        if row.resolved:
+            raise BacktestError("resolved observations cannot be used as pre-resolution marks")
+        previous_market = token_identity.setdefault(row.token_id, row.market_id)
+        if previous_market != row.market_id:
+            raise BacktestError("token_id is reused across different markets")
+
+    quote_rows = tuple(quotes)
+    for quote in quote_rows:
+        if quote.token_id not in token_identity or token_identity[quote.token_id] != quote.market_id:
+            raise BacktestError("execution quote has an unknown or conflicting token identity")
+    quote_rows = tuple(sorted(
+        quote_rows,
+        key=lambda q: (q.token_id, q.observed_at, q.available_at, q.source_hash),
+    ))
+
+    resolution_rows = tuple(resolutions)
+    resolved_ids: set[str] = set()
+    for item in resolution_rows:
+        if item.token_id not in token_identity or token_identity[item.token_id] != item.market_id:
+            raise BacktestError("resolution has an unknown or conflicting token identity")
+        if item.token_id in resolved_ids:
+            raise BacktestError("duplicate token resolution")
+        resolved_ids.add(item.token_id)
+    resolution_rows = tuple(sorted(resolution_rows, key=lambda r: (r.resolved_at, r.token_id)))
+
+    decision_times = {row.available_at for row in rows}
+    timeline = sorted(decision_times | {item.resolved_at for item in resolution_rows})
+    latest: dict[str, HistoricalObservation] = {}
+    positions: dict[str, Decimal] = {}
+    average_cost: dict[str, Decimal] = {}
+    cash = config.initial_cash
+    fees = _ZERO
+    slippage_total = _ZERO
+    turnover = _ZERO
+    fills: list[BacktestFill] = []
+    curve: list[tuple[datetime, Decimal]] = []
+    unfilled: list[Mapping[str, str]] = []
+    settled: dict[str, Decimal] = {}
+    resolved: set[str] = set()
+    exposure_values: list[Decimal] = []
+    all_quote_fills = True
+    any_fill = False
+
+    def best_quote(token_id: str, timestamp: datetime) -> ExecutionQuote | None:
+        eligible = [
+            q for q in quote_rows
+            if q.token_id == token_id
+            and q.available_at <= timestamp
+            and q.observed_at <= timestamp
+            and timestamp - q.observed_at <= config.max_quote_age
+        ]
+        return eligible[-1] if eligible else None
+
+    def execute(token_id: str, target: Decimal, timestamp: datetime,
+                observation: HistoricalObservation) -> None:
+        nonlocal cash, fees, slippage_total, turnover, any_fill, all_quote_fills
+        current = positions.get(token_id, _ZERO)
+        delta = target - current
+        if delta == _ZERO:
+            return
+        side = "buy" if delta > _ZERO else "sell"
+        requested = abs(delta)
+        quote = best_quote(token_id, timestamp)
+        if quote is not None:
+            price = quote.ask if side == "buy" else quote.bid
+            depth = quote.ask_size if side == "buy" else quote.bid_size
+            basis = "ask_depth" if side == "buy" else "bid_depth"
+            if depth <= _ZERO:
+                unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
+                                 "side": side, "reason": "zero_visible_depth"})
+                return
+            if requested > depth:
+                if config.insufficient_liquidity_policy == "reject":
+                    unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
+                                     "side": side, "reason": "insufficient_visible_depth",
+                                     "requested": str(requested), "available": str(depth)})
+                    return
+                requested = depth
+            fill_price = price
+            slip_cost = _ZERO
+        else:
+            if config.require_executable:
+                raise BacktestExecutionError(
+                    f"no fresh side-aware executable quote for {token_id} at {timestamp.isoformat()}"
+                )
+            fill_price = (
+                observation.price * (_ONE + config.slippage_rate)
+                if side == "buy"
+                else observation.price * (_ONE - config.slippage_rate)
+            )
+            if not _ZERO <= fill_price <= _ONE:
+                raise BacktestExecutionError("mark-based slippage produces a price outside [0, 1]")
+            basis = "chart_mark_with_slippage"
+            slip_cost = requested * abs(fill_price - observation.price)
+            all_quote_fills = False
+
+        notional = requested * fill_price
+        fee = notional * config.fee_rate
+        if side == "buy":
+            debit = notional + fee
+            if debit > cash:
+                raise BacktestError("buy target exceeds available cash after fees")
+            old_quantity = current
+            new_quantity = old_quantity + requested
+            old_cost = old_quantity * average_cost.get(token_id, _ZERO)
+            average_cost[token_id] = (old_cost + notional) / new_quantity
+            positions[token_id] = new_quantity
+            cash -= debit
+        else:
+            if requested > current:
+                raise BacktestError("sell target exceeds long inventory; shorting is disabled")
+            proceeds = notional - fee
+            positions[token_id] = current - requested
+            cash += proceeds
+            if positions[token_id] == _ZERO:
+                average_cost[token_id] = _ZERO
+        fees += fee
+        slippage_total += slip_cost
+        turnover += notional
+        any_fill = True
+        fills.append(BacktestFill(
+            timestamp, observation.market_id, token_id, side, requested,
+            fill_price, fee, slip_cost, notional, basis,
+        ))
+
+    for timestamp in timeline:
+        # Settlement wins ties with decisions: a token is never traded at or
+        # after its resolution timestamp.
+        for item in (r for r in resolution_rows if r.resolved_at == timestamp):
+            quantity = positions.get(item.token_id, _ZERO)
+            if quantity > _ZERO:
+                cash += quantity * item.payout_per_token
+                settled[item.token_id] = settled.get(item.token_id, _ZERO) + quantity
+                positions[item.token_id] = _ZERO
+                average_cost[item.token_id] = _ZERO
+            resolved.add(item.token_id)
+
+        newly_available = [row for row in rows if row.available_at == timestamp]
+        for row in newly_available:
+            if row.token_id in resolved:
+                continue
+            previous = latest.get(row.token_id)
+            if previous is None or (row.observed_at, row.available_at, row.source_hash) > (
+                previous.observed_at, previous.available_at, previous.source_hash
+            ):
+                latest[row.token_id] = row
+
+        if newly_available:
+            visible_history = tuple(sorted(
+                (row for row in rows
+                 if row.available_at <= timestamp and row.observed_at <= timestamp
+                 and row.token_id not in resolved),
+                key=lambda row: (row.observed_at, row.market_id, row.token_id, row.source_hash),
+            ))
+            visible_latest = {
+                token_id: row for token_id, row in latest.items()
+                if token_id not in resolved
+            }
+            context = StrategyContext(
+                decision_at=timestamp,
+                observations=visible_history,
+                latest_by_token=dict(sorted(visible_latest.items())),
+                positions=dict(sorted((k, v) for k, v in positions.items() if v > _ZERO)),
+                cash=cash,
+            )
+            targets = strategy.decide(context)
+            if not isinstance(targets, Mapping):
+                raise BacktestError("strategy.decide must return a token_id to Decimal mapping")
+            for token_id in sorted(targets):
+                if not isinstance(token_id, str) or token_id not in visible_latest:
+                    raise BacktestError("strategy requested a token without point-in-time observations")
+                target = _decimal(targets[token_id], f"target quantity for {token_id}", minimum=_ZERO)
+                execute(token_id, target, timestamp, visible_latest[token_id])
+
+        marked_value = _ZERO
+        for token_id, quantity in positions.items():
+            if quantity <= _ZERO:
+                continue
+            mark = latest.get(token_id)
+            if mark is None:
+                raise BacktestError(f"open inventory has no point-in-time mark: {token_id}")
+            marked_value += quantity * mark.price
+        equity = cash + marked_value
+        curve.append((timestamp, equity))
+        exposure_values.append(marked_value)
+
+    ending_equity = curve[-1][1] if curve else cash
+    peak = config.initial_cash
+    max_drawdown = _ZERO
+    for _, equity in curve:
+        peak = max(peak, equity)
+        if peak > _ZERO:
+            max_drawdown = max(max_drawdown, (peak - equity) / peak)
+    net_return = ending_equity / config.initial_cash - _ONE
+    unresolved = {k: v for k, v in sorted(positions.items()) if v > _ZERO}
+    maximum_exposure = max(exposure_values, default=_ZERO)
+    average_exposure = (
+        sum(exposure_values, _ZERO) / Decimal(len(exposure_values))
+        if exposure_values else _ZERO
+    )
+    classification = (
+        "executable_quote_backed"
+        if any_fill and all_quote_fills and not unfilled
+        else "mark_based_exploratory"
+    )
+    provenance = {
+        (row.source, row.source_hash)
+        for row in rows
+    } | {
+        (quote.source, quote.source_hash)
+        for quote in quote_rows
+    } | {
+        (item.source, item.source_hash)
+        for item in resolution_rows
+    }
+    return BacktestResult(
+        experiment_id=manifest.experiment_id,
+        strategy_version=manifest.strategy_version,
+        dataset_id=manifest.dataset_id,
+        initial_cash=config.initial_cash,
+        ending_cash=cash,
+        ending_equity=ending_equity,
+        net_return=net_return,
+        max_drawdown=max_drawdown,
+        turnover=turnover,
+        total_fees=fees,
+        total_slippage_cost=slippage_total,
+        maximum_exposure=maximum_exposure,
+        average_exposure=average_exposure,
+        fills=tuple(fills),
+        equity_curve=tuple(curve),
+        unresolved_inventory=unresolved,
+        settled_inventory=dict(sorted(settled.items())),
+        unfilled_orders=tuple(unfilled),
+        execution_classification=classification,
+        provenance=tuple(
+            {"source": src, "source_hash": digest}
+            for src, digest in sorted(provenance)
+        ),
+        assumptions={
+            "initial_cash": str(config.initial_cash),
+            "fee_rate": str(config.fee_rate),
+            "slippage_rate": str(config.slippage_rate),
+            "max_quote_age_seconds": str(Decimal(str(config.max_quote_age.total_seconds()))),
+            "insufficient_liquidity_policy": config.insufficient_liquidity_policy,
+            "require_executable": str(config.require_executable).lower(),
+            "mark_execution": "chart mark adjusted by configured slippage; exploratory only",
+            "quote_execution": "buy at ask / sell at bid, capped by supplied visible size",
+            "resolution": "caller-supplied exact 0/1 payout; settlement before same-time decisions",
+        },
+    )
