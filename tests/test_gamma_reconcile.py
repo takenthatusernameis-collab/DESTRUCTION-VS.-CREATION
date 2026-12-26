@@ -148,6 +148,22 @@ class GammaReconciliationTests(unittest.TestCase):
                 "Yes": {"tokenId": "wrong-kind"}
             }}, "v2")
 
+    def test_same_opaque_value_in_different_protocol_kinds_is_not_collision(self):
+        v1 = {"id": "ctf-m", "conditionId": "ctf-c", "outcomes": '["Yes"]',
+              "clobTokenIds": '["shared-value"]'}
+        v2 = {"id": "v2-m", "conditionId": "v2-c", "version": "v2",
+              "outcomes": '["Yes"]', "positionIds": ["shared-value"]}
+        self.db.execute("""INSERT INTO gamma_markets VALUES
+            ('markets:v1:closed=0:limit=2','ctf-m','v1','ctf-c',?,?)""",
+            (json.dumps(v1), "f"*64))
+        self.db.execute("""INSERT INTO gamma_markets VALUES
+            ('markets:v2:closed=0:limit=2','v2-m','v2','v2-c',?,?)""",
+            (json.dumps(v2), "g"*64))
+        self.db.commit()
+        result = reconcile_gamma_catalogue(self.path)
+        self.assertEqual(result.token_identity_conflicts, ())
+        self.assertTrue(result.complete)
+
     def test_reconciles_v2_tokens_and_detects_duplicate_token_identity(self):
         scan_id = "markets:v2:closed=0:limit=2"
         payload = {
