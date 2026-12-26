@@ -54,29 +54,117 @@ class WalkForwardTests(unittest.TestCase):
             return FixedStrategy()
 
         result = run_walk_forward(
-            protocol=protocol(),
-            observations=[obs(1), obs(2, "0.5")],
+            protocol=protocol(), observations=[obs(1), obs(2, "0.5")],
             strategy_factory=fit,
             resolutions=[Resolution("m1", "yes", dt(3), D("1"), "r1", "fixture", "resolution-1")],
         )
         self.assertEqual(len(seen), 1)
         self.assertEqual([x.observed_at for x in seen[0][0]], [dt(1)])
         fold = result.folds[0]
-        self.assertEqual(fold.training_observations, 1)
-        self.assertEqual(fold.oos_observations, 1)
+        self.assertEqual((fold.training_observations, fold.oos_observations), (1, 1))
         self.assertEqual(result.execution_classification, "mark_based_exploratory")
         self.assertFalse(result.promotion_eligible)
         self.assertEqual(result.compounded_oos_return, D("0.00484900"))
         self.assertEqual(result.mean_fold_return, D("0.00484900"))
         self.assertTrue(fold.as_dict()["backtest"]["accounting_reconciled"])
 
-    def test_late_arrival_is_not_used_for_training_or_before_availability(self):
-        late_training = obs(1, available_day=2)
-        fit_rows = []
+    def test_late_arriving_training_row_is_excluded_and_minimum_gate_fails(self):
+        with self.assertRaisesRegex(WalkForwardError, "insufficient training"):
+            run_walk_forward(
+                protocol=protocol(),
+                observations=[obs(1, available_day=2), obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+            )
+
+    def test_late_arriving_oos_row_is_not_visible_until_available(self):
+        decision_times = []
+        class ObserveStrategy:
+            def decide(self, context):
+                decision_times.append(context.decision_at)
+                return {}
         result = run_walk_forward(
-            protocol=protocol(),
-            observations=[late_training, obs(2)],
-            strategy_factory=lambda rows, fold: (fit_rows.extend(rows) or FixedStrategy()),
+            protocol=protocol(), observations=[obs(1), obs(2, available_day=3)],
+            strategy_factory=lambda rows, fold: ObserveStrategy(),
         )
-        self.assertEqual(fit_rows, [])
-        self.assertEqual(result.folds[0].training_observations, 0)  # fail-closed below
+        self.assertEqual(decision_times, [dt(3)])
+        self.assertEqual(result.folds[0].oos_late_arrivals, 1)
+
+    def test_insufficient_oos_history_fails_closed(self):
+        with self.assertRaisesRegex(WalkForwardError, "insufficient OOS"):
+            run_walk_forward(
+                protocol=protocol(), observations=[obs(1)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+            )
+
+    def test_oos_folds_must_not_overlap(self):
+        folds = (
+            WalkForwardFold("a", dt(1), dt(2), dt(4)),
+            WalkForwardFold("b", dt(3), dt(4), dt(5)),
+        )
+        with self.assertRaisesRegex(WalkForwardError, "overlap"):
+            protocol(folds=folds)
+
+    def test_embargo_boundary_is_enforced(self):
+        with self.assertRaisesRegex(WalkForwardError, "embargo"):
+            WalkForwardFold("bad", dt(1), dt(2), dt(3), timedelta(days=2))
+
+    def test_protocol_rejects_non_decimal_costs_and_boolean_sample_counts(self):
+        with self.assertRaisesRegex(WalkForwardError, "fee_rate"):
+            protocol(fee_rate=0.01)
+        with self.assertRaisesRegex(WalkForwardError, "positive integer"):
+            protocol(min_oos_observations=True)
+
+    def test_backtest_configuration_cannot_override_frozen_assumptions(self):
+        with self.assertRaisesRegex(WalkForwardError, "match frozen protocol"):
+            run_walk_forward(
+                protocol=protocol(), observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+                backtest_config=BacktestConfig(D("100"), D("0.02"), D("0.02")),
+            )
+
+    def test_identical_replay_is_byte_identical_and_store_is_idempotent(self):
+        p = protocol()
+        kwargs = dict(protocol=p, observations=[obs(1), obs(2)],
+                      strategy_factory=lambda rows, fold: FixedStrategy())
+        first = run_walk_forward(**kwargs)
+        second = run_walk_forward(**kwargs)
+        self.assertEqual(first.to_json(), second.to_json())
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            self.assertTrue(store.save(p, first))
+            self.assertFalse(store.save(p, second))
+            loaded = store.load(p.experiment_id)
+            self.assertEqual(loaded["result"], first.as_dict())
+            self.assertTrue(store.integrity_check())
+
+    def test_conflicting_retry_cannot_overwrite_prior_experiment(self):
+        p = protocol()
+        first = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        changed = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2, "0.7")],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            store.save(p, first)
+            with self.assertRaisesRegex(WalkForwardError, "immutable experiment conflict"):
+                store.save(p, changed)
+
+    def test_store_rejects_result_from_different_protocol(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        altered = protocol(hypothesis="different frozen hypothesis")
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "does not match"):
+                store.save(altered, result)
+
+
+if __name__ == "__main__":
+    unittest.main()
