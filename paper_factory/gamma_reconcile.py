@@ -117,7 +117,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
             if isinstance(market, dict) and isinstance(market.get("id"), str):
                 event_market_refs[event_id].add(market["id"])
 
-    markets: dict[str, tuple[str | None, tuple[tuple[str, str], ...]]] = {}
+    markets: dict[str, tuple[str, str | None, tuple[tuple[str, str, str], ...]]] = {}
     market_conflicts: set[str] = set()
     market_event_refs: dict[str, set[str]] = defaultdict(set)
     condition_to_markets: dict[str, set[str]] = defaultdict(set)
@@ -129,7 +129,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         market_id = row["market_id"]
         condition_id = row["condition_id"]
         token_map = _tokens_from_payload(payload, row["protocol_version"])
-        identity = (condition_id, token_map)
+        identity = (row["protocol_version"], condition_id, token_map)
         prior = markets.get(market_id)
         if prior is not None and prior != identity:
             market_conflicts.add(market_id)
@@ -220,6 +220,13 @@ def _tokens_from_payload(payload: dict[str, Any], protocol_version: str | None =
         values = [value for _, _, value in pairs]
         if len(values) != len(set(values)):
             raise ValueError(f"outcome mapping contains duplicate {detail_field} values")
+        if ids_value is not None:
+            if isinstance(ids_value, str):
+                ids_value = json.loads(ids_value)
+            if not isinstance(ids_value, list) or len(ids_value) != len(pairs):
+                raise ValueError(f"{array_field} conflicts with outcome mapping length")
+            if tuple(ids_value) != tuple(value for _, _, value in pairs):
+                raise ValueError(f"{array_field} conflicts with outcome mapping order or values")
         return tuple(sorted(pairs))
     if outcomes is None and ids_value is None:
         return ()
