@@ -64,9 +64,26 @@ class IdentityTests(unittest.TestCase):
     def test_v2_outcome_keyed_mapping_is_supported(self):
         item = MarketIdentity.from_payload({
             "id": "v2", "version": "v2",
-            "outcomes": {"YES": {"token_id": "201"}, "NO": {"token_id": "202"}},
+            "outcomes": {"YES": {"positionId": "201", "tokenId": None}, "NO": {"positionId": "202", "tokenId": None}},
         }, requested_version="v2")
-        self.assertEqual(tuple(x.token_id for x in item.outcome_tokens), ("201", "202"))
+        self.assertEqual(tuple(x.identifier_value for x in item.outcome_tokens), ("201", "202"))\n        self.assertEqual(tuple(x.identifier_kind for x in item.outcome_tokens), (\"protocol_v2_position_id\",) * 2)\n        self.assertEqual(tuple(x.token_id for x in item.outcome_tokens), (None, None))
+
+    def test_v2_market_shaped_position_ids_preserve_outcome_order(self):
+        item = MarketIdentity.from_payload({
+            "id": "v2-array", "version": "v2", "outcomes": '["YES","NO"]',
+            "positionIds": ["pos-yes", "pos-no"], "clobTokenIds": None,
+        }, requested_version="v2")
+        self.assertEqual(tuple((x.outcome, x.identifier_kind, x.identifier_value)
+                               for x in item.outcome_tokens),
+                         (("YES", "protocol_v2_position_id", "pos-yes"),
+                          ("NO", "protocol_v2_position_id", "pos-no")))
+
+    def test_protocol_mismatch_rejects_v1_token_field_in_v2(self):
+        with self.assertRaises(GammaDiscoveryError):
+            MarketIdentity.from_payload({
+                "id": "v2-bad", "version": "v2",
+                "outcomes": {"YES": {"tokenId": "not-position"}},
+            }, requested_version="v2")
 
     def test_missing_mapping_is_retained_as_non_complete(self):
         item = MarketIdentity.from_payload({"id": "m", "version": "v1"}, requested_version="v1")
