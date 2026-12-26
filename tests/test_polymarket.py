@@ -66,7 +66,9 @@ class IdentityTests(unittest.TestCase):
             "id": "v2", "version": "v2",
             "outcomes": {"YES": {"positionId": "201", "tokenId": None}, "NO": {"positionId": "202", "tokenId": None}},
         }, requested_version="v2")
-        self.assertEqual(tuple(x.identifier_value for x in item.outcome_tokens), ("201", "202"))\n        self.assertEqual(tuple(x.identifier_kind for x in item.outcome_tokens), (\"protocol_v2_position_id\",) * 2)\n        self.assertEqual(tuple(x.token_id for x in item.outcome_tokens), (None, None))
+        self.assertEqual(tuple(x.identifier_value for x in item.outcome_tokens), ("201", "202"))
+        self.assertEqual(tuple(x.identifier_kind for x in item.outcome_tokens), (\"protocol_v2_position_id\",) * 2)
+        self.assertEqual(tuple(x.token_id for x in item.outcome_tokens), (None, None))
 
     def test_v2_market_shaped_position_ids_preserve_outcome_order(self):
         item = MarketIdentity.from_payload({
