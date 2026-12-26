@@ -244,3 +244,10 @@ Protocol V2 typed identity implementation is merged in [PR #9](https://github.co
 - The terminal job completed successfully. Both `Compile source and tests` and `Run unit tests` passed; the job log reports **253 tests, OK**. This exact-main run includes the merged migration-rollback regression and the README/SESSION_LOG handoff commits.
 - This resolves the exact-main CI gap recorded in the immediately preceding section. It does not establish a complete Gamma catalogue, live CLOB data, genuine historical data, paper-account readiness or paper exposure. Issue #8 remains open only for final CLOB typed-asset-ID consumer/scope reconciliation; no CLOB request adapter exists yet, and no V2 history request is allowed through the CTF-only Data API `token_id` route.
 - No live Polymarket request, Gamma scan dispatch, wallet, signing, order, paper position, schedule change or external account mutation occurred.
+
+
+### Typed Protocol V2 identity issue disposition and next dependency — 2026-12-26
+
+- Issue [#8](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/8) is now closed as completed. Its parser, typed persistence, reconciliation, CTF-only Data API history gate, successful legacy migration/reopen, forced migration rollback regression, and exact-main 253-test Foundation verification are recorded above. The typed outcome object exposes the protocol-selected `identifier_value` and `identifier_kind`; there is not yet a CLOB request adapter. Actual public CLOB order-book integration remains a separate future task and is gated on complete Gamma catalogue acceptance.
+- Successor issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) now owns the next dependency: reconcile the latest scheduled Gamma run(s), recover/inspect a durable SQLite checkpoint without duplicate dispatch, verify all eight partitions and typed cross-partition identity, and only then consider CLOB read integration.
+- Current main handoff SHA before this README correction: `b3414e79a39a47ef4910684b40e17170ab099f6dbf5d5029d12e5320ebfa6b7f`. Issue #11 is open. Catalogue acceptance and paper exposure remain disabled.
