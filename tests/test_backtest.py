@@ -159,7 +159,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(strategy.contexts[0].observations, (late,))
 
     def test_resolution_at_decision_timestamp_prevents_trade(self):
-        strategy = FixedTarget({"yes": D("1")})
+        strategy = FixedTarget(lambda c: {"yes": D("1")} if c.decision_at == dt(2) else {})
         result = run_backtest(
             manifest=manifest(), observations=[observation(1), observation(2)],
             strategy=strategy, config=config(), resolutions=[resolution(2)],
