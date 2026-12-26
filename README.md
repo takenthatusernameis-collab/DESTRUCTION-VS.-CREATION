@@ -118,3 +118,9 @@ The Gamma workflow runs daily at 03:17 UTC and supports manual dispatch plus rel
 ### Gamma run terminal recheck (2026-12-26 01:11 Europe/Bucharest)
 
 The previously active Gamma run [51817590776](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51817590776) is now terminal: **cancelled** on older SHA `a63eab9ad2b1202bf017a7707ab03c61e621c8a756ff9c5e79af10d5ab1d083a`. Its scan step concluded cancelled; checkpoint-save concluded success; the artifact-upload step was still reported in progress in the latest job snapshot, and the artifact inventory was empty. Therefore neither a complete catalogue nor an independently inspectable final SQLite checkpoint is verified. A successful cache-save step is not evidence of checkpoint integrity or continuity. Do not claim that the cached database is complete or inspectable. The next work may proceed independently on historical research contracts and tests, without waiting for catalogue acceptance, but must not fabricate historical observations or promote strategies without genuine chronological OOS evidence.
+
+
+### Historical price adapter exact-head verification (2026-12-26)
+
+- Foundation run [51871278688](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51871278688) completed successfully on exact final main SHA `2b94f2911a55d05c8323e0f85cd50a5a547dbb500b6d3ded80a1eb39fc11e110`. Source/test compilation passed and **195 unit tests passed**, including all ten new `test_polymarket_history.py` cases.
+- This verifies adapter mechanics against deterministic fixtures only. No live Data API history was fetched, no genuine dataset or persistent historical store exists, and no backtest/OOS result is established.
