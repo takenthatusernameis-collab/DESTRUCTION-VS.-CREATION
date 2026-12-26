@@ -85,7 +85,10 @@ class ResumableHistoryTests(unittest.TestCase):
         self.assertEqual(two["page_count"],0)
 
     def test_rejects_cursor_loop_across_resume_boundary(self):
-        first = Opener([{"data":[row(100,"0.4")],"pagination":{"next_cursor":"loop"}}])
+        first = Opener([
+            {"data":[row(100,"0.4")],"pagination":{"next_cursor":"loop"}},
+            RuntimeError("simulated network interruption"),
+        ])
         client = ResumablePolymarketPriceHistoryClient(
             checkpoint_store=self.checkpoints,dataset_store=self.datasets,opener=first
         )
