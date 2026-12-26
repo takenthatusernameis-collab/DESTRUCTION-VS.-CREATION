@@ -134,6 +134,12 @@ def _outcome_tokens(payload: Mapping[str, Any], protocol_version: str) -> tuple[
         values = [item.identifier_value for item in result]
         if len(values) != len(set(values)):
             raise GammaDiscoveryError(f"market outcome mapping contains duplicate {field} values")
+        if ids_value is not None:
+            array_ids = _string_array(ids_value, f"market.{array_field}")
+            if len(array_ids) != len(result) or array_ids != tuple(values):
+                raise GammaDiscoveryError(
+                    f"market outcome mapping conflicts with market.{array_field} ordering or values"
+                )
         return tuple(result)
     if outcomes is None and ids_value is None:
         return ()
