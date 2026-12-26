@@ -254,6 +254,8 @@ class GammaTypedIdentityMigrationTests(unittest.TestCase):
                 CREATE TABLE gamma_tokens(scan_id TEXT NOT NULL, market_id TEXT NOT NULL,
                     outcome TEXT NOT NULL, token_id TEXT NOT NULL,
                     PRIMARY KEY(scan_id,market_id,outcome), UNIQUE(scan_id,token_id));
+                INSERT INTO gamma_markets VALUES('markets:v1:closed=0:limit=2',
+                    'm1','v1','condition','{}','hash');
                 INSERT INTO gamma_tokens VALUES('markets:v1:closed=0:limit=2',
                     'm1','Yes','legacy-token');
             """)
