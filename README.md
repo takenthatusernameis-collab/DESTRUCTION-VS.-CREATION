@@ -185,3 +185,14 @@ passed compilation and **209 unit tests** on commit
 `04940875b4b0c4cedb72ab1a98a53b59434110b80ec7713dc2e17b01492ed433`.
 This validates deterministic fixtures only; no live Data API request or genuine
 historical dataset has been produced.
+
+
+### Walk-forward OOS evaluation and experiment registry
+
+`paper_factory/walk_forward.py` now provides deterministic chronological walk-forward evaluation around the outcome-token backtest engine. A frozen protocol defines training cutoffs, OOS windows, embargoes, minimum sample counts, costs, execution assumptions and the number of hypotheses tested. Each strategy factory receives training-only rows that were available by the cutoff; OOS observations, quotes and resolutions are held out until evaluation. Overlapping folds, insufficient history, training leakage, protocol/config drift and invalid strategy factories fail closed. Pre-OOS resolution events are included so an already-resolved token cannot be traded in a later OOS window.
+
+Fold results preserve the backtest's exact-decimal accounting, provenance and execution-evidence classification. Aggregate output reports per-fold returns, mean fold return, compounded sequential fold return and the declared trial count; it deliberately does not combine independently reset fold drawdowns into a misleading portfolio drawdown. `ImmutableExperimentStore` writes canonical protocol/result JSON to SQLite: identical retries are idempotent and conflicting retries cannot overwrite a prior experiment.
+
+**Limitations:** the strategy-fitting interface is caller-supplied; this is not an automated parameter-search engine. The trial count is recorded but no formal multiple-testing correction is calculated. Walk-forward mechanics do not establish promotion eligibility. Synthetic fixtures are not empirical evidence, and no genuine Polymarket dataset, empirical OOS result, CLOB depth history or paper-account integration is claimed.
+
+Foundation run [51880048098](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51880048098) passed compilation and **234 unit tests** on exact code/test SHA `41666bde8176f0b11d64df1a42110c5bf02b043d5ee0aa4a93e61c461dba8602`.
