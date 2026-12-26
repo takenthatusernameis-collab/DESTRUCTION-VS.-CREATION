@@ -130,6 +130,24 @@ class GammaReconciliationTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     _tokens_from_payload(payload)
 
+    def test_decodes_official_v2_position_ids_without_token_coercion(self):
+        payload = {
+            "version": "v2", "outcomes": '["Yes","No"]',
+            "positionIds": ["position-yes", "position-no"],
+            "clobTokenIds": None,
+        }
+        self.assertEqual(
+            _tokens_from_payload(payload, "v2"),
+            (("Yes", "protocol_v2_position_id", "position-yes"),
+             ("No", "protocol_v2_position_id", "position-no")),
+        )
+
+    def test_v2_missing_position_id_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "positionId"):
+            _tokens_from_payload({"version": "v2", "outcomes": {
+                "Yes": {"tokenId": "wrong-kind"}
+            }}, "v2")
+
     def test_reconciles_v2_tokens_and_detects_duplicate_token_identity(self):
         scan_id = "markets:v2:closed=0:limit=2"
         payload = {
@@ -137,8 +155,8 @@ class GammaReconciliationTests(unittest.TestCase):
             "conditionId": "v2-condition",
             "events": [{"id": "v2-event"}],
             "outcomes": {
-                "UP": {"token_id": "shared-token"},
-                "DOWN": {"token_id": "down-token"},
+                "UP": {"positionId": "shared-position", "tokenId": None},
+                "DOWN": {"positionId": "down-position", "tokenId": None},
             },
         }
         self.db.execute(
@@ -153,7 +171,7 @@ class GammaReconciliationTests(unittest.TestCase):
             (scan_id, "v2-market", "v2-condition", json.dumps(payload), "d" * 64),
         )
         other = dict(payload, id="other-market", conditionId="other-condition",
-                     outcomes={"YES": {"token_id": "shared-token"}})
+                     outcomes={"YES": {"positionId": "shared-position", "tokenId": None}})
         self.db.execute(
             """INSERT INTO gamma_markets
             VALUES (?, ?, 'v2', ?, ?, ?)""",
@@ -163,7 +181,7 @@ class GammaReconciliationTests(unittest.TestCase):
 
         result = reconcile_gamma_catalogue(self.path)
         self.assertEqual(result.outcome_tokens, 2)
-        self.assertTrue(any("shared-token" in item for item in result.token_identity_conflicts))
+        self.assertTrue(any("protocol_v2_position_id/shared-position" in item for item in result.token_identity_conflicts))
         self.assertFalse(result.complete)
 
 
