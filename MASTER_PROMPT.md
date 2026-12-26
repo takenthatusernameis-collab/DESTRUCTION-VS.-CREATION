@@ -868,6 +868,10 @@ This is a dated checkpoint, not a substitute for inspecting the live repository.
 
 Do not claim live ingestion, complete market coverage, paper-account readiness or paper activity from unit tests, workflow existence, successful cache restore/save, partial event pages or an incomplete artifact. README.md owns the concise current operational status; update it whenever verified operational evidence materially changes.
 
+### Protocol-identity implementation acceptance clarification (2026-12-26)
+
+A protocol-aware parser alone is not sufficient to close the outcome-identity gap. The persisted catalogue schema, reconciliation keys, history CLI, and every downstream consumer must carry an explicit identifier kind (ctf_token_id versus protocol_v2_position_id) alongside the opaque identifier value. Do not retain a generic token_id storage column as the sole identity representation for both kinds. Implement an additive, restart-safe SQLite migration: preserve existing v1 rows as CTF token IDs, migrate transactionally, retain raw-page provenance, and reject ambiguous legacy rows rather than guessing. Uniqueness/conflict checks must be scoped and typed by identifier kind while still detecting cross-market reuse within the same kind. The history CLI must accept only CTF token IDs for Data API v2 /v2/prices-history?token_id=... unless current official route documentation explicitly establishes Protocol V2 position-ID support. CLOB asset_id construction may use either kind only after selecting it from the market's validated protocol version. Tests must cover migration from an existing v1 database, reopen/restart, mixed v1/v2 catalogues, wrong-kind CLI rejection, protocol mismatch, null/missing/duplicate IDs, and event/market mapping conflicts. Exact-head CI is required before issue #8 can close.
+
 ## 18. Public research and standards informing this charter
 
 Use these as public methodological references, not as claims of access to proprietary institutional processes:
