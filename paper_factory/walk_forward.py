@@ -1,0 +1,307 @@
+"""Leakage-resistant walk-forward OOS evaluation and immutable result storage.
+
+Strategies are fitted only on each fold's point-in-time training rows. OOS rows,
+quotes and resolutions are passed to the backtest engine only after the fold
+boundary is frozen. This module never fetches data or creates paper positions.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Callable, Mapping, Sequence
+
+from .backtest import BacktestConfig, ExecutionQuote, Resolution, run_backtest
+from .research import ExperimentManifest, HistoricalObservation, ResearchValidationError, validate_observations
+
+
+class WalkForwardError(ValueError):
+    """Raised when a walk-forward protocol cannot be evaluated safely."""
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardFold:
+    fold_id: str
+    training_cutoff: datetime
+    oos_start: datetime
+    oos_end: datetime
+    embargo: timedelta = timedelta(0)
+
+    def __post_init__(self):
+        if not isinstance(self.fold_id, str) or not self.fold_id.strip():
+            raise WalkForwardError("fold_id must be non-empty")
+        for name in ("training_cutoff", "oos_start", "oos_end"):
+            value = getattr(self, name)
+            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+                raise WalkForwardError(f"{name} must be timezone-aware")
+        if self.oos_start <= self.training_cutoff or self.oos_end <= self.oos_start:
+            raise WalkForwardError("fold windows must be strictly chronological")
+        if not isinstance(self.embargo, timedelta) or self.embargo < timedelta(0):
+            raise WalkForwardError("embargo must be a nonnegative timedelta")
+        if self.oos_start < self.training_cutoff + self.embargo:
+            raise WalkForwardError("OOS begins inside the required embargo")
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardProtocol:
+    experiment_id: str
+    hypothesis: str
+    dataset_id: str
+    strategy_family: str
+    folds: tuple[WalkForwardFold, ...]
+    initial_cash: Decimal
+    fee_rate: Decimal
+    slippage_rate: Decimal
+    min_training_observations: int = 1
+    min_oos_observations: int = 1
+    max_quote_age: timedelta = timedelta(minutes=5)
+    require_executable: bool = False
+    hypotheses_tested: int = 1
+
+    def __post_init__(self):
+        for name in ("experiment_id", "hypothesis", "dataset_id", "strategy_family"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise WalkForwardError(f"{name} must be non-empty")
+        if not self.folds:
+            raise WalkForwardError("at least one fold is required")
+        if len({f.fold_id for f in self.folds}) != len(self.folds):
+            raise WalkForwardError("fold IDs must be unique")
+        ordered = tuple(sorted(self.folds, key=lambda f: f.oos_start))
+        if ordered != self.folds:
+            raise WalkForwardError("folds must be ordered by OOS start")
+        for previous, current in zip(ordered, ordered[1:]):
+            if current.oos_start <= previous.oos_end:
+                raise WalkForwardError("OOS folds overlap")
+        if not isinstance(self.initial_cash, Decimal) or not self.initial_cash.is_finite() or self.initial_cash <= 0:
+            raise WalkForwardError("initial_cash must be a positive exact Decimal")
+        for name in ("fee_rate", "slippage_rate"):
+            value = getattr(self, name)
+            if not isinstance(value, Decimal) or not value.is_finite() or not Decimal(0) <= value < Decimal(1):
+                raise WalkForwardError(f"{name} must be an exact Decimal in [0, 1)")
+        for name in ("min_training_observations", "min_oos_observations", "hypotheses_tested"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise WalkForwardError(f"{name} must be a positive integer")
+        if not isinstance(self.max_quote_age, timedelta) or self.max_quote_age < timedelta(0):
+            raise WalkForwardError("max_quote_age must be nonnegative")
+        if type(self.require_executable) is not bool:
+            raise WalkForwardError("require_executable must be boolean")
+
+
+def _stamp(value: datetime) -> str:
+    return value.isoformat()
+
+
+def protocol_dict(protocol: WalkForwardProtocol) -> dict:
+    return {
+        "schema_version": 1, "experiment_id": protocol.experiment_id,
+        "hypothesis": protocol.hypothesis, "dataset_id": protocol.dataset_id,
+        "strategy_family": protocol.strategy_family,
+        "folds": [{
+            "fold_id": f.fold_id, "training_cutoff": _stamp(f.training_cutoff),
+            "oos_start": _stamp(f.oos_start), "oos_end": _stamp(f.oos_end),
+            "embargo_seconds": str(Decimal(str(f.embargo.total_seconds()))),
+        } for f in protocol.folds],
+        "initial_cash": str(protocol.initial_cash), "fee_rate": str(protocol.fee_rate),
+        "slippage_rate": str(protocol.slippage_rate),
+        "min_training_observations": protocol.min_training_observations,
+        "min_oos_observations": protocol.min_oos_observations,
+        "max_quote_age_seconds": str(Decimal(str(protocol.max_quote_age.total_seconds()))),
+        "require_executable": protocol.require_executable,
+        "hypotheses_tested": protocol.hypotheses_tested,
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class FoldEvaluation:
+    fold_id: str
+    training_observations: int
+    oos_observations: int
+    training_max_observed_at: datetime
+    training_max_available_at: datetime
+    oos_min_observed_at: datetime
+    oos_max_observed_at: datetime
+    oos_late_arrivals: int
+    result_json: str
+
+    def as_dict(self) -> dict:
+        return {
+            "fold_id": self.fold_id, "training_observations": self.training_observations,
+            "oos_observations": self.oos_observations,
+            "training_max_observed_at": _stamp(self.training_max_observed_at),
+            "training_max_available_at": _stamp(self.training_max_available_at),
+            "oos_min_observed_at": _stamp(self.oos_min_observed_at),
+            "oos_max_observed_at": _stamp(self.oos_max_observed_at),
+            "oos_late_arrivals": self.oos_late_arrivals,
+            "backtest": json.loads(self.result_json),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class WalkForwardResult:
+    experiment_id: str
+    protocol_sha256: str
+    folds: tuple[FoldEvaluation, ...]
+    hypotheses_tested: int
+    compounded_oos_return: Decimal
+    mean_fold_return: Decimal
+    execution_classification: str
+    promotion_eligible: bool = False
+
+    def as_dict(self) -> dict:
+        return {
+            "schema_version": 1, "experiment_id": self.experiment_id,
+            "protocol_sha256": self.protocol_sha256,
+            "hypotheses_tested": self.hypotheses_tested,
+            "folds": [f.as_dict() for f in self.folds],
+            "compounded_oos_return": str(self.compounded_oos_return),
+            "mean_fold_return": str(self.mean_fold_return),
+            "execution_classification": self.execution_classification,
+            "promotion_eligible": False,
+            "promotion_note": "Walk-forward mechanics do not establish empirical eligibility; independent review and genuine-data evidence are required.",
+        }
+
+    def to_json(self) -> str:
+        return json.dumps(self.as_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def run_walk_forward(
+    *, protocol: WalkForwardProtocol,
+    observations: Sequence[HistoricalObservation],
+    strategy_factory: Callable[[tuple[HistoricalObservation, ...], WalkForwardFold], object],
+    backtest_config: BacktestConfig | None = None,
+    quotes: Sequence[ExecutionQuote] = (),
+    resolutions: Sequence[Resolution] = (),
+) -> WalkForwardResult:
+    """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
+    rows = tuple(observations)
+    if not rows:
+        raise WalkForwardError("dataset is empty")
+    try:
+        rows = validate_observations(rows, dataset_as_of=max(r.available_at for r in rows))
+    except ResearchValidationError as exc:
+        raise WalkForwardError(str(exc)) from exc
+    config = backtest_config or BacktestConfig(
+        initial_cash=protocol.initial_cash, fee_rate=protocol.fee_rate,
+        slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
+        require_executable=protocol.require_executable,
+    )
+    if (config.initial_cash, config.fee_rate, config.slippage_rate) != (
+        protocol.initial_cash, protocol.fee_rate, protocol.slippage_rate
+    ):
+        raise WalkForwardError("backtest config costs/capital must match frozen protocol")
+    evaluations = []
+    returns = []
+    classifications = set()
+    for fold in protocol.folds:
+        training = tuple(r for r in rows if r.observed_at <= fold.training_cutoff
+                         and r.available_at <= fold.training_cutoff)
+        embargo_end = fold.training_cutoff + fold.embargo
+        oos = tuple(r for r in rows if fold.oos_start <= r.observed_at <= fold.oos_end
+                    and r.observed_at >= embargo_end and r.available_at <= fold.oos_end)
+        if len(training) < protocol.min_training_observations:
+            raise WalkForwardError(f"fold {fold.fold_id}: insufficient training observations")
+        if len(oos) < protocol.min_oos_observations:
+            raise WalkForwardError(f"fold {fold.fold_id}: insufficient OOS observations")
+        if max(r.observed_at for r in training) >= min(r.observed_at for r in oos):
+            raise WalkForwardError(f"fold {fold.fold_id}: train/OOS overlap")
+        if max(r.available_at for r in training) > fold.training_cutoff:
+            raise WalkForwardError(f"fold {fold.fold_id}: training availability leakage")
+        # No OOS rows, quotes or resolutions are passed to the fitting callback.
+        strategy = strategy_factory(training, fold)
+        if strategy is None or not callable(getattr(strategy, "decide", None)):
+            raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
+        token_ids = {r.token_id for r in oos}
+        fold_quotes = tuple(q for q in quotes if q.token_id in token_ids
+                            and fold.oos_start <= q.observed_at <= fold.oos_end
+                            and q.available_at <= fold.oos_end)
+        fold_resolutions = tuple(x for x in resolutions if x.token_id in token_ids
+                                 and fold.oos_start <= x.resolved_at <= fold.oos_end)
+        manifest = ExperimentManifest(
+            experiment_id=f"{protocol.experiment_id}:{fold.fold_id}",
+            hypothesis=protocol.hypothesis, strategy_version=protocol.strategy_family,
+            dataset_id=protocol.dataset_id, decision_cutoff=fold.training_cutoff,
+            oos_start=fold.oos_start, oos_end=fold.oos_end, embargo=fold.embargo,
+            fee_rate=protocol.fee_rate, slippage_rate=protocol.slippage_rate,
+        )
+        result = run_backtest(
+            manifest=manifest, observations=oos, strategy=strategy, config=config,
+            quotes=fold_quotes, resolutions=fold_resolutions,
+        )
+        evaluations.append(FoldEvaluation(
+            fold_id=fold.fold_id, training_observations=len(training), oos_observations=len(oos),
+            training_max_observed_at=max(r.observed_at for r in training),
+            training_max_available_at=max(r.available_at for r in training),
+            oos_min_observed_at=min(r.observed_at for r in oos),
+            oos_max_observed_at=max(r.observed_at for r in oos),
+            oos_late_arrivals=sum(r.available_at > r.observed_at for r in oos),
+            result_json=result.to_json(),
+        ))
+        returns.append(result.net_return)
+        classifications.add(result.execution_classification)
+    compounded = Decimal(1)
+    for value in returns:
+        compounded *= Decimal(1) + value
+    mean_return = sum(returns, Decimal(0)) / Decimal(len(returns))
+    canonical_protocol = json.dumps(protocol_dict(protocol), sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(canonical_protocol.encode("utf-8")).hexdigest()
+    classification = next(iter(classifications)) if len(classifications) == 1 else "mixed_execution_evidence"
+    return WalkForwardResult(
+        experiment_id=protocol.experiment_id, protocol_sha256=digest,
+        folds=tuple(evaluations), hypotheses_tested=protocol.hypotheses_tested,
+        compounded_oos_return=compounded - Decimal(1), mean_fold_return=mean_return,
+        execution_classification=classification, promotion_eligible=False,
+    )
+
+
+class ImmutableExperimentStore:
+    """SQLite registry: identical retries are no-ops; conflicting retries fail."""
+    def __init__(self, path: str | Path):
+        self.path = str(path)
+        with self._connect() as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS experiments (
+                experiment_id TEXT PRIMARY KEY, protocol_sha256 TEXT NOT NULL,
+                protocol_json TEXT NOT NULL, result_json TEXT NOT NULL)""")
+
+    def _connect(self):
+        db = sqlite3.connect(self.path, timeout=30)
+        db.execute("PRAGMA foreign_keys=ON")
+        return db
+
+    def save(self, protocol: WalkForwardProtocol, result: WalkForwardResult) -> bool:
+        if result.experiment_id != protocol.experiment_id:
+            raise WalkForwardError("result/protocol experiment identity mismatch")
+        pjson = json.dumps(protocol_dict(protocol), sort_keys=True, separators=(",", ":"))
+        rjson = result.to_json()
+        digest = hashlib.sha256(pjson.encode("utf-8")).hexdigest()
+        if digest != result.protocol_sha256:
+            raise WalkForwardError("result does not match the frozen protocol")
+        with self._connect() as db:
+            existing = db.execute(
+                "SELECT protocol_sha256, protocol_json, result_json FROM experiments WHERE experiment_id=?",
+                (protocol.experiment_id,),
+            ).fetchone()
+            if existing:
+                if existing == (digest, pjson, rjson):
+                    return False
+                raise WalkForwardError("immutable experiment conflict: existing result differs")
+            db.execute("INSERT INTO experiments VALUES (?, ?, ?, ?)",
+                       (protocol.experiment_id, digest, pjson, rjson))
+        return True
+
+    def load(self, experiment_id: str) -> dict | None:
+        with self._connect() as db:
+            row = db.execute("SELECT protocol_json, result_json FROM experiments WHERE experiment_id=?",
+                             (experiment_id,)).fetchone()
+        if row is None:
+            return None
+        return {"protocol": json.loads(row[0]), "result": json.loads(row[1])}
+
+    def integrity_check(self) -> bool:
+        with self._connect() as db:
+            return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
