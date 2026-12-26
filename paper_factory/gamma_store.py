@@ -105,13 +105,39 @@ class GammaDiscoveryStore:
                     scan_id TEXT NOT NULL,
                     market_id TEXT NOT NULL,
                     outcome TEXT NOT NULL,
-                    token_id TEXT NOT NULL,
+                    identifier_kind TEXT NOT NULL CHECK(identifier_kind IN ('ctf_token_id','protocol_v2_position_id')),
+                    identifier_value TEXT NOT NULL,
+                    token_id TEXT,
                     PRIMARY KEY(scan_id, market_id, outcome),
-                    UNIQUE(scan_id, token_id),
+                    UNIQUE(scan_id, identifier_kind, identifier_value),
                     FOREIGN KEY(scan_id, market_id)
                         REFERENCES gamma_markets(scan_id, market_id)
                 );
             """)
+            # Additive, transactional migration for pre-typed catalogue databases.
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(gamma_tokens)")}
+            if "identifier_kind" not in columns:
+                try:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.execute("ALTER TABLE gamma_tokens RENAME TO gamma_tokens_legacy")
+                    db.execute("""CREATE TABLE gamma_tokens (
+                        scan_id TEXT NOT NULL, market_id TEXT NOT NULL, outcome TEXT NOT NULL,
+                        identifier_kind TEXT NOT NULL CHECK(identifier_kind IN ('ctf_token_id','protocol_v2_position_id')),
+                        identifier_value TEXT NOT NULL, token_id TEXT,
+                        PRIMARY KEY(scan_id, market_id, outcome),
+                        UNIQUE(scan_id, identifier_kind, identifier_value),
+                        FOREIGN KEY(scan_id, market_id) REFERENCES gamma_markets(scan_id, market_id)
+                    )""")
+                    db.execute("""INSERT INTO gamma_tokens
+                        (scan_id,market_id,outcome,identifier_kind,identifier_value,token_id)
+                        SELECT scan_id,market_id,outcome,'ctf_token_id',token_id,token_id
+                        FROM gamma_tokens_legacy""")
+                    db.execute("DROP TABLE gamma_tokens_legacy")
+                    db.execute("COMMIT")
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
 
     @staticmethod
     def scan_id(collection: str, protocol_version: str, closed: bool,
@@ -362,8 +388,11 @@ class GammaDiscoveryStore:
                                 )
                         for token in record.outcome_tokens:
                             db.execute(
-                                "INSERT OR IGNORE INTO gamma_tokens VALUES (?, ?, ?, ?)",
-                                (scan_id, record.market_id, token.outcome, token.token_id),
+                                """INSERT OR IGNORE INTO gamma_tokens
+                                (scan_id,market_id,outcome,identifier_kind,identifier_value,token_id)
+                                VALUES (?, ?, ?, ?, ?, ?)""",
+                                (scan_id, record.market_id, token.outcome,
+                                 token.identifier_kind, token.identifier_value, token.token_id),
                             )
                 db.execute("COMMIT")
             except Exception:

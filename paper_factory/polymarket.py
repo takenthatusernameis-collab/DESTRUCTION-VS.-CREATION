@@ -72,7 +72,13 @@ def _string_array(value: Any, name: str) -> tuple[str, ...]:
 @dataclass(frozen=True, slots=True)
 class OutcomeTokenIdentity:
     outcome: str
-    token_id: str
+    identifier_kind: str
+    identifier_value: str
+
+    @property
+    def token_id(self) -> str | None:
+        """CTF-only compatibility accessor; V2 position IDs are never token IDs."""
+        return self.identifier_value if self.identifier_kind == "ctf_token_id" else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,35 +115,43 @@ class EventIdentity:
         )
 
 
-def _outcome_tokens(payload: Mapping[str, Any]) -> tuple[OutcomeTokenIdentity, ...]:
+def _outcome_tokens(payload: Mapping[str, Any], protocol_version: str) -> tuple[OutcomeTokenIdentity, ...]:
+    if protocol_version not in {"v1", "v2"}:
+        raise GammaDiscoveryError("unsupported market protocol version")
+    kind = "ctf_token_id" if protocol_version == "v1" else "protocol_v2_position_id"
+    field = "tokenId" if protocol_version == "v1" else "positionId"
+    array_field = "clobTokenIds" if protocol_version == "v1" else "positionIds"
     outcomes = payload.get("outcomes")
-    token_ids = payload.get("clobTokenIds", payload.get("clob_token_ids"))
+    ids_value = payload.get(array_field)
     if isinstance(outcomes, Mapping):
         result = []
         for label, details in outcomes.items():
             _identifier(label, "market.outcomes key")
             if not isinstance(details, Mapping):
-                raise GammaDiscoveryError("market outcome token detail must be an object")
-            token_id = details.get("token_id", details.get("tokenId"))
-            result.append(OutcomeTokenIdentity(
-                label, _identifier(token_id, f"outcome {label} token ID")
-            ))
-        ids = [item.token_id for item in result]
-        if len(ids) != len(set(ids)):
-            raise GammaDiscoveryError("market outcome mapping contains duplicate token IDs")
+                raise GammaDiscoveryError("market outcome detail must be an object")
+            value = details.get(field, details.get("token_id" if protocol_version == "v1" else "position_id"))
+            result.append(OutcomeTokenIdentity(label, kind, _identifier(value, f"outcome {label} {field}")))
+        values = [item.identifier_value for item in result]
+        if len(values) != len(set(values)):
+            raise GammaDiscoveryError(f"market outcome mapping contains duplicate {field} values")
+        if ids_value is not None:
+            array_ids = _string_array(ids_value, f"market.{array_field}")
+            if len(array_ids) != len(result) or array_ids != tuple(values):
+                raise GammaDiscoveryError(
+                    f"market outcome mapping conflicts with market.{array_field} ordering or values"
+                )
         return tuple(result)
-    if outcomes is None and token_ids is None:
+    if outcomes is None and ids_value is None:
         return ()
-    if outcomes is None or token_ids is None:
-        raise GammaDiscoveryError("market outcomes and clobTokenIds must be supplied together")
+    if outcomes is None or ids_value is None:
+        raise GammaDiscoveryError(f"market outcomes and {array_field} must be supplied together")
     labels = _string_array(outcomes, "market.outcomes")
-    ids = _string_array(token_ids, "market.clobTokenIds")
+    ids = _string_array(ids_value, f"market.{array_field}")
     if len(labels) != len(ids):
-        raise GammaDiscoveryError("market outcomes and clobTokenIds have different lengths")
+        raise GammaDiscoveryError(f"market outcomes and {array_field} have different lengths")
     if len({label.casefold() for label in labels}) != len(labels):
         raise GammaDiscoveryError("market outcomes contain duplicate labels")
-    return tuple(OutcomeTokenIdentity(label, token_id)
-                 for label, token_id in zip(labels, ids))
+    return tuple(OutcomeTokenIdentity(label, kind, value) for label, value in zip(labels, ids))
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,7 +206,7 @@ class MarketIdentity:
             slug=_optional_text(payload.get("slug"), "market.slug"),
             question=_optional_text(payload.get("question"), "market.question"),
             condition_id=condition_id, event_ids=tuple(event_ids),
-            outcome_tokens=_outcome_tokens(payload),
+            outcome_tokens=_outcome_tokens(payload, version),
             active=_optional_bool(payload, "active"),
             closed=_optional_bool(payload, "closed"),
             archived=_optional_bool(payload, "archived"),

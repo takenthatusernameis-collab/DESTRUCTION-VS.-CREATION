@@ -52,9 +52,11 @@ class HistoryCliTests(unittest.TestCase):
             db.execute("INSERT INTO gamma_markets VALUES(?,?,?,?,?,?)",
                        ("markets:v1:closed=0:limit=100", "market-1", "v1",
                         "condition-1", raw, "2"*64))
-            db.executemany("INSERT INTO gamma_tokens VALUES(?,?,?,?)", [
-                ("markets:v1:closed=0:limit=100", "market-1", "Yes", "token-1"),
-                ("markets:v1:closed=0:limit=100", "market-1", "No", "token-2"),
+            db.executemany("""INSERT INTO gamma_tokens
+                (scan_id,market_id,outcome,identifier_kind,identifier_value,token_id)
+                VALUES(?,?,?,?,?,?)""", [
+                ("markets:v1:closed=0:limit=100", "market-1", "Yes", "ctf_token_id", "token-1", "token-1"),
+                ("markets:v1:closed=0:limit=100", "market-1", "No", "ctf_token_id", "token-2", "token-2"),
             ])
             db.commit()
 
@@ -63,10 +65,24 @@ class HistoryCliTests(unittest.TestCase):
         self.assertEqual(identity, {
             "token_id": "token-1", "market_id": "market-1",
             "outcome": "Yes", "condition_id": "condition-1",
-            "protocol_version": "v1",
+            "protocol_version": "v1", "identifier_kind": "ctf_token_id",
         })
         with self.assertRaisesRegex(ValueError, "exactly one"):
             verify_catalogue_token(self.catalogue, "unknown-token")
+
+    def test_v2_position_id_is_not_accepted_as_history_token_id(self):
+        with sqlite3.connect(self.catalogue) as db:
+            db.execute("""INSERT INTO gamma_markets VALUES(?,?,?,?,?,?)""", (
+                "markets:v2:closed=0:limit=100", "v2-market", "v2", "v2-condition",
+                json.dumps({"id":"v2-market","version":"v2","conditionId":"v2-condition",
+                           "outcomes":["Yes"],"positionIds":["position-77"]}), "3"*64))
+            db.execute("""INSERT INTO gamma_tokens
+                (scan_id,market_id,outcome,identifier_kind,identifier_value,token_id)
+                VALUES(?,?,?,?,?,NULL)""", (
+                "markets:v2:closed=0:limit=100", "v2-market", "Yes",
+                "protocol_v2_position_id", "position-77"))
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            verify_catalogue_token(self.catalogue, "position-77")
 
     def test_incomplete_catalogue_fails_closed(self):
         with sqlite3.connect(self.catalogue) as db:

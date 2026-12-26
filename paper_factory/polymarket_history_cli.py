@@ -38,11 +38,11 @@ def verify_catalogue_token(database_path: str | Path, token_id: str) -> dict[str
         if integrity != "ok" or foreign:
             raise ValueError("Gamma catalogue SQLite integrity/foreign-key check failed")
         rows = db.execute(
-            """SELECT DISTINCT t.market_id, t.outcome, m.condition_id, m.protocol_version
+            """SELECT DISTINCT t.market_id, t.outcome, m.condition_id, m.protocol_version, t.identifier_kind
                FROM gamma_tokens AS t
                JOIN gamma_markets AS m
                  ON m.scan_id=t.scan_id AND m.market_id=t.market_id
-               WHERE t.token_id=?
+               WHERE t.token_id=? AND t.identifier_kind='ctf_token_id'
                ORDER BY t.market_id, t.outcome""",
             (token_id,),
         ).fetchall()
@@ -57,7 +57,7 @@ def verify_catalogue_token(database_path: str | Path, token_id: str) -> dict[str
             f"ingestion_complete={catalogue.ingestion_complete}, "
             f"complete={catalogue.complete}, conflicts={catalogue.conflict_count}"
         )
-    market_id, outcome, condition_id, protocol_version = rows[0]
+    market_id, outcome, condition_id, protocol_version, identifier_kind = rows[0]
     if not condition_id:
         raise ValueError("verified token market has no condition ID")
     return {
@@ -66,6 +66,7 @@ def verify_catalogue_token(database_path: str | Path, token_id: str) -> dict[str
         "outcome": outcome,
         "condition_id": condition_id,
         "protocol_version": protocol_version,
+        "identifier_kind": identifier_kind,
     }
 
 
