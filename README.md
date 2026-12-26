@@ -71,7 +71,7 @@ The hash chain is a tamper-evidence check, not an external immutable backup. A t
 
 **Status: Foundation only — not operational.**
 
-**No complete, reconciled Polymarket catalogue or operational outcome-token paper account has been verified.** A separate deterministic cash/token accounting projection is implemented and covered by regression tests, but it is not connected to verified CLOB marks, simulated order/fill execution, market-resolution data or integrated risk controls. The historical research contracts, public Data API v2 price-history adapter, page-level restartable acquisition checkpoints and immutable completed-dataset registry are implemented and fixture-tested. No genuine historical dataset has yet been acquired, and a full historical strategy backtester, OOS performance report and automated persisted experiment registry are not yet present. The repository also has reusable Gamma identity/pagination logic, an atomic SQLite page/checkpoint store, eight-partition resumable orchestration, cross-partition reconciliation, rejected-record accounting, adaptive page-size checkpoints and a CLI. These foundations do not prove a completed live catalogue or an operational account.
+**No complete, reconciled Polymarket catalogue or operational outcome-token paper account has been verified.** A separate deterministic cash/token accounting projection is implemented and covered by regression tests, but it is not connected to verified CLOB marks, simulated order/fill execution, market-resolution data or integrated risk controls. The historical research contracts, public Data API v2 price-history adapter, page-level restartable acquisition checkpoints and immutable completed-dataset registry are implemented and fixture-tested. A verified-token CLI now gates acquisition on a complete conflict-free Gamma catalogue and emits a machine-readable coverage report; its implementation and CLI regression tests passed exact-head Foundation CI. No genuine historical dataset has yet been acquired, and a full historical strategy backtester, OOS performance report and automated persisted experiment registry are not yet present. The repository also has reusable Gamma identity/pagination logic, an atomic SQLite page/checkpoint store, eight-partition resumable orchestration, cross-partition reconciliation, rejected-record accounting, adaptive page-size checkpoints and a CLI. These foundations do not prove a completed live catalogue or an operational account.
 
 ### Latest verified CI and ingestion state (2026-12-25)
 
@@ -144,3 +144,40 @@ The previously active Gamma run [51817590776](https://github.com/takenthatuserna
 - Completed scans are saved into the existing immutable dataset registry. Optional timestamp-gap diagnostics are available when the request specifies `bucket_seconds`.
 - Exact-head Foundation run [51873584556](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51873584556) passed compilation and **205 unit tests** on commit `7be75717cf93866ae602a79e00390f7b0fd950ea6c0026487839da9fafb27f7d`.
 - Verification is fixture-based. No live Data API request, genuine historical dataset, backtest or OOS result was produced. The resumable client is not yet wired into a scheduled ingestion workflow or backtester. Paper exposure remains disabled.
+
+
+### Restartable historical-price CLI
+
+The verified-token acquisition command is `python -m paper_factory.polymarket_history_cli`.
+It requires an explicit outcome-token ID and a Gamma SQLite catalogue that passes
+SQLite integrity checks, all eight partition completion checks, and conflict-free
+cross-partition reconciliation. The token must map to exactly one market/outcome
+and have a condition ID. An incomplete or conflicting catalogue blocks the
+request before any Data API call.
+
+Example (use only a token ID verified in the local catalogue):
+
+```bash
+python -m paper_factory.polymarket_history_cli \
+  --gamma-database runtime/polymarket-gamma.sqlite \
+  --token-id VERIFIED_OUTCOME_TOKEN_ID \
+  --interval 1d \
+  --bucket-seconds 86400 \
+  --report runtime/polymarket-history-coverage.json
+```
+
+The command uses the existing page-checkpoint SQLite store and immutable dataset
+registry, resumes from the last committed opaque cursor, and atomically writes a
+machine-readable coverage report. It makes public GET requests only. Reports
+include verified token/market/outcome identity, request parameters, page hashes,
+cursor chain, row/time coverage, optional bucket-gap diagnostics and database
+integrity results. Price-history observations are chart marks, not executable
+quotes or historical order-book depth; retrieval timestamps do not prove
+point-in-time strategy availability. The CLI does not create paper positions or
+enable a strategy/backtest.
+
+Exact-head Foundation run [51874601664](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51874601664)
+passed compilation and **209 unit tests** on commit
+`04940875b4b0c4cedb72ab1a98a53b59434110b80ec7713dc2e17b01492ed433`.
+This validates deterministic fixtures only; no live Data API request or genuine
+historical dataset has been produced.
