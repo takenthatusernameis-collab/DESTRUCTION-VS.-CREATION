@@ -236,3 +236,11 @@ Protocol V2 typed identity implementation is merged in [PR #9](https://github.co
 - PR Foundation run [51972961672](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51972961672) passed compilation and **253 unit tests** on PR head `69bc2aa9127ceec48d545ac94dbd512a49351ea0c4ab7ce5d570a30aa6301c3d`. PR #10 was squash-merged as `2712b1894c2bd46c07937bf811d3a565286f43ac52064df2d4d8c4ad8ac28cc1`.
 - The post-merge exact-main workflow query for the resulting merge SHA returned no run. The 253-test PR run verifies the integrated tree, and the pre-merge main base SHA has its own exact-main 252-test pass, but **post-merge exact-main CI is not yet verified**. Issue [#8](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/8) therefore remains open.
 - No live Polymarket request, Gamma scan dispatch, wallet, signing, order, paper position, schedule change or external account mutation occurred. Catalogue acceptance and paper exposure remain disabled.
+
+
+### Post-merge exact-main Foundation acceptance — 2026-12-26
+
+- Follow-up exact-main workflow lookup now returns Foundation run [51973126349](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51973126349) for exact current main SHA `a1912197ce3ca88fc6c4620e07540f4d740aaaa3c9abd6ab5091644f858d9bd0`.
+- The terminal job completed successfully. Both `Compile source and tests` and `Run unit tests` passed; the job log reports **253 tests, OK**. This exact-main run includes the merged migration-rollback regression and the README/SESSION_LOG handoff commits.
+- This resolves the exact-main CI gap recorded in the immediately preceding section. It does not establish a complete Gamma catalogue, live CLOB data, genuine historical data, paper-account readiness or paper exposure. Issue #8 remains open only for final CLOB typed-asset-ID consumer/scope reconciliation; no CLOB request adapter exists yet, and no V2 history request is allowed through the CTF-only Data API `token_id` route.
+- No live Polymarket request, Gamma scan dispatch, wallet, signing, order, paper position, schedule change or external account mutation occurred.
