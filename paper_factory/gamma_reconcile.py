@@ -128,7 +128,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         payload = json.loads(row["raw_json"])
         market_id = row["market_id"]
         condition_id = row["condition_id"]
-        token_map = _tokens_from_payload(payload)
+        token_map = _tokens_from_payload(payload, row["protocol_version"])
         identity = (condition_id, token_map)
         prior = markets.get(market_id)
         if prior is not None and prior != identity:
@@ -141,8 +141,8 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
             event_id = event.get("id") if isinstance(event, dict) else event
             if isinstance(event_id, str) and event_id:
                 market_event_refs[market_id].add(event_id)
-        for outcome, token_id in token_map:
-            token_to_identities[token_id].add((market_id, outcome))
+        for outcome, identifier_kind, identifier_value in token_map:
+            token_to_identities[(identifier_kind, identifier_value)].add((market_id, outcome))
 
     condition_conflicts = {
         f"{condition_id}: {','.join(sorted(market_ids))}"
@@ -194,47 +194,53 @@ def _checkpoint_complete(value: str) -> bool:
             and checkpoint.get("rejected_records", 0) == 0)
 
 
-def _tokens_from_payload(payload: dict[str, Any]) -> tuple[tuple[str, str], ...]:
-    """Decode legacy paired arrays and V2 outcome-keyed token mappings.
-
-    Malformed V2 mappings raise ValueError rather than silently disappearing
-    from catalogue counts. A mapping must contain a non-empty outcome label
-    and a token_id/tokenId for every outcome, with globally unique token IDs.
-    """
+def _tokens_from_payload(payload: dict[str, Any], protocol_version: str | None = None) -> tuple[tuple[str, str, str], ...]:
+    """Decode protocol-typed outcome identities; never relabel V2 positions as CTF tokens."""
+    version = protocol_version or payload.get("version") or "v1"
+    if version not in {"v1", "v2"}:
+        raise ValueError("unsupported market protocol version")
+    kind = "ctf_token_id" if version == "v1" else "protocol_v2_position_id"
+    detail_field = "tokenId" if version == "v1" else "positionId"
+    array_field = "clobTokenIds" if version == "v1" else "positionIds"
     outcomes = payload.get("outcomes")
+    ids_value = payload.get(array_field)
     if isinstance(outcomes, dict):
         if not outcomes:
-            raise ValueError("V2 outcome-token mapping must not be empty")
-        pairs: list[tuple[str, str]] = []
+            raise ValueError("outcome identity mapping must not be empty")
+        pairs = []
         for label, details in outcomes.items():
             if not isinstance(label, str) or not label.strip():
-                raise ValueError("V2 outcome mapping contains an invalid outcome label")
+                raise ValueError("outcome mapping contains an invalid label")
             if not isinstance(details, dict):
-                raise ValueError(f"V2 outcome {label!r} details must be an object")
-            token_id = details.get("token_id", details.get("tokenId"))
-            if not isinstance(token_id, str) or not token_id.strip():
-                raise ValueError(f"V2 outcome {label!r} has no valid token ID")
-            pairs.append((label, token_id))
-        token_ids = [token_id for _, token_id in pairs]
-        if len(token_ids) != len(set(token_ids)):
-            raise ValueError("V2 outcome mapping contains duplicate token IDs")
+                raise ValueError(f"outcome {label!r} details must be an object")
+            value = details.get(detail_field, details.get("token_id" if version == "v1" else "position_id"))
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"outcome {label!r} has no valid {detail_field}")
+            pairs.append((label, kind, value))
+        values = [value for _, _, value in pairs]
+        if len(values) != len(set(values)):
+            raise ValueError(f"outcome mapping contains duplicate {detail_field} values")
         return tuple(sorted(pairs))
-
-    token_ids = payload.get("clobTokenIds", payload.get("clob_token_ids"))
+    if outcomes is None and ids_value is None:
+        return ()
+    if outcomes is None or ids_value is None:
+        raise ValueError(f"outcomes and {array_field} must be supplied together")
     if isinstance(outcomes, str):
-        try:
-            outcomes = json.loads(outcomes)
-        except json.JSONDecodeError:
-            return ()
-    if isinstance(token_ids, str):
-        try:
-            token_ids = json.loads(token_ids)
-        except json.JSONDecodeError:
-            return ()
-    if not isinstance(outcomes, list) or not isinstance(token_ids, list):
-        return ()
-    if len(outcomes) != len(token_ids):
-        return ()
-    if not all(isinstance(x, str) and x for x in outcomes + token_ids):
-        return ()
-    return tuple(sorted(zip(outcomes, token_ids)))
+        outcomes = json.loads(outcomes)
+    if isinstance(ids_value, str):
+        ids_value = json.loads(ids_value)
+    if not isinstance(outcomes, list) or not isinstance(ids_value, list):
+        raise ValueError(f"outcomes and {array_field} must be arrays")
+    if len(outcomes) != len(ids_value):
+        raise ValueError(f"outcomes and {array_field} have different lengths")
+    pairs = []
+    for label, value in zip(outcomes, ids_value):
+        if not isinstance(label, str) or not label.strip() or not isinstance(value, str) or not value.strip():
+            raise ValueError("outcome labels and identifiers must be non-empty strings")
+        pairs.append((label, kind, value))
+    if len({label.casefold() for label, _, _ in pairs}) != len(pairs):
+        raise ValueError("outcome labels contain duplicates")
+    if len({value for _, _, value in pairs}) != len(pairs):
+        raise ValueError(f"{array_field} contains duplicate identifiers")
+    return tuple(pairs)
+
