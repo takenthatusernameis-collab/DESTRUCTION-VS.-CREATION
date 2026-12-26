@@ -52,9 +52,11 @@ class HistoryCliTests(unittest.TestCase):
             db.execute("INSERT INTO gamma_markets VALUES(?,?,?,?,?,?)",
                        ("markets:v1:closed=0:limit=100", "market-1", "v1",
                         "condition-1", raw, "2"*64))
-            db.executemany("INSERT INTO gamma_tokens VALUES(?,?,?,?)", [
-                ("markets:v1:closed=0:limit=100", "market-1", "Yes", "token-1"),
-                ("markets:v1:closed=0:limit=100", "market-1", "No", "token-2"),
+            db.executemany("""INSERT INTO gamma_tokens
+                (scan_id,market_id,outcome,identifier_kind,identifier_value,token_id)
+                VALUES(?,?,?,?,?,?)""", [
+                ("markets:v1:closed=0:limit=100", "market-1", "Yes", "ctf_token_id", "token-1", "token-1"),
+                ("markets:v1:closed=0:limit=100", "market-1", "No", "ctf_token_id", "token-2", "token-2"),
             ])
             db.commit()
 
