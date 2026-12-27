@@ -20,6 +20,7 @@ class CatalogueReconciliation:
     partitions_expected: int
     partitions_complete: int
     rejected_records: int
+    rejection_count_conflicts: tuple[str, ...]
     events: int
     markets: int
     outcome_tokens: int
@@ -44,7 +45,8 @@ class CatalogueReconciliation:
                 + len(self.market_condition_conflicts)
                 + len(self.market_identity_conflicts)
                 + len(self.token_identity_conflicts)
-                + len(self.orphan_event_market_references))
+                + len(self.orphan_event_market_references)
+                + len(self.rejection_count_conflicts))
 
     @property
     def complete(self) -> bool:
@@ -76,10 +78,14 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
     with closing(sqlite3.connect(path)) as db:
         db.row_factory = sqlite3.Row
         scans = db.execute(
-            """SELECT collection, protocol_version, closed, page_size,
+            """SELECT scan_id, collection, protocol_version, closed, page_size,
                       checkpoint_json
                FROM gamma_scans
                ORDER BY collection, protocol_version, closed"""
+        ).fetchall()
+        rejected_rows = db.execute(
+            """SELECT scan_id, COUNT(*) AS rejected_count
+               FROM gamma_rejected_records GROUP BY scan_id"""
         ).fetchall()
         event_rows = db.execute(
             "SELECT event_id, raw_json FROM gamma_events ORDER BY scan_id, event_id"
@@ -89,9 +95,19 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
                FROM gamma_markets ORDER BY scan_id, market_id"""
         ).fetchall()
 
-    rejected_records = sum(
-        _checkpoint_rejected_records(row["checkpoint_json"]) for row in scans
-    )
+    rejected_by_scan = {
+        row["scan_id"]: row["rejected_count"] for row in rejected_rows
+    }
+    rejected_records = sum(rejected_by_scan.values())
+    rejection_count_conflicts = set()
+    for row in scans:
+        checkpoint_count = _checkpoint_rejected_count(row["checkpoint_json"])
+        persisted_count = rejected_by_scan.get(row["scan_id"], 0)
+        if checkpoint_count is None or checkpoint_count != persisted_count:
+            checkpoint_label = "invalid" if checkpoint_count is None else str(checkpoint_count)
+            rejection_count_conflicts.add(
+                f'{row["scan_id"]}:checkpoint={checkpoint_label},persisted={persisted_count}'
+            )
     complete_keys = {
         (row["collection"], row["protocol_version"], bool(row["closed"]))
         for row in scans
@@ -174,6 +190,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         partitions_expected=len(expected_keys),
         partitions_complete=len(complete_keys & expected_keys),
         rejected_records=rejected_records,
+        rejection_count_conflicts=tuple(sorted(rejection_count_conflicts)),
         events=len(events),
         markets=len(markets),
         outcome_tokens=len(token_to_identities),
@@ -198,19 +215,20 @@ def _checkpoint_ingestion_complete(value: str) -> bool:
         return False
     if not isinstance(checkpoint, dict) or checkpoint.get("complete") is not True:
         return False
-    rejected = checkpoint.get("rejected_records", 0)
-    # Older valid checkpoints predate this field; all present values must be
-    # nonnegative integers. Malformed evidence must never default to zero.
-    return type(rejected) is int and rejected >= 0
+    return _checkpoint_rejected_count(value) is not None
 
 
-def _checkpoint_rejected_records(value: str) -> int:
+def _checkpoint_rejected_count(value: str) -> int | None:
     try:
         checkpoint = json.loads(value)
     except (TypeError, json.JSONDecodeError):
-        return 0
-    rejected = checkpoint.get("rejected_records", 0) if isinstance(checkpoint, dict) else 0
-    return rejected if type(rejected) is int and rejected >= 0 else 0
+        return None
+    if not isinstance(checkpoint, dict):
+        return None
+    rejected = checkpoint.get("rejected_records", 0)
+    # Older valid checkpoints predate this field; all present values must be
+    # nonnegative integers. Malformed evidence must never default to zero.
+    return rejected if type(rejected) is int and rejected >= 0 else None
 
 
 def _tokens_from_payload(payload: dict[str, Any], protocol_version: str | None = None) -> tuple[tuple[str, str, str], ...]:
