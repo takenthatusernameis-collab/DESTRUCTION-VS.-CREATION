@@ -158,3 +158,13 @@ The inspected historical failure chain ended in seconds rather than exhausting a
 
 Additional historical measurements: runs 51313663051 and 51313896543 exported the same small 77,824-byte SQLite database with no page rows. Run 51314222693 first produced the 521,269,248-byte, 35-page/3,500-event checkpoint; run 51315061688 re-exported an identical artifact digest after its compile failure, proving no new scan progress. The 35 page receipts span 32.879 seconds (approximately 62 pages/minute and 6,387 events/minute; median inter-page interval 0.763 seconds). This is only the first 35 pages, not a full-workflow benchmark. It points to the oversized subsequent response as the demonstrated blocker rather than generally slow page ingestion.
 
+
+
+
+## Latest verification snapshot — 2026-12-27 07:04 UTC
+
+- PR #45 latest recorded head at this snapshot: `fedf3dea06e8e7d8571dd76bee395d8148989304a8605eab5a501bf69d5a7802`; exact-head CI run 52072510988 passed source compilation and 340 tests. PR remains open/mergeable and unmerged.
+- Main scan #52069870075 remains active; restore and compile steps succeeded, scan step still runs, cache-save/artifact steps have not started, artifact inventory is empty. Do not merge or dispatch until it is terminal.
+- The active run's restored cache key and terminal artifact are not yet known. Historical restore-prefix behavior is proven by the 513136→513138→513142→513150 logs only.
+- After terminal status, inspect the exact current run's restore log and artifact. If incomplete, merge the green telemetry PR after that run ends and follow the single natural push-triggered resume; if complete, perform independent eight-partition acceptance before deciding whether another scan is necessary.
+
