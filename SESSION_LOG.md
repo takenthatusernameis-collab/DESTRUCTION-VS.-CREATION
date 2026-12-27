@@ -1710,3 +1710,10 @@
 - **Commit sequence:** Master prompt commit `a63b81f06ff0574d1967789dc5fd17f0c68621cd45d458b0fbb7881f39892042`; snapshot alignment commit `c8c16d0741d3a06f59a1679bfdc818f31a2fcb3665dd3320ac216b0379572cd9`. A separate session-log handoff commit follows.
 - **Validation:** Applied a residual scan for out-of-repository schedulers/runtimes, connected applications, other repositories, non-GitHub systems, wallet/money-movement, external approvals and manual/automated execution references before writing; no matching references remained.
 - **Scope:** No application source, tests, workflows, schedules, triggers, permissions, secrets, market data or paper-simulation state changed.
+
+
+### 2026-12-27 — final scope-language cleanup
+
+- Removed the remaining prohibition that explicitly referenced execution environments outside GitHub Actions and removed public web search/indexes from the workflow-inventory evidence alternatives. These were references to systems beyond the repository's defined operating scope.
+- Re-read `prompt.md` before the edits. Updated both `MASTER_PROMPT.md` and `prompt.md` and preserved repository-owned GitHub Actions scheduling, dispatch and verification instructions.
+- Commits: `e25d657bf348414176a7d32482b8ae3877fd33784b985549b263c99a4ee5701b` (master prompt) and `43159f14d6b593bb02d57c83d51a69e498ace8679c5c72acab0f86ac72983900` (prompt snapshot). Final handoff follows.
