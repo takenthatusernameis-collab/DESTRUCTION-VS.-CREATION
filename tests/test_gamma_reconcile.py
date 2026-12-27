@@ -108,6 +108,41 @@ class GammaReconciliationTests(unittest.TestCase):
         self.assertFalse(result.ingestion_complete)
         self.assertFalse(result.complete)
         self.assertEqual(result.partitions_complete, 7)
+        self.assertEqual(len(result.rejection_count_conflicts), 1)
+
+    def test_persisted_rejection_rows_are_authoritative(self):
+        scan_id = "events:v1:closed=0:limit=2"
+        self.db.execute(
+            """INSERT INTO gamma_pages
+            VALUES (?, 1, NULL, NULL, '{}', ?, '{}', '2026-12-23T00:00:00+00:00')""",
+            (scan_id, "a" * 64),
+        )
+        self.db.execute(
+            """INSERT INTO gamma_rejected_records
+            VALUES (?, 1, 0, '{"id":123}', 'invalid event id')""",
+            (scan_id,),
+        )
+        self.db.commit()
+
+        result = reconcile_gamma_catalogue(self.path)
+        self.assertTrue(result.ingestion_complete)
+        self.assertEqual(result.rejected_records, 1)
+        self.assertEqual(len(result.rejection_count_conflicts), 1)
+        self.assertFalse(result.complete)
+
+    def test_checkpoint_rejection_counter_cannot_hide_missing_ledger_rows(self):
+        scan_id = "events:v1:closed=0:limit=2"
+        self.db.execute(
+            "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
+            (json.dumps({"complete": True, "rejected_records": 1}), scan_id),
+        )
+        self.db.commit()
+
+        result = reconcile_gamma_catalogue(self.path)
+        self.assertTrue(result.ingestion_complete)
+        self.assertEqual(result.rejected_records, 0)
+        self.assertEqual(len(result.rejection_count_conflicts), 1)
+        self.assertFalse(result.complete)
 
     def test_incomplete_partition_is_not_reported_complete(self):
         self.db.execute(
