@@ -247,14 +247,6 @@ class ExecutionLedger:
         actual_version = registry_version(registry)
         if expected_registry_version != actual_version:
             raise ClaimConflictError("registry version is stale or does not match supplied snapshot")
-        projects = {p["project_id"]: p for p in registry["projects"]}
-        project = projects.get(project_id)
-        if project is None:
-            raise ClaimTransitionError("selected project does not exist")
-        if project["status"] not in {"READY", "ACTIVE"}:
-            raise ClaimTransitionError("only READY or ACTIVE projects may be claimed")
-        if any(projects[d]["status"] != "COMPLETED" for d in project["dependencies"]):
-            raise ClaimTransitionError("project dependencies are not all completed")
         request = {
             "kind": "claim", "registry_version": actual_version, "project_id": project_id,
             "owner_role": owner_role, "now_utc": now_utc,
@@ -270,6 +262,36 @@ class ExecutionLedger:
             if replay is not None:
                 connection.commit()
                 return replay
+            # The canonical registry tables must share this SQLite database.
+            # BEGIN IMMEDIATE serializes this read with registry-store writers,
+            # so the version/lifecycle check and claim commit share one lock.
+            try:
+                current = connection.execute(
+                    "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
+                ).fetchone()
+            except sqlite3.OperationalError as exc:
+                raise ClaimConflictError(
+                    "execution ledger must share the canonical ProjectRegistryStore database"
+                ) from exc
+            if current is None or current["schema_version"] != 1:
+                raise ClaimConflictError("canonical project registry is not initialized")
+            current_payload = bytes(current["payload"])
+            current_hash = hashlib.sha256(current_payload).hexdigest()
+            if current_hash != current["version"] or current_hash != expected_registry_version:
+                raise ClaimConflictError("canonical registry version changed before claim")
+            try:
+                canonical_registry = json.loads(current_payload.decode("utf-8"))
+                validate_registry(canonical_registry)
+            except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+                raise ClaimConflictError("canonical registry payload is invalid") from exc
+            projects = {p["project_id"]: p for p in canonical_registry["projects"]}
+            project = projects.get(project_id)
+            if project is None:
+                raise ClaimTransitionError("selected project does not exist")
+            if project["status"] not in {"READY", "ACTIVE"}:
+                raise ClaimTransitionError("only READY or ACTIVE projects may be claimed")
+            if any(projects[d]["status"] != "COMPLETED" for d in project["dependencies"]):
+                raise ClaimTransitionError("project dependencies are not all completed")
             active = connection.execute(
                 "SELECT COUNT(*) FROM executions WHERE status = 'ACTIVE'"
             ).fetchone()[0]
