@@ -534,6 +534,7 @@ class GammaDiscoveryAdapter:
                 if next_cursor == request_cursor or next_cursor in cursor_history:
                     raise GammaDiscoveryError("Gamma keyset cursor repeated; scan halted to prevent looping")
 
+            page_processing_started = time.perf_counter()
             records, rejected, duplicate_count = [], [], 0
             for item_index, item in enumerate(items):
                 try:
@@ -597,11 +598,22 @@ class GammaDiscoveryAdapter:
                 size_limit_failures=size_limit_failures,
             )
             scanned = GammaScanPage(tuple(records), receipt, new_state, raw_json, tuple(rejected))
+            page_processing_ms = round(
+                (time.perf_counter() - page_processing_started) * 1000, 3
+            )
+            persistence_callback_ms = None
+            persistence_metrics = {}
             if on_page is not None:
+                persistence_started = time.perf_counter()
                 try:
-                    on_page(scanned)
+                    callback_result = on_page(scanned)
+                    if isinstance(callback_result, Mapping):
+                        persistence_metrics = dict(callback_result)
                 except Exception as exc:
                     raise GammaDiscoveryError("Gamma page/checkpoint persistence callback failed") from exc
+                persistence_callback_ms = round(
+                    (time.perf_counter() - persistence_started) * 1000, 3
+                )
             elapsed_seconds = max(time.perf_counter() - partition_started, 1e-9)
             self._emit_progress({
                 "event": "page_processed",
@@ -615,6 +627,9 @@ class GammaDiscoveryAdapter:
                 "effective_request_limit": effective_page_size,
                 "request_attempts": attempted_limits,
                 "size_limit_failures": size_limit_failures,
+                "page_processing_ms": page_processing_ms,
+                "persistence_callback_ms": persistence_callback_ms,
+                "persistence_metrics": persistence_metrics,
                 "response_items": len(items),
                 "unique_records_this_page": len(records),
                 "duplicates_this_page": duplicate_count,
