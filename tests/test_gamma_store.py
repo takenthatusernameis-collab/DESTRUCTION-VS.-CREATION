@@ -146,7 +146,8 @@ class GammaStoreTests(unittest.TestCase):
             metrics = page_event["persistence_metrics"]
             self.assertEqual(
                 set(metrics),
-                {"checkpoint_serialization_ms", "receipt_serialization_ms", "sqlite_transaction_ms"},
+                {"checkpoint_serialization_ms", "checkpoint_json_bytes",
+                 "receipt_serialization_ms", "receipt_json_bytes", "sqlite_transaction_ms"},
             )
             self.assertTrue(all(isinstance(value, (int, float)) and value >= 0
                                 for value in metrics.values()))
