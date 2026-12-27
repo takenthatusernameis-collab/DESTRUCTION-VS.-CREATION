@@ -95,7 +95,16 @@ def write_progress_summary(
     *, page_size: int = 100,
 ) -> dict[str, Any]:
     """Write an atomic read-only summary of all durable partition checkpoints."""
-    store = GammaDiscoveryStore(database_path)
+    database = Path(database_path)
+    if not database.is_file():
+        raise FileNotFoundError(
+            f"Gamma checkpoint database does not exist: {database}; "
+            "summary-only mode will not create or initialize it"
+        )
+    # Bypass the normal writer constructor: it creates directories, enables WAL,
+    # and initializes schema. A summary must inspect an existing DB read-only.
+    store = GammaDiscoveryStore.__new__(GammaDiscoveryStore)
+    store.database_path = database
     payload = store.progress_summary(page_size=page_size)
     write_report_atomic(progress_report_path, payload)
     return payload
