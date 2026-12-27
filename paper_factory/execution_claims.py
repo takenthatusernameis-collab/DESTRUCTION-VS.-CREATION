@@ -200,6 +200,16 @@ class ExecutionLedger:
                     BEFORE DELETE ON execution_events
                     BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END
             """)
+            connection.execute("""
+                CREATE TRIGGER IF NOT EXISTS execution_operations_no_update
+                    BEFORE UPDATE ON execution_operations
+                    BEGIN SELECT RAISE(ABORT, 'execution operation receipts are immutable'); END
+            """)
+            connection.execute("""
+                CREATE TRIGGER IF NOT EXISTS execution_operations_no_delete
+                    BEFORE DELETE ON execution_operations
+                    BEGIN SELECT RAISE(ABORT, 'execution operation receipts are immutable'); END
+            """)
             connection.execute(
                 "INSERT OR IGNORE INTO execution_config(singleton, max_active_tasks) VALUES (1, ?)",
                 (self.max_active_tasks,),
