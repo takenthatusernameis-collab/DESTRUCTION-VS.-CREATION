@@ -168,3 +168,10 @@ Additional historical measurements: runs 51313663051 and 51313896543 exported th
 - The active run's restored cache key and terminal artifact are not yet known. Historical restore-prefix behavior is proven by the 513136→513138→513142→513150 logs only.
 - After terminal status, inspect the exact current run's restore log and artifact. If incomplete, merge the green telemetry PR after that run ends and follow the single natural push-triggered resume; if complete, perform independent eight-partition acceptance before deciding whether another scan is necessary.
 
+
+
+
+## Project-registry reconciliation
+
+The canonical registry currently marks Gamma project `20261227-011421-002` BLOCKED, so the documented read-only selector would instead return the sole eligible ACTIVE P1 orchestration project `20261227-011421-001`. The explicit recent user request for Gamma timeout/resumability work governs this bounded invocation; no registry status or execution claim was mutated. The Gamma registry blocker/next-action text is stale because run #52069870075 is now active. Do not directly edit the JSON snapshot: a status transition requires the canonical CAS-backed `ProjectRegistryStore` and shared SQLite state, for which no execution adapter/CLI is exposed in this session. After Gamma is reconciled, the next eligible registry task is adversarial validation of `ProjectRegistryStore`; do not claim orchestration is operational.
+
