@@ -254,6 +254,9 @@ class GammaDiscoveryStore:
                         (encoded, updated_at, scan_id),
                     )
                 db.execute("COMMIT")
+                sqlite_transaction_ms = round(
+                    (time.perf_counter_ns() - transaction_started) / 1_000_000, 3
+                )
             except Exception:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
@@ -333,8 +336,8 @@ class GammaDiscoveryStore:
             (time.perf_counter_ns() - receipt_started) / 1_000_000, 3
         )
 
-        transaction_started = time.perf_counter_ns()
         with closing(self._connect()) as db:
+            transaction_started = time.perf_counter_ns()
             try:
                 db.execute("BEGIN IMMEDIATE")
                 current = db.execute(
@@ -428,12 +431,10 @@ class GammaDiscoveryStore:
         return {
             "checkpoint_serialization_ms": checkpoint_serialization_ms,
             "receipt_serialization_ms": receipt_serialization_ms,
-            "sqlite_transaction_ms": round(
-                (time.perf_counter_ns() - transaction_started) / 1_000_000, 3
-            ),
+            "sqlite_transaction_ms": sqlite_transaction_ms,
         }
 
-    def counts(self, collection: str, protocol_version: str, * ,
+    def counts(self, collection: str, protocol_version: str, *,
                closed: bool, page_size: int) -> dict[str, int]:
         """Return persisted page/event/market/token counts for a scan."""
         scan_id = self.scan_id(collection, protocol_version, closed, page_size)
