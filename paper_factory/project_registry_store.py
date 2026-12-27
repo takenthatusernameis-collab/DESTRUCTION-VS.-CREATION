@@ -178,6 +178,28 @@ class ProjectRegistryStore:
                 "registry transaction is durable in SQLite; JSON snapshot needs recovery"
             ) from exc
 
+    def _refresh_current_snapshot(self) -> None:
+        """Refresh from the latest committed state while serializing all writers."""
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT payload, version FROM registry_state WHERE singleton = 1"
+            ).fetchone()
+            if row is None:
+                raise RegistryNotInitializedError("registry state is not initialized")
+            payload, version = bytes(row["payload"]), row["version"]
+            if hashlib.sha256(payload).hexdigest() != version:
+                raise RegistryStoreError("stored registry version/hash mismatch")
+            self._decode(payload)
+            self._refresh_snapshot(payload)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def load(
         self, seed_registry: Mapping[str, Any] | None = None
     ) -> RegistryWriteResult:
@@ -241,7 +263,6 @@ class ProjectRegistryStore:
 
         connection = self._connect()
         replayed = False
-        snapshot_payload: bytes
         try:
             connection.execute("BEGIN IMMEDIATE")
             prior = connection.execute(
@@ -260,15 +281,6 @@ class ProjectRegistryStore:
                     raise RegistryStoreError("operation receipt payload/hash mismatch")
                 self._decode(payload)
                 replayed = True
-                current_snapshot = connection.execute(
-                    "SELECT payload, version FROM registry_state WHERE singleton = 1"
-                ).fetchone()
-                if current_snapshot is None:
-                    raise RegistryNotInitializedError("registry state disappeared during replay")
-                snapshot_payload = bytes(current_snapshot["payload"])
-                if hashlib.sha256(snapshot_payload).hexdigest() != current_snapshot["version"]:
-                    raise RegistryStoreError("stored registry version/hash mismatch during replay")
-                self._decode(snapshot_payload)
             else:
                 current = connection.execute(
                     "SELECT payload, version FROM registry_state WHERE singleton = 1"
@@ -300,11 +312,6 @@ class ProjectRegistryStore:
                     (operation_id, request_hash, candidate_payload, candidate_version, committed_at),
                 )
                 payload, version = candidate_payload, candidate_version
-                snapshot_payload = candidate_payload
-            # Serialize snapshot refreshes with SQLite's write transaction.
-            # The database remains authoritative if a crash occurs before commit;
-            # the next load repairs any snapshot left ahead of it.
-            self._refresh_snapshot(snapshot_payload)
             connection.commit()
         except Exception:
             connection.rollback()
@@ -312,10 +319,10 @@ class ProjectRegistryStore:
         finally:
             connection.close()
 
-        # The snapshot is replaced while the SQLite write lock is held and
-        # before commit. If the process stops after replacement but before the
-        # transaction commits, SQLite remains authoritative; the next load
-        # reconstructs the snapshot from the committed database state.
+        # Refresh after the durable operation transaction. This helper takes a
+        # fresh SQLite write lock and reads the latest committed state, so a
+        # slower earlier writer can never overwrite a newer snapshot.
+        self._refresh_current_snapshot()
         return RegistryWriteResult(self._decode(payload), version, replayed)
 
     @staticmethod
