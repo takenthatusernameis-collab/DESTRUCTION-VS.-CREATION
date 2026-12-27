@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .gamma_scan import run_gamma_catalogue
