@@ -72,10 +72,13 @@ Implement only measured, bounded improvements. Avoid concurrency/parallel partit
 
 ### 5. Eight-partition completion and independent verification
 
-Run/resume all eight partitions:
+Run/resume and independently account for the full eight-partition Cartesian set (`collection ∈ {events, markets}` × `protocol_version ∈ {v1, v2}` × `closed ∈ {false, true}`):
 - events × v1 × open and closed;
 - events × v2 × open and closed;
-- markets × v1 × open and closed.
+- markets × v1 × open and closed;
+- markets × v2 × open and closed.
+
+Do not silently omit the markets/v2 pair. If the official public Gamma contract rejects or does not support a required combination, record the exact response and treat the partition as unresolved until the contract and acceptance definition are explicitly reconciled; do not mark eight-partition completion by counting only six.
 
 Independently inspect the resulting SQLite database and report:
 - `PRAGMA integrity_check` = `ok`;
