@@ -153,7 +153,14 @@ class ProjectRegistryEngineTests(unittest.TestCase):
         )
         errors = validate_registry(registry(bad_id, bad_deps))
         self.assertTrue(any("invalid immutable ID" in error for error in errors))
-        self.assertTrue(any("string list" in error for error in errors))\n\n    def test_registry_reports_unhashable_parent_and_risk_values_without_crashing(self):\n        malformed = project("20261227-000000-001", parent={"bad": "parent"})\n        malformed["risk_level"] = {"bad": "risk"}\n        errors = validate_registry(registry(malformed))\n        self.assertTrue(any("parent_project_id" in error for error in errors))\n        self.assertTrue(any("risk_level" in error for error in errors))
+        self.assertTrue(any("string list" in error for error in errors))
+
+    def test_registry_reports_unhashable_parent_and_risk_values_without_crashing(self):
+        malformed = project("20261227-000000-001", parent={"bad": "parent"})
+        malformed["risk_level"] = {"bad": "risk"}
+        errors = validate_registry(registry(malformed))
+        self.assertTrue(any("parent_project_id" in error for error in errors))
+        self.assertTrue(any("risk_level" in error for error in errors))
 
     def test_dispatch_rejects_invalid_budgets(self):
         value = registry(project("20261227-000000-001"))
