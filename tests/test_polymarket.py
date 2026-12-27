@@ -183,7 +183,10 @@ class KeysetTests(unittest.TestCase):
                 }
 
         client = SizeLimitedClient()
-        adapter = GammaDiscoveryAdapter(client, page_size=100)
+        progress_events = []
+        adapter = GammaDiscoveryAdapter(
+            client, page_size=100, progress_callback=progress_events.append,
+        )
         checkpoint_updates = []
         pages = list(adapter.iter_keyset(
             "events", "v1", closed=False, on_checkpoint=checkpoint_updates.append
@@ -192,6 +195,9 @@ class KeysetTests(unittest.TestCase):
         self.assertEqual([call["limit"] for call in client.calls], [100, 50, 25, 25])
         self.assertEqual(client.calls[3]["after_cursor"], "cursor-1")
         self.assertEqual([page.receipt.request_limit for page in pages], [25, 25])
+        self.assertEqual(pages[0].receipt.request_attempts, (100, 50, 25))
+        self.assertEqual(pages[0].receipt.size_limit_failures, 2)
+        self.assertEqual(pages[1].receipt.request_attempts, (25,))
         self.assertEqual([page.checkpoint.page_size for page in pages], [100, 100])
         self.assertEqual(
             [item.effective_page_size for item in checkpoint_updates], [50, 25]
@@ -202,6 +208,17 @@ class KeysetTests(unittest.TestCase):
         )
         self.assertEqual([page.checkpoint.pages_completed for page in pages], [1, 2])
         self.assertTrue(pages[-1].checkpoint.complete)
+        page_events = [event for event in progress_events if event["event"] == "page_committed"]
+        self.assertEqual(len(page_events), 2)
+        self.assertEqual(page_events[0]["request_attempts"], [100, 50, 25])
+        self.assertEqual(page_events[0]["size_limit_failures"], 2)
+        self.assertTrue(page_events[0]["durable_page_callback_completed"])
+        self.assertEqual(page_events[0]["response_items"], 1)
+        self.assertEqual(page_events[0]["cumulative_unique_records"], 1)
+        self.assertEqual(
+            [event["event"] for event in progress_events if event["event"].startswith("partition_")],
+            ["partition_start", "partition_complete"],
+        )
 
     def test_legacy_checkpoints_default_effective_limit_to_scan_page_size(self):
         current = GammaCheckpoint("events", "v1", False, 100)
