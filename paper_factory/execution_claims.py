@@ -130,7 +130,7 @@ class ExecutionLedger:
                 CREATE TABLE IF NOT EXISTS execution_events (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     execution_id TEXT NOT NULL REFERENCES executions(execution_id),
-                    operation_id TEXT NOT NULL UNIQUE,
+                    operation_id TEXT NOT NULL,
                     event_type TEXT NOT NULL,
                     occurred_at_utc TEXT NOT NULL,
                     payload_json TEXT NOT NULL
@@ -306,6 +306,7 @@ class ExecutionLedger:
         return self._transition(
             execution_id, operation_id, request, now_utc, "HEARTBEAT",
             lambda row: (self.ACTIVE, _format(now + timedelta(seconds=lease_seconds)), now_utc, None, None),
+            require_unexpired=True,
         )
 
     def finish(
@@ -359,6 +360,8 @@ class ExecutionLedger:
             status, expires, heartbeat, completed, evidence = values(row)
             if now < _timestamp(row["started_at_utc"], "started_at_utc"):
                 raise ClaimTransitionError("transition timestamp precedes execution start")
+            if now < _timestamp(row["last_heartbeat_at_utc"], "last_heartbeat_at_utc"):
+                raise ClaimTransitionError("transition timestamp cannot precede the last heartbeat")
             connection.execute(
                 "UPDATE executions SET status=?, lease_expires_at_utc=?, "
                 "last_heartbeat_at_utc=?, completed_at_utc=?, evidence_refs_json=? "
@@ -418,7 +421,7 @@ class ExecutionLedger:
                 "INSERT INTO executions VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?, NULL, ?, '[]')",
                 (new_id, old["project_id"], owner_role, now_utc, expires, now_utc, execution_id),
             )
-            self._append(connection, new_id, operation_id + ":new", "RECOVERED",
+            self._append(connection, new_id, operation_id, "RECOVERED",
                          now_utc, {"reason": reason, "recovered_from": execution_id})
             self._receipt(connection, operation_id, request_hash, new_id)
             connection.commit()
