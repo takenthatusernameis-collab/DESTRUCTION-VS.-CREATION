@@ -196,7 +196,12 @@ def _checkpoint_ingestion_complete(value: str) -> bool:
         checkpoint = json.loads(value)
     except (TypeError, json.JSONDecodeError):
         return False
-    return isinstance(checkpoint, dict) and checkpoint.get("complete") is True
+    if not isinstance(checkpoint, dict) or checkpoint.get("complete") is not True:
+        return False
+    rejected = checkpoint.get("rejected_records", 0)
+    # Older valid checkpoints predate this field; all present values must be
+    # nonnegative integers. Malformed evidence must never default to zero.
+    return type(rejected) is int and rejected >= 0
 
 
 def _checkpoint_rejected_records(value: str) -> int:
