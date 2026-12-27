@@ -282,6 +282,16 @@ class GammaDiscoveryStore:
                 or receipt.request_limit > checkpoint.page_size
                 or receipt.item_count > receipt.request_limit):
             raise GammaStoreError("page receipt request_limit is inconsistent with the scan")
+        attempts = receipt.request_attempts
+        if (not isinstance(attempts, tuple) or not attempts
+                or any(isinstance(value, bool) or not isinstance(value, int) or value < 1
+                       or value > checkpoint.page_size for value in attempts)
+                or attempts[-1] != receipt.request_limit
+                or receipt.size_limit_failures != len(attempts) - 1):
+            raise GammaStoreError("page receipt request-attempt history is inconsistent")
+        if any(current != max(1, previous // 2)
+               for previous, current in zip(attempts, attempts[1:])):
+            raise GammaStoreError("page receipt adaptive limits do not follow safe halving")
         if (receipt.source_host != "gamma-api.polymarket.com"
                 or receipt.endpoint not in {"/events/keyset", "/markets/keyset"}
                 or receipt.protocol_version != checkpoint.protocol_version
@@ -306,6 +316,8 @@ class GammaDiscoveryStore:
             "item_count": receipt.item_count, "unique_count": receipt.unique_count,
             "duplicate_count": receipt.duplicate_count, "rejected_count": receipt.rejected_count,
             "scan_complete": receipt.scan_complete,
+            "request_attempts": list(receipt.request_attempts),
+            "size_limit_failures": receipt.size_limit_failures,
         }, sort_keys=True, separators=(",", ":"))
 
         with closing(self._connect()) as db:
