@@ -174,6 +174,74 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(replay.registry, self.candidate)
         self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate)
 
+    def test_post_commit_reconnect_failure_is_reported_as_recoverable(self):
+        original_connect = self.store._connect
+        calls = 0
+
+        def fail_snapshot_connection():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise sqlite3.OperationalError("simulated post-commit reconnect failure")
+            return original_connect()
+
+        self.store._connect = fail_snapshot_connection
+        with self.assertRaises(SnapshotRecoveryError):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="post-commit-reconnect-failure",
+            )
+        self.store._connect = original_connect
+
+        replay = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="post-commit-reconnect-failure",
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.registry, self.candidate)
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate)
+
+    def test_post_commit_writer_lock_failure_is_reported_as_recoverable(self):
+        original_connect = self.store._connect
+        calls = 0
+
+        class FailingBeginConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def execute(self, statement, *args):
+                if statement == "BEGIN IMMEDIATE":
+                    raise sqlite3.OperationalError("simulated snapshot writer-lock failure")
+                return self.connection.execute(statement, *args)
+
+            def rollback(self):
+                return self.connection.rollback()
+
+            def close(self):
+                return self.connection.close()
+
+        def fail_snapshot_lock():
+            nonlocal calls
+            calls += 1
+            connection = original_connect()
+            return FailingBeginConnection(connection) if calls == 2 else connection
+
+        self.store._connect = fail_snapshot_lock
+        with self.assertRaises(SnapshotRecoveryError):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="post-commit-writer-lock-failure",
+            )
+        self.store._connect = original_connect
+
+        replay = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="post-commit-writer-lock-failure",
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.registry, self.candidate)
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate)
+
     def test_invalid_candidate_does_not_partially_write(self):
         invalid = copy.deepcopy(self.candidate)
         invalid["projects"][0]["dependencies"] = ["missing-project"]
