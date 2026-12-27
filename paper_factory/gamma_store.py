@@ -41,6 +41,19 @@ class GammaDiscoveryStore:
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
+    def _connect_readonly(self) -> sqlite3.Connection:
+        """Open an existing catalogue DB without schema/WAL initialization or writes."""
+        if not self.database_path.is_file():
+            raise FileNotFoundError(f"Gamma checkpoint database does not exist: {self.database_path}")
+        connection = sqlite3.connect(
+            f"{self.database_path.resolve().as_uri()}?mode=ro",
+            uri=True, timeout=30, isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 30000")
+        connection.execute("PRAGMA query_only = ON")
+        return connection
+
     def _initialize(self) -> None:
         with closing(self._connect()) as db:
             db.execute("PRAGMA journal_mode = WAL")
@@ -446,7 +459,7 @@ class GammaDiscoveryStore:
         def is_nonnegative_int(value: Any) -> bool:
             return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
-        with closing(self._connect()) as db:
+        with closing(self._connect_readonly()) as db:
             scans = {
                 row["scan_id"]: row
                 for row in db.execute(
