@@ -101,7 +101,8 @@ class ProjectRegistryStore:
         return connection
 
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        connection = self._connect()
+        try:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(
                 """
@@ -127,6 +128,8 @@ class ProjectRegistryStore:
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
                 raise RegistryStoreError(f"SQLite integrity check failed: {integrity}")
+        finally:
+            connection.close()
 
     @staticmethod
     def _decode(payload: bytes) -> dict[str, Any]:
