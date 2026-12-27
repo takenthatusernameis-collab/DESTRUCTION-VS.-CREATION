@@ -431,7 +431,9 @@ class GammaDiscoveryStore:
                 raise
         return {
             "checkpoint_serialization_ms": checkpoint_serialization_ms,
+            "checkpoint_json_bytes": len(checkpoint_json.encode("utf-8")),
             "receipt_serialization_ms": receipt_serialization_ms,
+            "receipt_json_bytes": len(receipt_json.encode("utf-8")),
             "sqlite_transaction_ms": sqlite_transaction_ms,
         }
 
