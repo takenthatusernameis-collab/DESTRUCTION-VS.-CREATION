@@ -436,9 +436,12 @@ class GammaDiscoveryStore:
         }
 
 
-    def progress_summary(self) -> dict[str, Any]:
+    def progress_summary(self, *, page_size: int = 100) -> dict[str, Any]:
         """Return a read-only, eight-partition checkpoint summary without raw cursors."""
         from .polymarket import GammaCheckpoint
+
+        if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
+            raise ValueError("page_size must be a positive integer")
 
         table_names = {
             "pages": "gamma_pages",
@@ -467,7 +470,7 @@ class GammaDiscoveryStore:
         for collection in ("events", "markets"):
             for version in ("v1", "v2"):
                 for closed in (False, True):
-                    scan_id = self.scan_id(collection, version, closed, 100)
+                    scan_id = self.scan_id(collection, version, closed, page_size)
                     row = scans.get(scan_id)
                     counts = {
                         name: counts_by_table[name].get(scan_id, 0)
@@ -481,8 +484,8 @@ class GammaDiscoveryStore:
                         "status": "not_started",
                         "checkpoint_valid": False,
                         "checkpoint_complete": False,
-                        "page_size": 100,
-                        "effective_page_size": 100,
+                        "page_size": page_size,
+                        "effective_page_size": page_size,
                         "pages_completed": 0,
                         "page_hash_count": 0,
                         "records_seen": 0,
