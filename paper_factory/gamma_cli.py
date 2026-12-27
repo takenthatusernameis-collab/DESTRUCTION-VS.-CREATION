@@ -90,12 +90,25 @@ def run_and_write_report(
     return payload
 
 
+def write_progress_summary(
+    database_path: str | Path, progress_report_path: str | Path,
+) -> dict[str, Any]:
+    """Write an atomic read-only summary of all durable partition checkpoints."""
+    store = GammaDiscoveryStore(database_path)
+    payload = store.progress_summary()
+    write_report_atomic(progress_report_path, payload)
+    return payload
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Resume and reconcile all eight public Polymarket Gamma discovery partitions."
     )
     parser.add_argument("--database", default="runtime/polymarket-gamma.sqlite")
     parser.add_argument("--report", default="runtime/polymarket-gamma-report.json")
+    parser.add_argument("--progress-report", default="runtime/polymarket-gamma-progress.json")
+    parser.add_argument("--summary-only", action="store_true",
+                        help="write the current durable checkpoint summary without making network requests")
     parser.add_argument("--page-size", type=int, default=100)
     parser.add_argument("--timeout", type=int, default=20)
     return parser
@@ -109,6 +122,22 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= args.timeout <= 120:
         print("--timeout must be between 1 and 120 seconds", file=sys.stderr)
         return 2
+
+    if args.summary_only:
+        try:
+            summary = write_progress_summary(args.database, args.progress_report)
+        except Exception as exc:
+            print(f"Gamma progress summary failed: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
+            return 1
+        print(json.dumps({
+            "partition_count": summary["partition_count"],
+            "started_partition_count": summary["started_partition_count"],
+            "checkpoint_complete_partition_count": summary["checkpoint_complete_partition_count"],
+            "ingestion_complete": summary["ingestion_complete"],
+            "progress_report_path": str(args.progress_report),
+        }, sort_keys=True))
+        return 0
 
     def emit_progress(event: dict[str, Any]) -> None:
         # One bounded JSON object per line; cursors are fingerprinted upstream.
@@ -127,13 +156,27 @@ def main(argv: list[str] | None = None) -> int:
             adapter_factory, args.database, args.report
         )
     except Exception as exc:
-        # The SQLite checkpoint remains the restart source. Do not overwrite a
-        # previous successful report with a partial or failed scan.
+        # Preserve a summary even when the scan fails; the SQLite checkpoint
+        # remains the restart source and the success report is left untouched.
+        try:
+            write_progress_summary(args.database, args.progress_report)
+        except Exception as summary_exc:
+            print(
+                f"Gamma progress summary failed: {type(summary_exc).__name__}: {summary_exc}",
+                file=sys.stderr,
+            )
         print(
             f"Gamma scan incomplete; committed pages remain resumable: "
             f"{type(exc).__name__}: {exc}",
             file=sys.stderr,
         )
+        return 1
+
+    try:
+        summary = write_progress_summary(args.database, args.progress_report)
+    except Exception as exc:
+        print(f"Gamma progress summary failed: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
         return 1
 
     report = payload["report"]
@@ -142,6 +185,8 @@ def main(argv: list[str] | None = None) -> int:
         "partitions": len(report["partitions"]),
         "raw_page_hash_count": report["raw_page_hash_count"],
         "report_path": str(args.report),
+        "progress_report_path": str(args.progress_report),
+        "checkpoint_complete_partitions": summary["checkpoint_complete_partition_count"],
     }, sort_keys=True))
     return 0 if report["complete"] else 1
 
