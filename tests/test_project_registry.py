@@ -165,6 +165,37 @@ class ProjectRegistryContractTests(unittest.TestCase):
         for project_id in self.by_id:
             visit(project_id)
 
+    def test_resource_budget_rejects_invalid_limits_and_values(self):
+        invalid_values = (
+            -1, -0.5, True, False, float("nan"), float("inf"),
+            float("-inf"), "", "   ", None, [], {}, {"nested": 1},
+        )
+        for invalid in invalid_values:
+            with self.subTest(resource_budget_value=repr(invalid)):
+                candidate = deepcopy(self.registry)
+                candidate["projects"][0]["resource_budget"] = {"limit": invalid}
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(candidate)
+
+    def test_resource_budget_rejects_empty_or_non_string_keys(self):
+        for invalid_key in ("", "   ", 1, None):
+            with self.subTest(resource_budget_key=repr(invalid_key)):
+                candidate = deepcopy(self.registry)
+                candidate["projects"][0]["resource_budget"] = {invalid_key: 1}
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(candidate)
+
+    def test_resource_budget_accepts_nonnegative_limits_and_explicit_unknowns(self):
+        candidate = deepcopy(self.registry)
+        candidate["projects"][0]["resource_budget"] = {
+            "zero_limit": 0,
+            "count_limit": 4,
+            "fractional_limit": 0.25,
+            "compute_usage": "unmeasured",
+            "notes": "Unknown usage remains explicit.",
+        }
+        validate_registry(candidate)
+
     def test_archived_projects_require_a_reason(self):
         for project in self.projects:
             if project["status"] == "ARCHIVED":

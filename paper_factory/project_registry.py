@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta
+import math
 import re
 from typing import Any, Mapping
 
@@ -155,8 +156,37 @@ def validate_registry(registry: Mapping[str, Any]) -> None:
                 raise RegistryValidationError(f"{prefix}.{field} contains an empty/non-string value")
         if len(project["evidence_paths"]) != len(set(project["evidence_paths"])):
             raise RegistryValidationError(f"{prefix}.evidence_paths must be unique")
-        if not isinstance(project["resource_budget"], dict):
+        resource_budget = project["resource_budget"]
+        if not isinstance(resource_budget, dict):
             raise RegistryValidationError(f"{prefix}.resource_budget must be an object")
+        for budget_key, budget_value in resource_budget.items():
+            if not isinstance(budget_key, str) or not budget_key.strip():
+                raise RegistryValidationError(
+                    f"{prefix}.resource_budget contains an empty/non-string key"
+                )
+            if isinstance(budget_value, bool):
+                raise RegistryValidationError(
+                    f"{prefix}.resource_budget[{budget_key!r}] must not be boolean"
+                )
+            if isinstance(budget_value, int):
+                if budget_value < 0:
+                    raise RegistryValidationError(
+                        f"{prefix}.resource_budget[{budget_key!r}] cannot be negative"
+                    )
+            elif isinstance(budget_value, float):
+                if not math.isfinite(budget_value) or budget_value < 0:
+                    raise RegistryValidationError(
+                        f"{prefix}.resource_budget[{budget_key!r}] must be finite and non-negative"
+                    )
+            elif isinstance(budget_value, str):
+                if not budget_value.strip():
+                    raise RegistryValidationError(
+                        f"{prefix}.resource_budget[{budget_key!r}] cannot be blank"
+                    )
+            else:
+                raise RegistryValidationError(
+                    f"{prefix}.resource_budget[{budget_key!r}] must be a non-negative number or non-empty string"
+                )
 
         status = project["status"]
         if status == "BLOCKED":

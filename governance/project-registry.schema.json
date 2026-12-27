@@ -186,7 +186,23 @@
         },
         "resource_budget": {
           "type": "object",
-          "description": "Project-specific limits and explicitly unmeasured resource categories."
+          "propertyNames": {
+            "type": "string",
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "string",
+                "minLength": 1
+              }
+            ]
+          },
+          "description": "Flat project-specific non-negative numeric limits or non-empty textual measurements/unknowns."
         },
         "archive_reason": {
           "anyOf": [
