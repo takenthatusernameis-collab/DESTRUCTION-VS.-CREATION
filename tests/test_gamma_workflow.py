@@ -11,7 +11,7 @@ class GammaWorkflowExportTests(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         summary_at = workflow.index("name: Write durable checkpoint progress summary")
         cache_at = workflow.index("name: Save latest durable Gamma checkpoint")
-        upload_at = workflow.index("name: Upload Gamma artifact")
+        upload_at = workflow.index("name: Preserve SQLite checkpoints and completed report")
 
         self.assertLess(summary_at, cache_at)
         self.assertLess(cache_at, upload_at)
