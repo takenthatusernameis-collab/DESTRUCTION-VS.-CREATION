@@ -412,3 +412,12 @@ The current `main` head is `ead557e5fe56db8f364ea12d50ed3c456679625b29d900b29f3c
 
 
 **Exact-head Foundation verification:** the evidence/handoff commit `10178617151bd275a6edaac7d15918027fcea477c461f116f20d6eab5844905c` passed [Foundation run 52067206973](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52067206973): source/test compilation succeeded and all **334 unit tests passed** (2.112 seconds). This verifies repository Foundation tests only, not Gamma catalogue acceptance.
+
+
+### Gamma recovery evidence refresh — 2026-12-27T06:13Z
+
+- Re-enumerated all **551 repository Actions runs across six pages** and identified 14 runs for Gamma workflow ID `465198063`. Latest Gamma run remains [51957227821](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51957227821), push, cancelled; latest scheduled run remains [51930479734](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51930479734), cancelled. No 2026-12-27 03:17 UTC scheduled Gamma run appears in the complete inventory as of 06:13 UTC.
+- Fresh job inspection confirms the latest run's scan was cancelled, cache-save succeeded, artifact-upload remains anomalously `in_progress`, and the run artifact inventory is empty. Job-log retrieval again returned HTTP 404 `BlobNotFound`. Repository artifact inventory remains seven items, all from 2026-12-23; no current Gamma checkpoint is independently inspectable.
+- The active workflow remains scheduled for 03:17 UTC daily. The next natural opportunity is 2026-12-28 03:17 UTC. No dispatch/rerun, workflow-control change or paper-account mutation was made.
+- Source inspection confirms `gamma_cli.py` writes its JSON report only after all eight partitions return successfully; an interrupted scan retains SQLite as its restart source and exits nonzero without replacing a prior report. This may explain a missing new report after failure, but does not explain the missing artifact or anomalous upload step.
+- **Disposition:** no demonstrated defect warrants changing workflow controls or persistence code. Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains open; repository remains **Foundation only**. Next action is to inspect the next natural scheduled run and its artifact after the schedule grace window; keep CLOB integration and paper exposure blocked.
