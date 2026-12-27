@@ -33,6 +33,25 @@ class GammaWorkflowExportTests(unittest.TestCase):
         self.assertIn("runtime/polymarket-gamma-report.json", upload_step)
         self.assertIn("runtime/polymarket-gamma-progress.json", upload_step)
 
+
+    def test_per_run_cache_key_and_restore_prefix_are_preserved(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        restore_at = workflow.index("name: Restore latest durable Gamma checkpoint")
+        compile_at = workflow.index("name: Compile source")
+        cache_at = workflow.index("name: Save latest durable Gamma checkpoint")
+
+        restore_step = workflow[restore_at:compile_at]
+        cache_step = workflow[cache_at:workflow.index(
+            "name: Preserve SQLite checkpoints and completed report"
+        )]
+        expected_key = "polymarket-gamma-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}"
+        self.assertIn("actions/cache/restore@v4", restore_step)
+        self.assertIn("restore-keys:", restore_step)
+        self.assertIn("polymarket-gamma-${{ runner.os }}-", restore_step)
+        self.assertIn(expected_key, restore_step)
+        self.assertIn("actions/cache/save@v4", cache_step)
+        self.assertIn(expected_key, cache_step)
+
     def test_authorized_execution_limits_remain_355_and_350_minutes(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("timeout-minutes: 355", workflow)
