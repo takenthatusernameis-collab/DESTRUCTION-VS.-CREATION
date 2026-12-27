@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 
 from paper_factory.project_registry_store import (
@@ -13,6 +14,7 @@ from paper_factory.project_registry_store import (
     ProjectRegistryStore,
     RegistryConflictError,
     RegistryStoreError,
+    canonical_registry_bytes,
     registry_version,
 )
 
@@ -178,6 +180,77 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertTrue(all(not thread.is_alive() for thread in threads))
         self.assertEqual(sorted(item[0] for item in outcomes), ["conflict", "success"])
         self.assertEqual(len({item[1] for item in outcomes if item[0] == "success"}), 1)
+
+    def test_project_progress_timestamps_cannot_move_backwards(self):
+        stale = copy.deepcopy(self.candidate)
+        stale["generated_at_utc"] = "2026-12-27T01:30:00Z"
+        stale["projects"][0]["updated_at_utc"] = "2026-12-27T01:23:00Z"
+        stale["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:23:00Z"
+        with self.assertRaises(RegistryStoreError):
+            self.store.apply(
+                stale, expected_version=self.initial.version, operation_id="stale-timestamp"
+            )
+        self.assertEqual(self.store.load().version, self.initial.version)
+
+    def test_concurrent_commits_cannot_regress_the_json_snapshot(self):
+        writer_a = self.store
+        writer_b = ProjectRegistryStore(self.database, self.snapshot)
+        first_candidate = copy.deepcopy(self.candidate)
+        second_candidate = copy.deepcopy(first_candidate)
+        second_candidate["generated_at_utc"] = "2026-12-27T01:31:00Z"
+        second_candidate["projects"][0]["updated_at_utc"] = "2026-12-27T01:31:00Z"
+        second_candidate["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:31:00Z"
+        second_candidate["projects"][0]["next_action"] = "Second serialized registry write."
+        first_payload = canonical_registry_bytes(first_candidate)
+        entered_snapshot = threading.Event()
+        release_snapshot = threading.Event()
+        second_started = threading.Event()
+        original_snapshot = writer_a._atomic_snapshot
+
+        def delayed_snapshot(payload):
+            if payload == first_payload:
+                entered_snapshot.set()
+                if not release_snapshot.wait(timeout=5):
+                    raise TimeoutError("test did not release first snapshot writer")
+            original_snapshot(payload)
+
+        writer_a._atomic_snapshot = delayed_snapshot
+        errors = []
+
+        def first_write():
+            try:
+                writer_a.apply(
+                    first_candidate, expected_version=self.initial.version,
+                    operation_id="snapshot-writer-a",
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        def second_write():
+            second_started.set()
+            try:
+                writer_b.apply(
+                    second_candidate, expected_version=registry_version(first_candidate),
+                    operation_id="snapshot-writer-b",
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        thread_a = threading.Thread(target=first_write)
+        thread_a.start()
+        self.assertTrue(entered_snapshot.wait(timeout=5))
+        thread_b = threading.Thread(target=second_write)
+        thread_b.start()
+        self.assertTrue(second_started.wait(timeout=5))
+        time.sleep(0.05)
+        release_snapshot.set()
+        thread_a.join(timeout=10)
+        thread_b.join(timeout=10)
+        self.assertFalse(thread_a.is_alive())
+        self.assertFalse(thread_b.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), second_candidate)
+        self.assertEqual(writer_b.load().registry, second_candidate)
 
     def test_version_is_a_deterministic_sha256_of_validated_registry(self):
         self.assertEqual(registry_version(self.initial.registry), self.initial.version)
