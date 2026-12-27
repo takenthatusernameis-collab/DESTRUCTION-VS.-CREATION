@@ -357,6 +357,7 @@ class PublicHttpTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0]["http_status"], 429)
         self.assertEqual(events[0]["error_class"], "PublicDataTransportError")
+        self.assertEqual(events[0]["retry_after"], "30")
         self.assertIsNone(events[0]["compressed_bytes"])
         self.assertIsNone(events[0]["decompressed_bytes"])
         self.assertIsNone(events[0]["compressed_bytes_complete"])
