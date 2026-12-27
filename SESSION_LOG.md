@@ -1699,3 +1699,14 @@
 - Commit-scoped `event=schedule` lookup on starting main SHA returned an empty list. This cannot prove absence of a later scheduled run. The available GitHub connector exposes commit-scoped run lookup and run-by-ID jobs/artifacts, but no repository-wide recent Actions listing in this invocation. Do not guess candidate heads, infer cancellation causes, or dispatch a replacement scan.
 - Updated README with the same evidence. No source, tests, workflow controls, schedule, permissions, market-data calls, CLOB integration or paper exposure changed. Issue #11 remains the sole open Gamma recovery task; no duplicate was created.
 - Project state remains **Foundation only**. Catalogue acceptance and checkpoint continuity remain unverified. Next action: obtain an authorized repository-wide Actions listing capability and reconcile the natural scheduled run/artifact; keep issue #11 open and do not dispatch a substitute.
+
+
+### 2026-12-27 — remove out-of-repository scope references from both governing prompts
+
+- **Preflight:** Read `prompt.md` before any repository mutation (starting blob SHA: `e6badf8f24a7f422998bfb6b925c2f934e7806fbba87bd83839e1a9a1a620750`).
+- **Request:** Remove positive and negative references to work beyond this repository from both `MASTER_PROMPT.md` and `prompt.md`, rather than retaining those topics as prohibitions.
+- **Changes:** Rewrote both prompts to keep their focus on repository code, GitHub workflows, quantitative research, Polymarket public-data integration and paper simulation. Removed references to out-of-repository schedulers/runtimes, connected applications, other repositories, non-GitHub systems, personal/exchange accounts, wallet and money-movement operations, external approvals, and manual/automated alternatives framed around those out-of-scope activities. Replaced broad external-boundary wording with repository-local or integration-specific language. Preserved repository-owned GitHub workflow scheduling/dispatch instructions and the in-scope Polymarket public-data contract.
+- **Files:** `MASTER_PROMPT.md` and `prompt.md`. The latter was intentionally revised at the user's explicit request; it is no longer an untouched historical snapshot.
+- **Commit sequence:** Master prompt commit `a63b81f06ff0574d1967789dc5fd17f0c68621cd45d458b0fbb7881f39892042`; snapshot alignment commit `c8c16d0741d3a06f59a1679bfdc818f31a2fcb3665dd3320ac216b0379572cd9`. A separate session-log handoff commit follows.
+- **Validation:** Applied a residual scan for out-of-repository schedulers/runtimes, connected applications, other repositories, non-GitHub systems, wallet/money-movement, external approvals and manual/automated execution references before writing; no matching references remained.
+- **Scope:** No application source, tests, workflows, schedules, triggers, permissions, secrets, market data or paper-simulation state changed.
