@@ -20,7 +20,7 @@ REQUIRED_PROJECT_FIELDS = {
     "status", "priority", "project_type", "parent_project_id", "dependencies",
     "next_action", "acceptance_criteria", "last_progress_at_utc",
     "last_execution_id", "owner_role", "branch", "evidence_paths",
-    "risk_level", "resource_budget", "archive_reason",
+    "risk_level", "resource_budget", "archive_reason", "blocker", "independent_work",
 }
 
 
@@ -47,11 +47,13 @@ class ProjectRegistryContractTests(unittest.TestCase):
         self.assertEqual(set(self.registry), {"schema_version", "generated_at_utc", "projects"})
         parse_utc(self.registry["generated_at_utc"])
 
-    def test_schema_declares_every_required_project_field(self):
+    def test_schema_declares_every_required_project_field_and_enum(self):
         schema_project = self.schema["$defs"]["project"]
         self.assertEqual(set(schema_project["required"]), REQUIRED_PROJECT_FIELDS)
         self.assertEqual(set(schema_project["properties"]), REQUIRED_PROJECT_FIELDS)
-        self.assertEqual(schema_project["properties"]["status"]["enum"], sorted(STATUSES))
+        self.assertEqual(set(schema_project["properties"]["status"]["enum"]), STATUSES)
+        self.assertEqual(set(schema_project["properties"]["priority"]["enum"]), {"P0", "P1", "P2", "P3"})
+        self.assertEqual(set(schema_project["properties"]["risk_level"]["enum"]), {"low", "medium", "high", "critical"})
 
     def test_project_ids_are_unique_and_well_formed(self):
         ids = [project["project_id"] for project in self.projects]
@@ -78,16 +80,26 @@ class ProjectRegistryContractTests(unittest.TestCase):
                 self.assertIsInstance(project["evidence_paths"], list)
                 self.assertTrue(project["evidence_paths"])
                 self.assertIsInstance(project["resource_budget"], dict)
+                if project["status"] == "BLOCKED":
+                    self.assertIsInstance(project["blocker"], str)
+                    self.assertTrue(project["blocker"].strip())
+                    self.assertIsInstance(project["independent_work"], str)
+                    self.assertTrue(project["independent_work"].strip())
+                else:
+                    self.assertIsNone(project["blocker"])
+                    self.assertIsNone(project["independent_work"])
 
     def test_immutable_id_timestamp_matches_creation_time(self):
+        generated = parse_utc(self.registry["generated_at_utc"])
         for project in self.projects:
             created = parse_utc(project["created_at_utc"])
-            parse_utc(project["updated_at_utc"])
-            parse_utc(project["last_progress_at_utc"])
+            updated = parse_utc(project["updated_at_utc"])
+            progress = parse_utc(project["last_progress_at_utc"])
             expected_prefix = created.strftime("%Y%m%d-%H%M%S")
             self.assertEqual(project["project_id"][:15], expected_prefix)
-            self.assertLessEqual(parse_utc(project["created_at_utc"]), parse_utc(project["updated_at_utc"]))
-            self.assertLessEqual(parse_utc(project["last_progress_at_utc"]), parse_utc(self.registry["generated_at_utc"]))
+            self.assertLessEqual(created, updated)
+            self.assertLessEqual(updated, generated)
+            self.assertLessEqual(progress, generated)
 
     def test_dependencies_and_parent_references_resolve(self):
         known = set(self.by_id)
