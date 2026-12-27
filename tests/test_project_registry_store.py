@@ -66,6 +66,41 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.candidate["projects"][0]["last_progress_at_utc"] = CANDIDATE_TIME
         self.candidate["projects"][0]["next_action"] = "Verify durable CAS persistence."
 
+    def test_timeout_seconds_rejects_invalid_values_before_creating_paths(self):
+        invalid_values = (
+            ("boolean-true", True),
+            ("boolean-false", False),
+            ("zero", 0),
+            ("negative", -1),
+            ("nan", float("nan")),
+            ("positive-infinity", float("inf")),
+            ("negative-infinity", float("-inf")),
+            ("string", "30"),
+            ("none", None),
+            ("sub-millisecond", 0.0009),
+            ("above-sqlite-range", 2_147_484.0),
+        )
+        for label, timeout_seconds in invalid_values:
+            with self.subTest(label=label):
+                root = self.database.parent / f"invalid-timeout-{label}"
+                with self.assertRaisesRegex(ValueError, "timeout_seconds"):
+                    ProjectRegistryStore(
+                        root / "state" / "registry.sqlite3",
+                        root / "PROJECT_REGISTRY.json",
+                        timeout_seconds=timeout_seconds,
+                    )
+                self.assertFalse(root.exists())
+
+    def test_timeout_seconds_normalizes_sqlite_and_connection_timeouts(self):
+        root = self.database.parent / "normalized-timeout"
+        store = ProjectRegistryStore(
+            root / "state" / "registry.sqlite3",
+            root / "PROJECT_REGISTRY.json",
+            timeout_seconds=0.0014,
+        )
+        self.assertEqual(store._busy_timeout_milliseconds, 1)
+        self.assertEqual(store.timeout_seconds, 0.001)
+
     def test_unsupported_registry_state_schema_version_fails_closed(self):
         connection = sqlite3.connect(self.database)
         try:
