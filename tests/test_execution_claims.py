@@ -12,6 +12,7 @@ from paper_factory.execution_claims import (
     ClaimConflictError,
     ClaimOperationConflictError,
     ClaimTransitionError,
+    ExecutionClaimError,
     ExecutionLedger,
 )
 from paper_factory.project_registry_store import ProjectRegistryStore, registry_version
@@ -85,7 +86,7 @@ class ExecutionLedgerTests(unittest.TestCase):
             )
 
     def test_active_task_limit_is_persisted_and_cannot_drift_between_workers(self):
-        with self.assertRaisesRegex(Exception, "already configured as 1"):
+        with self.assertRaisesRegex(ExecutionClaimError, "already configured as 1"):
             ExecutionLedger(self.database, max_active_tasks=2)
 
     def test_global_single_flight_limit_rejects_second_claim(self):
