@@ -106,6 +106,12 @@ class ProjectRegistryStore:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
+            # Reject unknown database versions before changing journal mode or
+            # creating tables. A newer schema must remain untouched by an older
+            # client that cannot safely interpret or migrate it.
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, self.SCHEMA_VERSION):
+                raise RegistryStoreError(f"unsupported store schema version: {version}")
             connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript(
                 """
@@ -124,9 +130,6 @@ class ProjectRegistryStore:
                 );
                 """
             )
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, self.SCHEMA_VERSION):
-                raise RegistryStoreError(f"unsupported store schema version: {version}")
             connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
