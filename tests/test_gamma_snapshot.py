@@ -1,0 +1,95 @@
+import hashlib
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from paper_factory.gamma_snapshot import (
+    GammaSnapshotError,
+    create_verified_snapshot,
+)
+
+
+class GammaSnapshotTests(unittest.TestCase):
+    def test_backup_includes_committed_wal_and_manifest_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            db = sqlite3.connect(source)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+            db.execute("INSERT INTO sample VALUES ('committed-in-wal')")
+            db.commit()
+            self.assertTrue(Path(str(source) + "-wal").exists())
+
+            result = create_verified_snapshot(source, snapshot, manifest)
+            with sqlite3.connect(snapshot) as copied:
+                rows = copied.execute("SELECT value FROM sample").fetchall()
+            db.close()
+
+            self.assertEqual(rows, [("committed-in-wal",)])
+            self.assertEqual(result["verification"]["sqlite_integrity_check"], ["ok"])
+            self.assertEqual(result["verification"]["foreign_key_violations"], [])
+            self.assertTrue(result["snapshot"]["standalone"])
+            self.assertFalse(Path(str(snapshot) + "-wal").exists())
+            self.assertFalse(Path(str(snapshot) + "-shm").exists())
+            self.assertEqual(
+                result["snapshot"]["sha256"],
+                hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+            )
+            saved = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual(saved["snapshot"]["sha256"], result["snapshot"]["sha256"])
+            self.assertEqual(saved["catalogue_acceptance"], "not_assessed")
+
+    def test_missing_source_fails_without_publishing_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with self.assertRaisesRegex(GammaSnapshotError, "missing or empty"):
+                create_verified_snapshot(root / "missing.sqlite", snapshot, manifest)
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+
+    def test_corrupt_source_fails_without_publishing_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            source.write_bytes(b"not a sqlite database")
+            with self.assertRaises(GammaSnapshotError):
+                create_verified_snapshot(source, root / "snapshot.sqlite", root / "manifest.json")
+            self.assertFalse((root / "snapshot.sqlite").exists())
+
+    def test_source_data_version_change_aborts_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            with mock.patch(
+                "paper_factory.gamma_snapshot._data_version", side_effect=[1, 2]
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "source changed"):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+    def test_distinct_paths_are_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+            with self.assertRaisesRegex(GammaSnapshotError, "paths must be distinct"):
+                create_verified_snapshot(source, source, root / "manifest.json")
+
+
+if __name__ == "__main__":
+    unittest.main()
