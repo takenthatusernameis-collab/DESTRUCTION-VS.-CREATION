@@ -92,7 +92,11 @@ class GammaStoreTests(unittest.TestCase):
                 "next_cursor": "cursor-1",
             },
         })
-        first_adapter = GammaDiscoveryAdapter(first_client, page_size=100, clock=clock)
+        progress_events = []
+        first_adapter = GammaDiscoveryAdapter(
+            first_client, page_size=100, clock=clock,
+            progress_callback=progress_events.append,
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
@@ -121,6 +125,18 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(receipt["request_limit"], 25)
             self.assertEqual(receipt["request_attempts"], [100, 50, 25])
             self.assertEqual(receipt["size_limit_failures"], 2)
+            page_event = next(
+                event for event in progress_events if event["event"] == "page_processed"
+            )
+            metrics = page_event["persistence_metrics"]
+            self.assertEqual(
+                set(metrics),
+                {"checkpoint_serialization_ms", "receipt_serialization_ms", "sqlite_transaction_ms"},
+            )
+            self.assertTrue(all(isinstance(value, (int, float)) and value >= 0
+                                for value in metrics.values()))
+            self.assertGreaterEqual(page_event["page_processing_ms"], 0)
+            self.assertGreaterEqual(page_event["persistence_callback_ms"], 0)
 
             checkpoint = store.load_checkpoint(
                 "markets", "v1", closed=False, page_size=100
