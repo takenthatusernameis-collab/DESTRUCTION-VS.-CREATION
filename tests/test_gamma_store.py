@@ -119,6 +119,8 @@ class GammaStoreTests(unittest.TestCase):
             finally:
                 db.close()
             self.assertEqual(receipt["request_limit"], 25)
+            self.assertEqual(receipt["request_attempts"], [100, 50, 25])
+            self.assertEqual(receipt["size_limit_failures"], 2)
 
             checkpoint = store.load_checkpoint(
                 "markets", "v1", closed=False, page_size=100
