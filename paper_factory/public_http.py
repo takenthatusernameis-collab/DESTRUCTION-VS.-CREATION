@@ -38,11 +38,18 @@ class PublicDataTransportError(RuntimeError):
 class PublicResponseSizeLimitError(PublicDataTransportError):
     """Raised when a public response exceeds its compressed or expanded size cap."""
 
-    def __init__(self, message: str, *, compressed_bytes: int | None = None,
-                 decompressed_bytes: int | None = None):
-        super().__init__(message)
-        self.compressed_bytes = compressed_bytes
-        self.decompressed_bytes = decompressed_bytes
+    def __init__(
+        self, message: str, *, compressed_bytes: int | None = None,
+        decompressed_bytes: int | None = None,
+        compressed_bytes_complete: bool | None = None,
+        decompressed_bytes_complete: bool | None = None,
+    ):
+        super().__init__(
+            message, compressed_bytes=compressed_bytes,
+            decompressed_bytes=decompressed_bytes,
+            compressed_bytes_complete=compressed_bytes_complete,
+            decompressed_bytes_complete=decompressed_bytes_complete,
+        )
 
 
 class _RejectRedirects(HTTPRedirectHandler):
