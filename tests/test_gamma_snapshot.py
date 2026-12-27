@@ -106,7 +106,7 @@ class GammaSnapshotTests(unittest.TestCase):
             ):
                 with self.assertRaises(GammaSnapshotError):
                     create_verified_snapshot(source, snapshot, manifest)
-            self.assertTrue(snapshot.exists())
+            self.assertFalse(snapshot.exists())
             self.assertFalse(manifest.exists())
 
     def test_source_change_during_component_hashing_aborts(self):
@@ -123,6 +123,33 @@ class GammaSnapshotTests(unittest.TestCase):
                     create_verified_snapshot(
                         source, root / "snapshot.sqlite", root / "manifest.json"
                     )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+    def test_disappearing_wal_sidecar_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            db = sqlite3.connect(source)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE sample (value INTEGER)")
+            db.execute("INSERT INTO sample VALUES (1)")
+            db.commit()
+            self.assertTrue(Path(str(source) + "-wal").exists())
+
+            def missing_wal(path):
+                if path.name.endswith("-wal"):
+                    raise FileNotFoundError("simulated WAL sidecar disappearance")
+                return "0" * 64
+
+            with mock.patch(
+                "paper_factory.gamma_snapshot._sha256", side_effect=missing_wal
+            ):
+                with self.assertRaises(GammaSnapshotError):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            db.close()
             self.assertFalse((root / "snapshot.sqlite").exists())
             self.assertFalse((root / "manifest.json").exists())
 
