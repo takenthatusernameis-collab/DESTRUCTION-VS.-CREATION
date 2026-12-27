@@ -1420,3 +1420,13 @@
 - The canonical dispatcher contract and the distinction between selection, persistence, claim and execution are added to MASTER_PROMPT. The selector remains read-only; the store is not an executor; issue #26's claim/lease protocol remains a later stage, not permission to launch work.
 - No Gamma dispatch, rerun, cancellation, workflow-control or schedule change occurred. No CLOB integration, wallet/authenticated activity, order submission, paper exposure, external Windows automation or market-data operation occurred. Issue #11 remains the P0 natural-schedule-only recovery boundary; the 03:17 UTC opportunity had not yet occurred at this handoff.
 - Next action: finish independent red-team validation of CAS conflicts, idempotent replay, receipt atomicity, crash windows, stale snapshot repair and competing writers before coordinator integration. After the natural 03:17 UTC Gamma opportunity, inspect the scheduled run and artifact/checkpoint without dispatching a replacement.
+
+
+### 2026-12-27T01:48:27Z — PR38 merged and exact-main verified
+
+- PR #38 merged as `dd6d5e13d706656c7368b4cd7ba3c5d961f3cdfdaaa5c4cf863dcde3d7851f9a`. Its exact PR-head Foundation run [52040164158](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52040164158) passed 303 tests; exact-main run [52040210170](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52040210170) also passed 303 tests.
+- The merged changes use a fresh database to verify durable seed recovery after snapshot I/O failure and preserve persisted registry-integrity errors as `RegistryStoreError`, distinct from `SnapshotRecoveryError`.
+- MASTER_PROMPT now contains the canonical read-only dispatcher selection contract and the separate SQLite persistence/claim/execution boundaries. README points to the latest 303-test exact-main run.
+- Stale duplicate PRs #22 and #37 were closed as superseded; PR #27 was closed after its root-generation monotonicity change merged through PR #34. No changes were made to Gamma scheduling or workflow controls.
+- Current orchestration next action remains independent red-team validation of CAS conflict behavior, idempotent replay, receipt atomicity, crash windows, stale snapshot repair and competing writers. Issue #26 is a later claim/lease protocol task, not authorization to launch agents.
+- No Gamma dispatch, rerun, cancellation, workflow-control or schedule change occurred. No CLOB integration, wallet/authenticated activity, order submission, paper exposure, external Windows automation or market-data operation occurred.
