@@ -153,3 +153,8 @@ The historical scan in run 51314222693 failed after about 38 seconds because a n
 
 The inspected historical failure chain ended in seconds rather than exhausting a six-hour execution window: run 51313663051 failed with HTTP 406 `gzip_required` because large keyset pages required `Accept-Encoding: gzip`; run 51313896543 and 51314222693 then failed on the strict 50 MB decompressed-response ceiling at page size 100; run 51315061688 failed compile with an indentation error and skipped scanning. Current main explicitly negotiates gzip and adaptively halves the page limit on `PublicResponseSizeLimitError`, preserving the same cursor. This is the verified cause for that historical chain only; use new telemetry to measure the current run rather than assuming it has the same bottleneck.
 
+
+
+
+Additional historical measurements: runs 51313663051 and 51313896543 exported the same small 77,824-byte SQLite database with no page rows. Run 51314222693 first produced the 521,269,248-byte, 35-page/3,500-event checkpoint; run 51315061688 re-exported an identical artifact digest after its compile failure, proving no new scan progress. The 35 page receipts span 32.879 seconds (approximately 62 pages/minute and 6,387 events/minute; median inter-page interval 0.763 seconds). This is only the first 35 pages, not a full-workflow benchmark. It points to the oversized subsequent response as the demonstrated blocker rather than generally slow page ingestion.
+
