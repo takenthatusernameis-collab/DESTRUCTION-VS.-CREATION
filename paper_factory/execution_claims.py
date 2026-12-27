@@ -254,8 +254,6 @@ class ExecutionLedger:
         """Atomically claim an eligible task against the exact registry snapshot."""
         self._validate_operation(operation_id)
         self._lease_seconds(lease_seconds)
-        if isinstance(max_active_tasks, bool) or not isinstance(max_active_tasks, int) or max_active_tasks < 1:
-            raise ValueError("max_active_tasks must be a positive integer")
         if not isinstance(owner_role, str) or not owner_role.strip():
             raise ValueError("owner_role must be non-empty")
         now = _timestamp(now_utc, "now_utc")
