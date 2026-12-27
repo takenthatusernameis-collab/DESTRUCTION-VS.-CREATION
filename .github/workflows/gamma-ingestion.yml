@@ -22,7 +22,9 @@ concurrency:
 jobs:
   ingest:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    # Hard cap requested for this workflow. Leave a five-minute shutdown
+    # reserve after the bounded scan step for checkpoint cache/artifact export.
+    timeout-minutes: 355
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -44,6 +46,9 @@ jobs:
         run: python -m compileall -q paper_factory
 
       - name: Resume complete public Gamma catalogue scan
+        # Stop the scan at 350 minutes so the enclosing 355-minute job retains
+        # time to persist the latest per-page SQLite checkpoint and artifact.
+        timeout-minutes: 350
         run: >-
           PYTHONPATH=. python -m paper_factory.gamma_cli
           --database runtime/polymarket-gamma.sqlite
