@@ -483,5 +483,71 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         )
 
 
+    def test_new_projects_must_start_in_proposed_state(self):
+        for status in ("READY", "ACTIVE", "BLOCKED", "VALIDATING", "COMPLETED", "ARCHIVED"):
+            with self.subTest(status=status):
+                candidate = copy.deepcopy(self.initial.registry)
+                candidate["generated_at_utc"] = CANDIDATE_TIME
+                project = copy.deepcopy(candidate["projects"][0])
+                project_id = _utc(CANDIDATE_TIME).strftime("%Y%m%d-%H%M%S") + "-003"
+                project.update({
+                    "project_id": project_id,
+                    "title": "New proposed workstream",
+                    "objective": "Validate lifecycle admission before scheduling work.",
+                    "created_at_utc": CANDIDATE_TIME,
+                    "updated_at_utc": CANDIDATE_TIME,
+                    "status": status,
+                    "priority": "P2",
+                    "parent_project_id": None,
+                    "dependencies": [],
+                    "next_action": "Review the proposal and its acceptance criteria.",
+                    "last_progress_at_utc": CANDIDATE_TIME,
+                    "last_execution_id": "proposal-creation",
+                    "owner_role": "research-maintainer",
+                    "branch": None,
+                    "archive_reason": "Invalid direct terminal admission." if status == "ARCHIVED" else None,
+                    "blocker": "Admission must not bypass proposal review." if status == "BLOCKED" else None,
+                    "independent_work": "Review the proposal lifecycle." if status == "BLOCKED" else None,
+                })
+                candidate["projects"].append(project)
+                with self.assertRaisesRegex(RegistryStoreError, "must start in PROPOSED"):
+                    self.store.apply(
+                        candidate, expected_version=self.initial.version,
+                        operation_id="new-project-" + status.lower(),
+                    )
+                self.assertEqual(self.store.load().version, self.initial.version)
+
+    def test_new_project_can_be_admitted_as_proposed(self):
+        candidate = copy.deepcopy(self.initial.registry)
+        candidate["generated_at_utc"] = CANDIDATE_TIME
+        project = copy.deepcopy(candidate["projects"][0])
+        project_id = _utc(CANDIDATE_TIME).strftime("%Y%m%d-%H%M%S") + "-003"
+        project.update({
+            "project_id": project_id,
+            "title": "New proposed workstream",
+            "objective": "Validate lifecycle admission before scheduling work.",
+            "created_at_utc": CANDIDATE_TIME,
+            "updated_at_utc": CANDIDATE_TIME,
+            "status": "PROPOSED",
+            "priority": "P2",
+            "parent_project_id": None,
+            "dependencies": [],
+            "next_action": "Review the proposal and its acceptance criteria.",
+            "last_progress_at_utc": CANDIDATE_TIME,
+            "last_execution_id": "proposal-creation",
+            "owner_role": "research-maintainer",
+            "branch": None,
+            "archive_reason": None,
+            "blocker": None,
+            "independent_work": None,
+        })
+        candidate["projects"].append(project)
+        result = self.store.apply(
+            candidate, expected_version=self.initial.version,
+            operation_id="new-project-proposed",
+        )
+        self.assertEqual(result.registry["projects"][-1]["status"], "PROPOSED")
+
+
 if __name__ == "__main__":
     unittest.main()
