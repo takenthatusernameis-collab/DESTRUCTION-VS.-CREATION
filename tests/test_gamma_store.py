@@ -66,7 +66,7 @@ class GammaStoreTests(unittest.TestCase):
                 and item["closed"] is False
             )
             self.assertTrue(market_partition["checkpoint_json_valid"])
-            self.assertTrue(market_partition["checkpoint_valid"])
+            self.assertTrue(market_partition["checkpoint_summary_valid"])
             self.assertIsNotNone(market_partition["checkpoint_schema_version"])
             self.assertEqual(market_partition["pages_completed"], 1)
             self.assertEqual(market_partition["page_hash_count"], 1)
