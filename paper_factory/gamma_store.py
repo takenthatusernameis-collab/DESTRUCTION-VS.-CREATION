@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 from datetime import datetime, timezone
 from contextlib import closing
 from pathlib import Path
@@ -258,8 +259,8 @@ class GammaDiscoveryStore:
                     db.execute("ROLLBACK")
                 raise
 
-    def save_page(self, page: GammaScanPage) -> None:
-        """Atomically persist one yielded page and its successor checkpoint."""
+    def save_page(self, page: GammaScanPage) -> dict[str, float]:
+        """Atomically persist one page and return bounded serialization/write timings."""
         receipt = page.receipt
         checkpoint = page.checkpoint
         try:
@@ -287,6 +288,9 @@ class GammaDiscoveryStore:
                 or any(isinstance(value, bool) or not isinstance(value, int) or value < 1
                        or value > checkpoint.page_size for value in attempts)
                 or attempts[-1] != receipt.request_limit
+                or isinstance(receipt.size_limit_failures, bool)
+                or not isinstance(receipt.size_limit_failures, int)
+                or receipt.size_limit_failures < 0
                 or receipt.size_limit_failures != len(attempts) - 1):
             raise GammaStoreError("page receipt request-attempt history is inconsistent")
         if any(current != max(1, previous // 2)
@@ -307,6 +311,12 @@ class GammaDiscoveryStore:
             checkpoint.closed, checkpoint.page_size,
         )
         page_number = checkpoint.pages_completed
+        checkpoint_started = time.perf_counter_ns()
+        checkpoint_json = checkpoint.to_json()
+        checkpoint_serialization_ms = round(
+            (time.perf_counter_ns() - checkpoint_started) / 1_000_000, 3
+        )
+        receipt_started = time.perf_counter_ns()
         receipt_json = json.dumps({
             "source_host": receipt.source_host, "endpoint": receipt.endpoint,
             "protocol_version": receipt.protocol_version, "closed": receipt.closed,
@@ -319,7 +329,11 @@ class GammaDiscoveryStore:
             "request_attempts": list(receipt.request_attempts),
             "size_limit_failures": receipt.size_limit_failures,
         }, sort_keys=True, separators=(",", ":"))
+        receipt_serialization_ms = round(
+            (time.perf_counter_ns() - receipt_started) / 1_000_000, 3
+        )
 
+        transaction_started = time.perf_counter_ns()
         with closing(self._connect()) as db:
             try:
                 db.execute("BEGIN IMMEDIATE")
@@ -345,7 +359,7 @@ class GammaDiscoveryStore:
                     ON CONFLICT(scan_id) DO UPDATE SET
                     checkpoint_json=excluded.checkpoint_json, updated_at=excluded.updated_at""",
                     (scan_id, checkpoint.collection, checkpoint.protocol_version,
-                     int(checkpoint.closed), checkpoint.page_size, checkpoint.to_json(),
+                     int(checkpoint.closed), checkpoint.page_size, checkpoint_json,
                      receipt.retrieved_at),
                 )
                 db.execute(
@@ -411,8 +425,15 @@ class GammaDiscoveryStore:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
                 raise
+        return {
+            "checkpoint_serialization_ms": checkpoint_serialization_ms,
+            "receipt_serialization_ms": receipt_serialization_ms,
+            "sqlite_transaction_ms": round(
+                (time.perf_counter_ns() - transaction_started) / 1_000_000, 3
+            ),
+        }
 
-    def counts(self, collection: str, protocol_version: str, *,
+    def counts(self, collection: str, protocol_version: str, * ,
                closed: bool, page_size: int) -> dict[str, int]:
         """Return persisted page/event/market/token counts for a scan."""
         scan_id = self.scan_id(collection, protocol_version, closed, page_size)
