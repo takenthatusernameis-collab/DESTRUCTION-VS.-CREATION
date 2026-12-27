@@ -1875,3 +1875,13 @@
 - The historical evidence identifies a demonstrated prior blocker: a large nested events response exceeded the strict 50 MB decompressed ceiling at page size 100. The current main revision has adaptive same-cursor page-size reduction; PR #45 adds explicit measurements, durable successful-page retry history and checkpoint summaries. No size cap was raised.
 - The GitHub connector rejects the Actions cache-list endpoint as unsupported (HTTP 400 allowlist error). Cache restoration can instead be proven from workflow restore-step logs after each run; the active run #52069870075 is still in progress, so its exact restored key and terminal artifacts remain pending.
 
+
+
+
+### Historical Gamma failure-chain clarification — 2026-12-27T06:59Z
+
+- Inspected the preceding run [51313663051](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51313663051): it restored cache key `polymarket-gamma-Linux-51313256789-1`, compiled, then failed on HTTP 406. The bounded response explicitly said `gzip_required` and that events/keyset pages above limit 50 are served compressed only. Current main's public client explicitly sends `Accept-Encoding: gzip`; this historical header failure is not evidence that the current transport still has the defect.
+- Run [51313896543](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51313896543) restored cache key `polymarket-gamma-Linux-51313663051-1`, then failed on a decompressed-response-size-limit error. Run [51314222693](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51314222693) restored `polymarket-gamma-Linux-51313896543-1` and failed on the same size ceiling. These known historical attempts ended in seconds, not after exhausting a six-hour execution window.
+- Evidence-backed historical diagnosis: (1) missing gzip negotiation caused an HTTP 406 at large page limits; (2) after gzip negotiation was fixed, a nested events response still exceeded the 50 MB decompressed ceiling at page size 100; (3) the subsequent retry/re-export run had a compile-time indentation error and did not scan. The current code has gzip negotiation and adaptive same-cursor page-size reduction. The telemetry PR is intended to quantify the next run rather than guess at a runtime bottleneck.
+- Do not infer that every previous scan had these exact causes; this finding covers the inspected 513136→513138→513142→513150 chain only.
+
