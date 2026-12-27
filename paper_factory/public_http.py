@@ -43,7 +43,7 @@ def _default_opener(request: Request, timeout: int):
     return build_opener(_RejectRedirects()).open(request, timeout=timeout)
 
 
-def _read_bounded_body(response: Any, max_bytes: int) -> bytes:
+def _read_bounded_body(response: Any, max_bytes: int) -> tuple[bytes, int, int]:
     """Read identity/gzip JSON bodies with compressed and expanded size bounds."""
     encoded = response.read(max_bytes + 1)
     if len(encoded) > max_bytes:
@@ -54,7 +54,7 @@ def _read_bounded_body(response: Any, max_bytes: int) -> bytes:
 
     content_encoding = response.headers.get("Content-Encoding", "").strip().lower()
     if content_encoding in ("", "identity"):
-        return encoded
+        return encoded, len(encoded), len(encoded)
     if content_encoding != "gzip":
         raise PublicDataTransportError(
             f"unsupported market-data content encoding: {content_encoding}"
@@ -82,7 +82,8 @@ def _read_bounded_body(response: Any, max_bytes: int) -> bytes:
         raise PublicDataTransportError(
             "market-data response advertises gzip but contains an invalid gzip stream"
         ) from exc
-    return b"".join(chunks)
+    body = b"".join(chunks)
+    return body, len(encoded), len(body)
 
 
 class PublicJsonClient:
@@ -210,45 +211,9 @@ class PublicJsonClient:
                     content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
                     if content_type != "application/json":
                         raise PublicDataTransportError(f"expected application/json, received {content_type or 'no content type'}")
-                    encoded = response.read(self.max_response_bytes + 1)
-                    compressed_bytes = len(encoded)
-                    if compressed_bytes > self.max_response_bytes:
-                        raise PublicResponseSizeLimitError(
-                            "compressed market-data response exceeds configured size limit",
-                            compressed_bytes=compressed_bytes,
-                        )
-                    content_encoding = response.headers.get("Content-Encoding", "").strip().lower()
-                    if content_encoding in ("", "identity"):
-                        body = encoded
-                    elif content_encoding == "gzip":
-                        chunks = []
-                        total = 0
-                        try:
-                            with gzip.GzipFile(fileobj=io.BytesIO(encoded), mode="rb") as stream:
-                                while True:
-                                    chunk = stream.read(min(64 * 1024, self.max_response_bytes - total + 1))
-                                    if not chunk:
-                                        break
-                                    total += len(chunk)
-                                    if total > self.max_response_bytes:
-                                        raise PublicResponseSizeLimitError(
-                                            "decompressed market-data response exceeds configured size limit",
-                                            compressed_bytes=compressed_bytes,
-                                            decompressed_bytes=total,
-                                        )
-                                    chunks.append(chunk)
-                        except PublicDataTransportError:
-                            raise
-                        except (OSError, EOFError, zlib.error) as exc:
-                            raise PublicDataTransportError(
-                                "market-data response advertises gzip but contains an invalid gzip stream"
-                            ) from exc
-                        body = b"".join(chunks)
-                    else:
-                        raise PublicDataTransportError(
-                            f"unsupported market-data content encoding: {content_encoding}"
-                        )
-                    decompressed_bytes = len(body)
+                    body, compressed_bytes, decompressed_bytes = _read_bounded_body(
+                        response, self.max_response_bytes
+                    )
             except PublicDataTransportError:
                 raise
             except HTTPError as exc:
