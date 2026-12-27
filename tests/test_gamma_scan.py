@@ -142,5 +142,39 @@ class GammaScanTests(unittest.TestCase):
             self.assertEqual(payload["reconciliation"]["conflict_count"], 0)
 
 
+    def test_ingestion_completion_is_separate_from_rejected_record_acceptance(self):
+        class OneRejectedRecordClient(FakeGammaClient):
+            def get_json(self, route, params):
+                self.calls.append((route, params["version"], params["closed"], None))
+                if route == "/events/keyset" and params["version"] == "v1" and params["closed"] is False:
+                    return {"events": [{"id": 123}], "next_cursor": None}
+                return {route: [], "next_cursor": None}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+
+            def factory():
+                return self.adapter(OneRejectedRecordClient({}))
+
+            report = run_gamma_catalogue(factory, store)
+            payload = report.to_dict()
+            rejected_partition = next(
+                item for item in report.partitions
+                if item.collection == "events"
+                and item.protocol_version == "v1"
+                and item.closed is False
+            )
+
+            self.assertTrue(report.ingestion_complete)
+            self.assertFalse(report.complete)
+            self.assertTrue(rejected_partition.ingestion_complete)
+            self.assertFalse(rejected_partition.complete)
+            self.assertTrue(payload["ingestion_complete"])
+            self.assertFalse(payload["complete"])
+            self.assertTrue(payload["reconciliation"]["ingestion_complete"])
+            self.assertFalse(payload["reconciliation"]["complete"])
+            self.assertEqual(payload["reconciliation"]["rejected_records"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
