@@ -1,0 +1,261 @@
+"""Validated project lifecycle transitions and deterministic read-only dispatch.
+
+This module deliberately does not persist registry changes or start work. Callers
+must persist a returned transition through a separate conflict-safe writer, and
+must execute a selected action only through an explicitly authorized runner.
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from datetime import datetime, timedelta
+import re
+from typing import Any, Mapping
+
+PROJECT_ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9]{3}$")
+STATUSES = {
+    "PROPOSED", "READY", "ACTIVE", "BLOCKED",
+    "VALIDATING", "COMPLETED", "ARCHIVED",
+}
+PRIORITIES = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+REQUIRED_PROJECT_FIELDS = {
+    "project_id", "title", "objective", "created_at_utc", "updated_at_utc",
+    "status", "priority", "project_type", "parent_project_id", "dependencies",
+    "next_action", "acceptance_criteria", "last_progress_at_utc",
+    "last_execution_id", "owner_role", "branch", "evidence_paths",
+    "risk_level", "resource_budget", "archive_reason", "blocker", "independent_work",
+}
+ALLOWED_TRANSITIONS = {
+    "PROPOSED": frozenset({"READY", "ARCHIVED"}),
+    "READY": frozenset({"ACTIVE", "BLOCKED", "ARCHIVED"}),
+    "ACTIVE": frozenset({"BLOCKED", "VALIDATING", "COMPLETED", "ARCHIVED"}),
+    "BLOCKED": frozenset({"READY", "ACTIVE", "ARCHIVED"}),
+    "VALIDATING": frozenset({"ACTIVE", "BLOCKED", "COMPLETED"}),
+    "COMPLETED": frozenset({"ARCHIVED"}),
+    "ARCHIVED": frozenset(),
+}
+
+
+class RegistryValidationError(ValueError):
+    """Raised when a registry violates its structural or graph contract."""
+
+
+class InvalidTransitionError(ValueError):
+    """Raised when a requested lifecycle transition is not permitted."""
+
+
+def _utc(value: Any, field: str) -> datetime:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise RegistryValidationError(f"{field} must be a UTC timestamp ending in Z")
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError as exc:
+        raise RegistryValidationError(f"{field} is not a valid RFC 3339 timestamp") from exc
+    if parsed.utcoffset() != timedelta(0):
+        raise RegistryValidationError(f"{field} must be normalized to UTC")
+    return parsed
+
+
+def _assert_acyclic(graph: Mapping[str, list[str]], label: str) -> None:
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(node: str) -> None:
+        if node in visiting:
+            raise RegistryValidationError(f"{label} cycle detected at {node}")
+        if node in visited:
+            return
+        visiting.add(node)
+        for neighbor in graph[node]:
+            visit(neighbor)
+        visiting.remove(node)
+        visited.add(node)
+
+    for node in graph:
+        visit(node)
+
+
+def validate_registry(registry: Mapping[str, Any]) -> None:
+    """Validate registry structure, references, timestamps and graph integrity."""
+    if not isinstance(registry, Mapping):
+        raise RegistryValidationError("registry must be an object")
+    if set(registry) != {"schema_version", "generated_at_utc", "projects"}:
+        raise RegistryValidationError("registry has missing or unexpected root fields")
+    if registry["schema_version"] != 1:
+        raise RegistryValidationError("unsupported registry schema_version")
+    generated = _utc(registry["generated_at_utc"], "generated_at_utc")
+    projects = registry["projects"]
+    if not isinstance(projects, list) or not projects:
+        raise RegistryValidationError("projects must be a non-empty array")
+
+    by_id: dict[str, Mapping[str, Any]] = {}
+    dependency_graph: dict[str, list[str]] = {}
+    parent_graph: dict[str, list[str]] = {}
+    for index, project in enumerate(projects):
+        prefix = f"projects[{index}]"
+        if not isinstance(project, Mapping) or set(project) != REQUIRED_PROJECT_FIELDS:
+            raise RegistryValidationError(f"{prefix} has missing or unexpected fields")
+        project_id = project["project_id"]
+        if not isinstance(project_id, str) or not PROJECT_ID_RE.fullmatch(project_id):
+            raise RegistryValidationError(f"{prefix}.project_id is invalid")
+        if project_id in by_id:
+            raise RegistryValidationError(f"duplicate project_id: {project_id}")
+        by_id[project_id] = project
+
+        for field in ("title", "objective", "next_action", "last_execution_id", "owner_role"):
+            if not isinstance(project[field], str) or not project[field].strip():
+                raise RegistryValidationError(f"{prefix}.{field} must be non-empty")
+        if project["status"] not in STATUSES:
+            raise RegistryValidationError(f"{prefix}.status is invalid")
+        if project["priority"] not in PRIORITIES:
+            raise RegistryValidationError(f"{prefix}.priority is invalid")
+        for field in ("created_at_utc", "updated_at_utc", "last_progress_at_utc"):
+            _utc(project[field], f"{prefix}.{field}")
+        created = _utc(project["created_at_utc"], f"{prefix}.created_at_utc")
+        updated = _utc(project["updated_at_utc"], f"{prefix}.updated_at_utc")
+        progress = _utc(project["last_progress_at_utc"], f"{prefix}.last_progress_at_utc")
+        if project_id[:15] != created.strftime("%Y%m%d-%H%M%S"):
+            raise RegistryValidationError(f"{prefix}.project_id does not match creation time")
+        if not created <= progress <= updated <= generated:
+            raise RegistryValidationError(f"{prefix} timestamps are not monotonic")
+
+        dependencies = project["dependencies"]
+        if not isinstance(dependencies, list):
+            raise RegistryValidationError(f"{prefix}.dependencies must be an array")
+        if not all(isinstance(item, str) for item in dependencies):
+            raise RegistryValidationError(f"{prefix}.dependencies contains a non-string ID")
+        if len(dependencies) != len(set(dependencies)):
+            raise RegistryValidationError(f"{prefix}.dependencies must be unique")
+        dependency_graph[project_id] = dependencies
+
+        parent = project["parent_project_id"]
+        if parent is not None and not isinstance(parent, str):
+            raise RegistryValidationError(f"{prefix}.parent_project_id must be an ID or null")
+        parent_graph[project_id] = [] if parent is None else [parent]
+
+        for field in ("acceptance_criteria", "evidence_paths"):
+            values = project[field]
+            if not isinstance(values, list) or not values:
+                raise RegistryValidationError(f"{prefix}.{field} must be a non-empty array")
+            if not all(isinstance(item, str) and item.strip() for item in values):
+                raise RegistryValidationError(f"{prefix}.{field} contains an empty/non-string value")
+        if len(project["evidence_paths"]) != len(set(project["evidence_paths"])):
+            raise RegistryValidationError(f"{prefix}.evidence_paths must be unique")
+        if not isinstance(project["resource_budget"], dict):
+            raise RegistryValidationError(f"{prefix}.resource_budget must be an object")
+
+        status = project["status"]
+        if status == "BLOCKED":
+            if not all(isinstance(project[field], str) and project[field].strip()
+                       for field in ("blocker", "independent_work")):
+                raise RegistryValidationError(f"{prefix} blocked state needs blocker and independent_work")
+        elif project["blocker"] is not None or project["independent_work"] is not None:
+            raise RegistryValidationError(f"{prefix} non-blocked state cannot retain blocker fields")
+        if status == "ARCHIVED":
+            if not isinstance(project["archive_reason"], str) or not project["archive_reason"].strip():
+                raise RegistryValidationError(f"{prefix} archived state needs archive_reason")
+        elif project["archive_reason"] is not None:
+            raise RegistryValidationError(f"{prefix} non-archived state cannot retain archive_reason")
+
+    known = set(by_id)
+    for project_id, dependencies in dependency_graph.items():
+        if project_id in dependencies or not set(dependencies).issubset(known):
+            raise RegistryValidationError(f"{project_id} has a self or unresolved dependency")
+    for project_id, parents in parent_graph.items():
+        if parents and (parents[0] == project_id or parents[0] not in known):
+            raise RegistryValidationError(f"{project_id} has a self or unresolved parent")
+    _assert_acyclic(dependency_graph, "dependency")
+    _assert_acyclic(parent_graph, "parent")
+
+
+def transition_project(
+    registry: Mapping[str, Any],
+    project_id: str,
+    new_status: str,
+    *,
+    at_utc: str,
+    blocker: str | None = None,
+    independent_work: str | None = None,
+    archive_reason: str | None = None,
+) -> dict[str, Any]:
+    """Return a validated copy with one permitted project transition applied."""
+    validate_registry(registry)
+    if new_status not in STATUSES:
+        raise InvalidTransitionError(f"unknown status: {new_status}")
+    updated = deepcopy(dict(registry))
+    target = next((p for p in updated["projects"] if p["project_id"] == project_id), None)
+    if target is None:
+        raise KeyError(project_id)
+    old_status = target["status"]
+    if new_status not in ALLOWED_TRANSITIONS[old_status]:
+        raise InvalidTransitionError(f"transition {old_status} -> {new_status} is not allowed")
+
+    timestamp = _utc(at_utc, "at_utc")
+    generated = _utc(updated["generated_at_utc"], "generated_at_utc")
+    created = _utc(target["created_at_utc"], "created_at_utc")
+    if timestamp < created or timestamp < _utc(target["updated_at_utc"], "updated_at_utc"):
+        raise InvalidTransitionError("transition timestamp cannot precede project creation/update")
+    if timestamp > generated:
+        updated["generated_at_utc"] = at_utc
+
+    target["status"] = new_status
+    target["updated_at_utc"] = at_utc
+    target["blocker"] = blocker if new_status == "BLOCKED" else None
+    target["independent_work"] = independent_work if new_status == "BLOCKED" else None
+    target["archive_reason"] = archive_reason if new_status == "ARCHIVED" else None
+    if new_status == "BLOCKED" and not (
+        isinstance(blocker, str) and blocker.strip()
+        and isinstance(independent_work, str) and independent_work.strip()
+    ):
+        raise InvalidTransitionError("BLOCKED transition requires blocker and independent_work")
+    if new_status == "ARCHIVED" and not (
+        isinstance(archive_reason, str) and archive_reason.strip()
+    ):
+        raise InvalidTransitionError("ARCHIVED transition requires archive_reason")
+    validate_registry(updated)
+    return updated
+
+
+def select_next_project(
+    registry: Mapping[str, Any],
+    *,
+    max_active_projects: int = 4,
+) -> dict[str, str] | None:
+    """Select one eligible task without mutating registry state or starting work.
+
+    Only ACTIVE and READY projects are candidates. Dependencies must be
+    COMPLETED (ARCHIVED is not treated as successful completion). Existing
+    ACTIVE work is preferred over admitting new READY work.
+    """
+    validate_registry(registry)
+    if isinstance(max_active_projects, bool) or not isinstance(max_active_projects, int) or max_active_projects < 1:
+        raise ValueError("max_active_projects must be a positive integer")
+    projects = registry["projects"]
+    by_id = {project["project_id"]: project for project in projects}
+    active_count = sum(project["status"] in {"ACTIVE", "VALIDATING"} for project in projects)
+    candidates = []
+    for project in projects:
+        status = project["status"]
+        if status not in {"ACTIVE", "READY"}:
+            continue
+        if status == "READY" and active_count >= max_active_projects:
+            continue
+        if any(by_id[dependency]["status"] != "COMPLETED" for dependency in project["dependencies"]):
+            continue
+        candidates.append(project)
+    if not candidates:
+        return None
+    candidates.sort(key=lambda project: (
+        PRIORITIES[project["priority"]],
+        0 if project["status"] == "ACTIVE" else 1,
+        project["last_progress_at_utc"],
+        project["project_id"],
+    ))
+    selected = candidates[0]
+    return {
+        "project_id": selected["project_id"],
+        "title": selected["title"],
+        "status": selected["status"],
+        "priority": selected["priority"],
+        "action": selected["next_action"],
+    }
