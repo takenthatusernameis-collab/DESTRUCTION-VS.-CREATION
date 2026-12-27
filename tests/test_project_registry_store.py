@@ -65,6 +65,19 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.candidate["projects"][0]["last_progress_at_utc"] = CANDIDATE_TIME
         self.candidate["projects"][0]["next_action"] = "Verify durable CAS persistence."
 
+    def test_unsupported_registry_state_schema_version_fails_closed(self):
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                "UPDATE registry_state SET schema_version = ? WHERE singleton = 1",
+                (ProjectRegistryStore.SCHEMA_VERSION + 1,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaises(RegistryStoreError):
+            self.store.load()
+
     def test_seed_initializes_once_and_snapshot_is_written(self):
         loaded = self.store.load(SEED)
         self.assertEqual(loaded.version, self.initial.version)
