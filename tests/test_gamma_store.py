@@ -64,6 +64,9 @@ class GammaStoreTests(unittest.TestCase):
                 and item["protocol_version"] == "v1"
                 and item["closed"] is False
             )
+            self.assertTrue(market_partition["checkpoint_json_valid"])
+            self.assertTrue(market_partition["checkpoint_valid"])
+            self.assertIsNotNone(market_partition["checkpoint_schema_version"])
             self.assertEqual(market_partition["pages_completed"], 1)
             self.assertEqual(market_partition["page_hash_count"], 1)
             self.assertIsNotNone(market_partition["current_cursor_sha256"])
