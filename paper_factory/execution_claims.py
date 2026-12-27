@@ -1,0 +1,458 @@
+"""Durable, single-flight execution claims for repository task orchestration.
+
+This module persists claims only. It never launches agents, processes, workflows,
+market requests, paper orders, or external automation.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import uuid
+from typing import Any, Mapping
+
+from .project_registry import validate_registry
+from .project_registry_store import registry_version
+
+
+class ExecutionClaimError(RuntimeError):
+    """Base class for execution-claim failures."""
+
+
+class ClaimConflictError(ExecutionClaimError):
+    """A task or execution slot is already claimed, or the registry is stale."""
+
+
+class ClaimOperationConflictError(ExecutionClaimError):
+    """An operation ID was reused with a different payload."""
+
+
+class ClaimTransitionError(ExecutionClaimError):
+    """The requested execution transition is invalid."""
+
+
+@dataclass(frozen=True)
+class ExecutionRecord:
+    execution_id: str
+    project_id: str
+    owner_role: str
+    status: str
+    started_at_utc: str
+    lease_expires_at_utc: str
+    last_heartbeat_at_utc: str
+    completed_at_utc: str | None
+    recovered_from_execution_id: str | None
+    evidence_refs: tuple[str, ...]
+
+
+def _timestamp(value: str, field: str) -> datetime:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise ValueError(f"{field} must be a UTC timestamp ending in Z")
+    try:
+        parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError as exc:
+        raise ValueError(f"{field} must be a valid RFC 3339 timestamp") from exc
+    if parsed.utcoffset() != timedelta(0):
+        raise ValueError(f"{field} must be normalized to UTC")
+    return parsed
+
+
+def _format(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+class ExecutionLedger:
+    """SQLite ledger with one global active claim by default and append-only events.
+
+    Every public mutation is transactional and has an idempotent operation ID.
+    Registry selection remains read-only; callers must pass the exact validated
+    registry snapshot/version when claiming a task.
+    """
+
+    SCHEMA_VERSION = 1
+    ACTIVE = "ACTIVE"
+    TERMINAL = frozenset({"COMPLETED", "FAILED", "BLOCKED", "EXPIRED"})
+
+    def __init__(
+        self,
+        database_path: str | os.PathLike[str],
+        *,
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        if isinstance(timeout_seconds, bool) or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self.timeout_seconds = timeout_seconds
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            self.database_path, timeout=self.timeout_seconds, isolation_level=None
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = %d" % int(self.timeout_seconds * 1000))
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA synchronous = FULL")
+        return connection
+
+    def _initialize(self) -> None:
+        connection = self._connect()
+        try:
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, self.SCHEMA_VERSION):
+                raise ExecutionClaimError(f"unsupported execution-ledger schema version: {version}")
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.executescript("""
+                CREATE TABLE IF NOT EXISTS executions (
+                    execution_id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    owner_role TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN
+                        ('ACTIVE','COMPLETED','FAILED','BLOCKED','EXPIRED')),
+                    started_at_utc TEXT NOT NULL,
+                    lease_expires_at_utc TEXT NOT NULL,
+                    last_heartbeat_at_utc TEXT NOT NULL,
+                    completed_at_utc TEXT,
+                    recovered_from_execution_id TEXT REFERENCES executions(execution_id),
+                    evidence_refs_json TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS one_active_execution_per_project
+                    ON executions(project_id) WHERE status = 'ACTIVE';
+                CREATE TABLE IF NOT EXISTS execution_events (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                    execution_id TEXT NOT NULL REFERENCES executions(execution_id),
+                    operation_id TEXT NOT NULL UNIQUE,
+                    event_type TEXT NOT NULL,
+                    occurred_at_utc TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS execution_operations (
+                    operation_id TEXT PRIMARY KEY,
+                    request_hash TEXT NOT NULL CHECK(length(request_hash) = 64),
+                    execution_id TEXT NOT NULL REFERENCES executions(execution_id),
+                    result_json TEXT NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS execution_events_no_update
+                    BEFORE UPDATE ON execution_events
+                    BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS execution_events_no_delete
+                    BEFORE DELETE ON execution_events
+                    BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END;
+            """)
+            connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
+            if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise ExecutionClaimError("execution ledger SQLite integrity check failed")
+        finally:
+            connection.close()
+
+    @staticmethod
+    def _record(row: sqlite3.Row) -> ExecutionRecord:
+        return ExecutionRecord(
+            execution_id=row["execution_id"],
+            project_id=row["project_id"],
+            owner_role=row["owner_role"],
+            status=row["status"],
+            started_at_utc=row["started_at_utc"],
+            lease_expires_at_utc=row["lease_expires_at_utc"],
+            last_heartbeat_at_utc=row["last_heartbeat_at_utc"],
+            completed_at_utc=row["completed_at_utc"],
+            recovered_from_execution_id=row["recovered_from_execution_id"],
+            evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
+        )
+
+    def _replay_or_conflict(
+        self, connection: sqlite3.Connection, operation_id: str, request_hash: str
+    ) -> ExecutionRecord | None:
+        prior = connection.execute(
+            "SELECT request_hash, execution_id FROM execution_operations WHERE operation_id = ?",
+            (operation_id,),
+        ).fetchone()
+        if prior is None:
+            return None
+        if prior["request_hash"] != request_hash:
+            raise ClaimOperationConflictError(
+                "operation_id was already used with a different request"
+            )
+        row = connection.execute(
+            "SELECT * FROM executions WHERE execution_id = ?", (prior["execution_id"],)
+        ).fetchone()
+        if row is None:
+            raise ExecutionClaimError("operation receipt references a missing execution")
+        return self._record(row)
+
+    @staticmethod
+    def _validate_operation(operation_id: str) -> None:
+        if not isinstance(operation_id, str) or not operation_id.strip() or len(operation_id) > 128:
+            raise ValueError("operation_id must be non-empty and at most 128 characters")
+
+    @staticmethod
+    def _lease_seconds(value: int) -> None:
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 86400:
+            raise ValueError("lease_seconds must be an integer from 1 to 86400")
+
+    def _append(
+        self, connection: sqlite3.Connection, execution_id: str, operation_id: str,
+        event_type: str, at_utc: str, payload: Mapping[str, Any],
+    ) -> None:
+        connection.execute(
+            "INSERT INTO execution_events "
+            "(execution_id, operation_id, event_type, occurred_at_utc, payload_json) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (execution_id, operation_id, event_type, at_utc, _json(dict(payload))),
+        )
+
+    def _receipt(
+        self, connection: sqlite3.Connection, operation_id: str,
+        request_hash: str, execution_id: str,
+    ) -> None:
+        row = connection.execute(
+            "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
+        ).fetchone()
+        connection.execute(
+            "INSERT INTO execution_operations(operation_id, request_hash, execution_id, result_json) "
+            "VALUES (?, ?, ?, ?)",
+            (operation_id, request_hash, execution_id, _json(dict(row))),
+        )
+
+    def claim(
+        self,
+        registry: Mapping[str, Any],
+        *,
+        expected_registry_version: str,
+        project_id: str,
+        operation_id: str,
+        owner_role: str,
+        now_utc: str,
+        lease_seconds: int = 300,
+        max_active_tasks: int = 1,
+    ) -> ExecutionRecord:
+        """Atomically claim an eligible task against the exact registry snapshot."""
+        self._validate_operation(operation_id)
+        self._lease_seconds(lease_seconds)
+        if isinstance(max_active_tasks, bool) or not isinstance(max_active_tasks, int) or max_active_tasks < 1:
+            raise ValueError("max_active_tasks must be a positive integer")
+        if not isinstance(owner_role, str) or not owner_role.strip():
+            raise ValueError("owner_role must be non-empty")
+        now = _timestamp(now_utc, "now_utc")
+        validate_registry(registry)
+        actual_version = registry_version(registry)
+        if expected_registry_version != actual_version:
+            raise ClaimConflictError("registry version is stale or does not match supplied snapshot")
+        projects = {p["project_id"]: p for p in registry["projects"]}
+        project = projects.get(project_id)
+        if project is None:
+            raise ClaimTransitionError("selected project does not exist")
+        if project["status"] not in {"READY", "ACTIVE"}:
+            raise ClaimTransitionError("only READY or ACTIVE projects may be claimed")
+        if any(projects[d]["status"] != "COMPLETED" for d in project["dependencies"]):
+            raise ClaimTransitionError("project dependencies are not all completed")
+        request = {
+            "kind": "claim", "registry_version": actual_version, "project_id": project_id,
+            "owner_role": owner_role, "now_utc": now_utc,
+            "lease_seconds": lease_seconds, "max_active_tasks": max_active_tasks,
+        }
+        request_hash = hashlib.sha256(_json(request).encode("utf-8")).hexdigest()
+        execution_id = uuid.uuid4().hex
+        expires = _format(now + timedelta(seconds=lease_seconds))
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            replay = self._replay_or_conflict(connection, operation_id, request_hash)
+            if replay is not None:
+                connection.commit()
+                return replay
+            active = connection.execute(
+                "SELECT COUNT(*) FROM executions WHERE status = 'ACTIVE'"
+            ).fetchone()[0]
+            if active >= max_active_tasks:
+                raise ClaimConflictError("global active-task limit has been reached")
+            try:
+                connection.execute(
+                    "INSERT INTO executions VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?, NULL, NULL, '[]')",
+                    (execution_id, project_id, owner_role, now_utc, expires, now_utc),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ClaimConflictError("project already has an active execution") from exc
+            self._append(connection, execution_id, operation_id, "CLAIMED", now_utc, request)
+            self._receipt(connection, operation_id, request_hash, execution_id)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return self.get(execution_id)
+
+    def heartbeat(
+        self, execution_id: str, *, operation_id: str, now_utc: str,
+        lease_seconds: int = 300, progress: str = "",
+    ) -> ExecutionRecord:
+        self._validate_operation(operation_id)
+        self._lease_seconds(lease_seconds)
+        if not isinstance(progress, str):
+            raise ValueError("progress must be a string")
+        now = _timestamp(now_utc, "now_utc")
+        request = {"kind": "heartbeat", "execution_id": execution_id,
+                   "now_utc": now_utc, "lease_seconds": lease_seconds, "progress": progress}
+        return self._transition(
+            execution_id, operation_id, request, now_utc, "HEARTBEAT",
+            lambda row: (self.ACTIVE, _format(now + timedelta(seconds=lease_seconds)), now_utc, None, None),
+        )
+
+    def finish(
+        self, execution_id: str, *, operation_id: str, status: str,
+        now_utc: str, evidence_refs: tuple[str, ...] | list[str] = (),
+        reason: str = "",
+    ) -> ExecutionRecord:
+        self._validate_operation(operation_id)
+        if status not in {"COMPLETED", "FAILED", "BLOCKED"}:
+            raise ValueError("status must be COMPLETED, FAILED or BLOCKED")
+        if not isinstance(reason, str):
+            raise ValueError("reason must be a string")
+        if not isinstance(evidence_refs, (tuple, list)) or not all(
+            isinstance(item, str) and item.strip() for item in evidence_refs
+        ):
+            raise ValueError("evidence_refs must contain non-empty strings")
+        if len(set(evidence_refs)) != len(evidence_refs):
+            raise ValueError("evidence_refs must be unique")
+        _timestamp(now_utc, "now_utc")
+        request = {"kind": "finish", "execution_id": execution_id, "status": status,
+                   "now_utc": now_utc, "evidence_refs": list(evidence_refs), "reason": reason}
+        return self._transition(
+            execution_id, operation_id, request, now_utc, status,
+            lambda row: (status, row["lease_expires_at_utc"], row["last_heartbeat_at_utc"],
+                         now_utc, _json(list(evidence_refs))),
+            require_unexpired=True,
+        )
+
+    def _transition(
+        self, execution_id: str, operation_id: str, request: Mapping[str, Any],
+        now_utc: str, event_type: str, values: Any, *, require_unexpired: bool = False,
+    ) -> ExecutionRecord:
+        request_hash = hashlib.sha256(_json(dict(request)).encode("utf-8")).hexdigest()
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            replay = self._replay_or_conflict(connection, operation_id, request_hash)
+            if replay is not None:
+                connection.commit()
+                return replay
+            row = connection.execute(
+                "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(execution_id)
+            if row["status"] != self.ACTIVE:
+                raise ClaimTransitionError("only ACTIVE executions may transition")
+            now = _timestamp(now_utc, "now_utc")
+            if require_unexpired and now >= _timestamp(row["lease_expires_at_utc"], "lease_expires_at_utc"):
+                raise ClaimTransitionError("expired lease must be recovered, not completed")
+            status, expires, heartbeat, completed, evidence = values(row)
+            if now < _timestamp(row["started_at_utc"], "started_at_utc"):
+                raise ClaimTransitionError("transition timestamp precedes execution start")
+            connection.execute(
+                "UPDATE executions SET status=?, lease_expires_at_utc=?, "
+                "last_heartbeat_at_utc=?, completed_at_utc=?, evidence_refs_json=? "
+                "WHERE execution_id=?",
+                (status, expires, heartbeat, completed, evidence or row["evidence_refs_json"], execution_id),
+            )
+            self._append(connection, execution_id, operation_id, event_type, now_utc, request)
+            self._receipt(connection, operation_id, request_hash, execution_id)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return self.get(execution_id)
+
+    def recover(
+        self, execution_id: str, *, operation_id: str, owner_role: str,
+        now_utc: str, lease_seconds: int = 300, reason: str,
+    ) -> ExecutionRecord:
+        """Expire an overdue attempt and create a linked new attempt atomically."""
+        self._validate_operation(operation_id)
+        self._lease_seconds(lease_seconds)
+        if not isinstance(owner_role, str) or not owner_role.strip():
+            raise ValueError("owner_role must be non-empty")
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("recovery reason must be non-empty")
+        now = _timestamp(now_utc, "now_utc")
+        request = {"kind": "recover", "execution_id": execution_id, "owner_role": owner_role,
+                   "now_utc": now_utc, "lease_seconds": lease_seconds, "reason": reason}
+        request_hash = hashlib.sha256(_json(request).encode("utf-8")).hexdigest()
+        new_id = uuid.uuid4().hex
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            replay = self._replay_or_conflict(connection, operation_id, request_hash)
+            if replay is not None:
+                connection.commit()
+                return replay
+            old = connection.execute(
+                "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
+            ).fetchone()
+            if old is None:
+                raise KeyError(execution_id)
+            if old["status"] != self.ACTIVE:
+                raise ClaimTransitionError("only an ACTIVE execution can be recovered")
+            if now < _timestamp(old["lease_expires_at_utc"], "lease_expires_at_utc"):
+                raise ClaimTransitionError("lease has not expired")
+            connection.execute(
+                "UPDATE executions SET status='EXPIRED', completed_at_utc=? WHERE execution_id=?",
+                (now_utc, execution_id),
+            )
+            self._append(connection, execution_id, operation_id, "EXPIRED_FOR_RECOVERY",
+                         now_utc, {"reason": reason, "recovered_as": new_id})
+            expires = _format(now + timedelta(seconds=lease_seconds))
+            connection.execute(
+                "INSERT INTO executions VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?, NULL, ?, '[]')",
+                (new_id, old["project_id"], owner_role, now_utc, expires, now_utc, execution_id),
+            )
+            self._append(connection, new_id, operation_id + ":new", "RECOVERED",
+                         now_utc, {"reason": reason, "recovered_from": execution_id})
+            self._receipt(connection, operation_id, request_hash, new_id)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return self.get(new_id)
+
+    def get(self, execution_id: str) -> ExecutionRecord:
+        connection = self._connect()
+        try:
+            row = connection.execute(
+                "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(execution_id)
+            return self._record(row)
+        finally:
+            connection.close()
+
+    def events(self, execution_id: str) -> list[dict[str, Any]]:
+        connection = self._connect()
+        try:
+            rows = connection.execute(
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id=? ORDER BY sequence",
+                (execution_id,),
+            ).fetchall()
+            return [{
+                "sequence": row["sequence"], "operation_id": row["operation_id"],
+                "event_type": row["event_type"], "occurred_at_utc": row["occurred_at_utc"],
+                "payload": json.loads(row["payload_json"]),
+            } for row in rows]
+        finally:
+            connection.close()
