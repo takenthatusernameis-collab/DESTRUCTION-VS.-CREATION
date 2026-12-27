@@ -439,16 +439,44 @@ class GammaDiscoveryStore:
 
 
     def progress_summary(self, *, page_size: int = 100) -> dict[str, Any]:
-        """Return a fast, read-only eight-partition checkpoint summary without raw cursors."""
-        from .polymarket import GammaCheckpoint
-
+        """Return a fast, read-only checkpoint summary without materializing identity/hash arrays."""
         if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
             raise ValueError("page_size must be a positive integer")
         with closing(self._connect()) as db:
             scans = {
                 row["scan_id"]: row
                 for row in db.execute(
-                    "SELECT scan_id, checkpoint_json, updated_at FROM gamma_scans"
+                    """
+                    SELECT
+                        scan_id,
+                        updated_at,
+                        json_valid(checkpoint_json) AS json_valid,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.collection') END AS collection,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.protocol_version') END AS protocol_version,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.closed') END AS closed,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.page_size') END AS page_size,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.effective_page_size') END AS effective_page_size,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.after_cursor') END AS after_cursor,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.pages_completed') END AS pages_completed,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_array_length(checkpoint_json, '$.page_hashes') END AS page_hash_count,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.records_seen') END AS records_seen,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.duplicate_records') END AS duplicate_records,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.rejected_records') END AS rejected_records,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.complete') END AS complete
+                    FROM gamma_scans
+                    """
                 ).fetchall()
             }
 
@@ -465,8 +493,10 @@ class GammaDiscoveryStore:
                         "closed": closed,
                         "status": "not_started",
                         "checkpoint_present": False,
+                        "checkpoint_json_valid": False,
                         "checkpoint_valid": False,
                         "checkpoint_complete": False,
+                        "checkpoint_schema_version": None,
                         "page_size": page_size,
                         "effective_page_size": page_size,
                         "pages_completed": 0,
@@ -479,42 +509,53 @@ class GammaDiscoveryStore:
                     }
                     if row is not None:
                         item["checkpoint_present"] = True
-                        try:
-                            checkpoint = GammaCheckpoint.from_json(row["checkpoint_json"])
-                        except Exception as exc:
-                            item["status"] = "invalid_checkpoint"
-                            item["checkpoint_error_class"] = type(exc).__name__
+                        if not row["json_valid"]:
+                            item["status"] = "invalid_checkpoint_json"
                         else:
-                            cursor = checkpoint.after_cursor
-                            item.update({
-                                "status": (
-                                    "complete_with_rejections"
-                                    if checkpoint.complete and checkpoint.rejected_records
-                                    else "complete" if checkpoint.complete
-                                    else "in_progress"
-                                ),
-                                "checkpoint_valid": True,
-                                "checkpoint_complete": checkpoint.complete,
-                                "page_size": checkpoint.page_size,
-                                "effective_page_size": (
-                                    checkpoint.effective_page_size or checkpoint.page_size
-                                ),
-                                "pages_completed": checkpoint.pages_completed,
-                                "page_hash_count": len(checkpoint.page_hashes),
-                                "records_seen": checkpoint.records_seen,
-                                "duplicate_records": checkpoint.duplicate_records,
-                                "rejected_records": checkpoint.rejected_records,
-                                "current_cursor_sha256": (
-                                    hashlib.sha256(cursor.encode("utf-8")).hexdigest()
-                                    if cursor is not None else None
-                                ),
-                                "updated_at": row["updated_at"],
-                            })
+                            identity_matches = (
+                                row["collection"] == collection
+                                and row["protocol_version"] == version
+                                and bool(row["closed"]) == closed
+                                and row["page_size"] == page_size
+                            )
+                            if not identity_matches:
+                                item["status"] = "checkpoint_identity_mismatch"
+                            else:
+                                cursor = row["after_cursor"]
+                                complete = bool(row["complete"])
+                                rejected = int(row["rejected_records"] or 0)
+                                item.update({
+                                    "status": (
+                                        "complete_with_rejections" if complete and rejected
+                                        else "complete" if complete else "in_progress"
+                                    ),
+                                    "checkpoint_json_valid": True,
+                                    "checkpoint_valid": True,
+                                    "checkpoint_complete": complete,
+                                    "checkpoint_schema_version": row["page_size"] and None,
+                                    "page_size": int(row["page_size"]),
+                                    "effective_page_size": int(
+                                        row["effective_page_size"] or row["page_size"]
+                                    ),
+                                    "pages_completed": int(row["pages_completed"] or 0),
+                                    "page_hash_count": int(row["page_hash_count"] or 0),
+                                    "records_seen": int(row["records_seen"] or 0),
+                                    "duplicate_records": int(row["duplicate_records"] or 0),
+                                    "rejected_records": rejected,
+                                    "current_cursor_sha256": (
+                                        hashlib.sha256(cursor.encode("utf-8")).hexdigest()
+                                        if cursor is not None else None
+                                    ),
+                                    "updated_at": row["updated_at"],
+                                })
                     partitions.append(item)
 
         present_count = sum(item["checkpoint_present"] for item in partitions)
         started = sum(item["checkpoint_valid"] for item in partitions)
-        invalid_count = sum(item["status"] == "invalid_checkpoint" for item in partitions)
+        invalid_count = sum(
+            item["status"] in ("invalid_checkpoint_json", "checkpoint_identity_mismatch")
+            for item in partitions
+        )
         complete_count = sum(item["checkpoint_complete"] for item in partitions)
         rejected_total = sum(item["rejected_records"] for item in partitions)
         return {
@@ -523,6 +564,10 @@ class GammaDiscoveryStore:
             "source": "gamma-api.polymarket.com",
             "database_path": str(self.database_path),
             "progress_only": True,
+            "checkpoint_validation_scope": (
+                "JSON syntax and partition identity only; not full checkpoint, page-hash "
+                "or cursor-chain reconciliation"
+            ),
             "partition_count": len(partitions),
             "present_partition_count": present_count,
             "started_partition_count": started,
