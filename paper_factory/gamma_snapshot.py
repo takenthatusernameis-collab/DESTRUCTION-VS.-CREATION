@@ -140,11 +140,19 @@ def create_verified_snapshot(
         source_files: list[dict[str, Any]] = []
         for component in _source_components(source_path):
             if component.exists():
-                stat = component.stat()
+                stat_before = component.stat()
+                component_hash = _sha256(component)
+                stat_after = component.stat()
+                if (stat_before.st_size, stat_before.st_mtime_ns) != (
+                    stat_after.st_size, stat_after.st_mtime_ns
+                ):
+                    raise GammaSnapshotError(
+                        f"source component changed while hashing: {component.name}"
+                    )
                 source_files.append({
                     "name": component.name,
-                    "bytes": stat.st_size,
-                    "sha256": _sha256(component),
+                    "bytes": stat_after.st_size,
+                    "sha256": component_hash,
                 })
             else:
                 source_files.append({
@@ -201,10 +209,12 @@ def create_verified_snapshot(
     except (sqlite3.Error, OSError) as exc:
         if published:
             manifest.unlink(missing_ok=True)
+            snapshot.unlink(missing_ok=True)
         raise GammaSnapshotError(f"snapshot/export failed: {type(exc).__name__}: {exc}") from exc
     except Exception:
         if published:
             manifest.unlink(missing_ok=True)
+            snapshot.unlink(missing_ok=True)
         raise
     finally:
         if destination is not None:
