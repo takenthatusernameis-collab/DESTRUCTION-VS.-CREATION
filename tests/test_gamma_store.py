@@ -56,7 +56,8 @@ class GammaStoreTests(unittest.TestCase):
             summary = store.progress_summary(page_size=2)
             self.assertEqual(summary["partition_count"], 8)
             self.assertEqual(summary["started_partition_count"], 1)
-            self.assertFalse(summary["ingestion_complete"])
+            self.assertFalse(summary["checkpoint_claimed_ingestion_complete"])
+            self.assertFalse(summary["ingestion_complete_verified"])
             self.assertFalse(summary["conflict_free_complete"])
             market_partition = next(
                 item for item in summary["partitions"]
