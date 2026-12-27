@@ -57,6 +57,20 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertEqual(replay.status, "ACTIVE")
         self.assertEqual(len(restarted.events(first.execution_id)), 1)
 
+    def test_retry_replays_original_receipt_after_later_transition(self):
+        first = self.claim()
+        self.ledger.finish(
+            first.execution_id, operation_id="complete-after-claim",
+            status="COMPLETED", now_utc="2026-12-27T02:00:02Z",
+            evidence_refs=["tests/report.txt"],
+        )
+
+        replay = self.claim()
+
+        self.assertEqual(replay.execution_id, first.execution_id)
+        self.assertEqual(replay.status, "ACTIVE")
+        self.assertEqual(self.ledger.get(first.execution_id).status, "COMPLETED")
+
     def test_operation_id_reuse_with_different_payload_fails_closed(self):
         self.claim()
         with self.assertRaises(ClaimOperationConflictError):
