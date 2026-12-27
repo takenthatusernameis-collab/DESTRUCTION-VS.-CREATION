@@ -412,7 +412,7 @@ class GammaDiscoveryAdapter:
 
     def iter_keyset(self, collection: str, protocol_version: str, *,
                     closed: bool, checkpoint: GammaCheckpoint | None = None,
-                    on_page: Callable[[GammaScanPage], None] | None = None,
+                    on_page: Callable[[GammaScanPage], Any] | None = None,
                     on_checkpoint: Callable[[GammaCheckpoint], None] | None = None) -> Iterator[GammaScanPage]:
         if collection not in self.ROUTES or protocol_version not in {"v1", "v2"}:
             raise ValueError("collection must be events/markets and version must be v1/v2")
