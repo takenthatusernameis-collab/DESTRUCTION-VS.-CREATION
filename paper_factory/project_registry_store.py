@@ -312,9 +312,10 @@ class ProjectRegistryStore:
         finally:
             connection.close()
 
-        # This is deliberately after the durable transaction. If it fails, a
-        # retry with the same operation ID repairs the snapshot without replaying
-        # or duplicating the state transition.
+        # The snapshot is replaced while the SQLite write lock is held and
+        # before commit. If the process stops after replacement but before the
+        # transaction commits, SQLite remains authoritative; the next load
+        # reconstructs the snapshot from the committed database state.
         return RegistryWriteResult(self._decode(payload), version, replayed)
 
     @staticmethod
