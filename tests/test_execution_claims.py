@@ -71,6 +71,39 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertEqual(replay.status, "ACTIVE")
         self.assertEqual(self.ledger.get(first.execution_id).status, "COMPLETED")
 
+    def test_claim_returns_its_committed_receipt_not_a_later_mutable_row(self):
+        original_get = self.ledger.get
+
+        def concurrent_transition(execution_id):
+            self.ledger.get = original_get
+            self.ledger.finish(
+                execution_id, operation_id="concurrent-completion",
+                status="COMPLETED", now_utc="2026-12-27T02:00:02Z",
+                evidence_refs=["tests/concurrent.txt"],
+            )
+            return original_get(execution_id)
+
+        self.ledger.get = concurrent_transition
+        claimed = self.claim()
+        self.assertEqual(claimed.status, "ACTIVE")
+        self.assertEqual(original_get(claimed.execution_id).status, "COMPLETED")
+
+    def test_operation_receipts_are_immutable(self):
+        claimed = self.claim()
+        connection = sqlite3.connect(self.database)
+        try:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "receipts are immutable"):
+                connection.execute(
+                    "UPDATE execution_operations SET result_json='{}' WHERE operation_id='claim-1'"
+                )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "receipts are immutable"):
+                connection.execute(
+                    "DELETE FROM execution_operations WHERE operation_id='claim-1'"
+                )
+        finally:
+            connection.close()
+        self.assertEqual(self.ledger.get(claimed.execution_id).status, "ACTIVE")
+
     def test_operation_id_reuse_with_different_payload_fails_closed(self):
         self.claim()
         with self.assertRaises(ClaimOperationConflictError):
