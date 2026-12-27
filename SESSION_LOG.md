@@ -1913,3 +1913,13 @@
 - Relevant software state at draw: main `b22cf8050fc1d194db6831e92c71afcddab3a17e433e4a6ac1895dae3ed3897f`; implementation branch `gamma/telemetry-durable-progress` at `b30125ba8cedc5c51f093031436a66d5cfa6333046578843669c56ae99f180f4`.
 - Process correction: this draw was performed later than the prescribed session-start point because the random-assignment section was not read during initial orientation. No reroll will occur; Creation governs the remaining work. The bounded Gamma observability/resumability engineering remains a supporting capability for the paper-research factory; no strategy, position or paper exposure is being created in this session.
 
+
+
+
+### Project-registry reconciliation — 2026-12-27T07:09Z
+
+- Read the canonical `PROJECT_REGISTRY.json` and selector rules in `paper_factory/project_registry.py`. The registry contains two projects: `20261227-011421-001` (ACTIVE, P1, persistent project orchestration foundation) and `20261227-011421-002` (BLOCKED, P0, Polymarket Gamma catalogue recovery). Applying the documented read-only eligibility/sort rules yields project `20261227-011421-001` as the sole eligible candidate; the Gamma project is not selector-eligible while BLOCKED.
+- The explicit Gamma timeout/resumability request in the recent user task history is the authority for this bounded invocation, so the Gamma engineering task is being completed as user-directed work rather than falsely claiming it was selected/launched by the project coordinator. No project status, claim, registry snapshot or execution ledger was mutated.
+- The Gamma registry record's blocker/next action is stale relative to current repository evidence: the authorized timeout commit 9344d888 has already triggered active run #52069870075. Updating that record requires the canonical `ProjectRegistryStore` compare-and-swap writer and a durable shared SQLite state; no repository-scoped execution adapter/CLI or GitHub dispatch tool is exposed in this session. Directly editing `PROJECT_REGISTRY.json` would bypass the mandated writer and was not done.
+- The separate ACTIVE P1 project remains the next eligible registry task after the explicit Gamma task is reconciled: continue adversarial ProjectRegistryStore validation. Do not claim project orchestration or task launching is operational.
+
