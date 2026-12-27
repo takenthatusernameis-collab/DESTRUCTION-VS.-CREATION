@@ -166,6 +166,10 @@ def create_verified_snapshot(
         snapshot_bytes = temporary_path.stat().st_size
         snapshot_hash = _sha256(temporary_path)
 
+        # Remove a stale manifest before publishing a replacement snapshot.
+        # If manifest publication then fails, consumers fail closed rather than
+        # pairing the new database with metadata for an older snapshot.
+        manifest.unlink(missing_ok=True)
         os.replace(temporary_path, snapshot)
         published = True
 
@@ -195,7 +199,13 @@ def create_verified_snapshot(
         _atomic_json(manifest, payload)
         return payload
     except (sqlite3.Error, OSError) as exc:
+        if published:
+            manifest.unlink(missing_ok=True)
         raise GammaSnapshotError(f"snapshot/export failed: {type(exc).__name__}: {exc}") from exc
+    except Exception:
+        if published:
+            manifest.unlink(missing_ok=True)
+        raise
     finally:
         if destination is not None:
             destination.close()
