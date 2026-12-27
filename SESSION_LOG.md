@@ -1885,3 +1885,12 @@
 - Evidence-backed historical diagnosis: (1) missing gzip negotiation caused an HTTP 406 at large page limits; (2) after gzip negotiation was fixed, a nested events response still exceeded the 50 MB decompressed ceiling at page size 100; (3) the subsequent retry/re-export run had a compile-time indentation error and did not scan. The current code has gzip negotiation and adaptive same-cursor page-size reduction. The telemetry PR is intended to quantify the next run rather than guess at a runtime bottleneck.
 - Do not infer that every previous scan had these exact causes; this finding covers the inspected 513136→513138→513142→513150 chain only.
 
+
+
+
+### Historical partial-scan throughput and artifact identity — 2026-12-27T07:02Z
+
+- Compared the historical artifacts by SHA-256 digest: runs 51313663051, 51313896543, 51312966120, 51313134577 and 51313256789 all re-exported the same small 77,824-byte SQLite file (artifact ZIP digest `1b3a14437cce491928c6a2efb3ad8e700d1bac4718616a31c0e5f19cf90ed65c`). Run 51314222693 produced the larger 521,269,248-byte database (ZIP digest `d1621b60c88f93bde2a303c9978eb3493ed197266546fa0e54304425ba8eb727`); run 51315061688 re-exported the exact same digest, confirming no new scan progress after its compile failure.
+- The 35 stored page receipts in the 513142/513150 database span 32.879 seconds from first to last retrieval: approximately 62 pages/minute and 6,387 unique events/minute over that interval (receipt timestamps, not a full workflow benchmark). Median inter-page interval was 0.763 seconds. The failure occurred on the subsequent oversized nested response. This supports a response-shape/size bottleneck, not a generally slow first-35-page ingestion rate.
+- The small 513136 artifact contains only a 77,824-byte SQLite file and no page rows; the 35-page checkpoint first appears in run 513142. The larger 513150 artifact is byte-identical at the artifact digest level to 513142.
+
