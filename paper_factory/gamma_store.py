@@ -437,19 +437,11 @@ class GammaDiscoveryStore:
 
 
     def progress_summary(self, *, page_size: int = 100) -> dict[str, Any]:
-        """Return a read-only, eight-partition checkpoint summary without raw cursors."""
+        """Return a fast, read-only eight-partition checkpoint summary without raw cursors."""
         from .polymarket import GammaCheckpoint
 
         if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
             raise ValueError("page_size must be a positive integer")
-
-        table_names = {
-            "pages": "gamma_pages",
-            "events": "gamma_events",
-            "markets": "gamma_markets",
-            "tokens": "gamma_tokens",
-            "rejected_records": "gamma_rejected_records",
-        }
         with closing(self._connect()) as db:
             scans = {
                 row["scan_id"]: row
@@ -457,14 +449,6 @@ class GammaDiscoveryStore:
                     "SELECT scan_id, checkpoint_json, updated_at FROM gamma_scans"
                 ).fetchall()
             }
-            counts_by_table = {}
-            for key, table in table_names.items():
-                counts_by_table[key] = {
-                    row["scan_id"]: int(row["n"])
-                    for row in db.execute(
-                        f"SELECT scan_id, COUNT(*) AS n FROM {table} GROUP BY scan_id"
-                    ).fetchall()
-                }
 
         partitions = []
         for collection in ("events", "markets"):
@@ -472,16 +456,13 @@ class GammaDiscoveryStore:
                 for closed in (False, True):
                     scan_id = self.scan_id(collection, version, closed, page_size)
                     row = scans.get(scan_id)
-                    counts = {
-                        name: counts_by_table[name].get(scan_id, 0)
-                        for name in table_names
-                    }
                     item = {
                         "scan_id": scan_id,
                         "collection": collection,
                         "protocol_version": version,
                         "closed": closed,
                         "status": "not_started",
+                        "checkpoint_present": False,
                         "checkpoint_valid": False,
                         "checkpoint_complete": False,
                         "page_size": page_size,
@@ -490,12 +471,12 @@ class GammaDiscoveryStore:
                         "page_hash_count": 0,
                         "records_seen": 0,
                         "duplicate_records": 0,
-                        "rejected_records": counts["rejected_records"],
+                        "rejected_records": 0,
                         "current_cursor_sha256": None,
                         "updated_at": None,
-                        **counts,
                     }
                     if row is not None:
+                        item["checkpoint_present"] = True
                         try:
                             checkpoint = GammaCheckpoint.from_json(row["checkpoint_json"])
                         except Exception as exc:
@@ -529,7 +510,7 @@ class GammaDiscoveryStore:
                             })
                     partitions.append(item)
 
-        present_count = sum(item["status"] != "not_started" for item in partitions)
+        present_count = sum(item["checkpoint_present"] for item in partitions)
         started = sum(item["checkpoint_valid"] for item in partitions)
         invalid_count = sum(item["status"] == "invalid_checkpoint" for item in partitions)
         complete_count = sum(item["checkpoint_complete"] for item in partitions)
