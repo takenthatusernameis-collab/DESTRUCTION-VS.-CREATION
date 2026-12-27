@@ -205,6 +205,20 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(sorted(item[0] for item in outcomes), ["conflict", "success"])
         self.assertEqual(len({item[1] for item in outcomes if item[0] == "success"}), 1)
 
+    def test_registry_generation_timestamp_cannot_move_backwards(self):
+        stale = copy.deepcopy(self.initial.registry)
+        stale["generated_at_utc"] = "2026-12-27T01:29:00Z"
+        with self.assertRaises(RegistryStoreError):
+            self.store.apply(
+                stale, expected_version=self.initial.version,
+                operation_id="stale-registry-generation",
+            )
+        self.assertEqual(self.store.load().version, self.initial.version)
+        self.assertEqual(
+            json.loads(self.snapshot.read_text(encoding="utf-8")),
+            self.initial.registry,
+        )
+
     def test_project_progress_timestamps_cannot_move_backwards(self):
         stale = copy.deepcopy(self.candidate)
         stale["generated_at_utc"] = "2026-12-27T01:30:00Z"
