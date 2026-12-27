@@ -391,13 +391,17 @@ class ExecutionLedger:
                 raise ClaimConflictError("project already has an active execution") from exc
             self._append(connection, execution_id, operation_id, "CLAIMED", now_utc, request)
             self._receipt(connection, operation_id, request_hash, execution_id)
+            result_record = self._record_from_receipt(connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id = ?",
+                (operation_id,),
+            ).fetchone()["result_json"])
             connection.commit()
         except Exception:
             connection.rollback()
             raise
         finally:
             connection.close()
-        return self.get(execution_id)
+        return result_record
 
     def heartbeat(
         self, execution_id: str, *, operation_id: str, now_utc: str,
@@ -481,13 +485,17 @@ class ExecutionLedger:
             )
             self._append(connection, execution_id, operation_id, event_type, now_utc, request)
             self._receipt(connection, operation_id, request_hash, execution_id)
+            result_record = self._record_from_receipt(connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id = ?",
+                (operation_id,),
+            ).fetchone()["result_json"])
             connection.commit()
         except Exception:
             connection.rollback()
             raise
         finally:
             connection.close()
-        return self.get(execution_id)
+        return result_record
 
     def recover(
         self, execution_id: str, *, operation_id: str, owner_role: str,
@@ -535,13 +543,17 @@ class ExecutionLedger:
             self._append(connection, new_id, operation_id, "RECOVERED",
                          now_utc, {"reason": reason, "recovered_from": execution_id})
             self._receipt(connection, operation_id, request_hash, new_id)
+            result_record = self._record_from_receipt(connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id = ?",
+                (operation_id,),
+            ).fetchone()["result_json"])
             connection.commit()
         except Exception:
             connection.rollback()
             raise
         finally:
             connection.close()
-        return self.get(new_id)
+        return result_record
 
     def get(self, execution_id: str) -> ExecutionRecord:
         connection = self._connect()
