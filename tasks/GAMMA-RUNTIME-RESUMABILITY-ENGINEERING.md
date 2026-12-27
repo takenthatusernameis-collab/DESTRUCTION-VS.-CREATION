@@ -113,3 +113,22 @@ No CLOB integration or paper exposure until every criterion passes.
 ## Boundaries
 
 Public Gamma HTTPS GET only. No authenticated Polymarket access, wallet, signing, orders, trading, positions or paper exposure. No CLOB integration before catalogue acceptance. No proxy, edge-control bypass, private endpoint, secret, credential or undocumented API. Do not weaken response-size, provenance, identity, reconciliation or eight-partition acceptance safeguards. Do not change the existing cron schedule, concurrency policy, permissions, runner, external automations or unrelated workflows. The 355-minute job cap and 350-minute scan-step cap in commit 9344d888b63c7d9dcaba766991a007d2e972dc31 are the only currently authorized workflow timeout settings.
+
+
+
+## Current implementation status — 2026-12-27 06:55 UTC
+
+- Telemetry, durable retry receipts, checkpoint/SQLite timing, read-only eight-partition progress summaries and the pre-export summary workflow step are implemented on [PR #45](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/45), branch `gamma/telemetry-durable-progress`.
+- Exact PR head `c7997fc7bf7f098b91ed9b319aef02fe1c9eaf1229a5fbf66ffc4ff142163101` passed Foundation CI run [52071661293](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52071661293): compile succeeded; **340 unit tests passed**.
+- The PR is not merged. It deliberately does not alter the schedule, concurrency, permissions, runner, 355/350-minute limits or per-run cache-key/restore-prefix scheme. It adds only the progress-summary step and progress JSON artifact path to the existing workflow.
+- The naturally triggered scan [52069870075](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52069870075), head `9344d888b63c7d9dcaba766991a007d2e972dc31e872219d2f6ba3cd1f3f8e91`, is still `in_progress`. Restore and compile succeeded; the scan step remains active; cache-save and artifact export have not yet run. Do not merge PR #45 or start another scan while this run is active.
+- The progress JSON is explicitly non-acceptance evidence. It reports checkpoint validity/completion, page/hash counts, unique/duplicate/rejected totals and cursor fingerprints without exposing opaque cursors. It does not claim integrity, foreign-key validity, page-hash reconciliation, relationship consistency or conflict-free completion.
+
+### Next executable actions
+
+1. Continue observing run #52069870075 at reasonable intervals while independently reviewing the cache restore-prefix behavior and SQLite WAL/SHM export path. Do not idle or dispatch.
+2. When run #52069870075 is terminal, inspect its exact job steps, logs, artifact inventory and artifact contents. If an artifact exists, inspect a copy; verify SQLite integrity/foreign keys, all eight partitions, page hashes/cursor continuity, typed identities, links, rejects, uniqueness and reconciliation.
+3. If the run is incomplete, merge PR #45 only after the active run is terminal. Its existing push-filtered workflow trigger will naturally start the instrumented resume; do not dispatch/rerun. Verify that the new run restores the latest compatible immutable per-run cache and emits request/page/partition metrics plus the progress summary.
+4. Use measured request latency, HTTP status/Retry-After, compressed/decompressed sizes, records/page, adaptive retries, page parsing time, checkpoint/receipt serialization size/time and SQLite transaction time to isolate the actual bottleneck. Do not introduce parallel partition ingestion without separate rate-limit and correctness evidence.
+5. Keep issue #11 open and CLOB/paper exposure blocked until the independently inspected database passes every acceptance criterion. If the current run is already complete and accepted, document that exact evidence and avoid unnecessary repeat ingestion.
+
