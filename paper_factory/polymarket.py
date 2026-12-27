@@ -450,7 +450,10 @@ class GammaDiscoveryAdapter:
             # Keep the durable scan identity/page_size stable while allowing
             # individual oversized pages to be retried with a smaller limit.
             # The opaque keyset cursor is reused unchanged for every retry.
+            attempted_limits: list[int] = []
+            size_limit_failures = 0
             while True:
+                attempted_limits.append(effective_page_size)
                 params: dict[str, Any] = {
                     "limit": effective_page_size,
                     "version": protocol_version,
