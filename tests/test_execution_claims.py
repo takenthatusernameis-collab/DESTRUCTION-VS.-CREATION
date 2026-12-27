@@ -71,22 +71,18 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertEqual(replay.status, "ACTIVE")
         self.assertEqual(self.ledger.get(first.execution_id).status, "COMPLETED")
 
-    def test_claim_returns_its_committed_receipt_not_a_later_mutable_row(self):
+    def test_claim_returns_its_committed_receipt_without_rereading_mutable_state(self):
         original_get = self.ledger.get
 
-        def concurrent_transition(execution_id):
-            self.ledger.get = original_get
-            self.ledger.finish(
-                execution_id, operation_id="concurrent-completion",
-                status="COMPLETED", now_utc="2026-12-27T02:00:02Z",
-                evidence_refs=["tests/concurrent.txt"],
-            )
-            return original_get(execution_id)
+        def unexpected_reread(execution_id):
+            raise AssertionError("claim must return its committed receipt, not reread state")
 
-        self.ledger.get = concurrent_transition
+        self.ledger.get = unexpected_reread
         claimed = self.claim()
+        self.ledger.get = original_get
+
         self.assertEqual(claimed.status, "ACTIVE")
-        self.assertEqual(original_get(claimed.execution_id).status, "COMPLETED")
+        self.assertEqual(original_get(claimed.execution_id).status, "ACTIVE")
 
     def test_operation_receipts_are_immutable(self):
         claimed = self.claim()
