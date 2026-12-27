@@ -1,0 +1,313 @@
+"""Conflict-safe durable storage for the project lifecycle registry.
+
+SQLite is the transactional source of truth. The checked-in JSON registry is a
+recoverable snapshot, not a concurrency primitive. Every write is guarded by
+an expected content hash and an immutable operation ID. The lifecycle module
+remains independent and read-only; callers must explicitly submit a validated
+candidate to this store.
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import tempfile
+from typing import Any, Mapping
+
+from .project_registry import validate_registry
+
+
+class RegistryStoreError(RuntimeError):
+    """Base class for durable registry store failures."""
+
+
+class RegistryConflictError(RegistryStoreError):
+    """The expected registry version is stale."""
+
+
+class OperationIdentityConflictError(RegistryStoreError):
+    """An operation ID was reused with a different request payload."""
+
+
+class RegistryNotInitializedError(RegistryStoreError):
+    """The store has no initial registry and no seed was supplied."""
+
+
+class SnapshotRecoveryError(RegistryStoreError):
+    """The SQLite commit succeeded but the JSON snapshot could not be refreshed."""
+
+
+@dataclass(frozen=True)
+class RegistryWriteResult:
+    registry: dict[str, Any]
+    version: str
+    replayed: bool
+
+
+def canonical_registry_bytes(registry: Mapping[str, Any]) -> bytes:
+    """Return deterministic UTF-8 bytes after validating the complete registry."""
+    validate_registry(registry)
+    return (json.dumps(
+        registry, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ) + "\n").encode("utf-8")
+
+
+def registry_version(registry: Mapping[str, Any]) -> str:
+    return hashlib.sha256(canonical_registry_bytes(registry)).hexdigest()
+
+
+class ProjectRegistryStore:
+    """SQLite-backed CAS store with an atomically refreshed JSON snapshot.
+
+    The SQLite transaction atomically commits the new registry version and its
+    operation receipt. A crash before commit rolls back both. A crash after
+    commit but before the caller receives acknowledgement is recovered by
+    retrying the same operation ID. The JSON snapshot is repaired from SQLite
+    on the next load/retry and is never used to arbitrate concurrent writers.
+    """
+
+    SCHEMA_VERSION = 1
+
+    def __init__(
+        self,
+        database_path: str | os.PathLike[str],
+        snapshot_path: str | os.PathLike[str],
+        *,
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        if timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be positive")
+        self.database_path = Path(database_path)
+        self.snapshot_path = Path(snapshot_path)
+        self.timeout_seconds = timeout_seconds
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self.snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(
+            self.database_path, timeout=self.timeout_seconds, isolation_level=None
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = %d" % int(self.timeout_seconds * 1000))
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA synchronous = FULL")
+        return connection
+
+    def _initialize(self) -> None:
+        with self._connect() as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS registry_state (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    schema_version INTEGER NOT NULL,
+                    payload BLOB NOT NULL,
+                    version TEXT NOT NULL CHECK (length(version) = 64)
+                );
+                CREATE TABLE IF NOT EXISTS registry_operations (
+                    operation_id TEXT PRIMARY KEY,
+                    request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
+                    result_payload BLOB NOT NULL,
+                    result_version TEXT NOT NULL CHECK (length(result_version) = 64),
+                    committed_at_utc TEXT NOT NULL
+                );
+                """
+            )
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, self.SCHEMA_VERSION):
+                raise RegistryStoreError(f"unsupported store schema version: {version}")
+            connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
+            integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+            if integrity != "ok":
+                raise RegistryStoreError(f"SQLite integrity check failed: {integrity}")
+
+    @staticmethod
+    def _decode(payload: bytes) -> dict[str, Any]:
+        try:
+            registry = json.loads(payload.decode("utf-8"))
+            validate_registry(registry)
+        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            raise RegistryStoreError("stored registry payload is invalid") from exc
+        return registry
+
+    def _atomic_snapshot(self, payload: bytes) -> None:
+        self.snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{self.snapshot_path.name}.", suffix=".tmp",
+            dir=self.snapshot_path.parent,
+        )
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary_name, self.snapshot_path)
+            try:
+                directory_fd = os.open(self.snapshot_path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            except OSError:
+                # Some platforms do not support fsync on directory handles.
+                pass
+        finally:
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
+
+    def _refresh_snapshot(self, payload: bytes) -> None:
+        try:
+            self._atomic_snapshot(payload)
+        except OSError as exc:
+            raise SnapshotRecoveryError(
+                "registry transaction is durable in SQLite; JSON snapshot needs recovery"
+            ) from exc
+
+    def load(
+        self, seed_registry: Mapping[str, Any] | None = None
+    ) -> RegistryWriteResult:
+        """Load current state, initialize once from an explicit seed, and repair snapshot."""
+        connection = self._connect()
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT payload, version FROM registry_state WHERE singleton = 1"
+            ).fetchone()
+            if row is None:
+                if seed_registry is None:
+                    raise RegistryNotInitializedError("initial registry seed is required")
+                payload = canonical_registry_bytes(seed_registry)
+                version = hashlib.sha256(payload).hexdigest()
+                connection.execute(
+                    "INSERT INTO registry_state(singleton, schema_version, payload, version) "
+                    "VALUES (1, ?, ?, ?)",
+                    (self.SCHEMA_VERSION, payload, version),
+                )
+            else:
+                payload, version = bytes(row["payload"]), row["version"]
+                if hashlib.sha256(payload).hexdigest() != version:
+                    raise RegistryStoreError("stored registry version/hash mismatch")
+                self._decode(payload)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        self._refresh_snapshot(payload)
+        return RegistryWriteResult(self._decode(payload), version, False)
+
+    def apply(
+        self,
+        candidate_registry: Mapping[str, Any],
+        *,
+        expected_version: str,
+        operation_id: str,
+    ) -> RegistryWriteResult:
+        """CAS-write one validated candidate; safely replay the same operation ID."""
+        if not isinstance(operation_id, str) or not operation_id.strip() or len(operation_id) > 128:
+            raise ValueError("operation_id must be a non-empty string of at most 128 characters")
+        if (
+            not isinstance(expected_version, str)
+            or len(expected_version) != 64
+            or any(character not in "0123456789abcdef" for character in expected_version)
+        ):
+            raise ValueError("expected_version must be a lowercase SHA-256 hex digest")
+        candidate_payload = canonical_registry_bytes(candidate_registry)
+        request_hash = hashlib.sha256(
+            expected_version.encode("ascii") + b"\0" + candidate_payload
+        ).hexdigest()
+        candidate_version = hashlib.sha256(candidate_payload).hexdigest()
+
+        connection = self._connect()
+        replayed = False
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            prior = connection.execute(
+                "SELECT request_hash, result_payload, result_version "
+                "FROM registry_operations WHERE operation_id = ?",
+                (operation_id,),
+            ).fetchone()
+            if prior is not None:
+                if prior["request_hash"] != request_hash:
+                    raise OperationIdentityConflictError(
+                        "operation_id was already committed with a different request"
+                    )
+                payload = bytes(prior["result_payload"])
+                version = prior["result_version"]
+                if hashlib.sha256(payload).hexdigest() != version:
+                    raise RegistryStoreError("operation receipt payload/hash mismatch")
+                self._decode(payload)
+                replayed = True
+            else:
+                current = connection.execute(
+                    "SELECT payload, version FROM registry_state WHERE singleton = 1"
+                ).fetchone()
+                if current is None:
+                    raise RegistryNotInitializedError("call load(seed_registry) before apply")
+                current_payload = bytes(current["payload"])
+                current_version = hashlib.sha256(current_payload).hexdigest()
+                if current_version != current["version"]:
+                    raise RegistryStoreError("stored registry version/hash mismatch")
+                if current_version != expected_version:
+                    raise RegistryConflictError(
+                        f"stale registry version: expected {expected_version}, current {current_version}"
+                    )
+                # Validate the candidate and every transition against the exact
+                # current registry before the transaction can commit.
+                current_registry = self._decode(current_payload)
+                self._decode(candidate_payload)
+                self._validate_identity_continuity(current_registry, candidate_registry)
+                connection.execute(
+                    "UPDATE registry_state SET payload = ?, version = ? WHERE singleton = 1",
+                    (candidate_payload, candidate_version),
+                )
+                committed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                connection.execute(
+                    "INSERT INTO registry_operations "
+                    "(operation_id, request_hash, result_payload, result_version, committed_at_utc) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (operation_id, request_hash, candidate_payload, candidate_version, committed_at),
+                )
+                payload, version = candidate_payload, candidate_version
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
+        # This is deliberately after the durable transaction. If it fails, a
+        # retry with the same operation ID repairs the snapshot without replaying
+        # or duplicating the state transition.
+        self._refresh_snapshot(payload)
+        return RegistryWriteResult(self._decode(payload), version, replayed)
+
+    @staticmethod
+    def _validate_identity_continuity(
+        current: Mapping[str, Any], candidate: Mapping[str, Any]
+    ) -> None:
+        previous = {item["project_id"]: item for item in current["projects"]}
+        proposed = {item["project_id"]: item for item in candidate["projects"]}
+        if not set(previous).issubset(proposed):
+            raise RegistryStoreError("existing project IDs are immutable and cannot be removed")
+        for project_id, before in previous.items():
+            after = proposed[project_id]
+            if after["created_at_utc"] != before["created_at_utc"]:
+                raise RegistryStoreError(f"project creation identity changed: {project_id}")
+            old_status, new_status = before["status"], after["status"]
+            if old_status != new_status:
+                from .project_registry import ALLOWED_TRANSITIONS
+                if new_status not in ALLOWED_TRANSITIONS[old_status]:
+                    raise RegistryStoreError(
+                        f"invalid lifecycle transition for {project_id}: {old_status} -> {new_status}"
+                    )
