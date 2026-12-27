@@ -62,7 +62,7 @@ def _timestamp(value: str, field: str) -> datetime:
 
 
 def _format(value: datetime) -> str:
-    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _json(value: Any) -> str:
@@ -86,9 +86,11 @@ class ExecutionLedger:
         database_path: str | os.PathLike[str],
         *,
         timeout_seconds: float = 30.0,
+        max_active_tasks: int = 1,
     ) -> None:
         if isinstance(timeout_seconds, bool) or timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
+        self.max_active_tasks = max_active_tasks
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self.timeout_seconds = timeout_seconds
@@ -127,6 +129,10 @@ class ExecutionLedger:
                 );
                 CREATE UNIQUE INDEX IF NOT EXISTS one_active_execution_per_project
                     ON executions(project_id) WHERE status = 'ACTIVE';
+                CREATE TABLE IF NOT EXISTS execution_config (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    max_active_tasks INTEGER NOT NULL CHECK (max_active_tasks >= 1)
+                );
                 CREATE TABLE IF NOT EXISTS execution_events (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     execution_id TEXT NOT NULL REFERENCES executions(execution_id),
@@ -148,6 +154,17 @@ class ExecutionLedger:
                     BEFORE DELETE ON execution_events
                     BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END;
             """)
+            connection.execute(
+                "INSERT OR IGNORE INTO execution_config(singleton, max_active_tasks) VALUES (1, ?)",
+                (self.max_active_tasks,),
+            )
+            configured_limit = connection.execute(
+                "SELECT max_active_tasks FROM execution_config WHERE singleton = 1"
+            ).fetchone()[0]
+            if configured_limit != self.max_active_tasks:
+                raise ExecutionClaimError(
+                    f"ledger active-task limit is already configured as {configured_limit}"
+                )
             connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ExecutionClaimError("execution ledger SQLite integrity check failed")
@@ -233,7 +250,6 @@ class ExecutionLedger:
         owner_role: str,
         now_utc: str,
         lease_seconds: int = 300,
-        max_active_tasks: int = 1,
     ) -> ExecutionRecord:
         """Atomically claim an eligible task against the exact registry snapshot."""
         self._validate_operation(operation_id)
@@ -250,7 +266,7 @@ class ExecutionLedger:
         request = {
             "kind": "claim", "registry_version": actual_version, "project_id": project_id,
             "owner_role": owner_role, "now_utc": now_utc,
-            "lease_seconds": lease_seconds, "max_active_tasks": max_active_tasks,
+            "lease_seconds": lease_seconds, "max_active_tasks": self.max_active_tasks,
         }
         request_hash = hashlib.sha256(_json(request).encode("utf-8")).hexdigest()
         execution_id = uuid.uuid4().hex
@@ -295,7 +311,7 @@ class ExecutionLedger:
             active = connection.execute(
                 "SELECT COUNT(*) FROM executions WHERE status = 'ACTIVE'"
             ).fetchone()[0]
-            if active >= max_active_tasks:
+            if active >= self.max_active_tasks:
                 raise ClaimConflictError("global active-task limit has been reached")
             try:
                 connection.execute(
