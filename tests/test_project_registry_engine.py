@@ -119,7 +119,7 @@ class ProjectRegistryEngineTests(unittest.TestCase):
         self.assertEqual(select_next_task(value, max_active_projects=1), ())
         self.assertEqual(select_next_task(value, max_active_projects=2, max_tasks=0), ())
 
-    def test_dispatch_rejects_invalid_budgets(self):
+    def test_registry_rejects_malformed_ids_and_unhashable_dependencies(self):\n        bad_id = project("not-a-valid-project-id")\n        bad_deps = project("20261227-000000-002", dependencies=[{"unexpected": "object"}])\n        errors = validate_registry(registry(bad_id, bad_deps))\n        self.assertTrue(any("invalid immutable ID" in error for error in errors))\n        self.assertTrue(any("unique string list" in error for error in errors))\n\n    def test_dispatch_rejects_invalid_budgets(self):
         value = registry(project("20261227-000000-001"))
         with self.assertRaises(ValueError):
             select_next_task(value, max_tasks=-1)
