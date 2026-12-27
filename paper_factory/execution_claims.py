@@ -210,11 +210,30 @@ class ExecutionLedger:
             evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
         )
 
+    @staticmethod
+    def _record_from_receipt(result_json: str) -> ExecutionRecord:
+        try:
+            row = json.loads(result_json)
+            return ExecutionRecord(
+                execution_id=row["execution_id"],
+                project_id=row["project_id"],
+                owner_role=row["owner_role"],
+                status=row["status"],
+                started_at_utc=row["started_at_utc"],
+                lease_expires_at_utc=row["lease_expires_at_utc"],
+                last_heartbeat_at_utc=row["last_heartbeat_at_utc"],
+                completed_at_utc=row["completed_at_utc"],
+                recovered_from_execution_id=row["recovered_from_execution_id"],
+                evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
+            )
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise ExecutionClaimError("operation receipt payload is invalid") from exc
+
     def _replay_or_conflict(
         self, connection: sqlite3.Connection, operation_id: str, request_hash: str
     ) -> ExecutionRecord | None:
         prior = connection.execute(
-            "SELECT request_hash, execution_id FROM execution_operations WHERE operation_id = ?",
+            "SELECT request_hash, result_json FROM execution_operations WHERE operation_id = ?",
             (operation_id,),
         ).fetchone()
         if prior is None:
@@ -223,12 +242,9 @@ class ExecutionLedger:
             raise ClaimOperationConflictError(
                 "operation_id was already used with a different request"
             )
-        row = connection.execute(
-            "SELECT * FROM executions WHERE execution_id = ?", (prior["execution_id"],)
-        ).fetchone()
-        if row is None:
-            raise ExecutionClaimError("operation receipt references a missing execution")
-        return self._record(row)
+        # Replay the immutable result captured when the operation committed,
+        # not the execution's mutable current state after later transitions.
+        return self._record_from_receipt(prior["result_json"])
 
     @staticmethod
     def _validate_operation(operation_id: str) -> None:
