@@ -3,6 +3,9 @@
 import json
 import re
 import unittest
+from copy import deepcopy
+
+from paper_factory.project_registry import RegistryValidationError, validate_registry
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -51,6 +54,14 @@ class ProjectRegistryContractTests(unittest.TestCase):
         self.assertEqual(self.schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
         self.assertEqual(set(self.registry), {"schema_version", "generated_at_utc", "projects"})
         parse_utc(self.registry["generated_at_utc"])
+
+    def test_schema_version_rejects_boolean_and_non_integer_values(self):
+        for invalid in (True, False, 1.0, "1", 2):
+            with self.subTest(schema_version=invalid):
+                candidate = deepcopy(self.registry)
+                candidate["schema_version"] = invalid
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(candidate)
 
     def test_schema_declares_every_required_project_field_and_enum(self):
         schema_project = self.schema["$defs"]["project"]
