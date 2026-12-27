@@ -237,10 +237,10 @@ class ProjectRegistryStore:
                     (self.SCHEMA_VERSION, payload, version),
                 )
             else:
-            if row["schema_version"] != self.SCHEMA_VERSION:
-                raise RegistryStoreError(
-                    f"unsupported registry state schema version: {row['schema_version']}"
-                )
+                if row["schema_version"] != self.SCHEMA_VERSION:
+                    raise RegistryStoreError(
+                        f"unsupported registry state schema version: {row['schema_version']}"
+                    )
                 payload, version = bytes(row["payload"]), row["version"]
                 if hashlib.sha256(payload).hexdigest() != version:
                     raise RegistryStoreError("stored registry version/hash mismatch")
