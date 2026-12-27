@@ -56,6 +56,14 @@ jobs:
           --page-size 100
           --timeout 20
 
+      - name: Write durable checkpoint progress summary
+        if: always()
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_cli
+          --database runtime/polymarket-gamma.sqlite
+          --progress-report runtime/polymarket-gamma-progress.json
+          --summary-only
+
       - name: Save latest durable Gamma checkpoint
         if: always()
         uses: actions/cache/save@v4
@@ -71,5 +79,6 @@ jobs:
           path: |
             runtime/polymarket-gamma.sqlite*
             runtime/polymarket-gamma-report.json
+            runtime/polymarket-gamma-progress.json
           if-no-files-found: warn
           retention-days: 30
