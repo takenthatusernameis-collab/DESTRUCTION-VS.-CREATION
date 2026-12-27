@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -88,8 +89,13 @@ class ExecutionLedger:
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
     ) -> None:
-        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be a positive number")
+        if (
+            isinstance(timeout_seconds, bool)
+            or not isinstance(timeout_seconds, (int, float))
+            or not math.isfinite(timeout_seconds)
+            or timeout_seconds <= 0
+        ):
+            raise ValueError("timeout_seconds must be a finite positive number")
         if isinstance(max_active_tasks, bool) or not isinstance(max_active_tasks, int) or max_active_tasks < 1:
             raise ValueError("max_active_tasks must be a positive integer")
         self.max_active_tasks = max_active_tasks
@@ -111,9 +117,26 @@ class ExecutionLedger:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
-            version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, self.SCHEMA_VERSION):
-                raise ExecutionClaimError(f"unsupported execution-ledger schema version: {version}")
+            # Keep this ledger's schema version separate from PRAGMA user_version,
+            # which is owned by ProjectRegistryStore in the shared database.
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS execution_meta (
+                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                    schema_version INTEGER NOT NULL
+                )
+            """)
+            meta = connection.execute(
+                "SELECT schema_version FROM execution_meta WHERE singleton = 1"
+            ).fetchone()
+            if meta is None:
+                connection.execute(
+                    "INSERT INTO execution_meta(singleton, schema_version) VALUES (1, ?)",
+                    (self.SCHEMA_VERSION,),
+                )
+            elif meta["schema_version"] != self.SCHEMA_VERSION:
+                raise ExecutionClaimError(
+                    f"unsupported execution-ledger schema version: {meta['schema_version']}"
+                )
             connection.execute("PRAGMA journal_mode = WAL")
             connection.executescript("""
                 CREATE TABLE IF NOT EXISTS executions (
@@ -167,7 +190,6 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     f"ledger active-task limit is already configured as {configured_limit}"
                 )
-            connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ExecutionClaimError("execution ledger SQLite integrity check failed")
         finally:
@@ -256,6 +278,8 @@ class ExecutionLedger:
         """Atomically claim an eligible task against the exact registry snapshot."""
         self._validate_operation(operation_id)
         self._lease_seconds(lease_seconds)
+        if not isinstance(project_id, str) or not project_id.strip():
+            raise ValueError("project_id must be non-empty")
         if not isinstance(owner_role, str) or not owner_role.strip():
             raise ValueError("owner_role must be non-empty")
         now = _timestamp(now_utc, "now_utc")
@@ -355,12 +379,14 @@ class ExecutionLedger:
         reason: str = "",
     ) -> ExecutionRecord:
         self._validate_operation(operation_id)
-        if status not in {"COMPLETED", "FAILED", "BLOCKED"}:
+        if not isinstance(status, str) or status not in {"COMPLETED", "FAILED", "BLOCKED"}:
             raise ValueError("status must be COMPLETED, FAILED or BLOCKED")
         if not isinstance(reason, str):
             raise ValueError("reason must be a string")
         if status in {"FAILED", "BLOCKED"} and not reason.strip():
             raise ValueError(f"{status} requires a non-empty reason")
+        if status == "COMPLETED" and not evidence_refs:
+            raise ValueError("COMPLETED requires at least one evidence reference")
         if not isinstance(evidence_refs, (tuple, list)) or not all(
             isinstance(item, str) and item.strip() for item in evidence_refs
         ):
