@@ -137,7 +137,8 @@ def main(argv: list[str] | None = None) -> int:
             "partition_count": summary["partition_count"],
             "started_partition_count": summary["started_partition_count"],
             "checkpoint_complete_partition_count": summary["checkpoint_complete_partition_count"],
-            "ingestion_complete": summary["ingestion_complete"],
+            "checkpoint_claimed_ingestion_complete": summary["checkpoint_claimed_ingestion_complete"],
+            "ingestion_complete_verified": summary["ingestion_complete_verified"],
             "progress_report_path": str(args.progress_report),
         }, sort_keys=True))
         return 0
