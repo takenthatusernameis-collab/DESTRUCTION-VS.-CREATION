@@ -20,7 +20,7 @@ import sqlite3
 import tempfile
 from typing import Any, Mapping
 
-from .project_registry import validate_registry
+from .project_registry import RegistryValidationError, validate_registry
 
 
 class RegistryStoreError(RuntimeError):
@@ -52,7 +52,10 @@ class RegistryWriteResult:
 
 def canonical_registry_bytes(registry: Mapping[str, Any]) -> bytes:
     """Return deterministic UTF-8 bytes after validating the complete registry."""
-    validate_registry(registry)
+    try:
+        validate_registry(registry)
+    except (TypeError, ValueError) as exc:
+        raise RegistryStoreError("candidate registry is invalid") from exc
     return (json.dumps(
         registry, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     ) + "\n").encode("utf-8")
@@ -200,13 +203,15 @@ class ProjectRegistryStore:
                 if hashlib.sha256(payload).hexdigest() != version:
                     raise RegistryStoreError("stored registry version/hash mismatch")
                 self._decode(payload)
+            # Keep the SQLite writer lock until the recoverable snapshot is
+            # refreshed, so an older writer cannot overwrite a newer snapshot.
+            self._refresh_snapshot(payload)
             connection.commit()
         except Exception:
             connection.rollback()
             raise
         finally:
             connection.close()
-        self._refresh_snapshot(payload)
         return RegistryWriteResult(self._decode(payload), version, False)
 
     def apply(
@@ -296,6 +301,10 @@ class ProjectRegistryStore:
                 )
                 payload, version = candidate_payload, candidate_version
                 snapshot_payload = candidate_payload
+            # Serialize snapshot refreshes with SQLite's write transaction.
+            # The database remains authoritative if a crash occurs before commit;
+            # the next load repairs any snapshot left ahead of it.
+            self._refresh_snapshot(snapshot_payload)
             connection.commit()
         except Exception:
             connection.rollback()
@@ -306,7 +315,6 @@ class ProjectRegistryStore:
         # This is deliberately after the durable transaction. If it fails, a
         # retry with the same operation ID repairs the snapshot without replaying
         # or duplicating the state transition.
-        self._refresh_snapshot(snapshot_payload)
         return RegistryWriteResult(self._decode(payload), version, replayed)
 
     @staticmethod
@@ -321,6 +329,11 @@ class ProjectRegistryStore:
             after = proposed[project_id]
             if after["created_at_utc"] != before["created_at_utc"]:
                 raise RegistryStoreError(f"project creation identity changed: {project_id}")
+            for field in ("updated_at_utc", "last_progress_at_utc"):
+                previous_time = datetime.fromisoformat(before[field][:-1] + "+00:00")
+                proposed_time = datetime.fromisoformat(after[field][:-1] + "+00:00")
+                if proposed_time < previous_time:
+                    raise RegistryStoreError(f"{field} cannot move backwards for {project_id}")
             old_status, new_status = before["status"], after["status"]
             if old_status != new_status:
                 from .project_registry import ALLOWED_TRANSITIONS
