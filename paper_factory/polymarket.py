@@ -604,7 +604,7 @@ class GammaDiscoveryAdapter:
                     raise GammaDiscoveryError("Gamma page/checkpoint persistence callback failed") from exc
             elapsed_seconds = max(time.perf_counter() - partition_started, 1e-9)
             self._emit_progress({
-                "event": "page_committed" if on_page is not None else "page_parsed",
+                "event": "page_processed",
                 "collection": collection,
                 "protocol_version": protocol_version,
                 "closed": closed,
@@ -626,7 +626,7 @@ class GammaDiscoveryAdapter:
                 "pages_per_minute": round(new_state.pages_completed / elapsed_seconds * 60, 3),
                 "records_per_minute": round(new_state.records_seen / elapsed_seconds * 60, 3),
                 "elapsed_seconds": round(elapsed_seconds, 3),
-                "durable_page_callback_completed": on_page is not None,
+                "page_callback_completed": on_page is not None,
                 "complete": complete,
             })
             yield scanned
