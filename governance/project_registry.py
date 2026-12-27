@@ -145,10 +145,10 @@ def validate_registry(registry: Mapping[str, Any]) -> tuple[str, ...]:
     known = set(by_id)
     for project_id, project in by_id.items():
         for dependency in project.get("dependencies", []):
-            if dependency not in known:
+            if isinstance(dependency, str) and dependency not in known:
                 errors.append(f"{project_id}: unresolved dependency {dependency}")
         parent = project.get("parent_project_id")
-        if parent is not None and parent not in known:
+        if isinstance(parent, str) and parent not in known:
             errors.append(f"{project_id}: unresolved parent {parent}")
 
     def check_graph(edges: Any, label: str) -> None:
