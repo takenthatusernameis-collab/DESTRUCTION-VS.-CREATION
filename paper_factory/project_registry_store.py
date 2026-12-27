@@ -178,10 +178,11 @@ class ProjectRegistryStore:
                 "registry transaction is durable in SQLite; JSON snapshot needs recovery"
             ) from exc
 
-    def _refresh_current_snapshot(self) -> None:
+    def _refresh_current_snapshot(self) -> tuple[bytes, str]:
         """Refresh from the latest committed state while serializing all writers."""
-        connection = self._connect()
+        connection: sqlite3.Connection | None = None
         try:
+            connection = self._connect()
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
                 "SELECT payload, version FROM registry_state WHERE singleton = 1"
@@ -194,11 +195,22 @@ class ProjectRegistryStore:
             self._decode(payload)
             self._refresh_snapshot(payload)
             connection.commit()
-        except Exception:
-            connection.rollback()
-            raise
+            return payload, version
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.rollback()
+                except sqlite3.Error:
+                    pass
+            if isinstance(exc, SnapshotRecoveryError):
+                raise
+            raise SnapshotRecoveryError(
+                "registry state is committed in SQLite; JSON snapshot refresh failed; "
+                "retry the same operation ID or call load() to recover"
+            ) from exc
         finally:
-            connection.close()
+            if connection is not None:
+                connection.close()
 
     def load(
         self, seed_registry: Mapping[str, Any] | None = None
