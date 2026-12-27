@@ -1400,3 +1400,13 @@
 - P0 Gamma issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains open. At handoff time (01:47 UTC), the next natural scheduled Gamma opportunity is 03:17 UTC; no dispatch, rerun, cancellation or workflow-control change was made. Do not start CLOB integration or paper exposure before catalogue acceptance.
 - No market-data request, wallet/authenticated access, order submission, paper exposure, external Windows automation or schedule change occurred. Repository remains Foundation only.
 - Next actions: (1) after the natural 03:17 UTC opportunity, inspect the scheduled Gamma run, terminal state, steps and artifact inventory under issue #11 without dispatching a replacement; (2) reconcile the project registry's stale next_action through ProjectRegistryStore; (3) continue independent orchestration validation only after that canonical state is reconciled.
+
+
+
+### 2026-12-27T01:49Z — protected automation contract reconciled to explicit user request
+
+- Follow-up prompt audit found that `MASTER_PROMPT.md` still described a 02:00–14:00, one-minute, URL-only sender, conflicting with the user's later explicit target request for 01:00–13:00, five-minute opportunities, the ChatGPT Temporary Chat URL and an attached current GitHub MASTER_PROMPT.md file.
+- Corrected only the normative documentation in `MASTER_PROMPT.md` (commit `3c3321d8f3d29798838d489640ea22c18defc3c6d58b734287334f3fa985a065`). The contract now distinguishes the user's requested target from verified installed state and explicitly forbids claiming the external sender/attachment/warnings/shutdown are operational without inspecting configuration and observing end-to-end execution.
+- No Windows task, supervisor, script, browser session, external automation, schedule, shutdown behavior or permissions were inspected or changed in this invocation. The documentation correction does not implement the external configuration.
+- Documentation-only change; no Python tests or CI run was needed for this edit. The source fix from PR #36 retains its passing exact-head Foundation run [52039966914](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039966914); exact-main-SHA CI remains unverified.
+- Next action remains: after the natural 03:17 UTC Gamma schedule, inspect the scheduled run and artifact under issue #11 without dispatching a replacement. Reconcile the stale PROJECT_REGISTRY next_action through ProjectRegistryStore before selecting another orchestration task.
