@@ -14,7 +14,7 @@ from paper_factory.execution_claims import (
     ClaimTransitionError,
     ExecutionLedger,
 )
-from paper_factory.project_registry_store import registry_version
+from paper_factory.project_registry_store import ProjectRegistryStore, registry_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +28,9 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.database = Path(self.temp.name) / "executions.sqlite3"
+        self.snapshot = Path(self.temp.name) / "PROJECT_REGISTRY.json"
+        self.registry_store = ProjectRegistryStore(self.database, self.snapshot)
+        self.registry_store.load(REGISTRY)
         self.ledger = ExecutionLedger(self.database)
         self.version = registry_version(REGISTRY)
 
@@ -63,6 +66,22 @@ class ExecutionLedgerTests(unittest.TestCase):
             self.ledger.claim(
                 REGISTRY, expected_registry_version="0" * 64, project_id=PROJECT_ID,
                 operation_id="stale", owner_role="research", now_utc=T0,
+            )
+
+    def test_claim_rechecks_current_canonical_registry_under_database_lock(self):
+        changed = deepcopy(REGISTRY)
+        changed["generated_at_utc"] = "2026-12-27T02:01:00Z"
+        target = next(p for p in changed["projects"] if p["project_id"] == PROJECT_ID)
+        target["updated_at_utc"] = "2026-12-27T02:01:00Z"
+        target["last_progress_at_utc"] = "2026-12-27T02:01:00Z"
+        target["next_action"] = "Changed after the caller selected this task."
+        self.registry_store.apply(
+            changed, expected_version=self.version, operation_id="registry-change",
+        )
+        with self.assertRaises(ClaimConflictError):
+            self.ledger.claim(
+                REGISTRY, expected_registry_version=self.version, project_id=PROJECT_ID,
+                operation_id="stale-canonical", owner_role="research", now_utc=T0,
             )
 
     def test_global_single_flight_limit_rejects_second_claim(self):
