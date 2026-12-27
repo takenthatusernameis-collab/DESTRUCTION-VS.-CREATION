@@ -268,7 +268,7 @@ class ProjectRegistryStore:
         if seeded:
             # Refresh from the committed source of truth under the store's
             # serialized recovery path. A failure is recoverable by a later load().
-            self._refresh_current_snapshot()
+            payload, version = self._refresh_current_snapshot()
         return RegistryWriteResult(self._decode(payload), version, False)
 
     def apply(
