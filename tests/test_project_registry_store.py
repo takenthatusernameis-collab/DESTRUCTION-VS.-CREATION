@@ -79,6 +79,36 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         with self.assertRaises(RegistryStoreError):
             self.store.load()
 
+    def test_unsupported_database_schema_version_is_rejected_before_schema_mutation(self):
+        database = self.database.parent / "unsupported-schema.sqlite3"
+        snapshot = self.snapshot.parent / "unsupported-schema.json"
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute("CREATE TABLE sentinel (value TEXT NOT NULL)")
+            connection.execute("PRAGMA user_version = 999")
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "unsupported store schema version: 999"
+        ):
+            ProjectRegistryStore(database, snapshot)
+
+        connection = sqlite3.connect(database)
+        try:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            self.assertEqual(tables, {"sentinel"})
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 999)
+            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+        finally:
+            connection.close()
+        self.assertFalse(snapshot.exists())
+
     def test_seed_initializes_once_and_snapshot_is_written(self):
         loaded = self.store.load(SEED)
         self.assertEqual(loaded.version, self.initial.version)
