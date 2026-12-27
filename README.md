@@ -45,6 +45,7 @@ Insufficient history or OOS evidence means **research-only / exploratory**, not 
 ## Implemented foundation
 
 - Durable, uniform session assignment: 1 selects Creation; 2 or 3 selects Destruction.
+- `paper_factory/execution_claims.py` (introduced by PR #43): a SQLite-backed execution-claim ledger sharing the canonical `ProjectRegistryStore` database. It atomically validates the registry version and task eligibility, enforces one active claim by default, records idempotent operation receipts, leases, heartbeats, terminal outcomes and explicit recovery links, and protects event history against ordinary update/delete operations. **A claim is persistence only:** it does not launch a task, agent, process, workflow or external automation; selection remains read-only, and no host execution adapter is implemented. An active claim is not proof that work is running.
 - A session retry or restart reuses the previously persisted assignment. Concurrent duplicate starts are idempotent.
 - SQLite event ledger with unique event IDs, idempotent appends, ordered events and a SHA-256 hash chain.
 - Exact-value discipline: ledger payloads reject binary floating-point values; financial values are stored as decimal strings.
