@@ -576,7 +576,10 @@ class GammaDiscoveryStore:
             "invalid_checkpoint_count": invalid_count,
             "checkpoint_complete_partition_count": complete_count,
             "rejected_records_total": rejected_total,
-            "ingestion_complete": len(partitions) == 8 and complete_count == 8,
+            "checkpoint_claimed_ingestion_complete": (
+                len(partitions) == 8 and complete_count == 8
+            ),
+            "ingestion_complete_verified": False,
             "all_partitions_rejection_free": (
                 len(partitions) == 8 and complete_count == 8 and rejected_total == 0
             ),
