@@ -1,0 +1,129 @@
+"""Contract tests for the persistent project registry."""
+
+import json
+import re
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REGISTRY_PATH = ROOT / "PROJECT_REGISTRY.json"
+SCHEMA_PATH = ROOT / "governance" / "project-registry.schema.json"
+PROJECT_ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9]{3}$")
+STATUSES = {
+    "PROPOSED", "READY", "ACTIVE", "BLOCKED",
+    "VALIDATING", "COMPLETED", "ARCHIVED",
+}
+REQUIRED_PROJECT_FIELDS = {
+    "project_id", "title", "objective", "created_at_utc", "updated_at_utc",
+    "status", "priority", "project_type", "parent_project_id", "dependencies",
+    "next_action", "acceptance_criteria", "last_progress_at_utc",
+    "last_execution_id", "owner_role", "branch", "evidence_paths",
+    "risk_level", "resource_budget", "archive_reason",
+}
+
+
+def parse_utc(value):
+    if not isinstance(value, str) or not value.endswith("Z"):
+        raise ValueError("timestamp must be a UTC RFC 3339 string ending in Z")
+    parsed = datetime.fromisoformat(value[:-1] + "+00:00")
+    if parsed.utcoffset() != timedelta(0):
+        raise ValueError("timestamp must be normalized to UTC")
+    return parsed
+
+
+class ProjectRegistryContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.registry = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+        cls.schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+        cls.projects = cls.registry["projects"]
+        cls.by_id = {project["project_id"]: project for project in cls.projects}
+
+    def test_root_and_schema_version_are_explicit(self):
+        self.assertEqual(self.registry["schema_version"], 1)
+        self.assertEqual(self.schema["$schema"], "https://json-schema.org/draft/2020-12/schema")
+        self.assertEqual(set(self.registry), {"schema_version", "generated_at_utc", "projects"})
+        parse_utc(self.registry["generated_at_utc"])
+
+    def test_schema_declares_every_required_project_field(self):
+        schema_project = self.schema["$defs"]["project"]
+        self.assertEqual(set(schema_project["required"]), REQUIRED_PROJECT_FIELDS)
+        self.assertEqual(set(schema_project["properties"]), REQUIRED_PROJECT_FIELDS)
+        self.assertEqual(schema_project["properties"]["status"]["enum"], sorted(STATUSES))
+
+    def test_project_ids_are_unique_and_well_formed(self):
+        ids = [project["project_id"] for project in self.projects]
+        self.assertEqual(len(ids), len(set(ids)))
+        for project_id in ids:
+            self.assertRegex(project_id, PROJECT_ID_RE)
+
+    def test_project_records_match_the_required_contract(self):
+        self.assertGreater(len(self.projects), 0)
+        for project in self.projects:
+            with self.subTest(project_id=project.get("project_id")):
+                self.assertEqual(set(project), REQUIRED_PROJECT_FIELDS)
+                for field in ("title", "objective", "next_action", "last_execution_id", "owner_role"):
+                    self.assertIsInstance(project[field], str)
+                    self.assertTrue(project[field].strip())
+                self.assertIn(project["status"], STATUSES)
+                self.assertIn(project["priority"], {"P0", "P1", "P2", "P3"})
+                self.assertIn(project["risk_level"], {"low", "medium", "high", "critical"})
+                self.assertIsInstance(project["acceptance_criteria"], list)
+                self.assertTrue(project["acceptance_criteria"])
+                self.assertTrue(all(isinstance(item, str) and item.strip() for item in project["acceptance_criteria"]))
+                self.assertIsInstance(project["dependencies"], list)
+                self.assertEqual(len(project["dependencies"]), len(set(project["dependencies"])))
+                self.assertIsInstance(project["evidence_paths"], list)
+                self.assertTrue(project["evidence_paths"])
+                self.assertIsInstance(project["resource_budget"], dict)
+
+    def test_immutable_id_timestamp_matches_creation_time(self):
+        for project in self.projects:
+            created = parse_utc(project["created_at_utc"])
+            parse_utc(project["updated_at_utc"])
+            parse_utc(project["last_progress_at_utc"])
+            expected_prefix = created.strftime("%Y%m%d-%H%M%S")
+            self.assertEqual(project["project_id"][:15], expected_prefix)
+            self.assertLessEqual(parse_utc(project["created_at_utc"]), parse_utc(project["updated_at_utc"]))
+            self.assertLessEqual(parse_utc(project["last_progress_at_utc"]), parse_utc(self.registry["generated_at_utc"]))
+
+    def test_dependencies_and_parent_references_resolve(self):
+        known = set(self.by_id)
+        for project in self.projects:
+            self.assertTrue(set(project["dependencies"]).issubset(known))
+            parent = project["parent_project_id"]
+            self.assertTrue(parent is None or parent in known)
+            self.assertNotIn(project["project_id"], project["dependencies"])
+            self.assertNotEqual(parent, project["project_id"])
+
+    def test_dependency_graph_is_acyclic(self):
+        visiting = set()
+        visited = set()
+
+        def visit(project_id):
+            if project_id in visiting:
+                self.fail(f"dependency cycle detected at {project_id}")
+            if project_id in visited:
+                return
+            visiting.add(project_id)
+            for dependency in self.by_id[project_id]["dependencies"]:
+                visit(dependency)
+            visiting.remove(project_id)
+            visited.add(project_id)
+
+        for project_id in self.by_id:
+            visit(project_id)
+
+    def test_archived_projects_require_a_reason(self):
+        for project in self.projects:
+            if project["status"] == "ARCHIVED":
+                self.assertIsInstance(project["archive_reason"], str)
+                self.assertTrue(project["archive_reason"].strip())
+            else:
+                self.assertIsNone(project["archive_reason"])
+
+
+if __name__ == "__main__":
+    unittest.main()
