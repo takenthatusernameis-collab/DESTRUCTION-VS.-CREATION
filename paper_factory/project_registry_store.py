@@ -221,6 +221,7 @@ class ProjectRegistryStore:
     ) -> RegistryWriteResult:
         """Load current state, initialize once from an explicit seed, and repair snapshot."""
         connection = self._connect()
+        seeded = False
         try:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
@@ -236,6 +237,7 @@ class ProjectRegistryStore:
                     "VALUES (1, ?, ?, ?)",
                     (self.SCHEMA_VERSION, payload, version),
                 )
+                seeded = True
             else:
                 if row["schema_version"] != self.SCHEMA_VERSION:
                     raise RegistryStoreError(
@@ -245,15 +247,25 @@ class ProjectRegistryStore:
                 if hashlib.sha256(payload).hexdigest() != version:
                     raise RegistryStoreError("stored registry version/hash mismatch")
                 self._decode(payload)
-            # Keep the SQLite writer lock until the recoverable snapshot is
-            # refreshed, so an older writer cannot overwrite a newer snapshot.
-            self._refresh_snapshot(payload)
-            connection.commit()
+            if seeded:
+                # The initial SQLite state must be durable before snapshot I/O.
+                # Otherwise a snapshot failure rolls back the seed and leaves
+                # nothing for a later load() to recover.
+                connection.commit()
+            else:
+                # Keep the SQLite writer lock until the recoverable snapshot is
+                # refreshed, so an older writer cannot overwrite a newer snapshot.
+                self._refresh_snapshot(payload)
+                connection.commit()
         except Exception:
             connection.rollback()
             raise
         finally:
             connection.close()
+        if seeded:
+            # Refresh from the committed source of truth under the store's
+            # serialized recovery path. A failure is recoverable by a later load().
+            self._refresh_current_snapshot()
         return RegistryWriteResult(self._decode(payload), version, False)
 
     def apply(
