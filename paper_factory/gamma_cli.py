@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .gamma_scan import run_gamma_catalogue
@@ -133,9 +134,7 @@ def write_progress_summary(
                     })
         payload = {
             "schema_version": 1,
-            "generated_at": __import__("datetime").datetime.now(
-                __import__("datetime").timezone.utc
-            ).isoformat(),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "source": GAMMA_BASE_URL.removeprefix("https://"),
             "database_path": str(database),
             "database_available": False,
