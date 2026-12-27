@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2026-12-27T01:14:21Z",
+  "generated_at_utc": "2026-12-27T01:16:42Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
       "title": "Persistent project orchestration foundation",
       "objective": "Establish a validated, durable index and safe lifecycle controls for distinct factory workstreams without changing the existing scheduler or financial operating boundaries.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2026-12-27T01:14:21Z",
+      "updated_at_utc": "2026-12-27T01:16:42Z",
       "status": "ACTIVE",
       "priority": "P1",
       "project_type": "infrastructure-reliability",
@@ -21,7 +21,7 @@
         "A read-only dispatcher selects only eligible work and never changes the external Windows automation or bypasses repository safety boundaries.",
         "Independent validation confirms registry state matches repository evidence and all reported resource usage distinguishes measured values from unknowns."
       ],
-      "last_progress_at_utc": "2026-12-27T01:14:21Z",
+      "last_progress_at_utc": "2026-12-27T01:16:42Z",
       "last_execution_id": "link-invocation-20261227T011421Z",
       "owner_role": "orchestration-maintainer",
       "branch": null,
@@ -55,7 +55,7 @@
       "title": "Polymarket Gamma catalogue recovery",
       "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2026-12-27T01:14:21Z",
+      "updated_at_utc": "2026-12-27T01:16:42Z",
       "status": "BLOCKED",
       "priority": "P0",
       "project_type": "data-acquisition",
