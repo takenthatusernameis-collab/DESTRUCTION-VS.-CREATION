@@ -206,12 +206,15 @@ class ProjectRegistryStore:
                     connection.rollback()
                 except sqlite3.Error:
                     pass
-            if isinstance(exc, SnapshotRecoveryError):
+            if isinstance(exc, (SnapshotRecoveryError, RegistryStoreError)):
                 raise
-            raise SnapshotRecoveryError(
-                "registry state is committed in SQLite; JSON snapshot refresh failed; "
-                "retry the same operation ID or call load() to recover"
-            ) from exc
+            if isinstance(exc, sqlite3.Error):
+                raise SnapshotRecoveryError(
+                    "registry state is committed in SQLite; snapshot refresh could not "
+                    "acquire/read the writer-locked state; retry the same operation ID "
+                    "or call load() to recover"
+                ) from exc
+            raise
         finally:
             if connection is not None:
                 connection.close()
