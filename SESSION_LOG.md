@@ -1649,3 +1649,11 @@
 - **Safety and scope:** No workflow dispatch, rerun, cancellation, workflow/schedule/concurrency/permission change, API catalogue scan, CLOB integration, wallet/authenticated access, order submission, paper exposure or external automation change occurred. No prompt or README claim of catalogue completeness was made.
 - **Current disposition:** Foundation only. The 03:17 UTC scheduled opportunity was not observed by 03:23 UTC; no cause is known. Catalogue acceptance remains unverified, and CLOB/paper exposure remain blocked.
 - **Next action:** On the next invocation, repeat the repository-wide scheduled-run inventory to catch a late-created run; inspect its exact run/head/jobs/artifacts if present. If still absent, continue read-only investigation of schedule eligibility/actor/default-branch evidence without altering workflow controls. Keep PR #17 unmerged until the no-overlap boundary is resolved. Do not dispatch a substitute scan.
+
+
+### 2026-12-27T03:27Z — end of scheduled-run grace window
+
+- Repeated the repository-wide `GET /repos/{owner}/{repo}/actions/runs?event=schedule` inventory at 03:27 UTC, ten minutes after the configured 03:17 UTC cron. It still returns exactly three scheduled Gamma runs; the newest remains 51930479734 from 2026-12-26. No 2026-12-27 scheduled run is visible at the end of the bounded observation window.
+- The workflow remains reported `active`; the observation does not identify the scheduler cause. GitHub's official documentation warns scheduled events can be delayed or dropped during high load. No dispatch, rerun, workflow toggle, cron edit or other control change was made.
+- The prior 03:23 UTC handoff already records the prompt/README changes and known-run artifact evidence. This addendum closes the 10-minute observation window only; it does not change catalogue disposition.
+- **Next action:** Later invocation should recheck the full scheduled-run collection for a late-created run and investigate only read-only eligibility evidence (default branch, workflow file present/enabled, schedule actor metadata if exposed). Do not merge PR #17 or dispatch a replacement until issue #11's no-overlap boundary is explicitly resolved.
