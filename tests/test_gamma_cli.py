@@ -167,5 +167,27 @@ class GammaCliTests(unittest.TestCase):
             self.assertFalse(progress.exists())
 
 
+    def test_summary_existing_database_is_opened_with_sqlite_read_only_mode(self):
+        from paper_factory.gamma_cli import write_progress_summary
+        from paper_factory.gamma_store import GammaDiscoveryStore
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "catalogue.sqlite"
+            progress = Path(tmp) / "progress.json"
+            GammaDiscoveryStore(database)
+            before = database.stat().st_mtime_ns
+
+            summary = write_progress_summary(database, progress)
+            after = database.stat().st_mtime_ns
+            self.assertEqual(before, after)
+            self.assertEqual(summary["partition_count"], 8)
+            self.assertFalse(summary["catalogue_acceptance_verified)
+
+            read_only_store = GammaDiscoveryStore(database, read_only=True)
+            with read_only_store._connect() as connection:
+                with self.assertRaises(sqlite3.OperationalError):
+                    connection.execute("CREATE TABLE forbidden_write (id INTEGER)")
+
 if __name__ == "__main__":
     unittest.main()
