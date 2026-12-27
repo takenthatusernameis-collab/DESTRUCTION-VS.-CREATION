@@ -477,6 +477,8 @@ class GammaDiscoveryAdapter:
                             "error_class": type(exc).__name__,
                             "compressed_bytes": getattr(exc, "compressed_bytes", None),
                             "decompressed_bytes": getattr(exc, "decompressed_bytes", None),
+                            "compressed_bytes_complete": getattr(exc, "compressed_bytes_complete", None),
+                            "decompressed_bytes_complete": getattr(exc, "decompressed_bytes_complete", None),
                             "reason": "response_size_limit_at_minimum_page_size",
                         })
                         raise GammaDiscoveryError(
@@ -497,6 +499,8 @@ class GammaDiscoveryAdapter:
                         "error_class": type(exc).__name__,
                         "compressed_bytes": getattr(exc, "compressed_bytes", None),
                         "decompressed_bytes": getattr(exc, "decompressed_bytes", None),
+                        "compressed_bytes_complete": getattr(exc, "compressed_bytes_complete", None),
+                        "decompressed_bytes_complete": getattr(exc, "decompressed_bytes_complete", None),
                     })
                     # Persist the reduced limit without advancing the cursor,
                     # so cancellation/restart does not repeat oversized reads.
