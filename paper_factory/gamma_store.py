@@ -494,7 +494,7 @@ class GammaDiscoveryStore:
                         "status": "not_started",
                         "checkpoint_present": False,
                         "checkpoint_json_valid": False,
-                        "checkpoint_valid": False,
+                        "checkpoint_summary_valid": False,
                         "checkpoint_complete": False,
                         "checkpoint_schema_version": None,
                         "page_size": page_size,
@@ -524,7 +524,8 @@ class GammaDiscoveryStore:
                                 is_nonnegative_int(schema_version) and schema_version > 0
                                 and isinstance(stored_collection, str)
                                 and isinstance(stored_version, str)
-                                and stored_closed in (0, 1, False, True)
+                                and isinstance(stored_closed, (int, bool))
+                                and stored_closed in (0, 1)
                                 and is_nonnegative_int(stored_page_size) and stored_page_size > 0
                                 and (
                                     effective_page_size is None
@@ -535,11 +536,13 @@ class GammaDiscoveryStore:
                                 )
                                 and (cursor is None or isinstance(cursor, str))
                                 and is_nonnegative_int(pages_completed)
-                                and is_nonnegative_int(row["page_hash_count"] or 0)
+                                and is_nonnegative_int(row["page_hash_count"])
+                                and row["page_hash_count"] == pages_completed
                                 and is_nonnegative_int(records_seen)
                                 and is_nonnegative_int(duplicates)
                                 and is_nonnegative_int(rejected)
-                                and complete_value in (0, 1, False, True)
+                                and isinstance(complete_value, (int, bool))
+                                and complete_value in (0, 1)
                             )
                             if not scalar_fields_valid:
                                 item["status"] = "invalid_checkpoint_fields"
@@ -560,7 +563,7 @@ class GammaDiscoveryStore:
                                         "complete_with_rejections" if complete and rejected
                                         else "complete" if complete else "in_progress"
                                     ),
-                                    "checkpoint_valid": True,
+                                    "checkpoint_summary_valid": True,
                                     "checkpoint_complete": complete,
                                     "checkpoint_schema_version": schema_version,
                                     "page_size": int(stored_page_size),
@@ -581,7 +584,7 @@ class GammaDiscoveryStore:
                     partitions.append(item)
 
         present_count = sum(item["checkpoint_present"] for item in partitions)
-        started = sum(item["checkpoint_valid"] for item in partitions)
+        started = sum(item["checkpoint_summary_valid"] for item in partitions)
         invalid_count = sum(
             item["status"] in (
                 "invalid_checkpoint_json", "invalid_checkpoint_fields",
@@ -598,8 +601,8 @@ class GammaDiscoveryStore:
             "database_path": str(self.database_path),
             "progress_only": True,
             "checkpoint_validation_scope": (
-                "JSON syntax and partition identity only; not full checkpoint, page-hash "
-                "or cursor-chain reconciliation"
+                "JSON syntax, scalar fields and partition identity only; not full checkpoint, "
+                "page-hash or cursor-chain reconciliation"
             ),
             "partition_count": len(partitions),
             "present_partition_count": present_count,
