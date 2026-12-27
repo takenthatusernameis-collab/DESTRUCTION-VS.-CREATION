@@ -1,0 +1,244 @@
+"""Create a standalone, verified SQLite snapshot of a completed Gamma scan.
+
+This module is transport/export infrastructure only. A valid snapshot does not
+mean that the Gamma catalogue is complete or accepted.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+class GammaSnapshotError(RuntimeError):
+    """Raised when a stable, independently inspectable snapshot cannot be made."""
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(8 * 1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _data_version(connection: sqlite3.Connection) -> int:
+    return int(connection.execute("PRAGMA data_version").fetchone()[0])
+
+
+def _source_components(database: Path) -> list[Path]:
+    return [
+        database,
+        Path(str(database) + "-wal"),
+        Path(str(database) + "-shm"),
+    ]
+
+
+def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n",
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = handle.name
+            json.dump(payload, handle, sort_keys=True, indent=2, allow_nan=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+
+def create_verified_snapshot(
+    database_path: str | Path,
+    snapshot_path: str | Path,
+    manifest_path: str | Path,
+) -> dict[str, Any]:
+    """Back up a quiescent SQLite source and verify the standalone destination.
+
+    The caller must run this after the scanner process has terminated. The
+    source is opened read-only; SQLite's backup API includes committed WAL
+    content in the consistent destination without copying live sidecars.
+    """
+    source_path = Path(database_path).resolve()
+    snapshot = Path(snapshot_path).resolve()
+    manifest = Path(manifest_path).resolve()
+    if not source_path.is_file() or source_path.stat().st_size == 0:
+        raise GammaSnapshotError("source database is missing or empty")
+    if len({source_path, snapshot, manifest}) != 3:
+        raise GammaSnapshotError("source, snapshot and manifest paths must be distinct")
+    if snapshot.parent != manifest.parent:
+        raise GammaSnapshotError("snapshot and manifest must share a directory")
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+
+    fd, temporary_snapshot = tempfile.mkstemp(
+        prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
+    )
+    os.close(fd)
+    temporary_path = Path(temporary_snapshot)
+    source: sqlite3.Connection | None = None
+    destination: sqlite3.Connection | None = None
+    published = False
+    try:
+        source_uri = source_path.as_uri() + "?mode=ro"
+        source = sqlite3.connect(source_uri, uri=True, timeout=30)
+        source.execute("PRAGMA busy_timeout = 30000")
+        version_before = _data_version(source)
+
+        destination = sqlite3.connect(str(temporary_path), timeout=30)
+        source.backup(destination, pages=8192, sleep=0.01)
+        destination.commit()
+
+        integrity_rows = [
+            str(row[0]) for row in destination.execute("PRAGMA integrity_check")
+        ]
+        foreign_key_violations = [
+            list(row) for row in destination.execute("PRAGMA foreign_key_check")
+        ]
+        if integrity_rows != ["ok"]:
+            raise GammaSnapshotError(
+                f"snapshot integrity_check failed: {integrity_rows[:10]}"
+            )
+        if foreign_key_violations:
+            raise GammaSnapshotError(
+                f"snapshot foreign_key_check found {len(foreign_key_violations)} violations"
+            )
+
+        version_after_backup = _data_version(source)
+        if version_after_backup != version_before:
+            raise GammaSnapshotError(
+                "source changed during backup; refusing to publish an unstable snapshot"
+            )
+
+        destination.close()
+        destination = None
+        source.close()
+        source = None
+
+        # A standalone backup must not depend on transient WAL/SHM sidecars.
+        if Path(str(temporary_path) + "-wal").exists() or Path(
+            str(temporary_path) + "-shm"
+        ).exists():
+            raise GammaSnapshotError("snapshot unexpectedly depends on WAL/SHM sidecars")
+
+        source_files: list[dict[str, Any]] = []
+        for component in _source_components(source_path):
+            if component.exists():
+                stat = component.stat()
+                source_files.append({
+                    "name": component.name,
+                    "bytes": stat.st_size,
+                    "sha256": _sha256(component),
+                })
+            else:
+                source_files.append({
+                    "name": component.name,
+                    "bytes": 0,
+                    "sha256": None,
+                })
+
+        # Re-open read-only after hashing to ensure no committed write landed
+        # while the source components were being fingerprinted.
+        check = sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True, timeout=30)
+        try:
+            if _data_version(check) != version_after_backup:
+                raise GammaSnapshotError(
+                    "source changed while its component hashes were being recorded"
+                )
+        finally:
+            check.close()
+
+        with temporary_path.open("rb") as handle:
+            os.fsync(handle.fileno())
+        snapshot_bytes = temporary_path.stat().st_size
+        snapshot_hash = _sha256(temporary_path)
+
+        os.replace(temporary_path, snapshot)
+        published = True
+
+        payload: dict[str, Any] = {
+            "schema_version": 1,
+            "purpose": "standalone_gamma_checkpoint_transport",
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "source": {
+                "path": str(source_path),
+                "components": source_files,
+                "total_bytes": sum(item["bytes"] for item in source_files),
+            },
+            "snapshot": {
+                "path": str(snapshot),
+                "bytes": snapshot_bytes,
+                "sha256": snapshot_hash,
+                "standalone": True,
+            },
+            "verification": {
+                "sqlite_integrity_check": integrity_rows,
+                "foreign_key_violations": foreign_key_violations,
+                "source_data_version_stable": True,
+                "snapshot_sidecars_absent": True,
+            },
+            "catalogue_acceptance": "not_assessed",
+        }
+        _atomic_json(manifest, payload)
+        return payload
+    except (sqlite3.Error, OSError) as exc:
+        raise GammaSnapshotError(f"snapshot/export failed: {type(exc).__name__}: {exc}") from exc
+    finally:
+        if destination is not None:
+            destination.close()
+        if source is not None:
+            source.close()
+        if not published:
+            try:
+                temporary_path.unlink()
+            except FileNotFoundError:
+                pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Create and verify a standalone Gamma SQLite backup snapshot."
+    )
+    parser.add_argument("--database", default="runtime/polymarket-gamma.sqlite")
+    parser.add_argument(
+        "--snapshot", default="runtime/polymarket-gamma-snapshot.sqlite"
+    )
+    parser.add_argument(
+        "--manifest", default="runtime/polymarket-gamma-snapshot-manifest.json"
+    )
+    args = parser.parse_args(argv)
+    try:
+        result = create_verified_snapshot(args.database, args.snapshot, args.manifest)
+    except GammaSnapshotError as exc:
+        print(f"Gamma snapshot not published: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps({
+        "snapshot_bytes": result["snapshot"]["bytes"],
+        "snapshot_sha256": result["snapshot"]["sha256"],
+        "integrity_check": result["verification"]["sqlite_integrity_check"],
+        "foreign_key_violation_count": len(
+            result["verification"]["foreign_key_violations"]
+        ),
+        "catalogue_acceptance": result["catalogue_acceptance"],
+    }, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
