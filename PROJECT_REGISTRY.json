@@ -46,7 +46,9 @@
         "api_usage": "unmeasured",
         "notes": "Limits are guardrails, not targets. Actual compute/API consumption is not currently metered; unknown usage must remain explicit."
       },
-      "archive_reason": null
+      "archive_reason": null,
+      "blocker": null,
+      "independent_work": null
     },
     {
       "project_id": "20261227-011421-002",
@@ -89,7 +91,9 @@
         "api_usage": "unmeasured",
         "notes": "The issue-level hard boundary prohibits dispatch, rerun, cancellation and workflow-control changes. Follow only the natural scheduled run."
       },
-      "archive_reason": null
+      "archive_reason": null,
+      "blocker": "The latest scheduled Gamma run (51930479734) and later push run (51957227821) both ended cancelled and have no inspectable artifact. Issue #11 prohibits manual dispatch, reruns, cancellation and workflow-control changes; the next natural scheduled run is the permitted recovery opportunity.",
+      "independent_work": "Continue independent orchestration-registry and lifecycle validation work. Preserve the Polymarket public-read-only and paper-only boundaries; do not start CLOB integration or paper exposure before catalogue acceptance."
     }
   ]
 }
