@@ -7,6 +7,7 @@ through an explicitly authorized, conflict-safe writer.
 from __future__ import annotations
 
 from datetime import datetime
+import re
 from typing import Any, Mapping
 
 STATUSES = frozenset({
@@ -14,6 +15,7 @@ STATUSES = frozenset({
     "VALIDATING", "COMPLETED", "ARCHIVED",
 })
 PRIORITIES = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
+PROJECT_ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9]{3}$")
 ALLOWED_TRANSITIONS = {
     "PROPOSED": frozenset({"READY", "BLOCKED", "ARCHIVED"}),
     "READY": frozenset({"ACTIVE", "BLOCKED", "ARCHIVED"}),
@@ -71,7 +73,6 @@ def validate_registry(registry: Mapping[str, Any]) -> tuple[str, ...]:
         "risk_level", "resource_budget", "archive_reason", "blocker", "independent_work",
     }
     by_id: dict[str, Mapping[str, Any]] = {}
-    timestamps: dict[str, tuple[datetime | None, datetime | None, datetime | None]] = {}
     for index, project in enumerate(projects):
         prefix = f"projects[{index}]"
         if not isinstance(project, Mapping):
@@ -80,7 +81,7 @@ def validate_registry(registry: Mapping[str, Any]) -> tuple[str, ...]:
         if set(project) != required:
             errors.append(f"{prefix}: unexpected or missing fields")
         project_id = project.get("project_id")
-        if not isinstance(project_id, str) or len(project_id) != 19:
+        if not isinstance(project_id, str) or not PROJECT_ID_RE.fullmatch(project_id):
             errors.append(f"{prefix}.project_id: invalid immutable ID")
         elif project_id in by_id:
             errors.append(f"{prefix}.project_id: duplicate {project_id}")
@@ -178,7 +179,7 @@ def require_valid_registry(registry: Mapping[str, Any]) -> None:
         raise RegistryValidationError("; ".join(errors))
 
 
-def validate_transition(project: Mapping[str, Any], new_status: str) -> None:
+def validate_transition(\n    project: Mapping[str, Any],\n    new_status: str,\n    *,\n    reason: str | None = None,\n    blocker: str | None = None,\n    independent_work: str | None = None,\n) -> None:
     """Validate a proposed state transition; never mutates the project."""
     current = project.get("status")
     if current not in STATUSES or new_status not in STATUSES:
@@ -214,7 +215,7 @@ def select_next_task(
         p for p in projects
         if p["status"] == "READY"
         and all(by_id[d]["status"] == "COMPLETED" for d in p["dependencies"])
-        and (p["parent_project_id"] is None or by_id[p["parent_project_id"]]["status"] not in {"BLOCKED", "ARCHIVED"})
+        and (p["parent_project_id"] is None or by_id[p["parent_project_id"]]["status"] in {"ACTIVE", "VALIDATING", "COMPLETED"})
     ]
     candidates.sort(key=lambda p: (
         PRIORITIES[p["priority"]],
