@@ -1894,3 +1894,12 @@
 - The 35 stored page receipts in the 513142/513150 database span 32.879 seconds from first to last retrieval: approximately 62 pages/minute and 6,387 unique events/minute over that interval (receipt timestamps, not a full workflow benchmark). Median inter-page interval was 0.763 seconds. The failure occurred on the subsequent oversized nested response. This supports a response-shape/size bottleneck, not a generally slow first-35-page ingestion rate.
 - The small 513136 artifact contains only a 77,824-byte SQLite file and no page rows; the 35-page checkpoint first appears in run 513142. The larger 513150 artifact is byte-identical at the artifact digest level to 513142.
 
+
+
+
+### Latest PR verification and active-run checkpoint — 2026-12-27T07:04Z
+
+- Latest telemetry PR head at this point: `fedf3dea06e8e7d8571dd76bee395d8148989304a8605eab5a501bf69d5a7802`. Exact-head Foundation run [52072510988](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52072510988) passed source compilation and 340 unit tests. PR #45 is open and mergeable, not merged.
+- Active main scan [52069870075](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52069870075) remains in progress on head `9344d888b63c7d9dcaba766991a007d2e972dc31e872219d2f6ba3cd1f3f8e91`. Restore and compile succeeded; scan step remains active; cache-save and artifact-upload steps remain pending; no artifact exists yet. The exact current-run restore key remains unconfirmed until the completed job log is available.
+- Do not merge PR #45 or start a second scan until #52069870075 is terminal. Issue #11 remains open; no current-run catalogue acceptance is claimed.
+
