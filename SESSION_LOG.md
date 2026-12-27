@@ -1205,3 +1205,10 @@
 - Closed stale handoff PR [#13](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/13) after verifying its only README/SESSION_LOG additions were superseded by later main-branch evidence, its base was six commits behind and GitHub reported it non-mergeable (`dirty`). Added a comment explaining the disposition. Issue #11 remains the authoritative open Gamma recovery task; no issue was closed.
 - No source, tests, workflow, timeout, concurrency, cache, permissions, schedules, external automation, live market request, CLOB integration or paper exposure were changed. No scan was dispatched or cancelled.
 - Next action: leave the current scan schedule and controls untouched; inspect the next naturally occurring Gamma run and its artifact/checkpoint if one is produced. If no independently inspectable artifact or cancellation diagnostics become available, continue only with a concrete, measurable, regression-testable observability improvement. Keep issue #11 open and the project at Foundation only until the full eight-partition and reconciliation acceptance gate is independently verified.
+
+
+
+### 2026-12-27 — handoff metadata correction
+
+- Correction to the preceding entry: the exact head SHA for Gamma run [51957227821](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51957227821) is `93197e0c22f4ef8160d02011d5083e87a33233ebf9ea285ae42c067ed937c5ca`. The SHA transcribed in the preceding handoff entry was incorrect. The run ID, event, terminal conclusion and all reported job/artifact observations are unchanged; this correction is based on a fresh read of the run's authoritative metadata.
+- The documentation commit that added the preceding handoff, `105cbce35a9fd214f0236cba56a0a5a54ae6d457ad9dafe41c8cef50a30a20e3`, was verified by exact-head Foundation run [52030414085](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52030414085): compilation and the full unit-test step succeeded; the run concluded `success`.
