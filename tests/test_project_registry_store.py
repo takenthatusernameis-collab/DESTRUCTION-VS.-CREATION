@@ -14,6 +14,7 @@ from paper_factory.project_registry_store import (
     OperationIdentityConflictError,
     ProjectRegistryStore,
     RegistryConflictError,
+    RegistryNotInitializedError,
     RegistryStoreError,
     SnapshotRecoveryError,
     canonical_registry_bytes,
@@ -84,7 +85,9 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(json.loads(self.snapshot.read_text()), SEED)
 
     def test_seed_commit_survives_snapshot_refresh_failure(self):
-        store = ProjectRegistryStore(self.database, self.snapshot)
+        fresh_database = self.database.parent / "fresh" / "registry.sqlite3"
+        fresh_snapshot = self.snapshot.parent / "fresh" / "PROJECT_REGISTRY.json"
+        store = ProjectRegistryStore(fresh_database, fresh_snapshot)
         original_snapshot = store._atomic_snapshot
 
         def fail_snapshot(_payload):
@@ -95,9 +98,19 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             store.load(SEED)
         store._atomic_snapshot = original_snapshot
 
+        # The seed is committed before snapshot I/O. A retry without a seed
+        # must recover the committed state and repair the missing snapshot.
         recovered = store.load()
         self.assertEqual(recovered.registry, SEED)
-        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), SEED)
+        self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
+
+    def test_snapshot_refresh_preserves_registry_integrity_errors(self):
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "UPDATE registry_state SET schema_version = 999 WHERE singleton = 1"
+            )
+        with self.assertRaisesRegex(RegistryStoreError, "unsupported registry state schema version"):
+            self.store._refresh_current_snapshot()
 
     def test_stale_expected_version_cannot_overwrite_newer_state(self):
         result = self.store.apply(
