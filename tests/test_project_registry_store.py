@@ -430,5 +430,58 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(registry_version(self.initial.registry), self.initial.version)
 
 
+    def test_seeded_load_returns_latest_state_after_concurrent_writer(self):
+        fresh_database = self.database.parent / "seed-race" / "registry.sqlite3"
+        fresh_snapshot = self.snapshot.parent / "seed-race" / "PROJECT_REGISTRY.json"
+        loader = ProjectRegistryStore(fresh_database, fresh_snapshot)
+        writer = ProjectRegistryStore(fresh_database, fresh_snapshot)
+        seed = copy.deepcopy(SEED)
+        seed_version = registry_version(seed)
+        candidate = copy.deepcopy(seed)
+        candidate["generated_at_utc"] = CANDIDATE_TIME
+        candidate["projects"][0]["updated_at_utc"] = CANDIDATE_TIME
+        candidate["projects"][0]["last_progress_at_utc"] = CANDIDATE_TIME
+        candidate["projects"][0]["next_action"] = "Concurrent writer committed after initial seed."
+
+        refresh_entered = threading.Event()
+        allow_refresh = threading.Event()
+        original_refresh = loader._refresh_current_snapshot
+
+        def delayed_refresh():
+            refresh_entered.set()
+            if not allow_refresh.wait(timeout=10):
+                raise TimeoutError("test did not release initial-load snapshot refresh")
+            return original_refresh()
+
+        loader._refresh_current_snapshot = delayed_refresh
+        loaded = []
+        errors = []
+
+        def initialize():
+            try:
+                loaded.append(loader.load(seed))
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=initialize)
+        thread.start()
+        self.assertTrue(refresh_entered.wait(timeout=5))
+        applied = writer.apply(
+            candidate, expected_version=seed_version,
+            operation_id="concurrent-first-load-writer",
+        )
+        allow_refresh.set()
+        thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0].version, applied.version)
+        self.assertEqual(loaded[0].registry, candidate)
+        self.assertEqual(
+            json.loads(fresh_snapshot.read_text(encoding="utf-8")), candidate
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
