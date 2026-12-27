@@ -53,6 +53,21 @@ class GammaStoreTests(unittest.TestCase):
                              {"pages": 1, "events": 0, "markets": 1, "tokens": 2, "rejected_records": 0})
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
             self.assertEqual(restored.to_json(), page.checkpoint.to_json())
+            summary = store.progress_summary()
+            self.assertEqual(summary["partition_count"], 8)
+            self.assertEqual(summary["started_partition_count"], 1)
+            self.assertFalse(summary["ingestion_complete"])
+            self.assertFalse(summary["conflict_free_complete"])
+            market_partition = next(
+                item for item in summary["partitions"]
+                if item["collection"] == "markets"
+                and item["protocol_version"] == "v1"
+                and item["closed"] is False
+            )
+            self.assertEqual(market_partition["pages_completed"], 1)
+            self.assertEqual(market_partition["page_hash_count"], 1)
+            self.assertIsNotNone(market_partition["current_cursor_sha256"])
+            self.assertNotIn("cursor-1", json.dumps(summary))
 
             second = FakeGammaClient({
                 ("markets", "v1", False, "cursor-1"): {
