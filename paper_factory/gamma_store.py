@@ -11,6 +11,7 @@ import json
 import sqlite3
 import time
 from datetime import datetime, timezone
+from typing import Any
 from contextlib import closing
 from pathlib import Path
 
@@ -432,6 +433,119 @@ class GammaDiscoveryStore:
             "checkpoint_serialization_ms": checkpoint_serialization_ms,
             "receipt_serialization_ms": receipt_serialization_ms,
             "sqlite_transaction_ms": sqlite_transaction_ms,
+        }
+
+
+    def progress_summary(self) -> dict[str, Any]:
+        """Return a read-only, eight-partition checkpoint summary without raw cursors."""
+        from .polymarket import GammaCheckpoint
+
+        table_names = {
+            "pages": "gamma_pages",
+            "events": "gamma_events",
+            "markets": "gamma_markets",
+            "tokens": "gamma_tokens",
+            "rejected_records": "gamma_rejected_records",
+        }
+        with closing(self._connect()) as db:
+            scans = {
+                row["scan_id"]: row
+                for row in db.execute(
+                    "SELECT scan_id, checkpoint_json, updated_at FROM gamma_scans"
+                ).fetchall()
+            }
+            counts_by_table = {}
+            for key, table in table_names.items():
+                counts_by_table[key] = {
+                    row["scan_id"]: int(row["n"])
+                    for row in db.execute(
+                        f"SELECT scan_id, COUNT(*) AS n FROM {table} GROUP BY scan_id"
+                    ).fetchall()
+                }
+
+        partitions = []
+        for collection in ("events", "markets"):
+            for version in ("v1", "v2"):
+                for closed in (False, True):
+                    scan_id = self.scan_id(collection, version, closed, 100)
+                    row = scans.get(scan_id)
+                    counts = {
+                        name: counts_by_table[name].get(scan_id, 0)
+                        for name in table_names
+                    }
+                    item = {
+                        "scan_id": scan_id,
+                        "collection": collection,
+                        "protocol_version": version,
+                        "closed": closed,
+                        "status": "not_started",
+                        "checkpoint_valid": False,
+                        "checkpoint_complete": False,
+                        "page_size": 100,
+                        "effective_page_size": 100,
+                        "pages_completed": 0,
+                        "page_hash_count": 0,
+                        "records_seen": 0,
+                        "duplicate_records": 0,
+                        "rejected_records": counts["rejected_records"],
+                        "current_cursor_sha256": None,
+                        "updated_at": None,
+                        **counts,
+                    }
+                    if row is not None:
+                        try:
+                            checkpoint = GammaCheckpoint.from_json(row["checkpoint_json"])
+                        except Exception as exc:
+                            item["status"] = "invalid_checkpoint"
+                            item["checkpoint_error_class"] = type(exc).__name__
+                        else:
+                            cursor = checkpoint.after_cursor
+                            item.update({
+                                "status": (
+                                    "complete_with_rejections"
+                                    if checkpoint.complete and checkpoint.rejected_records
+                                    else "complete" if checkpoint.complete
+                                    else "in_progress"
+                                ),
+                                "checkpoint_valid": True,
+                                "checkpoint_complete": checkpoint.complete,
+                                "page_size": checkpoint.page_size,
+                                "effective_page_size": (
+                                    checkpoint.effective_page_size or checkpoint.page_size
+                                ),
+                                "pages_completed": checkpoint.pages_completed,
+                                "page_hash_count": len(checkpoint.page_hashes),
+                                "records_seen": checkpoint.records_seen,
+                                "duplicate_records": checkpoint.duplicate_records,
+                                "rejected_records": checkpoint.rejected_records,
+                                "current_cursor_sha256": (
+                                    hashlib.sha256(cursor.encode("utf-8")).hexdigest()
+                                    if cursor is not None else None
+                                ),
+                                "updated_at": row["updated_at"],
+                            })
+                    partitions.append(item)
+
+        started = sum(item["checkpoint_valid"] for item in partitions)
+        complete_count = sum(item["checkpoint_complete"] for item in partitions)
+        rejected_total = sum(item["rejected_records"] for item in partitions)
+        return {
+            "schema_version": 1,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "source": "gamma-api.polymarket.com",
+            "database_path": str(self.database_path),
+            "progress_only": True,
+            "partition_count": len(partitions),
+            "started_partition_count": started,
+            "checkpoint_complete_partition_count": complete_count,
+            "rejected_records_total": rejected_total,
+            "ingestion_complete": len(partitions) == 8 and complete_count == 8,
+            "all_partitions_clean": (
+                len(partitions) == 8 and complete_count == 8 and rejected_total == 0
+            ),
+            "conflict_free_complete": False,
+            "catalogue_acceptance_verified": False,
+            "partitions": partitions,
         }
 
     def counts(self, collection: str, protocol_version: str, *,
