@@ -15,6 +15,11 @@ STATUSES = {
     "PROPOSED", "READY", "ACTIVE", "BLOCKED",
     "VALIDATING", "COMPLETED", "ARCHIVED",
 }
+PROJECT_TYPES = {
+    "research", "data-acquisition", "strategy-validation",
+    "accounting-paper-execution", "infrastructure-reliability",
+    "independent-validation", "documentation-integration",
+}
 REQUIRED_PROJECT_FIELDS = {
     "project_id", "title", "objective", "created_at_utc", "updated_at_utc",
     "status", "priority", "project_type", "parent_project_id", "dependencies",
@@ -70,6 +75,7 @@ class ProjectRegistryContractTests(unittest.TestCase):
                     self.assertIsInstance(project[field], str)
                     self.assertTrue(project[field].strip())
                 self.assertIn(project["status"], STATUSES)
+                self.assertIn(project["project_type"], PROJECT_TYPES)
                 self.assertIn(project["priority"], {"P0", "P1", "P2", "P3"})
                 self.assertIn(project["risk_level"], {"low", "medium", "high", "critical"})
                 self.assertIsInstance(project["acceptance_criteria"], list)
@@ -98,6 +104,7 @@ class ProjectRegistryContractTests(unittest.TestCase):
             expected_prefix = created.strftime("%Y%m%d-%H%M%S")
             self.assertEqual(project["project_id"][:15], expected_prefix)
             self.assertLessEqual(created, updated)
+            self.assertLessEqual(progress, updated)
             self.assertLessEqual(updated, generated)
             self.assertLessEqual(progress, generated)
 
@@ -122,6 +129,25 @@ class ProjectRegistryContractTests(unittest.TestCase):
             visiting.add(project_id)
             for dependency in self.by_id[project_id]["dependencies"]:
                 visit(dependency)
+            visiting.remove(project_id)
+            visited.add(project_id)
+
+        for project_id in self.by_id:
+            visit(project_id)
+
+    def test_parent_graph_is_acyclic(self):
+        visiting = set()
+        visited = set()
+
+        def visit(project_id):
+            if project_id in visiting:
+                self.fail(f"parent cycle detected at {project_id}")
+            if project_id in visited:
+                return
+            visiting.add(project_id)
+            parent = self.by_id[project_id]["parent_project_id"]
+            if parent is not None:
+                visit(parent)
             visiting.remove(project_id)
             visited.add(project_id)
 
