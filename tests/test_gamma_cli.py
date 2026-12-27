@@ -109,7 +109,8 @@ class GammaCliTests(unittest.TestCase):
             self.assertEqual(summary["started_partition_count"], 0)
             self.assertEqual(summary["invalid_checkpoint_count"], 0)
             self.assertEqual(summary["checkpoint_complete_partition_count"], 0)
-            self.assertFalse(summary["ingestion_complete"])
+            self.assertFalse(summary["checkpoint_claimed_ingestion_complete"])
+            self.assertFalse(summary["ingestion_complete_verified"])
             self.assertFalse(summary["conflict_free_complete"])
             self.assertFalse(summary["catalogue_acceptance_verified"])
             self.assertTrue(all(item["status"] == "not_started"
