@@ -137,21 +137,23 @@ Long-running ingestion control: when a Gamma workflow run is already queued or i
 - This standing delegation requires safe handling of repository credentials and compliance with repository access controls. Use Polymarket only as a public read-only market-data source. All orders, fills, positions, redemptions and settlements remain internal paper-simulation events.
 ---
 
-## First-response execution gate (mandatory)
+## Minimum-commit and first-response execution gate (mandatory)
 
-This section is deliberately short and takes precedence over any default tendency to summarize a linked document.
+**Universal pre-response rule:** Do not send any user-facing response—including an acknowledgement, progress update, summary, question, recommendation, or partial answer—until the invocation has created and independently verified at least one meaningful, task-relevant commit containing the minimum coherent improvement for the user's request. This applies to every invocation and task type, including prompt maintenance, audits, read-only requests, and tasks that initially appear blocked; it is not limited to bare-link execution.
+
+The minimum commit must record real progress or a concrete, evidence-backed diagnostic that materially advances or resolves the requested work. It must not be empty, cosmetic, unrelated, status-only, or created merely to trigger CI. A diagnostic counts only when its findings and useful evidence are durably recorded in a task-relevant repository change and committed. First exhaust authorized ways to make safe, useful progress. If a genuine permission or tool boundary makes any qualifying commit impossible, do not imply that the gate was satisfied or claim completion; report only the precise blocker when a response is necessary to explain why execution cannot continue.
 
 When the incoming user message is only this repository URL, the `MASTER_PROMPT.md` URL, or an equivalent bare link with no narrower question:
 
 1. Treat the link as the user's instruction to **execute the next repository task**, not as a request to explain the document.
-2. **Do not send a prose summary, audit, recommendation, or plan before attempting repository actions.** First use the available repository tools to inspect the live `main` state, governing instructions, task ledger/status, and relevant code.
-3. Before the first user-facing response, make concrete execution progress: implement and test at least one safe, bounded repository improvement, or run a substantive diagnostic/test and continue with independent work. Merely fetching or summarizing files is not progress.
-4. The response is not complete until the session has attempted implementation and verification. A plan is internal working material; it is not an acceptable final deliverable by itself.
-5. If repository write or execution tools are absent, inaccessible, or denied, do not simulate tool use or claim completion. State the exact capability limitation and give the single next executable action. Do not disguise this limitation as a code review.
-6. If the task is blocked by an unavailable official venue identity/API, repository secret, permission, configured simulation parameter, or unavailable repository runtime capability, do not guess or bypass the boundary. Complete independent safe work and report the repository-local blocker precisely.
-7. Do not create cosmetic edits merely to satisfy this gate. A substantive diagnostic that identifies a concrete blocker is preferable to a meaningless commit.
+2. **Do not send a prose summary, audit, recommendation, plan, acknowledgement, or progress update before attempting repository actions.** First use the available repository tools to inspect the live `main` state, governing instructions, task ledger/status, and relevant code.
+3. Before the first user-facing response, implement and test at least one safe, bounded repository improvement, create the meaningful minimum commit, and independently verify its commit SHA, ancestry, changed paths and resulting file contents. Merely fetching, summarizing, planning, or running an uncommitted diagnostic is not progress sufficient to pass this gate.
+4. The response is not complete until the session has attempted implementation, committed the minimum coherent improvement, and verified it. A plan is internal working material; it is not an acceptable final deliverable by itself.
+5. If repository write or execution tools are absent, inaccessible, or denied, do not simulate tool use or claim completion. Exhaust other authorized routes and independent safe work; if no qualifying commit is possible, report the exact capability limitation without suggesting the gate passed.
+6. If the task is blocked by an unavailable official venue identity/API, repository permission, or unavailable repository runtime capability, do not guess or bypass the boundary. Complete independent safe work and commit a concrete, evidence-backed diagnostic or other useful improvement.
+7. Do not create cosmetic edits merely to satisfy this gate. The committed change must materially advance or resolve the requested work.
 
-A repository link is an execution trigger only within the permissions and tools actually available in that ChatGPT session. This prompt cannot create GitHub permissions, code-execution access, secrets, or an agent runtime that the session does not have.
+A repository link is an execution trigger only within the permissions and tools actually available in that ChatGPT session. This prompt cannot create GitHub permissions, code-execution access, or an agent runtime that the session does not have.
 
 ---
 
