@@ -278,6 +278,8 @@ class PublicHttpTests(unittest.TestCase):
         ).hexdigest())
         self.assertEqual(event["compressed_bytes"], len(encoded))
         self.assertEqual(event["decompressed_bytes"], len(raw))
+        self.assertTrue(event["compressed_bytes_complete"])
+        self.assertTrue(event["decompressed_bytes_complete"])
         self.assertEqual(event["outcome"], "success")
         self.assertIsNone(event["error_class"])
         self.assertGreaterEqual(event["elapsed_ms"], 0)
@@ -305,6 +307,8 @@ class PublicHttpTests(unittest.TestCase):
         self.assertEqual(event["error_class"], "PublicResponseSizeLimitError")
         self.assertEqual(event["compressed_bytes"], len(encoded))
         self.assertEqual(event["decompressed_bytes"], 1025)
+        self.assertTrue(event["compressed_bytes_complete"])
+        self.assertFalse(event["decompressed_bytes_complete"])
         self.assertIsNone(event["cursor_sha256"])
 
     def test_observer_failure_does_not_change_successful_request(self):
@@ -317,6 +321,23 @@ class PublicHttpTests(unittest.TestCase):
         )
         self.assertEqual(client.get_instruments(), {"ok": True})
 
+
+    def test_observer_marks_compressed_size_measurement_as_truncated(self):
+        events = []
+        opener = RecordingOpener(FakeResponse(body=b"x" * 2048))
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            max_response_bytes=1024,
+            opener=opener,
+            observer=events.append,
+        )
+        with self.assertRaises(PublicResponseSizeLimitError):
+            client.get_json("events", {"limit": 100})
+        self.assertEqual(events[0]["compressed_bytes"], 1025)
+        self.assertFalse(events[0]["compressed_bytes_complete"])
+        self.assertIsNone(events[0]["decompressed_bytes"])
+        self.assertIsNone(events[0]["decompressed_bytes_complete"])
 
 if __name__ == "__main__":
     unittest.main()
