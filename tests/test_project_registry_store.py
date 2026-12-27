@@ -2,6 +2,7 @@
 
 import copy
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -24,6 +25,27 @@ ROOT = Path(__file__).resolve().parents[1]
 SEED = json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8"))
 
 
+def _utc(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _format_utc(value):
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+BASE_TIME = max(
+    [_utc(SEED["generated_at_utc"])]
+    + [
+        _utc(project[field])
+        for project in SEED["projects"]
+        for field in ("created_at_utc", "updated_at_utc", "last_progress_at_utc")
+    ]
+)
+CANDIDATE_TIME = _format_utc(BASE_TIME + timedelta(minutes=1))
+LATER_TIME = _format_utc(BASE_TIME + timedelta(minutes=2))
+STALE_TIME = _format_utc(BASE_TIME - timedelta(seconds=1))
+
+
 class ProjectRegistryStoreTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -34,9 +56,9 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.store = ProjectRegistryStore(self.database, self.snapshot)
         self.initial = self.store.load(SEED)
         self.candidate = copy.deepcopy(self.initial.registry)
-        self.candidate["generated_at_utc"] = "2026-12-27T01:30:00Z"
-        self.candidate["projects"][0]["updated_at_utc"] = "2026-12-27T01:30:00Z"
-        self.candidate["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:30:00Z"
+        self.candidate["generated_at_utc"] = CANDIDATE_TIME
+        self.candidate["projects"][0]["updated_at_utc"] = CANDIDATE_TIME
+        self.candidate["projects"][0]["last_progress_at_utc"] = CANDIDATE_TIME
         self.candidate["projects"][0]["next_action"] = "Verify durable CAS persistence."
 
     def test_seed_initializes_once_and_snapshot_is_written(self):
@@ -74,9 +96,9 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             self.candidate, expected_version=self.initial.version, operation_id="operation-old"
         )
         later = copy.deepcopy(self.candidate)
-        later["generated_at_utc"] = "2026-12-27T01:31:00Z"
-        later["projects"][0]["updated_at_utc"] = "2026-12-27T01:31:00Z"
-        later["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:31:00Z"
+        later["generated_at_utc"] = LATER_TIME
+        later["projects"][0]["updated_at_utc"] = LATER_TIME
+        later["projects"][0]["last_progress_at_utc"] = LATER_TIME
         later["projects"][0]["next_action"] = "Later committed state."
         second = self.store.apply(
             later, expected_version=first.version, operation_id="operation-new"
@@ -207,9 +229,9 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
     def test_project_progress_timestamps_cannot_move_backwards(self):
         stale = copy.deepcopy(self.candidate)
-        stale["generated_at_utc"] = "2026-12-27T01:30:00Z"
-        stale["projects"][0]["updated_at_utc"] = "2026-12-27T01:23:00Z"
-        stale["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:23:00Z"
+        stale["generated_at_utc"] = CANDIDATE_TIME
+        stale["projects"][0]["updated_at_utc"] = STALE_TIME
+        stale["projects"][0]["last_progress_at_utc"] = STALE_TIME
         with self.assertRaises(RegistryStoreError):
             self.store.apply(
                 stale, expected_version=self.initial.version, operation_id="stale-timestamp"
@@ -221,9 +243,9 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         writer_b = ProjectRegistryStore(self.database, self.snapshot)
         first_candidate = copy.deepcopy(self.candidate)
         second_candidate = copy.deepcopy(first_candidate)
-        second_candidate["generated_at_utc"] = "2026-12-27T01:31:00Z"
-        second_candidate["projects"][0]["updated_at_utc"] = "2026-12-27T01:31:00Z"
-        second_candidate["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:31:00Z"
+        second_candidate["generated_at_utc"] = LATER_TIME
+        second_candidate["projects"][0]["updated_at_utc"] = LATER_TIME
+        second_candidate["projects"][0]["last_progress_at_utc"] = LATER_TIME
         second_candidate["projects"][0]["next_action"] = "Second serialized registry write."
         first_payload = canonical_registry_bytes(first_candidate)
         entered_snapshot = threading.Event()

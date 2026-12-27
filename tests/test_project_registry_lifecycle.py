@@ -2,6 +2,7 @@
 
 import copy
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import unittest
 
@@ -16,6 +17,27 @@ from paper_factory.project_registry import (
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8"))
+
+
+def _utc(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _format_utc(value):
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+BASE_TIME = max(
+    [_utc(REGISTRY["generated_at_utc"])]
+    + [
+        _utc(project[field])
+        for project in REGISTRY["projects"]
+        for field in ("created_at_utc", "updated_at_utc", "last_progress_at_utc")
+    ]
+)
+NEXT_TIME = _format_utc(BASE_TIME + timedelta(minutes=1))
+AFTER_TIME = _format_utc(BASE_TIME + timedelta(minutes=2))
+EARLIER_TIME = _format_utc(BASE_TIME - timedelta(seconds=1))
 
 
 class ProjectRegistryLifecycleTests(unittest.TestCase):
@@ -33,7 +55,7 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
             self.registry,
             self.active_id,
             "VALIDATING",
-            at_utc="2026-12-27T01:24:00Z",
+            at_utc=NEXT_TIME,
         )
         self.assertEqual(self.registry, original)
         changed = next(p for p in result["projects"] if p["project_id"] == self.active_id)
@@ -48,13 +70,13 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 self.registry, self.active_id, "BLOCKED",
-                at_utc="2026-12-27T01:24:00Z",
+                at_utc=NEXT_TIME,
             )
 
     def test_blocked_transition_persists_blocker_and_independent_work(self):
         result = transition_project(
             self.registry, self.active_id, "BLOCKED",
-            at_utc="2026-12-27T01:24:00Z",
+            at_utc=NEXT_TIME,
             blocker="External data dependency unavailable.",
             independent_work="Continue deterministic local validation.",
         )
@@ -67,40 +89,40 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 self.registry, self.active_id, "ARCHIVED",
-                at_utc="2026-12-27T01:24:00Z",
+                at_utc=NEXT_TIME,
             )
 
     def test_terminal_archived_project_cannot_reopen(self):
         result = transition_project(
             self.registry, self.active_id, "ARCHIVED",
-            at_utc="2026-12-27T01:24:00Z",
+            at_utc=NEXT_TIME,
             archive_reason="Superseded after verified completion.",
         )
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 result, self.active_id, "READY",
-                at_utc="2026-12-27T01:21:00Z",
+                at_utc=AFTER_TIME,
             )
 
     def test_invalid_transition_is_rejected(self):
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 self.registry, self.blocked_id, "COMPLETED",
-                at_utc="2026-12-27T01:24:00Z",
+                at_utc=NEXT_TIME,
             )
 
     def test_transition_cannot_move_time_backwards(self):
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 self.registry, self.active_id, "VALIDATING",
-                at_utc="2026-12-26T00:00:00Z",
+                at_utc=EARLIER_TIME,
             )
 
     def test_unknown_project_is_rejected(self):
         with self.assertRaises(KeyError):
             transition_project(
                 self.registry, "20261227-999999-999", "ACTIVE",
-                at_utc="2026-12-27T01:24:00Z",
+                at_utc=NEXT_TIME,
             )
 
     def test_dispatch_prefers_existing_active_work_and_is_read_only(self):
@@ -134,7 +156,7 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         project["independent_work"] = None
         project["archive_reason"] = None
         self.registry["projects"].append(project)
-        self.registry["generated_at_utc"] = "2026-12-27T01:24:00Z"
+        self.registry["generated_at_utc"] = NEXT_TIME
         validate_registry(self.registry)
         self.assertIsNone(select_next_project(self.registry))
 
