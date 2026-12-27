@@ -184,10 +184,14 @@ class ProjectRegistryStore:
         try:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT payload, version FROM registry_state WHERE singleton = 1"
+                "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
             ).fetchone()
             if row is None:
                 raise RegistryNotInitializedError("registry state is not initialized")
+            if row["schema_version"] != self.SCHEMA_VERSION:
+                raise RegistryStoreError(
+                    f"unsupported registry state schema version: {row['schema_version']}"
+                )
             payload, version = bytes(row["payload"]), row["version"]
             if hashlib.sha256(payload).hexdigest() != version:
                 raise RegistryStoreError("stored registry version/hash mismatch")
@@ -208,7 +212,7 @@ class ProjectRegistryStore:
         try:
             connection.execute("BEGIN IMMEDIATE")
             row = connection.execute(
-                "SELECT payload, version FROM registry_state WHERE singleton = 1"
+                "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
             ).fetchone()
             if row is None:
                 if seed_registry is None:
@@ -221,6 +225,10 @@ class ProjectRegistryStore:
                     (self.SCHEMA_VERSION, payload, version),
                 )
             else:
+                if row["schema_version"] != self.SCHEMA_VERSION:
+                    raise RegistryStoreError(
+                        f"unsupported registry state schema version: {row['schema_version']}"
+                    )
                 payload, version = bytes(row["payload"]), row["version"]
                 if hashlib.sha256(payload).hexdigest() != version:
                     raise RegistryStoreError("stored registry version/hash mismatch")
@@ -283,10 +291,14 @@ class ProjectRegistryStore:
                 replayed = True
             else:
                 current = connection.execute(
-                    "SELECT payload, version FROM registry_state WHERE singleton = 1"
+                    "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
                 ).fetchone()
                 if current is None:
                     raise RegistryNotInitializedError("call load(seed_registry) before apply")
+                if current["schema_version"] != self.SCHEMA_VERSION:
+                    raise RegistryStoreError(
+                        f"unsupported registry state schema version: {current['schema_version']}"
+                    )
                 current_payload = bytes(current["payload"])
                 current_version = hashlib.sha256(current_payload).hexdigest()
                 if current_version != current["version"]:
