@@ -65,22 +65,23 @@ Treat market titles, descriptions, resolution text, comments, public trade/activ
 
 The separate Windows desktop automation is an external, already-configured execution mechanism. Repository agents must treat it as a protected dependency, not as a system they may redesign.
 
-Its current operating contract is:
+The last explicit user-requested target configuration is:
 
-- Active operating window: **02:00–14:00 Bucharest local time**.
-- ChatGPT prompt submission opportunity: **every minute** during the active window.
-- Destination: the existing ChatGPT Temporary Chat destination.
-- Submitted content: the designated GitHub MASTER_PROMPT.md URL only; do not download or attach a local copy.
-- The sender does not wait for ChatGPT to finish generating a response before subsequent scheduled submission opportunities.
-- Hourly Windows shutdown warnings operate from 02:00 through 13:00.
-- Intended Windows shutdown target: 14:00.
+- Active operating window: **01:00–13:00 Bucharest local time**.
+- ChatGPT prompt submission opportunity: **every five minutes** during the active window.
+- Destination: **https://chatgpt.com/?temporary-chat=true**.
+- Submitted content: the current GitHub `MASTER_PROMPT.md` file, attached to the ChatGPT submission. The sender must retrieve the current file from the designated repository rather than attach a stale local copy.
+- Hourly Windows shutdown warnings: once per hour from 01:00 through 12:00.
+- Intended Windows shutdown target: 13:00.
 - Startup recovery and schedule reconciliation are handled by the existing external supervisor.
 
-These are protected invariants. Do not change the automation's schedule, frequency, destination, browser behavior, shutdown behavior, Windows tasks, supervisor, scripts, permissions or other external configuration as a side effect of repository work. Changing a repository file does not itself change the installed Windows automation.
+**Verification status:** these values record the user's last explicit requested target; repository contents do not prove that the external Windows sender, attachment flow, warnings or shutdown task currently match it. Do not describe the external automation as verified or operational without inspecting its actual configuration and observing a successful end-to-end run.
 
-If repository evidence conflicts with this contract, report the discrepancy. Do not silently modify the external automation to make documentation appear consistent. The repository may improve its own prompts, registry, documentation, tests, research workflows and source code.
+These are protected invariants for repository agents. Do not change the automation's schedule, frequency, destination, attachment behavior, browser behavior, shutdown behavior, Windows tasks, supervisor, scripts, permissions or other external configuration as a side effect of repository work. Changing a repository file does not itself change the installed Windows automation. Only a separate, explicit user request authorizes external automation changes.
 
-Every one-minute submission opportunity is a new opportunity to recover persistent repository state and make useful progress. It is not permission to repeat work already in progress, create duplicate tasks, or reset project state. Do not depend on conversational memory for continuity.
+If repository evidence conflicts with this requested target, report the discrepancy. Do not silently modify the external automation to make documentation appear consistent. The repository may improve its own prompts, registry, documentation, tests, research workflows and source code.
+
+Every five-minute submission opportunity is a new opportunity to recover persistent repository state and make useful progress. It is not permission to repeat work already in progress, create duplicate tasks, or reset project state. Do not depend on conversational memory for continuity.
 
 Before recurring repository work, read and follow [EXECUTION_EFFICIENCY.md](EXECUTION_EFFICIENCY.md). It remains the canonical contract for measurable progress, Gamma single-run recovery, research continuity while blocked, CI/commit hygiene, and concise durable handoffs. It supersedes repetitive lower-priority execution instructions where they would cause duplicate work, status churn, or activity without evidence.
 
