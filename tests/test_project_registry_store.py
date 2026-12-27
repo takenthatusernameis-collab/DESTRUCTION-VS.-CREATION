@@ -14,6 +14,7 @@ from paper_factory.project_registry_store import (
     ProjectRegistryStore,
     RegistryConflictError,
     RegistryStoreError,
+    SnapshotRecoveryError,
     canonical_registry_bytes,
     registry_version,
 )
@@ -111,6 +112,29 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertTrue(replay.replayed)
         self.assertTrue(self.snapshot.exists())
         self.assertEqual(json.loads(self.snapshot.read_text()), self.candidate)
+
+    def test_snapshot_failure_after_commit_is_recovered_by_same_operation_id(self):
+        original_snapshot = self.store._atomic_snapshot
+
+        def fail_snapshot(_payload):
+            raise OSError("simulated snapshot failure after database commit")
+
+        self.store._atomic_snapshot = fail_snapshot
+        with self.assertRaises(SnapshotRecoveryError):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="commit-before-acknowledgement",
+            )
+        self.store._atomic_snapshot = original_snapshot
+
+        restarted = ProjectRegistryStore(self.database, self.snapshot)
+        replay = restarted.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="commit-before-acknowledgement",
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.registry, self.candidate)
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate)
 
     def test_invalid_candidate_does_not_partially_write(self):
         invalid = copy.deepcopy(self.candidate)
