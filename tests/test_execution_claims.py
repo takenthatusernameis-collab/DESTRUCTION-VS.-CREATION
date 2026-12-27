@@ -84,6 +84,10 @@ class ExecutionLedgerTests(unittest.TestCase):
                 operation_id="stale-canonical", owner_role="research", now_utc=T0,
             )
 
+    def test_active_task_limit_is_persisted_and_cannot_drift_between_workers(self):
+        with self.assertRaisesRegex(Exception, "already configured as 1"):
+            ExecutionLedger(self.database, max_active_tasks=2)
+
     def test_global_single_flight_limit_rejects_second_claim(self):
         self.claim()
         with self.assertRaises(ClaimConflictError):
