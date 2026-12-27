@@ -118,6 +118,23 @@ class GammaCliTests(unittest.TestCase):
             self.assertTrue(all(item["status"] == "not_started"
                                 for item in summary["partitions"]))
 
+    def test_summary_existing_database_uses_read_only_connection(self):
+        from paper_factory.gamma_cli import write_progress_summary
+        from paper_factory.gamma_store import GammaDiscoveryStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "catalogue.sqlite"
+            progress = Path(tmp) / "progress.json"
+            GammaDiscoveryStore(database)  # initialize the real schema
+            before = database.stat().st_mtime_ns
+            summary = write_progress_summary(database, progress)
+            after = database.stat().st_mtime_ns
+
+            self.assertTrue(summary["database_available"])
+            self.assertEqual(before, after)
+            self.assertTrue(database.is_file())
+            self.assertTrue(progress.is_file())
+
     def test_summary_only_missing_database_fails_without_creating_source_or_report(self):
         from paper_factory.gamma_cli import main
 
