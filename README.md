@@ -338,3 +338,8 @@ The canonical project index is now defined in `PROJECT_REGISTRY.json`, with its 
 **Orchestration is not operational yet.** The registry is an initial durable index; lifecycle transition enforcement, conflict-safe write automation, a read-only task dispatcher, restart/idempotency behavior, stale-state recovery and independent validation remain unfinished. The registry's conservative project/task limits are guardrails, not targets; compute and API consumption remain unmetered and are explicitly recorded as unknown.
 
 Gamma recovery remains blocked pending the next natural scheduled run and an independently inspectable artifact. Issue #11's no-dispatch/no-rerun/no-cancel and no-workflow-control-change boundaries remain in force. CLOB integration and paper exposure remain disabled until all catalogue acceptance criteria pass.
+
+
+### Exact-main verification — project registry bootstrap (2026-12-27)
+
+PR [#18](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/18) was merged as `ac9d90c9dacd3ae44ea0c89397bb66d65d4443d4f682393e08f03fdd423057f8`. Exact-main Foundation run [52037013698](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52037013698) passed on that SHA: source/test compilation succeeded and **262 unit tests passed**. This verifies the registry bootstrap and its contract tests only; the lifecycle engine, conflict-safe writer and read-only dispatcher remain unimplemented, so orchestration is not operational.
