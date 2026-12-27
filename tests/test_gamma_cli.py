@@ -7,7 +7,6 @@ from paper_factory.gamma_cli import (
     GAMMA_MAX_RESPONSE_BYTES,
     build_gamma_adapter,
     run_and_write_report,
-    write_progress_summary,
     write_report_atomic,
 )
 
@@ -106,7 +105,9 @@ class GammaCliTests(unittest.TestCase):
             self.assertEqual(result, 0)
             summary = json.loads(progress.read_text(encoding="utf-8"))
             self.assertEqual(summary["partition_count"], 8)
+            self.assertEqual(summary["present_partition_count"], 0)
             self.assertEqual(summary["started_partition_count"], 0)
+            self.assertEqual(summary["invalid_checkpoint_count"], 0)
             self.assertEqual(summary["checkpoint_complete_partition_count"], 0)
             self.assertFalse(summary["ingestion_complete"])
             self.assertFalse(summary["conflict_free_complete"])
