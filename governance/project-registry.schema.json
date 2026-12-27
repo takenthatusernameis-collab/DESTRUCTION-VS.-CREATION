@@ -5,13 +5,23 @@
   "description": "Canonical index of persistent factory projects. Cross-record uniqueness and reference integrity are enforced by tests in addition to this schema.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema_version", "generated_at_utc", "projects"],
+  "required": [
+    "schema_version",
+    "generated_at_utc",
+    "projects"
+  ],
   "properties": {
-    "schema_version": { "const": 1 },
-    "generated_at_utc": { "$ref": "#/$defs/utc_timestamp" },
+    "schema_version": {
+      "const": 1
+    },
+    "generated_at_utc": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
     "projects": {
       "type": "array",
-      "items": { "$ref": "#/$defs/project" },
+      "items": {
+        "$ref": "#/$defs/project"
+      },
       "x-unique-by": "project_id"
     }
   },
@@ -31,23 +41,68 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "project_id", "title", "objective", "created_at_utc", "updated_at_utc",
-        "status", "priority", "project_type", "parent_project_id", "dependencies",
-        "next_action", "acceptance_criteria", "last_progress_at_utc",
-        "last_execution_id", "owner_role", "branch", "evidence_paths",
-        "risk_level", "resource_budget", "archive_reason"
+        "project_id",
+        "title",
+        "objective",
+        "created_at_utc",
+        "updated_at_utc",
+        "status",
+        "priority",
+        "project_type",
+        "parent_project_id",
+        "dependencies",
+        "next_action",
+        "acceptance_criteria",
+        "last_progress_at_utc",
+        "last_execution_id",
+        "owner_role",
+        "branch",
+        "evidence_paths",
+        "risk_level",
+        "resource_budget",
+        "archive_reason",
+        "blocker",
+        "independent_work"
       ],
       "properties": {
-        "project_id": { "$ref": "#/$defs/project_id" },
-        "title": { "type": "string", "minLength": 1 },
-        "objective": { "type": "string", "minLength": 1 },
-        "created_at_utc": { "$ref": "#/$defs/utc_timestamp" },
-        "updated_at_utc": { "$ref": "#/$defs/utc_timestamp" },
+        "project_id": {
+          "$ref": "#/$defs/project_id"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "objective": {
+          "type": "string",
+          "minLength": 1
+        },
+        "created_at_utc": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "updated_at_utc": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
         "status": {
           "type": "string",
-          "enum": ["PROPOSED", "READY", "ACTIVE", "BLOCKED", "VALIDATING", "COMPLETED", "ARCHIVED"]
+          "enum": [
+            "PROPOSED",
+            "READY",
+            "ACTIVE",
+            "BLOCKED",
+            "VALIDATING",
+            "COMPLETED",
+            "ARCHIVED"
+          ]
         },
-        "priority": { "type": "string", "enum": ["P0", "P1", "P2", "P3"] },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3"
+          ]
+        },
         "project_type": {
           "type": "string",
           "enum": [
@@ -61,36 +116,162 @@
           ]
         },
         "parent_project_id": {
-          "anyOf": [{ "$ref": "#/$defs/project_id" }, { "type": "null" }]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/project_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "dependencies": {
           "type": "array",
-          "items": { "$ref": "#/$defs/project_id" },
+          "items": {
+            "$ref": "#/$defs/project_id"
+          },
           "uniqueItems": true
         },
-        "next_action": { "type": "string", "minLength": 1 },
+        "next_action": {
+          "type": "string",
+          "minLength": 1
+        },
         "acceptance_criteria": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "minLength": 1 }
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         },
-        "last_progress_at_utc": { "$ref": "#/$defs/utc_timestamp" },
-        "last_execution_id": { "type": "string", "minLength": 1 },
-        "owner_role": { "type": "string", "minLength": 1 },
-        "branch": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] },
+        "last_progress_at_utc": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "last_execution_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "owner_role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "evidence_paths": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "string", "minLength": 1 },
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
           "uniqueItems": true
         },
-        "risk_level": { "type": "string", "enum": ["low", "medium", "high", "critical"] },
+        "risk_level": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        },
         "resource_budget": {
           "type": "object",
           "description": "Project-specific limits and explicitly unmeasured resource categories."
         },
-        "archive_reason": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }] }
-      }
+        "archive_reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocker": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "independent_work": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "BLOCKED"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "blocker": {
+                "type": "string",
+                "minLength": 1
+              },
+              "independent_work": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "not": {
+                  "const": "BLOCKED"
+                }
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "blocker": {
+                "type": "null"
+              },
+              "independent_work": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }
