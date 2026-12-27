@@ -92,10 +92,11 @@ def run_and_write_report(
 
 def write_progress_summary(
     database_path: str | Path, progress_report_path: str | Path,
+    *, page_size: int = 100,
 ) -> dict[str, Any]:
     """Write an atomic read-only summary of all durable partition checkpoints."""
     store = GammaDiscoveryStore(database_path)
-    payload = store.progress_summary()
+    payload = store.progress_summary(page_size=page_size)
     write_report_atomic(progress_report_path, payload)
     return payload
 
@@ -125,7 +126,9 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.summary_only:
         try:
-            summary = write_progress_summary(args.database, args.progress_report)
+            summary = write_progress_summary(
+                args.database, args.progress_report, page_size=args.page_size,
+            )
         except Exception as exc:
             print(f"Gamma progress summary failed: {type(exc).__name__}: {exc}",
                   file=sys.stderr)
@@ -159,7 +162,9 @@ def main(argv: list[str] | None = None) -> int:
         # Preserve a summary even when the scan fails; the SQLite checkpoint
         # remains the restart source and the success report is left untouched.
         try:
-            write_progress_summary(args.database, args.progress_report)
+            write_progress_summary(
+                args.database, args.progress_report, page_size=args.page_size,
+            )
         except Exception as summary_exc:
             print(
                 f"Gamma progress summary failed: {type(summary_exc).__name__}: {summary_exc}",
@@ -173,7 +178,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        summary = write_progress_summary(args.database, args.progress_report)
+        summary = write_progress_summary(
+            args.database, args.progress_report, page_size=args.page_size,
+        )
     except Exception as exc:
         print(f"Gamma progress summary failed: {type(exc).__name__}: {exc}",
               file=sys.stderr)
