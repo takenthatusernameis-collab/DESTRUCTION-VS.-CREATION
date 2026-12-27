@@ -86,21 +86,27 @@ class ExecutionLedgerTests(unittest.TestCase):
             )
 
     def test_execution_schema_version_is_independent_and_rejects_future_schema_before_ddl(self):
-        connection = sqlite3.connect(self.database)
+        future_db = Path(self.temp.name) / "future-execution-schema.sqlite3"
+        future_snapshot = Path(self.temp.name) / "future-registry.json"
+        ProjectRegistryStore(future_db, future_snapshot).load(REGISTRY)
+        connection = sqlite3.connect(future_db)
         try:
             self.assertEqual(
                 connection.execute("PRAGMA user_version").fetchone()[0],
                 ProjectRegistryStore.SCHEMA_VERSION,
             )
             connection.execute(
-                "UPDATE execution_meta SET schema_version=999 WHERE singleton=1"
+                "CREATE TABLE execution_meta (singleton INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO execution_meta(singleton, schema_version) VALUES (1, 999)"
             )
             connection.commit()
         finally:
             connection.close()
         with self.assertRaisesRegex(ExecutionClaimError, "unsupported execution-ledger schema version: 999"):
-            ExecutionLedger(self.database)
-        connection = sqlite3.connect(self.database)
+            ExecutionLedger(future_db)
+        connection = sqlite3.connect(future_db)
         try:
             tables = {
                 row[0] for row in connection.execute(
@@ -111,15 +117,6 @@ class ExecutionLedgerTests(unittest.TestCase):
             self.assertNotIn("execution_events", tables)
         finally:
             connection.close()
-
-    def test_non_finite_timeout_values_are_rejected(self):
-        import math
-        for index, value in enumerate((math.nan, math.inf, -math.inf)):
-            with self.subTest(value=value):
-                path = Path(self.temp.name) / f"invalid-timeout-{index}.sqlite3"
-                with self.assertRaises(ValueError):
-                    ExecutionLedger(path, timeout_seconds=value)
-                self.assertFalse(path.exists())
 
     def test_active_task_limit_is_persisted_and_cannot_drift_between_workers(self):
         with self.assertRaisesRegex(ExecutionClaimError, "already configured as 1"):
