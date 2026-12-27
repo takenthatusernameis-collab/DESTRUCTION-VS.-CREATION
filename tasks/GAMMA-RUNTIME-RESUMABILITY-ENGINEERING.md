@@ -132,3 +132,19 @@ Public Gamma HTTPS GET only. No authenticated Polymarket access, wallet, signing
 4. Use measured request latency, HTTP status/Retry-After, compressed/decompressed sizes, records/page, adaptive retries, page parsing time, checkpoint/receipt serialization size/time and SQLite transaction time to isolate the actual bottleneck. Do not introduce parallel partition ingestion without separate rate-limit and correctness evidence.
 5. Keep issue #11 open and CLOB/paper exposure blocked until the independently inspected database passes every acceptance criterion. If the current run is already complete and accepted, document that exact evidence and avoid unnecessary repeat ingestion.
 
+
+
+
+## Verified historical bottleneck evidence — 2026-12-27 06:58 UTC
+
+The previously retained artifact from run [51315061688](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51315061688) was downloaded and inspected as a copy. Its SQLite integrity check is `ok`; foreign-key check is empty. It contains only `events:v1:closed=0:limit=100`: 35 contiguous pages, 3,500 unique events, zero rejected/duplicate rows, no markets/tokens/links, and an incomplete checkpoint. Every raw page hash, receipt hash/counter, cursor link and checkpoint page-hash/cursor reference reconciles. This artifact is a valid partial historical checkpoint, not current state or catalogue acceptance.
+
+Historical run logs establish this cache chain:
+- 51313896543 restored `polymarket-gamma-Linux-51313663051-1`.
+- 51314222693 restored `polymarket-gamma-Linux-51313896543-1`.
+- 51315061688 restored `polymarket-gamma-Linux-51314222693-1`.
+
+Thus unique per-run keys plus restore-prefix selection did select the preceding saved cache in this historical sequence. This does not yet prove which exact key or contents active run #52069870075 restored; inspect its restore-step log after terminal status. The direct Actions cache-list endpoint is not exposed by the current GitHub connector (HTTP 400 allowlist rejection).
+
+The historical scan in run 51314222693 failed after about 38 seconds because a nested events response exceeded the 50 MB decompressed-response ceiling at requested page size 100. Its transport error was generic at that historical revision. Run 51315061688 then failed compilation with an indentation error and skipped scanning, but re-saved/re-exported the existing partial checkpoint. Current main has adaptive same-cursor reduction; PR #45 adds measurement and durable successful-page attempt history. Keep the 50 MB ceiling.
+
