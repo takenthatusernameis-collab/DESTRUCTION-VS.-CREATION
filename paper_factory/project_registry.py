@@ -17,6 +17,12 @@ STATUSES = {
     "PROPOSED", "READY", "ACTIVE", "BLOCKED",
     "VALIDATING", "COMPLETED", "ARCHIVED",
 }
+PROJECT_TYPES = {
+    "research", "data-acquisition", "strategy-validation",
+    "accounting-paper-execution", "infrastructure-reliability",
+    "independent-validation", "documentation-integration",
+}
+RISK_LEVELS = {"low", "medium", "high", "critical"}
 PRIORITIES = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 REQUIRED_PROJECT_FIELDS = {
     "project_id", "title", "objective", "created_at_utc", "updated_at_utc",
@@ -109,6 +115,13 @@ def validate_registry(registry: Mapping[str, Any]) -> None:
             raise RegistryValidationError(f"{prefix}.status is invalid")
         if project["priority"] not in PRIORITIES:
             raise RegistryValidationError(f"{prefix}.priority is invalid")
+        if not isinstance(project["project_type"], str) or project["project_type"] not in PROJECT_TYPES:
+            raise RegistryValidationError(f"{prefix}.project_type is invalid")
+        branch = project["branch"]
+        if branch is not None and (not isinstance(branch, str) or not branch.strip()):
+            raise RegistryValidationError(f"{prefix}.branch must be a non-empty string or null")
+        if not isinstance(project["risk_level"], str) or project["risk_level"] not in RISK_LEVELS:
+            raise RegistryValidationError(f"{prefix}.risk_level is invalid")
         for field in ("created_at_utc", "updated_at_utc", "last_progress_at_utc"):
             _utc(project[field], f"{prefix}.{field}")
         created = _utc(project["created_at_utc"], f"{prefix}.created_at_utc")

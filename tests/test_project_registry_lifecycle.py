@@ -2,6 +2,7 @@
 
 import copy
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 import unittest
 
@@ -21,6 +22,8 @@ REGISTRY = json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8
 class ProjectRegistryLifecycleTests(unittest.TestCase):
     def setUp(self):
         self.registry = copy.deepcopy(REGISTRY)
+        self.base_time = datetime.fromisoformat(self.registry["generated_at_utc"].replace("Z", "+00:00"))
+        self.transition_time = (self.base_time + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.active_id = self.registry["projects"][0]["project_id"]
         self.blocked_id = self.registry["projects"][1]["project_id"]
 
@@ -33,7 +36,7 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
             self.registry,
             self.active_id,
             "VALIDATING",
-            at_utc="2026-12-27T01:24:00Z",
+            at_utc=self.transition_time,
         )
         self.assertEqual(self.registry, original)
         changed = next(p for p in result["projects"] if p["project_id"] == self.active_id)
@@ -48,13 +51,13 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 self.registry, self.active_id, "BLOCKED",
-                at_utc="2026-12-27T01:24:00Z",
+                at_utc=self.transition_time,
             )
 
     def test_blocked_transition_persists_blocker_and_independent_work(self):
         result = transition_project(
             self.registry, self.active_id, "BLOCKED",
-            at_utc="2026-12-27T01:24:00Z",
+            at_utc=self.transition_time,
             blocker="External data dependency unavailable.",
             independent_work="Continue deterministic local validation.",
         )
@@ -67,26 +70,26 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 self.registry, self.active_id, "ARCHIVED",
-                at_utc="2026-12-27T01:24:00Z",
+                at_utc=self.transition_time,
             )
 
     def test_terminal_archived_project_cannot_reopen(self):
         result = transition_project(
             self.registry, self.active_id, "ARCHIVED",
-            at_utc="2026-12-27T01:24:00Z",
+            at_utc=self.transition_time,
             archive_reason="Superseded after verified completion.",
         )
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 result, self.active_id, "READY",
-                at_utc="2026-12-27T01:21:00Z",
+                at_utc=self.registry["generated_at_utc"],
             )
 
     def test_invalid_transition_is_rejected(self):
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 self.registry, self.blocked_id, "COMPLETED",
-                at_utc="2026-12-27T01:24:00Z",
+                at_utc=self.transition_time,
             )
 
     def test_transition_cannot_move_time_backwards(self):
@@ -100,7 +103,7 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         with self.assertRaises(KeyError):
             transition_project(
                 self.registry, "20261227-999999-999", "ACTIVE",
-                at_utc="2026-12-27T01:24:00Z",
+                at_utc=self.transition_time,
             )
 
     def test_dispatch_prefers_existing_active_work_and_is_read_only(self):
@@ -134,7 +137,7 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         project["independent_work"] = None
         project["archive_reason"] = None
         self.registry["projects"].append(project)
-        self.registry["generated_at_utc"] = "2026-12-27T01:24:00Z"
+        self.registry["generated_at_utc"] = self.transition_time
         validate_registry(self.registry)
         self.assertIsNone(select_next_project(self.registry))
 
