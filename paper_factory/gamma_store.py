@@ -529,7 +529,9 @@ class GammaDiscoveryStore:
                             })
                     partitions.append(item)
 
+        present_count = sum(item["status"] != "not_started" for item in partitions)
         started = sum(item["checkpoint_valid"] for item in partitions)
+        invalid_count = sum(item["status"] == "invalid_checkpoint" for item in partitions)
         complete_count = sum(item["checkpoint_complete"] for item in partitions)
         rejected_total = sum(item["rejected_records"] for item in partitions)
         return {
@@ -539,11 +541,13 @@ class GammaDiscoveryStore:
             "database_path": str(self.database_path),
             "progress_only": True,
             "partition_count": len(partitions),
+            "present_partition_count": present_count,
             "started_partition_count": started,
+            "invalid_checkpoint_count": invalid_count,
             "checkpoint_complete_partition_count": complete_count,
             "rejected_records_total": rejected_total,
             "ingestion_complete": len(partitions) == 8 and complete_count == 8,
-            "all_partitions_clean": (
+            "all_partitions_rejection_free": (
                 len(partitions) == 8 and complete_count == 8 and rejected_total == 0
             ),
             "conflict_free_complete": False,
