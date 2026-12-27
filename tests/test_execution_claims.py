@@ -175,7 +175,7 @@ class ExecutionLedgerTests(unittest.TestCase):
         with self.assertRaises(ClaimTransitionError):
             self.ledger.finish(
                 execution.execution_id, operation_id="late-complete", status="COMPLETED",
-                now_utc="2026-12-27T02:00:05Z",
+                now_utc="2026-12-27T02:00:05Z", evidence_refs=["tests/report.txt"],
             )
 
     def test_heartbeat_extends_lease_and_rejects_time_regression(self):
