@@ -102,10 +102,9 @@ def write_progress_summary(
             f"Gamma checkpoint database does not exist: {database}; "
             "summary-only mode will not create or initialize it"
         )
-    # Bypass the normal writer constructor: it creates directories, enables WAL,
-    # and initializes schema. A summary must inspect an existing DB read-only.
-    store = GammaDiscoveryStore.__new__(GammaDiscoveryStore)
-    store.database_path = database
+    # The explicit read-only constructor uses SQLite URI mode=ro and never
+    # initializes schema, changes journal mode, or creates a missing database.
+    store = GammaDiscoveryStore(database, read_only=True)
     payload = store.progress_summary(page_size=page_size)
     write_report_atomic(progress_report_path, payload)
     return payload
