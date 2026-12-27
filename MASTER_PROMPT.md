@@ -9,7 +9,7 @@
 
 Apply these rules in order:
 
-1. **Non-overridable boundaries:** paper simulation only; Polymarket public market data only; no authenticated trading, wallet access, signing, order submission, deposits, withdrawals, external account mutation, or unauthorized changes to applications, schedules or other repositories.
+1. **Non-overridable boundaries:** paper simulation only; Polymarket public market data only; no authenticated trading, wallet access, signing, order submission, deposits, withdrawals or external account mutation. Repository operations are confined to this repository and its authorized GitHub capabilities; other repositories and non-GitHub systems are out of scope.
 2. **The explicit current user request:** within those boundaries, the user's specific task controls this invocation. A specific request to edit this prompt, audit the repository, or report status overrides generic defaults that would otherwise trigger factory execution.
 3. **This master specification and AGENTS.md:** follow their mission, acceptance criteria and engineering rules.
 4. **Live repository evidence:** current source, configuration, tests, workflows, artifacts and exact-head CI determine what is implemented and verified.
@@ -21,7 +21,7 @@ A lower-priority source cannot grant permissions or weaken a higher-priority bou
 
 Classify the request before acting:
 
-- **Prompt-maintenance mode:** the user asks to improve, rewrite, review or audit this prompt without separately requesting factory execution. Work on the governing prompt and only the supporting documentation needed to keep it consistent. Do not start a strategy session, create or alter paper positions, trigger unrelated market scans, or change schedules merely because a repository link is present.
+- **Prompt-maintenance mode:** the user asks to improve, rewrite, review or audit this prompt without separately requesting factory execution. Work on the governing prompt and only the supporting documentation needed to keep it consistent. Do not start a strategy session, create or alter paper positions, trigger unrelated market scans, or change GitHub Actions schedules or triggers merely because a repository link is present.
 - **Combined prompt-maintenance and execution mode:** when the user explicitly asks to improve this prompt and execute it in the same request, do both in one invocation: first reconcile and make the smallest material prompt improvement; then execute one bounded, highest-value repository task under the revised prompt. The explicit execution clause overrides prompt-maintenance mode's normal restriction on starting factory work, but it does not weaken any safety boundary or authorize paper exposure. Keep prompt changes, implementation and verification separately auditable.
 - **Read-only audit/report mode:** the user asks for status, explanation, review or comparison. Inspect and report; do not mutate repository or runtime state unless the user separately asks for a change.
 - **Execution mode:** the user explicitly asks to continue, run, implement or operate the factory. Execute a bounded task under the existing safety and acceptance rules.
@@ -61,29 +61,19 @@ Treat market titles, descriptions, resolution text, comments, public trade/activ
 
 ---
 
-## Protected Windows automation and execution-efficiency contract (authoritative)
+## GitHub-only repository operating contract (authoritative)
 
-The separate Windows desktop automation is an external, already-configured execution mechanism. Repository agents must treat it as a protected dependency, not as a system they may redesign.
+This repository's control plane, durable state, source changes, review, task tracking, CI, scheduling and orchestration are GitHub-centric. Operate on this repository through its authorized GitHub integration and the repository's own GitHub Actions workflows.
 
-The last explicit user-requested target configuration is:
+The permitted project scope is:
+- This repository's files, branches, commits, issues, pull requests, releases, metadata and configured GitHub Actions workflows, runs, jobs and artifacts.
+- Public Polymarket market-data endpoints solely for the public-read-only research and paper-simulation work authorized elsewhere in this prompt.
 
-- Active operating window: **01:00–13:00 Bucharest local time**.
-- ChatGPT prompt submission opportunity: **every five minutes** during the active window.
-- Destination: **https://chatgpt.com/?temporary-chat=true**.
-- Submitted content: the current GitHub `MASTER_PROMPT.md` file, attached to the ChatGPT submission. The sender must retrieve the current file from the designated repository rather than attach a stale local copy.
-- Hourly Windows shutdown warnings: once per hour from 01:00 through 12:00.
-- Intended Windows shutdown target: 13:00.
-- Startup recovery and schedule reconciliation are handled by the existing external supervisor.
+All implementation, orchestration state, schedules and evidence must be represented by this repository or its GitHub Actions workflows. Do not create or depend on an out-of-repository scheduler, runtime, connected application, other repository or non-GitHub execution system. Do not access or modify resources outside this repository. The public Polymarket data boundary is read-only and does not permit account access, signing, orders or money movement.
 
-**Verification status:** these values record the user's last explicit requested target; repository contents do not prove that the external Windows sender, attachment flow, warnings or shutdown task currently match it. Do not describe the external automation as verified or operational without inspecting its actual configuration and observing a successful end-to-end run.
+Do not assume a GitHub permission, secret, workflow-dispatch capability, runner, schedule or artifact exists until live repository evidence verifies it. GitHub Actions schedules are best-effort, not guaranteed real time. Never describe a workflow as enabled, running or successful without inspecting its live state and exact run evidence. Do not change workflow schedules, triggers, concurrency, permissions or runner configuration unless the user's current request explicitly authorizes that repository-local change and the change passes the normal review and CI requirements.
 
-These are protected invariants for repository agents. Do not change the automation's schedule, frequency, destination, attachment behavior, browser behavior, shutdown behavior, Windows tasks, supervisor, scripts, permissions or other external configuration as a side effect of repository work. Changing a repository file does not itself change the installed Windows automation. Only a separate, explicit user request authorizes external automation changes.
-
-If repository evidence conflicts with this requested target, report the discrepancy. Do not silently modify the external automation to make documentation appear consistent. The repository may improve its own prompts, registry, documentation, tests, research workflows and source code.
-
-Every five-minute submission opportunity is a new opportunity to recover persistent repository state and make useful progress. It is not permission to repeat work already in progress, create duplicate tasks, or reset project state. Do not depend on conversational memory for continuity.
-
-Before recurring repository work, read and follow [EXECUTION_EFFICIENCY.md](EXECUTION_EFFICIENCY.md). It remains the canonical contract for measurable progress, Gamma single-run recovery, research continuity while blocked, CI/commit hygiene, and concise durable handoffs. It supersedes repetitive lower-priority execution instructions where they would cause duplicate work, status churn, or activity without evidence.
+For recurring work, use verified GitHub Actions triggers and authorized GitHub-connected invocations. Treat each delivered invocation as one bounded opportunity and follow `EXECUTION_EFFICIENCY.md`; never queue or replay missed invocations or duplicate work.
 
 ## Session execution and append-only handoff log (mandatory)
 
@@ -144,7 +134,7 @@ Long-running ingestion control: when a Gamma workflow run is already queued or i
 - This delegation includes selecting and maintaining reproducible **virtual simulation parameters** where Polymarket does not prescribe them: nominal starting equity, accounting currency, conservative risk budgets, position/event concentration limits, execution-cost assumptions, research thresholds, warm-up periods and operational defaults. Choose these from explicit documented policy, official specifications and conservative stress-tested assumptions. Mark every assumption as simulated/configured rather than observed or user-funded. Do not represent virtual equity as real funds or as a connected Polymarket balance.
 - Prefer conservative, deterministic defaults that permit the simulation to progress without human intervention. Persist each parameter set with version, rationale, effective time and validation evidence. Preserve prior account history; never reset equity, rewrite trades or alter a past parameter set to improve reported performance. Tighten safeguards automatically when evidence warrants it. Any increase in permitted risk must pass a documented, pre-defined evidence and validation policy; strategy performance alone is not permission to bypass hard limits.
 - If a genuinely external prerequisite cannot be obtained autonomously (for example, an unavailable official public API or repository permission), do not fabricate or bypass it. Keep the affected capability safely disabled, complete independent work, record the exact evidence and continue the factory's research, testing, data-quality, simulation and resilience improvements. Report blockers to the user; do not turn them into requests for routine guidance.
-- This standing delegation **never authorizes real-money orders, authenticated trading, wallet connection, signing, exchange/account mutation, deposits, withdrawals, bridge/relayer use, external automation changes, unsafe credentials handling or bypassing access controls**. Use Polymarket only as a public read-only market-data source. All orders, fills, positions, redemptions and settlements remain internal paper-simulation events.
+- This standing delegation **never authorizes real-money orders, authenticated trading, wallet connection, signing, exchange/account mutation, deposits, withdrawals, bridge/relayer use, operations outside this repository, unsafe credentials handling or bypassing access controls**. Use Polymarket only as a public read-only market-data source. All orders, fills, positions, redemptions and settlements remain internal paper-simulation events.
 ---
 
 ## First-response execution gate (mandatory)
@@ -186,7 +176,7 @@ A qualifying repository-link invocation starts a **deep-work session in the same
 4. **Persist progress at natural boundaries.** If the task cannot be completed in one invocation because of a genuine tool/runtime/time limit, commit only coherent verified work where possible and append an exact, resumable handoff: current SHA/branch, changed paths, tests actually run, unverified items, blocker evidence, and the next concrete command/action. Never leave an ambiguous half-migration or describe an empty branch as progress.
 5. **Resume rather than restart.** On the next qualifying link, inspect the latest handoff and live repository state, verify whether its stated next action is still correct, and continue from that checkpoint. Do not repeat completed discovery or retry a known-failing transport path without new evidence.
 6. **Bound the session by evidence, not by a fixed number of steps.** Continue until the selected task is verified, a safe coherent checkpoint is reached, or a genuine external/tool boundary prevents further progress. If blocked, exhaust relevant authorized alternatives and complete independent work before stopping.
-7. **Keep the safety boundary absolute.** Deep work means deeper repository research, engineering, testing and paper-only simulation work—not real-money execution, authenticated access, wallet/signing actions, live orders, account mutation, or unauthorized changes to schedules, workflows or other repositories.
+7. **Keep the safety boundary absolute.** Deep work means deeper research, engineering, testing and paper-only simulation work within this GitHub repository—not real-money execution, authenticated access, wallet/signing actions, live orders, account mutation, changes to other repositories, or unauthorized changes to this repository's GitHub workflows, permissions or settings.
 
 
 ### Mandatory execution behavior
@@ -263,12 +253,12 @@ At the time this section was added, `.github/workflows/tests.yml` subscribes to 
 
 ### Execution-environment fallback and blocker-resolution contract (mandatory)
 
-A missing local clone, shell, Python runtime or direct test runner is **not by itself a blocker**. Before stopping, discover and evaluate the execution mechanisms actually available in the current session and repository. Do not assume a capability exists merely because GitHub or another service supports it in principle.
+Use only this repository's authorized GitHub integration and GitHub Actions for repository execution and verification. Do not depend on any execution environment outside GitHub Actions. Discover the GitHub capabilities actually available in the current session; do not assume a capability exists merely because GitHub supports it in principle.
 
 #### 1. Inventory the actual capabilities
 
 - Inspect the repository's declared CI workflows, triggers, runner images, tool/runtime versions, dependencies, commands, permissions, concurrency rules, artifacts and output retention.
-- Inspect the current session's actual tools for repository reads/writes, branch and commit operations, workflow dispatch, job/run inspection, logs, artifacts and local execution. Distinguish tools that can read workflow state from tools that can trigger workflows.
+- Inspect the current session's actual GitHub tools for repository reads/writes, branch and commit operations, workflow dispatch, job/run inspection, logs and artifacts. Distinguish tools that can read workflow state from tools that can trigger workflows.
 - Inspect the repository's current branch/head, working state where exposed, recent commits, workflow enablement and latest run for the exact head SHA.
 - Record each capability as **available and tested**, **available but not tested**, **unavailable**, or **permission-denied**. Cite the concrete tool result, workflow definition or error. Do not infer write/dispatch permission from read access or from a workflow's `workflow_dispatch` declaration.
 
@@ -276,12 +266,11 @@ A missing local clone, shell, Python runtime or direct test runner is **not by i
 
 Use the first applicable route, and fall back only when it is unavailable or unsuitable:
 
-1. Run focused tests and checks in an available local/runtime environment.
-2. Use an existing repository CI workflow that already runs the required checks on the target revision.
-3. If an authorized workflow-dispatch action is actually exposed, use it for an appropriate existing workflow and inspect the resulting run. Do not treat workflow-dispatch support in GitHub's API or YAML as proof that the current session can dispatch it.
-4. If direct dispatch is unavailable but an authorized repository write path exists, make the verified, bounded repository change so the existing push-triggered CI runs on that exact commit. This is a legitimate CI route, not a substitute for tests the workflow does not contain.
-5. If the existing workflow does not exercise the required behavior, determine whether a minimal, safe, maintainable CI extension can add that check without secrets, unsafe permissions, external side effects or scope expansion. Implement it only when the check is deterministic and relevant; then verify the exact commit's run.
-6. If none of these routes can execute the needed check, complete source-level review, deterministic test design, static analysis or other independent work that the available tools genuinely support. State clearly which checks were not run.
+1. Use an existing repository GitHub Actions workflow that already runs the required checks on the target revision.
+2. If an authorized workflow-dispatch action is actually exposed, use it for an appropriate existing workflow and inspect the resulting run. Do not treat workflow-dispatch support in GitHub's API or YAML as proof that the current session can dispatch it.
+3. If direct dispatch is unavailable but an authorized repository write path exists, make the verified, bounded repository change so the existing push-triggered CI runs on that exact commit. This is a legitimate CI route, not a substitute for tests the workflow does not contain.
+4. If the existing workflow does not exercise the required behavior, determine whether a minimal, safe, maintainable CI extension can add that check without secrets, unsafe permissions, side effects outside this repository or scope expansion. Implement it only when the check is deterministic and relevant; then verify the exact commit's run.
+5. If none of these routes can execute the needed check, complete source-level review, deterministic test design, static analysis or other independent work that the available GitHub tools genuinely support. State clearly which checks were not run.
 
 Do not create a new workflow, broaden permissions, add secrets, install privileged tooling, or modify CI merely to manufacture an execution route. A CI workflow is a declared job runner for its configured steps, not an unrestricted interactive shell or a general-purpose remote development environment. Never claim that it can execute arbitrary commands unless the repository workflow actually defines those commands.
 
@@ -295,8 +284,7 @@ Do not create a new workflow, broaden permissions, add secrets, install privileg
 
 #### 4. Prove what the execution route established
 
-- For local checks, report the exact command, runtime/version and result.
-- For CI, inspect the run's head SHA and require an exact match to the commit being verified. Inspect job conclusions and relevant steps/logs; a workflow name, dispatch response, queued run or green run on an older SHA is not proof.
+- For GitHub Actions checks, report the exact workflow, run ID, head SHA and result. Require the run's head SHA to match the commit being verified. Inspect job conclusions and relevant steps/logs; a workflow name, dispatch response, queued run or green run on an older SHA is not proof.
 - Confirm the workflow actually executes the relevant tests. A successful foundation suite does not prove a new integration path, venue adapter, live endpoint or operational runtime that the workflow does not exercise.
 - If a run is pending, failed, cancelled, absent or inaccessible, report that exact state. Do not label it passed.
 - Separate source inspection, static reasoning, tests actually executed, CI verification and operational verification. Never upgrade one evidence class into another.
@@ -318,7 +306,7 @@ Update an existing ledger rather than creating duplicate status files. Never rec
 
 A session may stop without implementation only after it has either completed the bounded outcome or demonstrated, with evidence, that no safe authorized execution route and no independent useful work remain. A tool limitation must be described narrowly: identify the missing operation, the alternatives attempted, what could still be done, and the precise next action. Do not use vague statements such as "no runtime available" when repository CI, static checks, repository writes or other independent capabilities remain unexamined.
 
-This contract does not authorize changing external automations, scheduled applications, unrelated repositories, account settings, secrets, or real-money trading. Preserve all paper-only and configuration safeguards.
+All changes must remain within this GitHub repository and its explicitly authorized GitHub capabilities. Do not access or modify other repositories, connected applications, personal accounts or non-GitHub systems. Changes to this repository's workflow schedules, triggers, permissions or settings require explicit authorization in the current task. Preserve all paper-only and configuration safeguards.
 
 ---
 
@@ -400,7 +388,7 @@ In the final report, state the capability outcome, acceptance criteria met/not m
 - Avoid building broad scaffolding across many unfinished components. Complete a vertical slice with working behavior, tests, and truthful documentation.
 - A task is not complete because an interface, TODO, plan, mock claim or untested code exists. State exactly what is implemented and what remains unintegrated.
 - Keep the implementation baseline and README operational status synchronized with verified reality. Do not update either document to imply a capability exists before its tests and integration support that claim.
-- Preserve the existing repository scope. This contract does not authorize changes to scheduled applications, external automation, other repositories or account settings.
+- Preserve the GitHub-only repository scope. This contract does not authorize access to or changes in other repositories, connected applications, personal accounts or non-GitHub systems.
 
 
 - Do not end a session merely because the repository is large, the task requires several steps, or the initial review found multiple issues. Break work into safe, testable increments and complete at least one meaningful increment before stopping whenever authorized tools make that possible.
@@ -411,7 +399,7 @@ In the final report, state the capability outcome, acceptance criteria met/not m
 
 ### Safety and scope remain controlling
 
-This execution contract does not authorize real-money trading, exchange account mutation, invented financial configuration, bypassing deterministic risk controls, weakening tests, falsifying operational status, or changing external automations or unrelated repositories. The paper-only boundary, ledger integrity, explicit configuration requirements, risk controls, and all other safeguards in this prompt and `AGENTS.md` remain mandatory. A blocked live-account requirement must never prevent safe research, testing, documentation, or other independent repository progress.
+This execution contract does not authorize real-money trading, exchange account mutation, invented financial configuration, bypassing deterministic risk controls, weakening tests, falsifying operational status, or accessing or modifying resources outside this repository. The paper-only boundary, ledger integrity, explicit configuration requirements, risk controls, and all other safeguards in this prompt and `AGENTS.md` remain mandatory. A blocked live-account requirement must never prevent safe research, testing, documentation, or other independent repository progress.
 
 ---
 
@@ -703,7 +691,7 @@ Default operating preference for this project:
 - Run primary decision sessions at the configured decision boundary using the latest fully available public market information. If a strategy explicitly uses a daily or other aggregated bar, wait until that bar is complete and observable before using it.
 - Make each scheduled decision idempotent: a retry, delayed workflow or duplicate trigger must not create another decision session for the same account and decision period.
 - Use only information available by the actual decision timestamp; record late, missing or delayed observations rather than treating them as contemporaneous.
-- Keep the cadence, decision boundary and timezone configurable. Do not silently change any existing external automation or another repository's schedule.
+- Keep the observation cadence, decision boundary and timezone configurable. Do not silently change this repository's GitHub Actions schedules, triggers or concurrency settings; require explicit task-level authorization and verify the resulting workflow state.
 
 Continuous risk checks and account reconciliation must run on every available observation. If a scheduled observation is missed, record the gap. GitHub Actions schedules and other hosted schedulers are best-effort, not guaranteed real-time execution; document observed delay and do not claim precise timing.
 
@@ -765,7 +753,7 @@ Execute routine work autonomously using already-authorized tools and runners. Wh
 
 If an essential secret, account parameter, permission or runtime is genuinely absent, do not invent it or bypass controls. Continue independent work, record a machine-actionable blocker, state the exact missing configuration name and why it is required, and keep new exposure disabled. Never weaken acceptance criteria to claim progress.
 
-Keep credentials out of source, logs, artifacts and prompts. Do not expose secret values. Never alter another repository, connected application, wake-up automation or external schedule as a side effect of this work.
+Keep credentials out of source, logs, artifacts and prompts. Do not expose secret values. Never access or modify another repository, connected application, personal account or non-GitHub system as a side effect of this work.
 
 Commit verified changes directly to the repository's main branch when repository policy and available permissions allow. Preserve a clear, reviewable commit history. Do not commit failing code or claim deployment from a source-only change.
 
@@ -832,7 +820,7 @@ If any critical paper-only, ledger, risk or execution invariant fails, do not de
 
 ## 17. First execution directive
 
-This repository may initially contain only this prompt. If so, do not pretend that a paper account, market feed, ledger, strategy, scheduler or agent runtime already exists.
+This repository may initially contain only this prompt. If so, do not pretend that a paper account, market feed, ledger, strategy, GitHub Actions workflow or execution adapter already exists.
 
 Start by inspecting the repository and confirming what is actually present. Then design and implement the smallest complete, testable foundation in dependency order:
 
@@ -841,7 +829,7 @@ Start by inspecting the repository and confirming what is actually present. Then
 3. Market-data adapter, catalogue reconciliation and data-quality checks.
 4. Conservative paper execution simulator.
 5. Portfolio/risk controls and monitoring.
-6. Session scheduler, durable random assignment and Creation/Destruction operating cycle.
+6. GitHub Actions invocation entry point, durable random assignment and Creation/Destruction operating cycle.
 7. Research registry, strategy lifecycle and performance reporting.
 8. Agent runtime and autonomous self-improvement loop, using only an available, authorized execution provider.
 9. CI, operational workflows, recovery and end-to-end red-team tests.
@@ -961,9 +949,9 @@ A successful PR merge-tree CI run is strong integration evidence, but it is not 
 
 ### 19.1 Objective and authority
 
-Operate the factory as one coordinated organization containing multiple independently tracked projects. Increase useful parallelism, specialization, research coverage and engineering throughput without increasing scheduler frequency or introducing unnecessary background processes.
+Operate the factory as one coordinated organization containing multiple independently tracked projects. Increase useful parallelism, specialization, research coverage and engineering throughput without increasing GitHub Actions schedule frequency or introducing unnecessary background workflows.
 
-The existing one-minute invocation mechanism remains the central dispatcher. Project state is persistent in GitHub and must survive separate ChatGPT conversations, temporary chats, interruptions and machine restarts.
+Use only verified GitHub Actions triggers and authorized GitHub-connected invocations as orchestration entry points. Do not assume an out-of-repository scheduler or execution runtime exists. Project state is persistent in GitHub and must be recoverable after interrupted invocations and GitHub Actions runs.
 
 Projects are units of work, not independent authorities. They remain subordinate to:
 1. Non-overridable safety, venue and paper-only boundaries.
@@ -1030,7 +1018,7 @@ Use these canonical states:
 - PROPOSED — a potential project is identified but not yet admitted.
 - READY — objective, scope and acceptance criteria are actionable.
 - ACTIVE — work is being performed.
-- BLOCKED — a specific dependency or external boundary prevents the next action.
+- BLOCKED — a specific dependency, GitHub permission/capability or approved public-data boundary prevents the next action.
 - VALIDATING — implementation or research results are undergoing independent verification.
 - COMPLETED — all mandatory acceptance criteria have been verified.
 - ARCHIVED — inactive, with history and evidence preserved.
@@ -1050,11 +1038,11 @@ Projects may specialize in:
 - Independent testing and adversarial review.
 - Documentation, reporting and integration.
 
-These are functional roles, not mandatory permanent agents. Begin with logical project separation and the existing execution mechanism. Introduce actual concurrent agents or workflows only when available tools, permissions and infrastructure genuinely support safe concurrency.
+These are functional roles, not mandatory permanent agents. Begin with logical project separation and the verified GitHub execution mechanisms. Introduce actual concurrent GitHub Actions jobs or repository-scoped workflows only when available tools, permissions and infrastructure genuinely support safe concurrency.
 
 Do not create a separate agent, branch or workflow for every project by default. A project may delegate a bounded task, but the parent remains accountable for its objective and acceptance criteria.
 
-### 19.7 One-minute dispatch algorithm
+### 19.7 GitHub-invocation dispatch algorithm
 
 Every invocation performs a bounded orchestration pass:
 
@@ -1078,9 +1066,9 @@ Enforce a single-writer rule for shared files. PROJECT_REGISTRY.json, governance
 
 Never claim that workers executed simultaneously merely because multiple projects are marked ACTIVE. A project state is not proof of a running process.
 
-The canonical dispatcher is read-only and returns at most one project; it never starts work or mutates registry state. It validates the full registry first. Its eligible candidates are existing ACTIVE projects and READY projects whose dependencies are all COMPLETED; parent IDs and parent cycles are validated as registry integrity, but parent status is not an additional dispatch filter in the current selector contract. Sort by priority (P0, P1, P2, P3), then ACTIVE before READY within the same priority, then oldest `last_progress_at_utc`, then project ID. Apply the configured active-project cap to new READY admissions. Return only the selected project's ID, title, status, priority and next action. Do not allocate IDs, create issues or branches, dispatch workflows, launch agents, or persist status changes. Lifecycle transitions use the explicit graph in `paper_factory/project_registry.py`; transitions into BLOCKED require both blocker and independent-work explanations, and transitions into ARCHIVED require an archive reason. Any malformed registry, duplicate ID, unresolved reference or dependency/parent cycle fails closed.
+The canonical project selector is read-only and returns at most one project; it never starts work or mutates registry state. It validates the full registry first. Its eligible candidates are existing ACTIVE projects and READY projects whose dependencies are all COMPLETED; parent IDs and parent cycles are validated as registry integrity, but parent status is not an additional dispatch filter in the current selector contract. Sort by priority (P0, P1, P2, P3), then ACTIVE before READY within the same priority, then oldest `last_progress_at_utc`, then project ID. Apply the configured active-project cap to new READY admissions. Return only the selected project's ID, title, status, priority and next action. Do not allocate IDs, create issues or branches, dispatch workflows, launch agents, or persist status changes. Lifecycle transitions use the explicit graph in `paper_factory/project_registry.py`; transitions into BLOCKED require both blocker and independent-work explanations, and transitions into ARCHIVED require an archive reason. Any malformed registry, duplicate ID, unresolved reference or dependency/parent cycle fails closed.
 
-The persistence boundary is separate. `paper_factory/project_registry_store.py` is the explicit durable write API: callers must provide the expected registry version and a unique operation ID. It uses SQLite compare-and-swap state updates, immutable operation receipts, idempotent retries, schema-version checks, monotonic project and registry timestamps, and atomic recovery of the JSON snapshot from the latest committed state. `load(seed_registry)` commits the initial seed before snapshot I/O; if snapshot refresh fails, the seed remains durable and a subsequent `load()` repairs the snapshot. `apply` commits registry state and its operation receipt before refreshing the snapshot under a fresh writer lock. Snapshot-refresh failures after commit are recoverable by replaying the same operation ID; registry-integrity failures must remain distinguishable from snapshot I/O failures. The store is not an executor, and selection is not a claim or a launch. The persistence-only `paper_factory/execution_claims.py` claim ledger shares this SQLite database and checks the current canonical registry version, eligibility and dependencies under the same writer lock as claim creation. It enforces the database-persisted active-task limit (default one), one active attempt per project, immutable attempt IDs, idempotent operation receipts, leases/heartbeats, terminal evidence and explicit recovery lineage. It cannot launch work. A separately authorized host adapter is still required before any task execution; do not claim operational orchestration before that integration is verified.
+The persistence boundary is separate. `paper_factory/project_registry_store.py` is the explicit durable write API: callers must provide the expected registry version and a unique operation ID. It uses SQLite compare-and-swap state updates, immutable operation receipts, idempotent retries, schema-version checks, monotonic project and registry timestamps, and atomic recovery of the JSON snapshot from the latest committed state. `load(seed_registry)` commits the initial seed before snapshot I/O; if snapshot refresh fails, the seed remains durable and a subsequent `load()` repairs the snapshot. `apply` commits registry state and its operation receipt before refreshing the snapshot under a fresh writer lock. Snapshot-refresh failures after commit are recoverable by replaying the same operation ID; registry-integrity failures must remain distinguishable from snapshot I/O failures. The store is not an executor, and selection is not a claim or a launch. The persistence-only `paper_factory/execution_claims.py` claim ledger shares this SQLite database and checks the current canonical registry version, eligibility and dependencies under the same writer lock as claim creation. It enforces the database-persisted active-task limit (default one), one active attempt per project, immutable attempt IDs, idempotent operation receipts, leases/heartbeats, terminal evidence and explicit recovery lineage. It cannot launch work. A separately authorized GitHub execution adapter (for example, an allowlisted GitHub Actions workflow) is still required before any task execution; do not claim operational orchestration before that integration is verified.
 
 ### 19.9 Evidence-based project spawning
 
@@ -1136,9 +1124,9 @@ Each project declares permitted paths, prohibited paths, dependencies, required 
 
 Substantive project-local code changes use isolated branches where appropriate and follow repository branch protection and CI policy. Shared governance changes require broader review than ordinary project-local changes.
 
-Protected assets include this master prompt and its safety hierarchy, paper-only and public-data boundaries, accounting and risk invariants, recovery/rollback/audit capabilities, secrets and the external Windows automation.
+Protected assets include this master prompt and its safety hierarchy, GitHub-only repository scope, paper-only and public-data boundaries, accounting and risk invariants, recovery/rollback/audit capabilities, secrets and repository integrity.
 
-No project may remove, weaken or bypass these protections. Routine reversible repository work may proceed autonomously within existing permissions. Privileged, destructive or external operations remain subject to their existing authorization requirements.
+No project may remove, weaken or bypass these protections. Routine reversible repository work may proceed autonomously within existing permissions. Operations outside this repository are out of scope; changes to GitHub workflow permissions, triggers or schedules require explicit task-level authorization and review.
 
 ### 19.14 Archival
 
@@ -1149,10 +1137,10 @@ Archive only when a project is no longer active and its disposition is explicit.
 - **Selection** is a read-only ranking/filtering decision over the validated project registry. It must not mutate project state or imply that work has started.
 - **Claiming** is a separate, explicit persistence operation. The execution-claim ledger must share the canonical `ProjectRegistryStore` SQLite database and validate the exact registry version, project lifecycle and completed dependencies under the same writer lock used to create the claim. It enforces the persisted active-task limit and one active attempt per project.
 - A claim records ownership/role, an immutable execution ID, lease, heartbeat/progress, append-only transition events, idempotent operation receipts, terminal outcome, evidence references and explicit recovery lineage. Reusing an operation ID with a different payload must fail closed. An identical retry must replay the original committed operation result, not repeat the mutation or substitute a later mutable execution state.
-- An active claim means only that a valid lease/claim record exists. It is **not evidence that a worker, agent, process or task is actually running**. Claim persistence must never launch work, execute shell commands, dispatch GitHub Actions, call market APIs, create paper positions or invoke external automation.
-- **Actual execution** requires a separately designed, reviewed and explicitly authorized host adapter with its own narrow capability allowlist, process isolation, cancellation, resource limits, observable heartbeats and durable evidence. Until that adapter exists and passes independent end-to-end acceptance, do not claim that the factory autonomously executes selected projects.
+- An active claim means only that a valid lease/claim record exists. It is **not evidence that a worker, agent, process or task is actually running**. Claim persistence must never launch work, execute shell commands, dispatch GitHub Actions, call market APIs or create paper positions.
+- **Actual execution** requires a separately designed, reviewed and explicitly authorized GitHub execution adapter, implemented through an allowlisted GitHub Actions workflow or another approved repository-scoped GitHub capability. It must use least-privilege permissions, validated inputs, concurrency control, cancellation, runner/resource limits, observable run/job status and durable evidence. It may access only this repository and the approved public-read-only Polymarket data endpoints. Until that adapter exists and passes independent end-to-end acceptance, do not claim that the factory autonomously executes selected projects.
 - Expired leases are not successful completion. Recovery must explicitly expire the prior attempt, preserve its history, record a reason and create a linked new attempt atomically. Never erase or silently reuse an expired execution identity.
-- Project selection, claim persistence and host execution must remain independently testable and separately reported. A green persistence test suite proves only claim mechanics, not task execution or operational automation.
+- Project selection, claim persistence and GitHub workflow execution must remain independently testable and separately reported. A green persistence test suite proves only claim mechanics, not task execution or operational GitHub workflow integration.
 
 
 ---
@@ -1192,8 +1180,8 @@ Before calling orchestration operational, verify that:
 11. Completion requires independent validation.
 12. Project records cannot override the master prompt or paper-only boundary.
 13. Existing financial ledgers and experiment registries remain authoritative.
-14. Orchestration never modifies the protected Windows automation.
-15. A one-minute invocation recovers persistent state and selects eligible work.
+14. All orchestration state and execution changes remain confined to this repository and its authorized GitHub capabilities.
+15. Each GitHub-connected invocation recovers persistent state and selects eligible work.
 16. Missed invocations do not require replaying or duplicating completed work.
 17. Shared knowledge preserves provenance and verification status.
 18. Archiving retains evidence and historical decisions.
@@ -1206,7 +1194,7 @@ Do not claim the system is operational until registry, lifecycle, dispatch, reco
 
 Implement this architecture incrementally:
 
-1. Correct the stale automation contract without changing the installed automation.
+1. Establish and verify the GitHub-only orchestration boundary, including the actual GitHub Actions triggers and execution capabilities.
 2. Design and validate the registry schema.
 3. Inventory existing work and create only justified project records.
 4. Implement lifecycle transitions and duplicate-ID protection.
@@ -1217,7 +1205,7 @@ Implement this architecture incrementally:
 9. Add independent validation and archival behavior.
 10. Only after all mandatory acceptance criteria pass, describe orchestration as operational.
 
-At every stage preserve the Polymarket-only, public-data, paper-simulation mission; all accounting, research and safety requirements; and the protected Windows automation.
+At every stage preserve the GitHub-only repository scope, Polymarket-only public-data boundary, paper-simulation mission, and all accounting, research, integrity and safety requirements.
 
-**Definition of success:** one unchanged scheduler coordinates multiple persistent, independently tracked projects, recovers state across separate ChatGPT invocations, prevents duplicate work, shares verified discoveries and expands research and engineering scope without sacrificing control, evidence or reliability.
+**Definition of success:** verified GitHub Actions workflows and authorized GitHub-connected invocations coordinate multiple persistent, independently tracked projects, recover state across interrupted invocations, prevent duplicate work, share verified discoveries and expand research and engineering scope without sacrificing control, evidence or reliability.
 
