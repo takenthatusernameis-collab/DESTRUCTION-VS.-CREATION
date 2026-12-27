@@ -442,6 +442,10 @@ class GammaDiscoveryStore:
         """Return a fast, read-only checkpoint summary without materializing identity/hash arrays."""
         if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
             raise ValueError("page_size must be a positive integer")
+
+        def is_nonnegative_int(value: Any) -> bool:
+            return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
         with closing(self._connect()) as db:
             scans = {
                 row["scan_id"]: row
@@ -516,18 +520,42 @@ class GammaDiscoveryStore:
                                 rejected, complete_value,
                             ) = fields
                             item["checkpoint_json_valid"] = True
-                            identity_matches = (
-                                stored_collection == collection
-                                and stored_version == version
-                                and bool(stored_closed) == closed
-                                and stored_page_size == page_size
+                            scalar_fields_valid = (
+                                is_nonnegative_int(schema_version) and schema_version > 0
+                                and isinstance(stored_collection, str)
+                                and isinstance(stored_version, str)
+                                and stored_closed in (0, 1, False, True)
+                                and is_nonnegative_int(stored_page_size) and stored_page_size > 0
+                                and (
+                                    effective_page_size is None
+                                    or (
+                                        is_nonnegative_int(effective_page_size)
+                                        and effective_page_size > 0
+                                    )
+                                )
+                                and (cursor is None or isinstance(cursor, str))
+                                and is_nonnegative_int(pages_completed)
+                                and is_nonnegative_int(row["page_hash_count"] or 0)
+                                and is_nonnegative_int(records_seen)
+                                and is_nonnegative_int(duplicates)
+                                and is_nonnegative_int(rejected)
+                                and complete_value in (0, 1, False, True)
                             )
-                            if not identity_matches:
-                                item["status"] = "checkpoint_identity_mismatch"
+                            if not scalar_fields_valid:
+                                item["status"] = "invalid_checkpoint_fields"
                             else:
-                                complete = bool(complete_value)
-                                rejected = int(rejected or 0)
-                                item.update({
+                                identity_matches = (
+                                    stored_collection == collection
+                                    and stored_version == version
+                                    and bool(stored_closed) == closed
+                                    and stored_page_size == page_size
+                                )
+                                if not identity_matches:
+                                    item["status"] = "checkpoint_identity_mismatch"
+                                else:
+                                    complete = bool(complete_value)
+                                    rejected = int(rejected or 0)
+                                    item.update({
                                     "status": (
                                         "complete_with_rejections" if complete and rejected
                                         else "complete" if complete else "in_progress"
@@ -549,13 +577,16 @@ class GammaDiscoveryStore:
                                         if cursor is not None else None
                                     ),
                                     "updated_at": row["updated_at"],
-                                })
+                                    })
                     partitions.append(item)
 
         present_count = sum(item["checkpoint_present"] for item in partitions)
         started = sum(item["checkpoint_valid"] for item in partitions)
         invalid_count = sum(
-            item["status"] in ("invalid_checkpoint_json", "checkpoint_identity_mismatch")
+            item["status"] in (
+                "invalid_checkpoint_json", "invalid_checkpoint_fields",
+                "checkpoint_identity_mismatch",
+            )
             for item in partitions
         )
         complete_count = sum(item["checkpoint_complete"] for item in partitions)
