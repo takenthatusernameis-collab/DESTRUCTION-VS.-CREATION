@@ -233,6 +233,7 @@ class ProjectRegistryStore:
 
         connection = self._connect()
         replayed = False
+        snapshot_payload: bytes
         try:
             connection.execute("BEGIN IMMEDIATE")
             prior = connection.execute(
@@ -251,6 +252,15 @@ class ProjectRegistryStore:
                     raise RegistryStoreError("operation receipt payload/hash mismatch")
                 self._decode(payload)
                 replayed = True
+                current_snapshot = connection.execute(
+                    "SELECT payload, version FROM registry_state WHERE singleton = 1"
+                ).fetchone()
+                if current_snapshot is None:
+                    raise RegistryNotInitializedError("registry state disappeared during replay")
+                snapshot_payload = bytes(current_snapshot["payload"])
+                if hashlib.sha256(snapshot_payload).hexdigest() != current_snapshot["version"]:
+                    raise RegistryStoreError("stored registry version/hash mismatch during replay")
+                self._decode(snapshot_payload)
             else:
                 current = connection.execute(
                     "SELECT payload, version FROM registry_state WHERE singleton = 1"
@@ -282,6 +292,7 @@ class ProjectRegistryStore:
                     (operation_id, request_hash, candidate_payload, candidate_version, committed_at),
                 )
                 payload, version = candidate_payload, candidate_version
+                snapshot_payload = candidate_payload
             connection.commit()
         except Exception:
             connection.rollback()
@@ -292,7 +303,7 @@ class ProjectRegistryStore:
         # This is deliberately after the durable transaction. If it fails, a
         # retry with the same operation ID repairs the snapshot without replaying
         # or duplicating the state transition.
-        self._refresh_snapshot(payload)
+        self._refresh_snapshot(snapshot_payload)
         return RegistryWriteResult(self._decode(payload), version, replayed)
 
     @staticmethod
