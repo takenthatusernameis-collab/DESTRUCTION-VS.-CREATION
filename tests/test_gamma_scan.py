@@ -146,7 +146,7 @@ class GammaScanTests(unittest.TestCase):
         class OneRejectedRecordClient(FakeGammaClient):
             def get_json(self, route, params):
                 self.calls.append((route, params["version"], params["closed"], None))
-                if route == "/events/keyset" and params["version"] == "v1":
+                if route == "events" and params["version"] == "v1":
                     return {"events": [{"id": 123}], "next_cursor": None}
                 return {route: [], "next_cursor": None}
 
