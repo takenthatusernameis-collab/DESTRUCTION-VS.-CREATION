@@ -162,6 +162,7 @@ class PublicJsonClient:
         compressed_bytes_complete: bool | None,
         decompressed_bytes_complete: bool | None,
         outcome: str, error_class: str | None = None,
+        retry_after: str | None = None,
         json_parse_ms: float | None = None,
     ) -> None:
         if self.observer is None:
@@ -187,6 +188,7 @@ class PublicJsonClient:
             "json_parse_ms": json_parse_ms,
             "outcome": outcome,
             "error_class": error_class,
+            "retry_after": retry_after,
         }
         try:
             self.observer(event)
@@ -221,6 +223,7 @@ class PublicJsonClient:
         compressed_bytes_complete = None
         decompressed_bytes_complete = None
         json_parse_ms = None
+        retry_after = None
         try:
             url = self._url(route_key, params)
             request = Request(
@@ -251,6 +254,12 @@ class PublicJsonClient:
             except HTTPError as exc:
                 status = exc.code
                 headers = getattr(exc, "headers", None)
+                if headers is not None:
+                    raw_retry_after = headers.get("Retry-After")
+                    if raw_retry_after:
+                        retry_after = " ".join(
+                            "".join(char if char.isprintable() else " " for char in str(raw_retry_after)).split()
+                        )[:160]
                 header_parts = []
                 if headers is not None:
                     for name in (
@@ -308,7 +317,7 @@ class PublicJsonClient:
                 compressed_bytes_complete=compressed_bytes_complete,
                 decompressed_bytes_complete=decompressed_bytes_complete,
                 outcome="error", error_class=type(exc).__name__,
-                json_parse_ms=json_parse_ms,
+                retry_after=retry_after, json_parse_ms=json_parse_ms,
             )
             raise
         self._emit_request_metrics(
@@ -317,7 +326,7 @@ class PublicJsonClient:
             compressed_bytes=compressed_bytes, decompressed_bytes=decompressed_bytes,
             compressed_bytes_complete=compressed_bytes_complete,
             decompressed_bytes_complete=decompressed_bytes_complete,
-            outcome="success", json_parse_ms=json_parse_ms,
+            outcome="success", retry_after=retry_after, json_parse_ms=json_parse_ms,
         )
         return result
 
