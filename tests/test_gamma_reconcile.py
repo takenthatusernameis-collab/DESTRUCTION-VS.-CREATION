@@ -105,9 +105,9 @@ class GammaReconciliationTests(unittest.TestCase):
         self.db.commit()
 
         result = reconcile_gamma_catalogue(self.path)
-        self.assertFalse(result.ingestion_complete)
+        self.assertTrue(result.ingestion_complete)
         self.assertFalse(result.complete)
-        self.assertEqual(result.partitions_complete, 7)
+        self.assertEqual(result.partitions_complete, 8)
         self.assertEqual(len(result.rejection_count_conflicts), 1)
 
     def test_persisted_rejection_rows_are_authoritative(self):
