@@ -148,3 +148,8 @@ Thus unique per-run keys plus restore-prefix selection did select the preceding 
 
 The historical scan in run 51314222693 failed after about 38 seconds because a nested events response exceeded the 50 MB decompressed-response ceiling at requested page size 100. Its transport error was generic at that historical revision. Run 51315061688 then failed compilation with an indentation error and skipped scanning, but re-saved/re-exported the existing partial checkpoint. Current main has adaptive same-cursor reduction; PR #45 adds measurement and durable successful-page attempt history. Keep the 50 MB ceiling.
 
+
+
+
+The inspected historical failure chain ended in seconds rather than exhausting a six-hour execution window: run 51313663051 failed with HTTP 406 `gzip_required` because large keyset pages required `Accept-Encoding: gzip`; run 51313896543 and 51314222693 then failed on the strict 50 MB decompressed-response ceiling at page size 100; run 51315061688 failed compile with an indentation error and skipped scanning. Current main explicitly negotiates gzip and adaptively halves the page limit on `PublicResponseSizeLimitError`, preserving the same cursor. This is the verified cause for that historical chain only; use new telemetry to measure the current run rather than assuming it has the same bottleneck.
+
