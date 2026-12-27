@@ -202,7 +202,7 @@ A successful orientation/review phase is not a substitute for implementation. Ap
 3. **Do not overstate integration dependencies.** Polymarket is the designated public prediction-market data source. An unavailable endpoint or undocumented market rule blocks only the affected integration detail; it does not block venue-neutral interfaces, schemas, fixtures, generic validation, public-transport safeguards, tests, research tooling, simulation conventions, documentation or other independent work. Choose and document conservative virtual account/risk/execution assumptions autonomously; never fabricate platform facts, real funds, credentials or market data.
 4. **Implement in the current invocation.** After the shortlist and compact internal plan, make the selected change now. Do not end with a proposed next task when repository write/test capabilities are available and a safe independent task exists.
 5. **Test the behavior, not just the syntax.** Add or update focused regression tests, run the focused tests, then run compilation and the full suite when feasible. Inspect failure output and fix regressions before committing.
-6. **Use alternatives when blocked.** If an implementation route fails, diagnose the failure and use another repository-supported route.  Complete independent work and record any unresolved integration dependency. Never bypass permissions, secrets, repository approval requirements or safety requirements.
+6. **Use alternatives when blocked.** If an implementation route fails, diagnose the failure and use another repository-supported route. Complete independent work and record any unresolved integration dependency. Never bypass permissions, secrets, repository approval requirements or safety requirements.
 7. **Verify the final state.** Inspect the complete diff, current branch/head, resulting file contents and exact commit. For CI, verify a run whose head SHA equals the resulting commit. If CI has not run or is still pending, say so explicitly.
 8. **Report execution accurately.** “Inspected” means read-only inspection; “implemented” means files were changed; “tested” means the named checks actually ran; “committed” means a commit exists; “CI passed” means the exact commit's workflow completed successfully. Do not say execution has started, work is underway, or a task is complete merely because files were fetched or a plan was written.
 
@@ -253,7 +253,7 @@ At the time this section was added, `.github/workflows/tests.yml` subscribes to 
 
 ### Execution-environment fallback and blocker-resolution contract (mandatory)
 
-Use only this repository's authorized GitHub integration and GitHub Actions for repository execution and verification. Do not depend on any execution environment outside GitHub Actions. Discover the GitHub capabilities actually available in the current session; do not assume a capability exists merely because GitHub supports it in principle.
+Use only this repository's authorized GitHub integration and GitHub Actions for repository execution and verification. Discover the GitHub capabilities actually available in the current session; do not assume a capability exists merely because GitHub supports it in principle.
 
 #### 1. Inventory the actual capabilities
 
