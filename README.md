@@ -441,3 +441,5 @@ The current `main` head is `ead557e5fe56db8f364ea12d50ed3c456679625b29d900b29f3c
 - **State remains Foundation only.** Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains open; complete catalogue acceptance, CLOB integration and paper exposure remain blocked pending an independently inspectable, complete, conflict-free eight-partition catalogue.
 
 Checkpoint 2026-12-27 09:10 UTC: Gamma run 52069870075 active; PR45 tests green, diverged 43 ahead/2 behind; no merge while scan active.
+
+2026-12-27 09:11 UTC: fresh job-log download for active Gamma job 161001990883 returned HTTP 404 BlobNotFound while run/job metadata still reports scan step in_progress. This is log-access limitation, not evidence of failure. Follow same run; inspect logs/artifact after terminal. No retry/dispatch or workflow change.
