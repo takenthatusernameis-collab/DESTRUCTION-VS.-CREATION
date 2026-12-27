@@ -89,6 +89,14 @@ class ExecutionLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(ExecutionClaimError, "already configured as 1"):
             ExecutionLedger(self.database, max_active_tasks=2)
 
+    def test_claim_cannot_be_backdated_before_registry_generation(self):
+        with self.assertRaises(ClaimTransitionError):
+            self.ledger.claim(
+                REGISTRY, expected_registry_version=self.version, project_id=PROJECT_ID,
+                operation_id="backdated", owner_role="research",
+                now_utc="2026-12-27T01:43:29Z",
+            )
+
     def test_global_single_flight_limit_rejects_second_claim(self):
         self.claim()
         with self.assertRaises(ClaimConflictError):
@@ -155,6 +163,16 @@ class ExecutionLedgerTests(unittest.TestCase):
                 old.execution_id, operation_id="early-recover", owner_role="recovery",
                 now_utc="2026-12-27T02:00:09Z", reason="Too early.",
             )
+
+    def test_failed_or_blocked_execution_requires_a_reason(self):
+        execution = self.claim()
+        for status in ("FAILED", "BLOCKED"):
+            with self.subTest(status=status):
+                with self.assertRaisesRegex(ValueError, "requires a non-empty reason"):
+                    self.ledger.finish(
+                        execution.execution_id, operation_id=f"no-reason-{status}",
+                        status=status, now_utc="2026-12-27T02:00:02Z",
+                    )
 
     def test_finish_is_terminal_and_event_history_is_append_only(self):
         execution = self.claim()
