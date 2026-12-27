@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import sqlite3
@@ -76,6 +77,7 @@ class ProjectRegistryStore:
     """
 
     SCHEMA_VERSION = 1
+    MAX_BUSY_TIMEOUT_MILLISECONDS = 2_147_483_647
 
     def __init__(
         self,
@@ -84,11 +86,26 @@ class ProjectRegistryStore:
         *,
         timeout_seconds: float = 30.0,
     ) -> None:
-        if timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
+            raise ValueError("timeout_seconds must be a finite positive number")
+        try:
+            timeout_milliseconds = float(timeout_seconds) * 1000.0
+        except (OverflowError, ValueError) as exc:
+            raise ValueError("timeout_seconds must fit SQLite's busy_timeout range") from exc
+        if (
+            not math.isfinite(timeout_milliseconds)
+            or timeout_milliseconds < 1
+            or timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS
+        ):
+            raise ValueError(
+                "timeout_seconds must be at least 0.001 seconds and fit SQLite's busy_timeout range"
+            )
         self.database_path = Path(database_path)
         self.snapshot_path = Path(snapshot_path)
-        self.timeout_seconds = timeout_seconds
+        self._busy_timeout_milliseconds = int(round(timeout_milliseconds))
+        if self._busy_timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS:
+            raise ValueError("timeout_seconds exceeds SQLite's busy_timeout range")
+        self.timeout_seconds = self._busy_timeout_milliseconds / 1000.0
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self.snapshot_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
@@ -98,7 +115,7 @@ class ProjectRegistryStore:
             self.database_path, timeout=self.timeout_seconds, isolation_level=None
         )
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = %d" % int(self.timeout_seconds * 1000))
+        connection.execute("PRAGMA busy_timeout = %d" % self._busy_timeout_milliseconds)
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA synchronous = FULL")
         return connection
