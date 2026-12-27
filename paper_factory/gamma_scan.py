@@ -26,6 +26,7 @@ class GammaPartitionResult:
     unique_markets: int
     unique_tokens: int
     page_hashes: tuple[str, ...]
+    ingestion_complete: bool
     complete: bool
 
 
@@ -78,6 +79,7 @@ def run_gamma_partition(
         unique_markets=counts["markets"],
         unique_tokens=counts["tokens"],
         page_hashes=final.page_hashes,
+        ingestion_complete=final.complete,
         complete=final.complete and final.rejected_records == 0,
     )
 
@@ -114,14 +116,20 @@ class GammaCatalogueResult:
     reconciliation: CatalogueReconciliation
 
     @property
-    def complete(self) -> bool:
+    def ingestion_complete(self) -> bool:
         return (len(self.partitions) == 8
+                and all(partition.ingestion_complete for partition in self.partitions))
+
+    @property
+    def complete(self) -> bool:
+        return (self.ingestion_complete
                 and all(partition.complete for partition in self.partitions)
                 and self.reconciliation.complete)
 
     def to_dict(self) -> dict[str, Any]:
         """Return JSON-compatible coverage, provenance and conflict evidence."""
         return {
+            "ingestion_complete": self.ingestion_complete,
             "complete": self.complete,
             "partitions": [asdict(partition) for partition in self.partitions],
             "reconciliation": self.reconciliation.to_dict(),
