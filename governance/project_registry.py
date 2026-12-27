@@ -94,7 +94,7 @@ def validate_registry(registry: Mapping[str, Any]) -> tuple[str, ...]:
         priority = project.get("priority")
         if not isinstance(priority, str) or priority not in PRIORITIES:
             errors.append(f"{prefix}.priority: unsupported priority")
-        if project.get("risk_level") not in {"low", "medium", "high", "critical"}:
+        risk_level = project.get("risk_level")\n        if not isinstance(risk_level, str) or risk_level not in {"low", "medium", "high", "critical"}:
             errors.append(f"{prefix}.risk_level: unsupported risk level")
 
         created = _utc(project.get("created_at_utc"), f"{prefix}.created_at_utc", errors)
