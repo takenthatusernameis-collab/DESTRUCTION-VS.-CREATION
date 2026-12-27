@@ -122,24 +122,27 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         self.assertIsNone(result)
 
     def test_dispatch_does_not_run_projects_with_unfinished_dependencies(self):
+        for project in self.registry["projects"]:
+            project["status"] = "BLOCKED"
+            project["blocker"] = "Waiting on prerequisite."
+            project["independent_work"] = "No dispatch until prerequisite completes."
         project = copy.deepcopy(self.registry["projects"][0])
+        project["project_id"] = "20261227-011421-003"
+        project["status"] = "READY"
         project["dependencies"] = [self.blocked_id]
+        project["blocker"] = None
+        project["independent_work"] = None
+        project["archive_reason"] = None
         self.registry["projects"].append(project)
-        self.registry["projects"][0]["project_id"] = "20261227-011421-003"
-        self.registry["projects"][0]["dependencies"] = []
-        # The duplicate-ID mutation above is intentionally corrected by giving
-        # the copied project a distinct valid ID and matching creation timestamp.
-        self.registry["projects"][-1]["project_id"] = "20261227-011421-004"
-        self.registry["projects"][-1]["created_at_utc"] = "2026-12-27T01:14:21Z"
-        self.registry["projects"][-1]["dependencies"] = [self.blocked_id]
-        self.registry["projects"][-1]["status"] = "READY"
-        self.registry["projects"][-1]["blocker"] = None
-        self.registry["projects"][-1]["independent_work"] = None
-        self.registry["projects"][-1]["archive_reason"] = None
         self.registry["generated_at_utc"] = "2026-12-27T01:20:00Z"
         validate_registry(self.registry)
-        selected = select_next_project(self.registry)
-        self.assertNotEqual(selected["project_id"], "20261227-011421-004")
+        self.assertIsNone(select_next_project(self.registry))
+
+    def test_non_string_dependency_is_rejected_without_type_error(self):
+        broken = copy.deepcopy(self.registry)
+        broken["projects"][0]["dependencies"] = [[]]
+        with self.assertRaises(RegistryValidationError):
+            validate_registry(broken)
 
     def test_unresolved_dependency_is_rejected(self):
         broken = copy.deepcopy(self.registry)
