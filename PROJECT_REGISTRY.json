@@ -1,19 +1,19 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2026-12-27T01:40:00Z",
+  "generated_at_utc": "2026-12-27T01:41:00Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
       "title": "Persistent project orchestration foundation",
       "objective": "Establish a validated, durable index and safe lifecycle controls for distinct factory workstreams without changing the existing scheduler or financial operating boundaries.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2026-12-27T01:40:00Z",
+      "updated_at_utc": "2026-12-27T01:41:00Z",
       "status": "ACTIVE",
       "priority": "P1",
       "project_type": "infrastructure-reliability",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "Independently reconcile the canonical registry against repository evidence, then red-team the read-only selector/dispatcher boundary before planning coordinator integration; do not launch tasks or change external automation.",
+      "next_action": "Reconcile PR #27 against current main before any merge: its exact PR-head Foundation run 52039105055 compiled but failed four lifecycle tests because the branch's fixed 01:24Z transition fixtures predate the current registry timestamps. Rebase/update from current main, preserve the root generated_at_utc monotonicity guard and schema-version fail-closed checks, rerun the full suite on the exact new head, independently review, then verify exact-main CI after merge. Keep PR #17 deferred until the natural 03:17 UTC Gamma run is inspected.",
       "acceptance_criteria": [
         "The canonical registry conforms to the versioned schema and contains unique immutable project IDs.",
         "Registry writes reject malformed records, duplicate IDs, unresolved dependencies, cycles and invalid lifecycle transitions.",
@@ -21,8 +21,8 @@
         "A read-only dispatcher selects only eligible work and never changes the external Windows automation or bypasses repository safety boundaries.",
         "Independent validation confirms registry state matches repository evidence and all reported resource usage distinguishes measured values from unknowns."
       ],
-      "last_progress_at_utc": "2026-12-27T01:40:00Z",
-      "last_execution_id": "link-invocation-20261227T014000Z",
+      "last_progress_at_utc": "2026-12-27T01:41:00Z",
+      "last_execution_id": "link-invocation-20261227T014100Z",
       "owner_role": "orchestration-maintainer",
       "branch": null,
       "evidence_paths": [
