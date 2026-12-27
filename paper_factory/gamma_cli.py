@@ -94,9 +94,66 @@ def write_progress_summary(
     database_path: str | Path, progress_report_path: str | Path,
     *, page_size: int = 100,
 ) -> dict[str, Any]:
-    """Write an atomic read-only summary of all durable partition checkpoints."""
-    store = GammaDiscoveryStore(database_path)
-    payload = store.progress_summary(page_size=page_size)
+    """Write a checkpoint summary without creating or initializing the source DB."""
+    database = Path(database_path)
+    if database.is_file():
+        store = GammaDiscoveryStore(database, read_only=True)
+        payload = store.progress_summary(page_size=page_size)
+        payload["database_available"] = True
+    else:
+        # A failed scan before database initialization still gets an explicit
+        # eight-partition status report. Never create an empty SQLite catalogue
+        # merely to make the always-run export step succeed.
+        partitions = []
+        for collection in ("events", "markets"):
+            for version in ("v1", "v2"):
+                for closed in (False, True):
+                    partitions.append({
+                        "scan_id": GammaDiscoveryStore.scan_id(
+                            collection, version, closed, page_size
+                        ),
+                        "collection": collection,
+                        "protocol_version": version,
+                        "closed": closed,
+                        "status": "not_started",
+                        "checkpoint_present": False,
+                        "checkpoint_json_valid": False,
+                        "checkpoint_summary_valid": False,
+                        "checkpoint_complete": False,
+                        "checkpoint_schema_version": None,
+                        "page_size": page_size,
+                        "effective_page_size": page_size,
+                        "pages_completed": 0,
+                        "page_hash_count": 0,
+                        "records_seen": 0,
+                        "duplicate_records": 0,
+                        "rejected_records": 0,
+                        "current_cursor_sha256": None,
+                        "updated_at": None,
+                    })
+        payload = {
+            "schema_version": 1,
+            "generated_at": __import__("datetime").datetime.now(
+                __import__("datetime").timezone.utc
+            ).isoformat(),
+            "source": GAMMA_BASE_URL.removeprefix("https://"),
+            "database_path": str(database),
+            "database_available": False,
+            "progress_only": True,
+            "checkpoint_validation_scope": "no database present; no checkpoint claims",
+            "partition_count": 8,
+            "present_partition_count": 0,
+            "started_partition_count": 0,
+            "invalid_checkpoint_count": 0,
+            "checkpoint_complete_partition_count": 0,
+            "rejected_records_total": 0,
+            "checkpoint_claimed_ingestion_complete": False,
+            "ingestion_complete_verified": False,
+            "all_partitions_rejection_free": False,
+            "conflict_free_complete": False,
+            "catalogue_acceptance_verified": False,
+            "partitions": partitions,
+        }
     write_report_atomic(progress_report_path, payload)
     return payload
 
