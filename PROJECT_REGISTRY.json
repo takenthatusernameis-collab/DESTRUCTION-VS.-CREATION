@@ -1,28 +1,29 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2026-12-27T01:41:00Z",
+  "generated_at_utc": "2026-12-27T01:42:02Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
       "title": "Persistent project orchestration foundation",
       "objective": "Establish a validated, durable index and safe lifecycle controls for distinct factory workstreams without changing the existing scheduler or financial operating boundaries.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2026-12-27T01:41:00Z",
+      "updated_at_utc": "2026-12-27T01:42:02Z",
       "status": "ACTIVE",
       "priority": "P1",
       "project_type": "infrastructure-reliability",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "Reconcile PR #27 against current main before any merge: its exact PR-head Foundation run 52039105055 compiled but failed four lifecycle tests because the branch's fixed 01:24Z transition fixtures predate the current registry timestamps. Rebase/update from current main, preserve the root generated_at_utc monotonicity guard and schema-version fail-closed checks, rerun the full suite on the exact new head, independently review, then verify exact-main CI after merge. Keep PR #17 deferred until the natural 03:17 UTC Gamma run is inspected.",
+      "next_action": "Implement issue #26: a durable one-at-a-time task execution claim and recovery protocol. Keep selection read-only; persist explicit CAS claims, immutable execution IDs, leases/heartbeats, append-only attempts and explicit recovery. Do not launch agents or wire a host scheduler until the protocol is independently reviewed and an authorized host adapter exists.",
       "acceptance_criteria": [
         "The canonical registry conforms to the versioned schema and contains unique immutable project IDs.",
         "Registry writes reject malformed records, duplicate IDs, unresolved dependencies, cycles and invalid lifecycle transitions.",
         "Repeated invocations recover the same project state and do not duplicate projects or tasks.",
         "A read-only dispatcher selects only eligible work and never changes the external Windows automation or bypasses repository safety boundaries.",
-        "Independent validation confirms registry state matches repository evidence and all reported resource usage distinguishes measured values from unknowns."
+        "Independent validation confirms registry state matches repository evidence and all reported resource usage distinguishes measured values from unknowns.",
+        "The registry-level generated_at_utc and per-project progress timestamps cannot move backwards under compare-and-swap writes."
       ],
-      "last_progress_at_utc": "2026-12-27T01:41:00Z",
-      "last_execution_id": "link-invocation-20261227T014100Z",
+      "last_progress_at_utc": "2026-12-27T01:42:02Z",
+      "last_execution_id": "link-invocation-20261227T014202Z",
       "owner_role": "orchestration-maintainer",
       "branch": null,
       "evidence_paths": [
@@ -41,7 +42,11 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/b96a5ad2eaf7b8073e5ca09a14fe2f302337b23f037950d84fecb44e9941cddb",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039357667",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/32",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039298552"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039298552",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/34",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039496233",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039547019",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/26"
       ],
       "risk_level": "medium",
       "resource_budget": {
