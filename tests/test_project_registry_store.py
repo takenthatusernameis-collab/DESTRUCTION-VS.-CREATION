@@ -3,6 +3,7 @@
 import copy
 import json
 from pathlib import Path
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -97,6 +98,24 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 invalid, expected_version=self.initial.version, operation_id="operation-4"
             )
         self.assertEqual(self.store.load().version, self.initial.version)
+
+    def test_interrupted_transaction_rolls_back_registry_and_operation_receipt(self):
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                "CREATE TRIGGER reject_operation BEFORE INSERT ON registry_operations "
+                "BEGIN SELECT RAISE(ABORT, 'simulated interruption'); END"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version, operation_id="interrupted"
+            )
+        current = self.store.load()
+        self.assertEqual(current.version, self.initial.version)
+        self.assertEqual(json.loads(self.snapshot.read_text()), self.initial.registry)
 
     def test_existing_project_identity_cannot_be_removed_or_recreated(self):
         removed = copy.deepcopy(self.candidate)
