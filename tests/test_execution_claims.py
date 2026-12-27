@@ -85,6 +85,42 @@ class ExecutionLedgerTests(unittest.TestCase):
                 operation_id="stale-canonical", owner_role="research", now_utc=T0,
             )
 
+    def test_execution_schema_version_is_independent_and_rejects_future_schema_before_ddl(self):
+        connection = sqlite3.connect(self.database)
+        try:
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone()[0],
+                ProjectRegistryStore.SCHEMA_VERSION,
+            )
+            connection.execute(
+                "UPDATE execution_meta SET schema_version=999 WHERE singleton=1"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaisesRegex(ExecutionClaimError, "unsupported execution-ledger schema version: 999"):
+            ExecutionLedger(self.database)
+        connection = sqlite3.connect(self.database)
+        try:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            self.assertIn("registry_state", tables)
+            self.assertNotIn("execution_events", tables)
+        finally:
+            connection.close()
+
+    def test_non_finite_timeout_values_are_rejected(self):
+        import math
+        for index, value in enumerate((math.nan, math.inf, -math.inf)):
+            with self.subTest(value=value):
+                path = Path(self.temp.name) / f"invalid-timeout-{index}.sqlite3"
+                with self.assertRaises(ValueError):
+                    ExecutionLedger(path, timeout_seconds=value)
+                self.assertFalse(path.exists())
+
     def test_active_task_limit_is_persisted_and_cannot_drift_between_workers(self):
         with self.assertRaisesRegex(ExecutionClaimError, "already configured as 1"):
             ExecutionLedger(self.database, max_active_tasks=2)
@@ -184,6 +220,11 @@ class ExecutionLedgerTests(unittest.TestCase):
 
     def test_finish_is_terminal_and_event_history_is_append_only(self):
         execution = self.claim()
+        with self.assertRaisesRegex(ValueError, "requires at least one evidence reference"):
+            self.ledger.finish(
+                execution.execution_id, operation_id="complete-no-evidence",
+                status="COMPLETED", now_utc="2026-12-27T02:00:02Z",
+            )
         completed = self.ledger.finish(
             execution.execution_id, operation_id="complete-1", status="COMPLETED",
             now_utc="2026-12-27T02:00:02Z", evidence_refs=["tests/report.txt"],
