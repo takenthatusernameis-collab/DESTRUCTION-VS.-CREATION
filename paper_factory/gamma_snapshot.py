@@ -128,9 +128,9 @@ def create_verified_snapshot(
 
         destination.close()
         destination = None
-        source.close()
-        source = None
 
+        # Keep the same read-only source connection open while hashing its
+        # component files; data_version detects commits by another connection.
         # A standalone backup must not depend on transient WAL/SHM sidecars.
         if Path(str(temporary_path) + "-wal").exists() or Path(
             str(temporary_path) + "-shm"
@@ -153,16 +153,13 @@ def create_verified_snapshot(
                     "sha256": None,
                 })
 
-        # Re-open read-only after hashing to ensure no committed write landed
-        # while the source components were being fingerprinted.
-        check = sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True, timeout=30)
-        try:
-            if _data_version(check) != version_after_backup:
-                raise GammaSnapshotError(
-                    "source changed while its component hashes were being recorded"
-                )
-        finally:
-            check.close()
+        # Re-check the same connection: data_version is connection-relative.
+        if _data_version(source) != version_after_backup:
+            raise GammaSnapshotError(
+                "source changed while its component hashes were being recorded"
+            )
+        source.close()
+        source = None
 
         with temporary_path.open("rb") as handle:
             os.fsync(handle.fileno())
