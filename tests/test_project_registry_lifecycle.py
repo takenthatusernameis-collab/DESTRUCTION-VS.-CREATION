@@ -141,6 +141,30 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         validate_registry(self.registry)
         self.assertIsNone(select_next_project(self.registry))
 
+    def test_project_type_must_match_schema_enum_and_type(self):
+        for invalid in ("unknown-workstream", [], {}):
+            with self.subTest(project_type=invalid):
+                broken = copy.deepcopy(self.registry)
+                broken["projects"][0]["project_type"] = invalid
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(broken)
+
+    def test_risk_level_must_match_schema_enum_and_type(self):
+        for invalid in ("unbounded", [], {}):
+            with self.subTest(risk_level=invalid):
+                broken = copy.deepcopy(self.registry)
+                broken["projects"][0]["risk_level"] = invalid
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(broken)
+
+    def test_branch_must_be_nonempty_string_or_null(self):
+        for invalid in ("", "   ", 7, [], {}):
+            with self.subTest(branch=invalid):
+                broken = copy.deepcopy(self.registry)
+                broken["projects"][0]["branch"] = invalid
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(broken)
+
     def test_non_string_dependency_is_rejected_without_type_error(self):
         broken = copy.deepcopy(self.registry)
         broken["projects"][0]["dependencies"] = [[]]
