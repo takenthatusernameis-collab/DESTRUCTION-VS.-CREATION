@@ -53,7 +53,7 @@ class GammaStoreTests(unittest.TestCase):
                              {"pages": 1, "events": 0, "markets": 1, "tokens": 2, "rejected_records": 0})
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
             self.assertEqual(restored.to_json(), page.checkpoint.to_json())
-            summary = store.progress_summary()
+            summary = store.progress_summary(page_size=2)
             self.assertEqual(summary["partition_count"], 8)
             self.assertEqual(summary["started_partition_count"], 1)
             self.assertFalse(summary["ingestion_complete"])
