@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from paper_factory.polymarket import GammaDiscoveryAdapter
+from paper_factory.polymarket import GammaDiscoveryAdapter, GammaDiscoveryError
 from paper_factory.gamma_store import GammaDiscoveryStore, GammaStoreError
 from paper_factory.public_http import PublicResponseSizeLimitError
 
