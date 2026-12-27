@@ -25,15 +25,21 @@ GAMMA_ROUTES = {
 GAMMA_MAX_RESPONSE_BYTES = 50_000_000
 
 
-def build_gamma_adapter(*, page_size: int, timeout_seconds: int) -> GammaDiscoveryAdapter:
-    """Build the public Gamma adapter with an explicit bounded page-size limit."""
+def build_gamma_adapter(
+    *, page_size: int, timeout_seconds: int,
+    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+) -> GammaDiscoveryAdapter:
+    """Build the bounded public adapter with optional structured telemetry."""
     client = PublicJsonClient(
         base_url=GAMMA_BASE_URL,
         routes=GAMMA_ROUTES,
         timeout_seconds=timeout_seconds,
         max_response_bytes=GAMMA_MAX_RESPONSE_BYTES,
+        observer=progress_callback,
     )
-    return GammaDiscoveryAdapter(client, page_size=page_size)
+    return GammaDiscoveryAdapter(
+        client, page_size=page_size, progress_callback=progress_callback,
+    )
 
 
 def write_report_atomic(path: str | Path, payload: dict[str, Any]) -> None:
@@ -104,10 +110,16 @@ def main(argv: list[str] | None = None) -> int:
         print("--timeout must be between 1 and 120 seconds", file=sys.stderr)
         return 2
 
+    def emit_progress(event: dict[str, Any]) -> None:
+        # One bounded JSON object per line; cursors are fingerprinted upstream.
+        print(json.dumps(event, sort_keys=True, separators=(",", ":"), allow_nan=False),
+              file=sys.stderr, flush=True)
+
     def adapter_factory() -> GammaDiscoveryAdapter:
         return build_gamma_adapter(
             page_size=args.page_size,
             timeout_seconds=args.timeout,
+            progress_callback=emit_progress,
         )
 
     try:
