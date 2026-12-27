@@ -497,3 +497,12 @@ The current `main` head is `ead557e5fe56db8f364ea12d50ed3c456679625b29d900b29f3c
 ### Actions inventory refresh — 2026-12-27T16:49Z
 
 A second complete inventory after the three documentation pushes reconciled **638 runs** across seven pages (100/100/100/100/100/100/38), with 638 unique run IDs. Exactly one run is queued/in progress: scheduled Gamma run [52092816571](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52092816571), head `29759856a29ed6446acc6bb28ead28efcaee2039990d3a1782ede976809c0890`. It remains in progress; scan step 6 is active, checkpoint-save/export pending, and artifact inventory is zero while active. No duplicate scan was started.
+
+
+## Latest verified operating status — 2026-12-27 21:11 UTC
+
+- Gamma run [52092816571](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52092816571) is terminal/cancelled. The scan step hit its 350-minute cap. The cache-save step failed because the SQLite main database changed while /usr/bin/tar was reading it. **Artifact upload nevertheless succeeded**: artifact [17993450988](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52092816571/artifacts/17993450988), 2,720,874,656 bytes, SHA-256 a835ea8eca1cbfab456601992d005f66bb61b451e3ceff1485e69450722b0021.
+- The authorized artifact-download tool returned an opaque failure for this 2.72 GB archive. Therefore the database is not yet independently inspectable in this invocation. Artifact existence and upload integrity metadata are verified; SQLite integrity and eight-partition acceptance are not.
+- PR [#45](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/45) remains open, unmerged and stale-base. Its telemetry/read-only-summary work is not the stable SQLite backup-API snapshot/export fix. Do not merge it blindly or claim it resolves the export race.
+- Foundation CI run [52093702136](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52093702136) passed on 9a8ae65c776727f94b056d7d78f255e09a473764a88f301f07693b88bc52de80 (253 tests per workflow record). This does not establish Gamma catalogue acceptance.
+- Current state remains **Foundation / Gamma partial and unverified**. No CLOB integration or paper exposure.
