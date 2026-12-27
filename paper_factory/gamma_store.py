@@ -254,9 +254,6 @@ class GammaDiscoveryStore:
                         (encoded, updated_at, scan_id),
                     )
                 db.execute("COMMIT")
-                sqlite_transaction_ms = round(
-                    (time.perf_counter_ns() - transaction_started) / 1_000_000, 3
-                )
             except Exception:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
@@ -424,6 +421,9 @@ class GammaDiscoveryStore:
                                  token.identifier_kind, token.identifier_value, token.token_id),
                             )
                 db.execute("COMMIT")
+                sqlite_transaction_ms = round(
+                    (time.perf_counter_ns() - transaction_started) / 1_000_000, 3
+                )
             except Exception:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
