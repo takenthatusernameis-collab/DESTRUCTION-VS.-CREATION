@@ -298,6 +298,8 @@ class ExecutionLedger:
                 validate_registry(canonical_registry)
             except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
                 raise ClaimConflictError("canonical registry payload is invalid") from exc
+            if now < _timestamp(canonical_registry["generated_at_utc"], "generated_at_utc"):
+                raise ClaimTransitionError("claim timestamp precedes canonical registry generation")
             projects = {p["project_id"]: p for p in canonical_registry["projects"]}
             project = projects.get(project_id)
             if project is None:
@@ -355,6 +357,8 @@ class ExecutionLedger:
             raise ValueError("status must be COMPLETED, FAILED or BLOCKED")
         if not isinstance(reason, str):
             raise ValueError("reason must be a string")
+        if status in {"FAILED", "BLOCKED"} and not reason.strip():
+            raise ValueError(f"{status} requires a non-empty reason")
         if not isinstance(evidence_refs, (tuple, list)) or not all(
             isinstance(item, str) and item.strip() for item in evidence_refs
         ):
