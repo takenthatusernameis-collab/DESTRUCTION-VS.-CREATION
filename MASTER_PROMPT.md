@@ -1077,6 +1077,8 @@ Enforce a single-writer rule for shared files. PROJECT_REGISTRY.json, governance
 
 Never claim that workers executed simultaneously merely because multiple projects are marked ACTIVE. A project state is not proof of a running process.
 
+The canonical dispatcher is strictly read-only and deterministic. It must first validate the entire registry, then consider only READY projects whose dependencies are all COMPLETED and whose parent (if any) is ACTIVE, VALIDATING or COMPLETED. Rank eligible projects by priority (P0 before P1, P2, P3), then immutable creation timestamp, then project ID; apply the configured active-project and per-invocation task caps. Return a selection only: never mutate status, allocate IDs, create issues/branches, start workflows or launch agents. Lifecycle transitions must be checked against an explicit state-transition graph; entering BLOCKED requires both a blocker and independent-work explanation, and entering ARCHIVED requires a reason. Any malformed reference, duplicate ID, dependency/parent cycle or invalid registry state fails closed with no selection.
+
 ### 19.9 Evidence-based project spawning
 
 An active project may propose a child project only when it discovers a genuinely distinct objective, hypothesis, dependency or opportunity.
