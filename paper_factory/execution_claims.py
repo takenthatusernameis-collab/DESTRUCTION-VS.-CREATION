@@ -117,6 +117,10 @@ class ExecutionLedger:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
+            # Set WAL before taking the writer lock. The transaction then
+            # serializes every schema/bootstrap step across first-time workers.
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("BEGIN IMMEDIATE")
             # Keep this ledger's schema version separate from PRAGMA user_version,
             # which is owned by ProjectRegistryStore in the shared database.
             connection.execute("""
@@ -129,9 +133,6 @@ class ExecutionLedger:
                 "SELECT schema_version FROM execution_meta WHERE singleton = 1"
             ).fetchone()
             if meta is None:
-                # Multiple invocations may initialize the shared ledger at once.
-                # INSERT OR IGNORE makes the singleton bootstrap race-safe; the
-                # subsequent read still rejects an incompatible schema version.
                 connection.execute(
                     "INSERT OR IGNORE INTO execution_meta(singleton, schema_version) VALUES (1, ?)",
                     (self.SCHEMA_VERSION,),
@@ -145,8 +146,8 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     f"unsupported execution-ledger schema version: {meta['schema_version']}"
                 )
-            connection.execute("PRAGMA journal_mode = WAL")
-            connection.executescript("""
+
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS executions (
                     execution_id TEXT PRIMARY KEY,
                     project_id TEXT NOT NULL,
@@ -159,13 +160,19 @@ class ExecutionLedger:
                     completed_at_utc TEXT,
                     recovered_from_execution_id TEXT REFERENCES executions(execution_id),
                     evidence_refs_json TEXT NOT NULL
-                );
+                )
+            """)
+            connection.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS one_active_execution_per_project
-                    ON executions(project_id) WHERE status = 'ACTIVE';
+                    ON executions(project_id) WHERE status = 'ACTIVE'
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS execution_config (
                     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
                     max_active_tasks INTEGER NOT NULL CHECK (max_active_tasks >= 1)
-                );
+                )
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS execution_events (
                     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
                     execution_id TEXT NOT NULL REFERENCES executions(execution_id),
@@ -173,19 +180,25 @@ class ExecutionLedger:
                     event_type TEXT NOT NULL,
                     occurred_at_utc TEXT NOT NULL,
                     payload_json TEXT NOT NULL
-                );
+                )
+            """)
+            connection.execute("""
                 CREATE TABLE IF NOT EXISTS execution_operations (
                     operation_id TEXT PRIMARY KEY,
                     request_hash TEXT NOT NULL CHECK(length(request_hash) = 64),
                     execution_id TEXT NOT NULL REFERENCES executions(execution_id),
                     result_json TEXT NOT NULL
-                );
+                )
+            """)
+            connection.execute("""
                 CREATE TRIGGER IF NOT EXISTS execution_events_no_update
                     BEFORE UPDATE ON execution_events
-                    BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END;
+                    BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END
+            """)
+            connection.execute("""
                 CREATE TRIGGER IF NOT EXISTS execution_events_no_delete
                     BEFORE DELETE ON execution_events
-                    BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END;
+                    BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END
             """)
             connection.execute(
                 "INSERT OR IGNORE INTO execution_config(singleton, max_active_tasks) VALUES (1, ?)",
@@ -200,6 +213,12 @@ class ExecutionLedger:
                 )
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise ExecutionClaimError("execution ledger SQLite integrity check failed")
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ExecutionClaimError("execution ledger SQLite foreign-key check failed")
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
         finally:
             connection.close()
 
