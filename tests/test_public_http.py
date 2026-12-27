@@ -339,5 +339,28 @@ class PublicHttpTests(unittest.TestCase):
         self.assertIsNone(events[0]["decompressed_bytes"])
         self.assertIsNone(events[0]["decompressed_bytes_complete"])
 
+    def test_observer_records_http_status_without_inventing_response_size(self):
+        events = []
+        def rejecting_opener(request, timeout):
+            raise HTTPError(
+                request.full_url, 429, "Too Many Requests",
+                {"Retry-After": "30"}, io.BytesIO(b""),
+            )
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            opener=rejecting_opener,
+            observer=events.append,
+        )
+        with self.assertRaises(PublicDataTransportError):
+            client.get_json("events", {"version": "v1", "closed": False, "limit": 100})
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["http_status"], 429)
+        self.assertEqual(events[0]["error_class"], "PublicDataTransportError")
+        self.assertIsNone(events[0]["compressed_bytes"])
+        self.assertIsNone(events[0]["decompressed_bytes"])
+        self.assertIsNone(events[0]["compressed_bytes_complete"])
+        self.assertIsNone(events[0]["decompressed_bytes_complete"])
+
 if __name__ == "__main__":
     unittest.main()
