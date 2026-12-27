@@ -62,6 +62,7 @@ jobs:
           PYTHONPATH=. python -m paper_factory.gamma_cli
           --database runtime/polymarket-gamma.sqlite
           --progress-report runtime/polymarket-gamma-progress.json
+          --page-size 100
           --summary-only
 
       - name: Save latest durable Gamma checkpoint
