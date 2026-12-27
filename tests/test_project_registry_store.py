@@ -66,6 +66,26 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(first.version, replay.version)
         self.assertEqual(first.registry, replay.registry)
 
+    def test_old_operation_replay_does_not_regress_newer_snapshot(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="operation-old"
+        )
+        later = copy.deepcopy(self.candidate)
+        later["generated_at_utc"] = "2026-12-27T01:31:00Z"
+        later["projects"][0]["updated_at_utc"] = "2026-12-27T01:31:00Z"
+        later["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:31:00Z"
+        later["projects"][0]["next_action"] = "Later committed state."
+        second = self.store.apply(
+            later, expected_version=first.version, operation_id="operation-new"
+        )
+        replay = self.store.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="operation-old"
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.version, first.version)
+        self.assertEqual(self.store.load().version, second.version)
+        self.assertEqual(json.loads(self.snapshot.read_text()), later)
+
     def test_reused_operation_id_with_different_payload_fails_closed(self):
         self.store.apply(
             self.candidate, expected_version=self.initial.version, operation_id="operation-2"
