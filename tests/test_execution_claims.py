@@ -275,7 +275,7 @@ class ExecutionLedgerTests(unittest.TestCase):
         with self.assertRaises(ClaimTransitionError):
             self.ledger.finish(
                 execution.execution_id, operation_id="complete-again", status="COMPLETED",
-                now_utc="2026-12-27T02:00:03Z",
+                now_utc="2026-12-27T02:00:03Z", evidence_refs=["tests/report.txt"],
             )
         connection = sqlite3.connect(self.database)
         try:
