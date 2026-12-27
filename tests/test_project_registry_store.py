@@ -33,7 +33,7 @@ def _format_utc(value):
     return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-BASE_TIME = max(
+PROJECT_TIME = max(
     [_utc(SEED["generated_at_utc"])]
     + [
         _utc(project[field])
@@ -41,9 +41,13 @@ BASE_TIME = max(
         for field in ("created_at_utc", "updated_at_utc", "last_progress_at_utc")
     ]
 )
+# Keep one minute of headroom so the store can reject a backwards generation
+# timestamp independently of the per-project timestamp monotonicity checks.
+SEED["generated_at_utc"] = _format_utc(PROJECT_TIME + timedelta(minutes=1))
+BASE_TIME = _utc(SEED["generated_at_utc"])
 CANDIDATE_TIME = _format_utc(BASE_TIME + timedelta(minutes=1))
 LATER_TIME = _format_utc(BASE_TIME + timedelta(minutes=2))
-STALE_TIME = _format_utc(BASE_TIME - timedelta(seconds=1))
+STALE_TIME = _format_utc(PROJECT_TIME - timedelta(seconds=1))
 
 
 class ProjectRegistryStoreTests(unittest.TestCase):
@@ -310,6 +314,20 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertTrue(all(not thread.is_alive() for thread in threads))
         self.assertEqual(sorted(item[0] for item in outcomes), ["conflict", "success"])
         self.assertEqual(len({item[1] for item in outcomes if item[0] == "success"}), 1)
+
+    def test_registry_generation_timestamp_cannot_move_backwards(self):
+        stale = copy.deepcopy(self.initial.registry)
+        stale["generated_at_utc"] = _format_utc(PROJECT_TIME)
+        with self.assertRaises(RegistryStoreError):
+            self.store.apply(
+                stale, expected_version=self.initial.version,
+                operation_id="stale-registry-generation",
+            )
+        self.assertEqual(self.store.load().version, self.initial.version)
+        self.assertEqual(
+            json.loads(self.snapshot.read_text(encoding="utf-8")),
+            self.initial.registry,
+        )
 
     def test_project_progress_timestamps_cannot_move_backwards(self):
         stale = copy.deepcopy(self.candidate)
