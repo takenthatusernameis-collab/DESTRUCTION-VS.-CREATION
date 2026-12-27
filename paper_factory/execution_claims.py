@@ -129,11 +129,19 @@ class ExecutionLedger:
                 "SELECT schema_version FROM execution_meta WHERE singleton = 1"
             ).fetchone()
             if meta is None:
+                # Multiple invocations may initialize the shared ledger at once.
+                # INSERT OR IGNORE makes the singleton bootstrap race-safe; the
+                # subsequent read still rejects an incompatible schema version.
                 connection.execute(
-                    "INSERT INTO execution_meta(singleton, schema_version) VALUES (1, ?)",
+                    "INSERT OR IGNORE INTO execution_meta(singleton, schema_version) VALUES (1, ?)",
                     (self.SCHEMA_VERSION,),
                 )
-            elif meta["schema_version"] != self.SCHEMA_VERSION:
+                meta = connection.execute(
+                    "SELECT schema_version FROM execution_meta WHERE singleton = 1"
+                ).fetchone()
+            if meta is None:
+                raise ExecutionClaimError("execution-ledger metadata initialization failed")
+            if meta["schema_version"] != self.SCHEMA_VERSION:
                 raise ExecutionClaimError(
                     f"unsupported execution-ledger schema version: {meta['schema_version']}"
                 )
