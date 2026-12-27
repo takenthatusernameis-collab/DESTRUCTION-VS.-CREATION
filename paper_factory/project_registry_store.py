@@ -178,7 +178,7 @@ class ProjectRegistryStore:
                 "registry transaction is durable in SQLite; JSON snapshot needs recovery"
             ) from exc
 
-    def _refresh_current_snapshot(self) -> None:
+    def _refresh_current_snapshot(self) -> tuple[bytes, str]:
         """Refresh from the latest committed state while serializing all writers."""
         connection = self._connect()
         try:
@@ -194,9 +194,15 @@ class ProjectRegistryStore:
             self._decode(payload)
             self._refresh_snapshot(payload)
             connection.commit()
-        except Exception:
+            return payload, version
+        except Exception as exc:
             connection.rollback()
-            raise
+            if isinstance(exc, SnapshotRecoveryError):
+                raise
+            raise SnapshotRecoveryError(
+                "registry state is committed in SQLite; JSON snapshot refresh failed; "
+                "retry the same operation ID or call load() to recover"
+            ) from exc
         finally:
             connection.close()
 
@@ -225,15 +231,15 @@ class ProjectRegistryStore:
                 if hashlib.sha256(payload).hexdigest() != version:
                     raise RegistryStoreError("stored registry version/hash mismatch")
                 self._decode(payload)
-            # Keep the SQLite writer lock until the recoverable snapshot is
-            # refreshed, so an older writer cannot overwrite a newer snapshot.
-            self._refresh_snapshot(payload)
+            # Commit the seed/state before touching the recoverable snapshot.
+            # A snapshot failure must never roll back an already-acknowledged seed.
             connection.commit()
         except Exception:
             connection.rollback()
             raise
         finally:
             connection.close()
+        payload, version = self._refresh_current_snapshot()
         return RegistryWriteResult(self._decode(payload), version, False)
 
     def apply(
