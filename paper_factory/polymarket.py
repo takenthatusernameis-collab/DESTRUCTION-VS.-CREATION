@@ -10,6 +10,7 @@ import json
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+import time
 from typing import Any
 
 from .public_http import PublicResponseSizeLimitError
@@ -348,6 +349,8 @@ class GammaPageReceipt:
     duplicate_count: int
     rejected_count: int
     scan_complete: bool
+    request_attempts: tuple[int, ...] = ()
+    size_limit_failures: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -378,7 +381,8 @@ class GammaDiscoveryAdapter:
     ROUTES = {"events": "/events/keyset", "markets": "/markets/keyset"}
 
     def __init__(self, client: Any, *, page_size: int = 100,
-                 clock: Callable[[], datetime] | None = None):
+                 clock: Callable[[], datetime] | None = None,
+                 progress_callback: Callable[[dict[str, Any]], None] | None = None):
         if getattr(client, "host", None) != "gamma-api.polymarket.com":
             raise ValueError("Gamma client must target gamma-api.polymarket.com")
         routes = getattr(client, "routes", None)
@@ -391,6 +395,20 @@ class GammaDiscoveryAdapter:
             raise ValueError("page_size must be a positive integer")
         self.client, self.page_size = client, page_size
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+        self.progress_callback = progress_callback
+
+    def _emit_progress(self, event: dict[str, Any]) -> None:
+        if self.progress_callback is None:
+            return
+        try:
+            self.progress_callback(event)
+        except Exception:
+            # Progress reporting must never change cursor or persistence semantics.
+            pass
+
+    @staticmethod
+    def _cursor_fingerprint(cursor: str | None) -> str | None:
+        return _sha256(cursor) if cursor is not None else None
 
     def iter_keyset(self, collection: str, protocol_version: str, *,
                     closed: bool, checkpoint: GammaCheckpoint | None = None,
@@ -408,6 +426,20 @@ class GammaDiscoveryAdapter:
             raise GammaDiscoveryError("checkpoint does not match this collection/version/filter/page size")
         if state.complete:
             return
+
+        partition_started = time.perf_counter()
+        self._emit_progress({
+            "event": "partition_start",
+            "collection": collection,
+            "protocol_version": protocol_version,
+            "closed": closed,
+            "page_size": self.page_size,
+            "effective_page_size": state.effective_page_size or self.page_size,
+            "starting_pages": state.pages_completed,
+            "starting_records": state.records_seen,
+            "starting_cursor_sha256": self._cursor_fingerprint(state.after_cursor),
+            "started_at": datetime.now(timezone.utc).isoformat(),
+        })
 
         seen = dict(state.seen_fingerprints)
         cursor_history = set(state.cursor_history)
@@ -430,12 +462,39 @@ class GammaDiscoveryAdapter:
                     raw_page = self.client.get_json(collection, params)
                     break
                 except PublicResponseSizeLimitError as exc:
+                    size_limit_failures += 1
                     if effective_page_size <= 1:
+                        self._emit_progress({
+                            "event": "request_failed",
+                            "collection": collection,
+                            "protocol_version": protocol_version,
+                            "closed": closed,
+                            "cursor_sha256": self._cursor_fingerprint(request_cursor),
+                            "attempted_limit": effective_page_size,
+                            "error_class": type(exc).__name__,
+                            "compressed_bytes": getattr(exc, "compressed_bytes", None),
+                            "decompressed_bytes": getattr(exc, "decompressed_bytes", None),
+                            "reason": "response_size_limit_at_minimum_page_size",
+                        })
                         raise GammaDiscoveryError(
                             f"Gamma {collection} keyset page exceeds the configured "
                             f"response-size limit even at limit=1: {exc}"
                         ) from exc
+                    previous_limit = effective_page_size
                     effective_page_size = max(1, effective_page_size // 2)
+                    self._emit_progress({
+                        "event": "request_retry",
+                        "collection": collection,
+                        "protocol_version": protocol_version,
+                        "closed": closed,
+                        "cursor_sha256": self._cursor_fingerprint(request_cursor),
+                        "attempted_limit": previous_limit,
+                        "next_limit": effective_page_size,
+                        "size_limit_failure_number": size_limit_failures,
+                        "error_class": type(exc).__name__,
+                        "compressed_bytes": getattr(exc, "compressed_bytes", None),
+                        "decompressed_bytes": getattr(exc, "decompressed_bytes", None),
+                    })
                     # Persist the reduced limit without advancing the cursor,
                     # so cancellation/restart does not repeat oversized reads.
                     updated_state = replace(state, effective_page_size=effective_page_size)
@@ -448,6 +507,15 @@ class GammaDiscoveryAdapter:
                             ) from checkpoint_exc
                     state = updated_state
                 except Exception as exc:
+                    self._emit_progress({
+                        "event": "request_failed",
+                        "collection": collection,
+                        "protocol_version": protocol_version,
+                        "closed": closed,
+                        "cursor_sha256": self._cursor_fingerprint(request_cursor),
+                        "attempted_limit": effective_page_size,
+                        "error_class": type(exc).__name__,
+                    })
                     raise GammaDiscoveryError(
                         f"Gamma {collection} keyset request failed: "
                         f"{type(exc).__name__}: {exc}"
@@ -522,6 +590,8 @@ class GammaDiscoveryAdapter:
                 duplicate_count=duplicate_count,
                 rejected_count=len(rejected),
                 scan_complete=complete,
+                request_attempts=tuple(attempted_limits),
+                size_limit_failures=size_limit_failures,
             )
             scanned = GammaScanPage(tuple(records), receipt, new_state, raw_json, tuple(rejected))
             if on_page is not None:
@@ -529,7 +599,47 @@ class GammaDiscoveryAdapter:
                     on_page(scanned)
                 except Exception as exc:
                     raise GammaDiscoveryError("Gamma page/checkpoint persistence callback failed") from exc
+            elapsed_seconds = max(time.perf_counter() - partition_started, 1e-9)
+            self._emit_progress({
+                "event": "page_committed" if on_page is not None else "page_parsed",
+                "collection": collection,
+                "protocol_version": protocol_version,
+                "closed": closed,
+                "page_number": new_state.pages_completed,
+                "requested_cursor_sha256": self._cursor_fingerprint(request_cursor),
+                "next_cursor_sha256": self._cursor_fingerprint(next_cursor),
+                "cursor_advanced": next_cursor != request_cursor,
+                "effective_request_limit": effective_page_size,
+                "request_attempts": attempted_limits,
+                "size_limit_failures": size_limit_failures,
+                "response_items": len(items),
+                "unique_records_this_page": len(records),
+                "duplicates_this_page": duplicate_count,
+                "rejected_this_page": len(rejected),
+                "cumulative_pages": new_state.pages_completed,
+                "cumulative_unique_records": new_state.records_seen,
+                "cumulative_duplicates": new_state.duplicate_records,
+                "cumulative_rejected": new_state.rejected_records,
+                "pages_per_minute": round(new_state.pages_completed / elapsed_seconds * 60, 3),
+                "records_per_minute": round(new_state.records_seen / elapsed_seconds * 60, 3),
+                "elapsed_seconds": round(elapsed_seconds, 3),
+                "durable_page_callback_completed": on_page is not None,
+                "complete": complete,
+            })
             yield scanned
             if complete:
+                self._emit_progress({
+                    "event": "partition_complete",
+                    "collection": collection,
+                    "protocol_version": protocol_version,
+                    "closed": closed,
+                    "pages": new_state.pages_completed,
+                    "records": new_state.records_seen,
+                    "duplicates": new_state.duplicate_records,
+                    "rejected": new_state.rejected_records,
+                    "elapsed_seconds": round(time.perf_counter() - partition_started, 3),
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "complete": new_state.complete and new_state.rejected_records == 0,
+                })
                 return
             state, cursor = new_state, next_cursor
