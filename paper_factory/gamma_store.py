@@ -451,32 +451,26 @@ class GammaDiscoveryStore:
                         scan_id,
                         updated_at,
                         json_valid(checkpoint_json) AS json_valid,
+                        CASE WHEN json_valid(checkpoint_json) THEN
+                            json_extract(
+                                checkpoint_json,
+                                '$.schema_version',
+                                '$.collection',
+                                '$.protocol_version',
+                                '$.closed',
+                                '$.page_size',
+                                '$.effective_page_size',
+                                '$.after_cursor',
+                                '$.pages_completed',
+                                '$.records_seen',
+                                '$.duplicate_records',
+                                '$.rejected_records',
+                                '$.complete'
+                            )
+                        END AS checkpoint_fields_json,
                         CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.schema_version') END AS schema_version,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.collection') END AS collection,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.protocol_version') END AS protocol_version,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.closed') END AS closed,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.page_size') END AS page_size,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.effective_page_size') END AS effective_page_size,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.after_cursor') END AS after_cursor,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.pages_completed') END AS pages_completed,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_array_length(checkpoint_json, '$.page_hashes') END AS page_hash_count,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.records_seen') END AS records_seen,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.duplicate_records') END AS duplicate_records,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.rejected_records') END AS rejected_records,
-                        CASE WHEN json_valid(checkpoint_json)
-                             THEN json_extract(checkpoint_json, '$.complete') END AS complete
+                             THEN json_array_length(checkpoint_json, '$.page_hashes') END
+                             AS page_hash_count
                     FROM gamma_scans
                     """
                 ).fetchall()
@@ -514,19 +508,25 @@ class GammaDiscoveryStore:
                         if not row["json_valid"]:
                             item["status"] = "invalid_checkpoint_json"
                         else:
+                            fields = json.loads(row["checkpoint_fields_json"])
+                            (
+                                schema_version, stored_collection, stored_version,
+                                stored_closed, stored_page_size, effective_page_size,
+                                cursor, pages_completed, records_seen, duplicates,
+                                rejected, complete_value,
+                            ) = fields
                             item["checkpoint_json_valid"] = True
                             identity_matches = (
-                                row["collection"] == collection
-                                and row["protocol_version"] == version
-                                and bool(row["closed"]) == closed
-                                and row["page_size"] == page_size
+                                stored_collection == collection
+                                and stored_version == version
+                                and bool(stored_closed) == closed
+                                and stored_page_size == page_size
                             )
                             if not identity_matches:
                                 item["status"] = "checkpoint_identity_mismatch"
                             else:
-                                cursor = row["after_cursor"]
-                                complete = bool(row["complete"])
-                                rejected = int(row["rejected_records"] or 0)
+                                complete = bool(complete_value)
+                                rejected = int(rejected or 0)
                                 item.update({
                                     "status": (
                                         "complete_with_rejections" if complete and rejected
@@ -534,15 +534,15 @@ class GammaDiscoveryStore:
                                     ),
                                     "checkpoint_valid": True,
                                     "checkpoint_complete": complete,
-                                    "checkpoint_schema_version": row["schema_version"],
-                                    "page_size": int(row["page_size"]),
+                                    "checkpoint_schema_version": schema_version,
+                                    "page_size": int(stored_page_size),
                                     "effective_page_size": int(
-                                        row["effective_page_size"] or row["page_size"]
+                                        effective_page_size or stored_page_size
                                     ),
-                                    "pages_completed": int(row["pages_completed"] or 0),
+                                    "pages_completed": int(pages_completed or 0),
                                     "page_hash_count": int(row["page_hash_count"] or 0),
-                                    "records_seen": int(row["records_seen"] or 0),
-                                    "duplicate_records": int(row["duplicate_records"] or 0),
+                                    "records_seen": int(records_seen or 0),
+                                    "duplicate_records": int(duplicates or 0),
                                     "rejected_records": rejected,
                                     "current_cursor_sha256": (
                                         hashlib.sha256(cursor.encode("utf-8")).hexdigest()
