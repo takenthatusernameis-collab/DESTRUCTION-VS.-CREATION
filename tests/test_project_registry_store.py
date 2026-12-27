@@ -79,6 +79,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             ("none", None),
             ("sub-millisecond", 0.0009),
             ("above-sqlite-range", 2_147_484.0),
+            ("unrepresentable-integer", 10 ** 1000),
         )
         for label, timeout_seconds in invalid_values:
             with self.subTest(label=label):
