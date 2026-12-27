@@ -1,4 +1,5 @@
 import gzip
+import hashlib
 import io
 import unittest
 from urllib.error import HTTPError
@@ -247,6 +248,74 @@ class PublicHttpTests(unittest.TestCase):
         client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES, opener=opener)
         with self.assertRaises(PublicDataTransportError):
             client.get_instruments()
+
+    def test_observer_records_bounded_request_timing_and_gzip_sizes_without_cursor(self):
+        raw = b'{"ok":true}'
+        encoded = gzip.compress(raw)
+        events = []
+        opener = RecordingOpener(FakeResponse(
+            body=encoded, content_encoding="gzip",
+        ))
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            opener=opener,
+            observer=events.append,
+        )
+        self.assertEqual(client.get_json("events", {
+            "version": "v1", "closed": False, "limit": 100,
+            "after_cursor": "opaque-cursor-secret",
+        }), {"ok": True})
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual(event["event"], "http_request")
+        self.assertEqual(event["route"], "events")
+        self.assertEqual(event["protocol_version"], "v1")
+        self.assertFalse(event["closed"])
+        self.assertEqual(event["requested_page_limit"], 100)
+        self.assertEqual(event["cursor_sha256"], hashlib.sha256(
+            b"opaque-cursor-secret"
+        ).hexdigest())
+        self.assertEqual(event["compressed_bytes"], len(encoded))
+        self.assertEqual(event["decompressed_bytes"], len(raw))
+        self.assertEqual(event["outcome"], "success")
+        self.assertIsNone(event["error_class"])
+        self.assertGreaterEqual(event["elapsed_ms"], 0)
+        self.assertGreaterEqual(event["json_parse_ms"], 0)
+        self.assertNotIn("opaque-cursor-secret", repr(event))
+
+    def test_observer_records_oversized_decompressed_response_measurements(self):
+        encoded = gzip.compress(b"x" * 2048)
+        events = []
+        opener = RecordingOpener(FakeResponse(
+            body=encoded, content_encoding="gzip",
+        ))
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            max_response_bytes=1024,
+            opener=opener,
+            observer=events.append,
+        )
+        with self.assertRaises(PublicResponseSizeLimitError):
+            client.get_json("events", {"version": "v2", "closed": True, "limit": 1})
+        self.assertEqual(len(events), 1)
+        event = events[0]
+        self.assertEqual(event["outcome"], "error")
+        self.assertEqual(event["error_class"], "PublicResponseSizeLimitError")
+        self.assertEqual(event["compressed_bytes"], len(encoded))
+        self.assertEqual(event["decompressed_bytes"], 1025)
+        self.assertIsNone(event["cursor_sha256"])
+
+    def test_observer_failure_does_not_change_successful_request(self):
+        opener = RecordingOpener()
+        def broken_observer(_event):
+            raise RuntimeError("telemetry sink unavailable")
+        client = PublicJsonClient(
+            base_url="https://data.example.com", routes=ROUTES,
+            opener=opener, observer=broken_observer,
+        )
+        self.assertEqual(client.get_instruments(), {"ok": True})
 
 
 if __name__ == "__main__":
