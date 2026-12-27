@@ -27,15 +27,28 @@ class GammaStoreError(RuntimeError):
 class GammaDiscoveryStore:
     """Durable, idempotent storage for one or more Gamma keyset scans."""
 
-    def __init__(self, database_path: str | Path):
+    def __init__(self, database_path: str | Path, *, read_only: bool = False):
         self.database_path = Path(database_path)
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+        self.read_only = bool(read_only)
+        if self.read_only:
+            if not self.database_path.is_file():
+                raise GammaStoreError("read-only catalogue database does not exist")
+        else:
+            self.database_path.parent.mkdir(parents=True, exist_ok=True)
+            self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(
-            self.database_path, timeout=30, isolation_level=None
-        )
+        if self.read_only:
+            # URI mode=ro prevents accidental database/schema creation in
+            # forensic summary paths. SQLite still reads a valid WAL snapshot.
+            uri = self.database_path.resolve().as_uri() + "?mode=ro"
+            connection = sqlite3.connect(
+                uri, uri=True, timeout=30, isolation_level=None
+            )
+        else:
+            connection = sqlite3.connect(
+                self.database_path, timeout=30, isolation_level=None
+            )
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 30000")
         connection.execute("PRAGMA foreign_keys = ON")
