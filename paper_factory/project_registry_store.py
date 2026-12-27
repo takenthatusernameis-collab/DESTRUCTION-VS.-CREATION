@@ -225,7 +225,10 @@ class ProjectRegistryStore:
             or any(character not in "0123456789abcdef" for character in expected_version)
         ):
             raise ValueError("expected_version must be a lowercase SHA-256 hex digest")
-        candidate_payload = canonical_registry_bytes(candidate_registry)
+        try:
+            candidate_payload = canonical_registry_bytes(candidate_registry)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RegistryStoreError("candidate registry failed validation") from exc
         request_hash = hashlib.sha256(
             expected_version.encode("ascii") + b"\0" + candidate_payload
         ).hexdigest()
