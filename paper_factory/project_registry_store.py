@@ -88,10 +88,12 @@ class ProjectRegistryStore:
     ) -> None:
         if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
             raise ValueError("timeout_seconds must be a finite positive number")
-        timeout_milliseconds = timeout_seconds * 1000
+        try:
+            timeout_milliseconds = float(timeout_seconds) * 1000.0
+        except (OverflowError, ValueError) as exc:
+            raise ValueError("timeout_seconds must fit SQLite's busy_timeout range") from exc
         if (
-            not math.isfinite(timeout_seconds)
-            or not math.isfinite(timeout_milliseconds)
+            not math.isfinite(timeout_milliseconds)
             or timeout_milliseconds < 1
             or timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS
         ):
