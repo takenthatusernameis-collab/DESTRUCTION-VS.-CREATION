@@ -1,6 +1,7 @@
 """Regression tests for conflict-safe project-registry persistence."""
 
 import copy
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
@@ -34,9 +35,19 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.store = ProjectRegistryStore(self.database, self.snapshot)
         self.initial = self.store.load(SEED)
         self.candidate = copy.deepcopy(self.initial.registry)
-        self.candidate["generated_at_utc"] = "2026-12-27T01:30:00Z"
-        self.candidate["projects"][0]["updated_at_utc"] = "2026-12-27T01:30:00Z"
-        self.candidate["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:30:00Z"
+        seed_time = datetime.fromisoformat(SEED["generated_at_utc"].replace("Z", "+00:00"))
+        self.candidate_time = (seed_time + timedelta(minutes=1)).isoformat(
+            timespec="seconds"
+        ).replace("+00:00", "Z")
+        self.later_time = (seed_time + timedelta(minutes=2)).isoformat(
+            timespec="seconds"
+        ).replace("+00:00", "Z")
+        self.stale_time = (seed_time - timedelta(minutes=1)).isoformat(
+            timespec="seconds"
+        ).replace("+00:00", "Z")
+        self.candidate["generated_at_utc"] = self.candidate_time
+        self.candidate["projects"][0]["updated_at_utc"] = self.candidate_time
+        self.candidate["projects"][0]["last_progress_at_utc"] = self.candidate_time
         self.candidate["projects"][0]["next_action"] = "Verify durable CAS persistence."
 
     def test_seed_initializes_once_and_snapshot_is_written(self):
@@ -74,9 +85,9 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             self.candidate, expected_version=self.initial.version, operation_id="operation-old"
         )
         later = copy.deepcopy(self.candidate)
-        later["generated_at_utc"] = "2026-12-27T01:31:00Z"
-        later["projects"][0]["updated_at_utc"] = "2026-12-27T01:31:00Z"
-        later["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:31:00Z"
+        later["generated_at_utc"] = self.later_time
+        later["projects"][0]["updated_at_utc"] = self.later_time
+        later["projects"][0]["last_progress_at_utc"] = self.later_time
         later["projects"][0]["next_action"] = "Later committed state."
         second = self.store.apply(
             later, expected_version=first.version, operation_id="operation-new"
@@ -207,9 +218,9 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
     def test_project_progress_timestamps_cannot_move_backwards(self):
         stale = copy.deepcopy(self.candidate)
-        stale["generated_at_utc"] = "2026-12-27T01:30:00Z"
-        stale["projects"][0]["updated_at_utc"] = "2026-12-27T01:23:00Z"
-        stale["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:23:00Z"
+        stale["generated_at_utc"] = self.candidate_time
+        stale["projects"][0]["updated_at_utc"] = self.stale_time
+        stale["projects"][0]["last_progress_at_utc"] = self.stale_time
         with self.assertRaises(RegistryStoreError):
             self.store.apply(
                 stale, expected_version=self.initial.version, operation_id="stale-timestamp"
@@ -221,9 +232,9 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         writer_b = ProjectRegistryStore(self.database, self.snapshot)
         first_candidate = copy.deepcopy(self.candidate)
         second_candidate = copy.deepcopy(first_candidate)
-        second_candidate["generated_at_utc"] = "2026-12-27T01:31:00Z"
-        second_candidate["projects"][0]["updated_at_utc"] = "2026-12-27T01:31:00Z"
-        second_candidate["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:31:00Z"
+        second_candidate["generated_at_utc"] = self.later_time
+        second_candidate["projects"][0]["updated_at_utc"] = self.later_time
+        second_candidate["projects"][0]["last_progress_at_utc"] = self.later_time
         second_candidate["projects"][0]["next_action"] = "Second serialized registry write."
         first_payload = canonical_registry_bytes(first_candidate)
         entered_snapshot = threading.Event()
