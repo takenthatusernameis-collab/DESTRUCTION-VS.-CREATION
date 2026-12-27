@@ -443,6 +443,8 @@ class GammaDiscoveryAdapter:
             return
 
         partition_started = time.perf_counter()
+        starting_pages = state.pages_completed
+        starting_records = state.records_seen
 
         def emit_partition_failure(reason: str, error_class: str,
                                    cursor_value: str | None) -> None:
@@ -699,8 +701,14 @@ class GammaDiscoveryAdapter:
                 "cumulative_unique_records": new_state.records_seen,
                 "cumulative_duplicates": new_state.duplicate_records,
                 "cumulative_rejected": new_state.rejected_records,
-                "pages_per_minute": round(new_state.pages_completed / elapsed_seconds * 60, 3),
-                "records_per_minute": round(new_state.records_seen / elapsed_seconds * 60, 3),
+                "pages_processed_this_run": new_state.pages_completed - starting_pages,
+                "records_processed_this_run": new_state.records_seen - starting_records,
+                "pages_per_minute": round(
+                    (new_state.pages_completed - starting_pages) / elapsed_seconds * 60, 3
+                ),
+                "records_per_minute": round(
+                    (new_state.records_seen - starting_records) / elapsed_seconds * 60, 3
+                ),
                 "elapsed_seconds": round(elapsed_seconds, 3),
                 "page_callback_completed": on_page is not None,
                 "complete": complete,
