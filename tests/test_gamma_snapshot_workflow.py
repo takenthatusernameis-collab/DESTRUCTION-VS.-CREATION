@@ -21,6 +21,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("if [ -f runtime/polymarket-gamma-snapshot.sqlite ]", copy_step)
         self.assertIn("rm -f runtime/polymarket-gamma.sqlite-wal runtime/polymarket-gamma.sqlite-shm", copy_step)
         self.assertIn("cp runtime/polymarket-gamma-snapshot.sqlite runtime/polymarket-gamma.sqlite", copy_step)
+        self.assertIn("rm -f runtime/polymarket-gamma-snapshot.sqlite runtime/polymarket-gamma-snapshot-manifest.json", copy_step)
 
     def test_snapshot_is_created_after_scan_and_before_cache_and_artifact_export(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
