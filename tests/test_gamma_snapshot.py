@@ -104,7 +104,7 @@ class GammaSnapshotTests(unittest.TestCase):
                 "paper_factory.gamma_snapshot._atomic_json",
                 side_effect=OSError("simulated manifest write failure"),
             ):
-                with self.assertRaises(OSError):
+                with self.assertRaises(GammaSnapshotError):
                     create_verified_snapshot(source, snapshot, manifest)
             self.assertTrue(snapshot.exists())
             self.assertFalse(manifest.exists())
