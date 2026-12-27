@@ -120,10 +120,12 @@ def validate_registry(registry: Mapping[str, Any]) -> None:
             raise RegistryValidationError(f"{prefix} timestamps are not monotonic")
 
         dependencies = project["dependencies"]
-        if not isinstance(dependencies, list) or len(dependencies) != len(set(dependencies)):
-            raise RegistryValidationError(f"{prefix}.dependencies must be a unique array")
+        if not isinstance(dependencies, list):
+            raise RegistryValidationError(f"{prefix}.dependencies must be an array")
         if not all(isinstance(item, str) for item in dependencies):
             raise RegistryValidationError(f"{prefix}.dependencies contains a non-string ID")
+        if len(dependencies) != len(set(dependencies)):
+            raise RegistryValidationError(f"{prefix}.dependencies must be unique")
         dependency_graph[project_id] = dependencies
 
         parent = project["parent_project_id"]
