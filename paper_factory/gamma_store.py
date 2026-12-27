@@ -452,6 +452,8 @@ class GammaDiscoveryStore:
                         updated_at,
                         json_valid(checkpoint_json) AS json_valid,
                         CASE WHEN json_valid(checkpoint_json)
+                             THEN json_extract(checkpoint_json, '$.schema_version') END AS schema_version,
+                        CASE WHEN json_valid(checkpoint_json)
                              THEN json_extract(checkpoint_json, '$.collection') END AS collection,
                         CASE WHEN json_valid(checkpoint_json)
                              THEN json_extract(checkpoint_json, '$.protocol_version') END AS protocol_version,
@@ -512,6 +514,7 @@ class GammaDiscoveryStore:
                         if not row["json_valid"]:
                             item["status"] = "invalid_checkpoint_json"
                         else:
+                            item["checkpoint_json_valid"] = True
                             identity_matches = (
                                 row["collection"] == collection
                                 and row["protocol_version"] == version
@@ -529,10 +532,9 @@ class GammaDiscoveryStore:
                                         "complete_with_rejections" if complete and rejected
                                         else "complete" if complete else "in_progress"
                                     ),
-                                    "checkpoint_json_valid": True,
                                     "checkpoint_valid": True,
                                     "checkpoint_complete": complete,
-                                    "checkpoint_schema_version": row["page_size"] and None,
+                                    "checkpoint_schema_version": row["schema_version"],
                                     "page_size": int(row["page_size"]),
                                     "effective_page_size": int(
                                         row["effective_page_size"] or row["page_size"]
