@@ -7,6 +7,7 @@ from paper_factory.gamma_cli import (
     GAMMA_MAX_RESPONSE_BYTES,
     build_gamma_adapter,
     run_and_write_report,
+    write_progress_summary,
     write_report_atomic,
 )
 
@@ -90,6 +91,28 @@ class GammaCliTests(unittest.TestCase):
             self.assertTrue(payload["report"]["complete"])
             self.assertTrue(report.exists())
             self.assertEqual(json.loads(report.read_text())["access"], "public-read-only")
+
+    def test_summary_only_mode_writes_eight_partition_checkpoint_report(self):
+        from paper_factory.gamma_cli import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "runtime" / "gamma.sqlite"
+            progress = Path(tmp) / "runtime" / "progress.json"
+            result = main([
+                "--database", str(database),
+                "--progress-report", str(progress),
+                "--summary-only",
+            ])
+            self.assertEqual(result, 0)
+            summary = json.loads(progress.read_text(encoding="utf-8"))
+            self.assertEqual(summary["partition_count"], 8)
+            self.assertEqual(summary["started_partition_count"], 0)
+            self.assertEqual(summary["checkpoint_complete_partition_count"], 0)
+            self.assertFalse(summary["ingestion_complete"])
+            self.assertFalse(summary["conflict_free_complete"])
+            self.assertFalse(summary["catalogue_acceptance_verified"])
+            self.assertTrue(all(item["status"] == "not_started"
+                                for item in summary["partitions"]))
 
 
 if __name__ == "__main__":
