@@ -97,6 +97,14 @@ class ExecutionLedgerTests(unittest.TestCase):
                 now_utc="2026-12-27T01:43:29Z",
             )
 
+    def test_invalid_active_task_limits_are_rejected_before_database_creation(self):
+        for index, value in enumerate((True, False, 0, -1, 1.5, "1", None)):
+            with self.subTest(value=value):
+                path = Path(self.temp.name) / f"invalid-limit-{index}.sqlite3"
+                with self.assertRaises(ValueError):
+                    ExecutionLedger(path, max_active_tasks=value)
+                self.assertFalse(path.exists())
+
     def test_global_single_flight_limit_rejects_second_claim(self):
         self.claim()
         with self.assertRaises(ClaimConflictError):
