@@ -382,6 +382,12 @@ class ProjectRegistryStore:
         proposed = {item["project_id"]: item for item in candidate["projects"]}
         if not set(previous).issubset(proposed):
             raise RegistryStoreError("existing project IDs are immutable and cannot be removed")
+        new_project_ids = set(proposed) - set(previous)
+        for project_id in new_project_ids:
+            if proposed[project_id]["status"] != "PROPOSED":
+                raise RegistryStoreError(
+                    f"new projects must start in PROPOSED status: {project_id}"
+                )
         for project_id, before in previous.items():
             after = proposed[project_id]
             if after["created_at_utc"] != before["created_at_utc"]:
