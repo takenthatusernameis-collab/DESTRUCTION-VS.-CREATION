@@ -14,6 +14,7 @@ from paper_factory.project_registry_store import (
     OperationIdentityConflictError,
     ProjectRegistryStore,
     RegistryConflictError,
+    RegistryNotInitializedError,
     RegistryStoreError,
     SnapshotRecoveryError,
     canonical_registry_bytes,
@@ -83,21 +84,35 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(loaded.version, self.initial.version)
         self.assertEqual(json.loads(self.snapshot.read_text()), SEED)
 
-    def test_seed_commit_survives_snapshot_refresh_failure(self):
-        store = ProjectRegistryStore(self.database, self.snapshot)
+    def test_seed_initialization_rolls_back_when_snapshot_refresh_fails(self):
+        fresh_database = self.database.parent / "fresh" / "registry.sqlite3"
+        fresh_snapshot = self.snapshot.parent / "fresh" / "PROJECT_REGISTRY.json"
+        store = ProjectRegistryStore(fresh_database, fresh_snapshot)
         original_snapshot = store._atomic_snapshot
 
         def fail_snapshot(_payload):
-            raise OSError("simulated snapshot failure after seed commit")
+            raise OSError("simulated snapshot failure during seed initialization")
 
         store._atomic_snapshot = fail_snapshot
         with self.assertRaises(SnapshotRecoveryError):
             store.load(SEED)
         store._atomic_snapshot = original_snapshot
 
-        recovered = store.load()
+        # The seed and snapshot are one transaction: a failed snapshot leaves
+        # no partially initialized database state. Retrying with the seed works.
+        with self.assertRaises(RegistryNotInitializedError):
+            store.load()
+        recovered = store.load(SEED)
         self.assertEqual(recovered.registry, SEED)
-        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), SEED)
+        self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
+
+    def test_snapshot_refresh_preserves_registry_integrity_errors(self):
+        with sqlite3.connect(self.database) as connection:
+            connection.execute(
+                "UPDATE registry_state SET schema_version = 999 WHERE singleton = 1"
+            )
+        with self.assertRaisesRegex(RegistryStoreError, "unsupported registry state schema version"):
+            self.store._refresh_current_snapshot()
 
     def test_stale_expected_version_cannot_overwrite_newer_state(self):
         result = self.store.apply(
