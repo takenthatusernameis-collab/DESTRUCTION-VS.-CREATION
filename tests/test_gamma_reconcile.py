@@ -96,6 +96,19 @@ class GammaReconciliationTests(unittest.TestCase):
         self.assertTrue(result.to_dict()["ingestion_complete"])
         self.assertFalse(result.to_dict()["complete"])
 
+    def test_malformed_rejection_count_fails_closed(self):
+        scan_id = "events:v1:closed=0:limit=2"
+        self.db.execute(
+            "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
+            (json.dumps({"complete": True, "rejected_records": "unknown"}), scan_id),
+        )
+        self.db.commit()
+
+        result = reconcile_gamma_catalogue(self.path)
+        self.assertFalse(result.ingestion_complete)
+        self.assertFalse(result.complete)
+        self.assertEqual(result.partitions_complete, 7)
+
     def test_incomplete_partition_is_not_reported_complete(self):
         self.db.execute(
             "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
