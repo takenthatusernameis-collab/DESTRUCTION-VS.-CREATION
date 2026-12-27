@@ -456,7 +456,9 @@ class GammaDiscoveryAdapter:
                 "reason": reason,
                 "error_class": error_class,
                 "pages": state.pages_completed,
+                "pages_processed_this_run": state.pages_completed - starting_pages,
                 "records": state.records_seen,
+                "records_processed_this_run": state.records_seen - starting_records,
                 "duplicates": state.duplicate_records,
                 "rejected": state.rejected_records,
                 "effective_page_size": state.effective_page_size or self.page_size,
@@ -729,6 +731,8 @@ class GammaDiscoveryAdapter:
                     "current_cursor_sha256": self._cursor_fingerprint(new_state.after_cursor),
                     "checkpoint_complete": new_state.complete,
                     "elapsed_seconds": round(time.perf_counter() - partition_started, 3),
+                    "pages_processed_this_run": new_state.pages_completed - starting_pages,
+                    "records_processed_this_run": new_state.records_seen - starting_records,
                     "completed_at": datetime.now(timezone.utc).isoformat(),
                     "complete": new_state.complete and new_state.rejected_records == 0,
                 })
