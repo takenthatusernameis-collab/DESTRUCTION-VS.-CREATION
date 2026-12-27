@@ -50,6 +50,7 @@ jobs:
           if [ -f runtime/polymarket-gamma-snapshot.sqlite ]; then
             rm -f runtime/polymarket-gamma.sqlite-wal runtime/polymarket-gamma.sqlite-shm
             cp runtime/polymarket-gamma-snapshot.sqlite runtime/polymarket-gamma.sqlite
+            rm -f runtime/polymarket-gamma-snapshot.sqlite runtime/polymarket-gamma-snapshot-manifest.json
           fi
 
       - name: Compile source
