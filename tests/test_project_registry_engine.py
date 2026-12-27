@@ -12,8 +12,11 @@ from governance.project_registry import (
 )
 
 
-def project(pid, *, status="READY", priority="P2", dependencies=None, parent=None,
-            blocker=None, independent_work=None, archive_reason=None, created="2026-12-27T00:00:00Z"):
+def project(
+    pid, *, status="READY", priority="P2", dependencies=None, parent=None,
+    blocker=None, independent_work=None, archive_reason=None,
+    created="2026-12-27T00:00:00Z",
+):
     return {
         "project_id": pid,
         "title": pid,
@@ -84,31 +87,54 @@ class ProjectRegistryEngineTests(unittest.TestCase):
     def test_transition_graph_allows_forward_and_recovery_paths(self):
         validate_transition({"status": "READY"}, "ACTIVE")
         validate_transition({"status": "BLOCKED"}, "READY")
+        validate_transition(
+            {"status": "ACTIVE"}, "BLOCKED",
+            blocker="dependency", independent_work="offline validation",
+        )
+        validate_transition({"status": "COMPLETED"}, "ARCHIVED", reason="superseded")
         validate_transition({"status": "VALIDATING"}, "COMPLETED")
         validate_transition({"status": "ACTIVE"}, "ACTIVE")
 
-    def test_transition_graph_rejects_skipping_validation_and_reopening_terminal(self):
+    def test_transition_graph_rejects_skipping_validation_and_missing_reasons(self):
         with self.assertRaises(InvalidTransitionError):
             validate_transition({"status": "ACTIVE"}, "COMPLETED")
         with self.assertRaises(InvalidTransitionError):
             validate_transition({"status": "ARCHIVED"}, "READY")
+        with self.assertRaises(InvalidTransitionError):
+            validate_transition({"status": "COMPLETED"}, "ARCHIVED")
+        with self.assertRaises(InvalidTransitionError):
+            validate_transition({"status": "ACTIVE"}, "BLOCKED")
 
     def test_dispatch_is_priority_then_creation_order_and_read_only(self):
-        p1 = project("20261227-000000-001", priority="P2")
+        p2 = project("20261227-000000-001", priority="P2")
         p0 = project("20261227-000000-002", priority="P0")
-        p0later = project("20261227-000001-003", priority="P0", created="2026-12-27T00:01:00Z")
-        value = registry(p1, p0later, p0)
+        p0_later = project(
+            "20261227-000001-003", priority="P0",
+            created="2026-12-27T00:01:00Z",
+        )
+        value = registry(p2, p0_later, p0)
         before = copy.deepcopy(value)
         selected = select_next_task(value, max_active_projects=4, max_tasks=2)
-        self.assertEqual([p["project_id"] for p in selected], [p0["project_id"], p0later["project_id"]])
+        self.assertEqual(
+            [p["project_id"] for p in selected],
+            [p0["project_id"], p0_later["project_id"]],
+        )
         self.assertEqual(value, before)
 
-    def test_dispatch_requires_completed_dependencies_and_unblocked_parent(self):
-        done = project("20261227-000000-001", status="COMPLETED", archive_reason=None)
-        waiting = project("20261227-000000-002", dependencies=[done["project_id"]], priority="P1")
-        blocked_parent = project("20261227-000000-003", status="BLOCKED",
-                                 blocker="external", independent_work="offline tests")
-        child = project("20261227-000000-004", parent=blocked_parent["project_id"], priority="P0")
+    def test_dispatch_requires_completed_dependencies_and_active_parent(self):
+        done = project("20261227-000000-001", status="COMPLETED")
+        waiting = project(
+            "20261227-000000-002",
+            dependencies=[done["project_id"]], priority="P1",
+        )
+        blocked_parent = project(
+            "20261227-000000-003", status="BLOCKED",
+            blocker="external", independent_work="offline tests",
+        )
+        child = project(
+            "20261227-000000-004", parent=blocked_parent["project_id"],
+            priority="P0",
+        )
         selected = select_next_task(registry(done, waiting, blocked_parent, child))
         self.assertEqual([p["project_id"] for p in selected], [waiting["project_id"]])
 
@@ -119,7 +145,17 @@ class ProjectRegistryEngineTests(unittest.TestCase):
         self.assertEqual(select_next_task(value, max_active_projects=1), ())
         self.assertEqual(select_next_task(value, max_active_projects=2, max_tasks=0), ())
 
-    def test_registry_rejects_malformed_ids_and_unhashable_dependencies(self):\n        bad_id = project("not-a-valid-project-id")\n        bad_deps = project("20261227-000000-002", dependencies=[{"unexpected": "object"}])\n        errors = validate_registry(registry(bad_id, bad_deps))\n        self.assertTrue(any("invalid immutable ID" in error for error in errors))\n        self.assertTrue(any("unique string list" in error for error in errors))\n\n    def test_dispatch_rejects_invalid_budgets(self):
+    def test_registry_rejects_malformed_ids_and_unhashable_dependencies(self):
+        bad_id = project("not-a-valid-project-id")
+        bad_deps = project(
+            "20261227-000000-002",
+            dependencies=[{"unexpected": "object"}],
+        )
+        errors = validate_registry(registry(bad_id, bad_deps))
+        self.assertTrue(any("invalid immutable ID" in error for error in errors))
+        self.assertTrue(any("string list" in error for error in errors))
+
+    def test_dispatch_rejects_invalid_budgets(self):
         value = registry(project("20261227-000000-001"))
         with self.assertRaises(ValueError):
             select_next_task(value, max_tasks=-1)
@@ -127,8 +163,10 @@ class ProjectRegistryEngineTests(unittest.TestCase):
             select_next_task(value, max_active_projects=True)
 
     def test_selector_does_not_dispatch_blocked_or_active_projects(self):
-        blocked = project("20261227-000000-001", status="BLOCKED",
-                          blocker="waiting", independent_work="other work")
+        blocked = project(
+            "20261227-000000-001", status="BLOCKED",
+            blocker="waiting", independent_work="other work",
+        )
         active = project("20261227-000000-002", status="ACTIVE")
         self.assertEqual(select_next_task(registry(blocked, active)), ())
 
