@@ -19,6 +19,7 @@ from typing import Any
 class CatalogueReconciliation:
     partitions_expected: int
     partitions_complete: int
+    rejected_records: int
     events: int
     markets: int
     outcome_tokens: int
@@ -48,7 +49,8 @@ class CatalogueReconciliation:
     @property
     def complete(self) -> bool:
         """Whether ingestion completed and cross-partition identity checks are clean."""
-        return self.ingestion_complete and self.conflict_count == 0
+        return (self.ingestion_complete and self.rejected_records == 0
+                and self.conflict_count == 0)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self) | {
@@ -87,10 +89,13 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
                FROM gamma_markets ORDER BY scan_id, market_id"""
         ).fetchall()
 
+    rejected_records = sum(
+        _checkpoint_rejected_records(row["checkpoint_json"]) for row in scans
+    )
     complete_keys = {
         (row["collection"], row["protocol_version"], bool(row["closed"]))
         for row in scans
-        if _checkpoint_complete(row["checkpoint_json"])
+        if _checkpoint_ingestion_complete(row["checkpoint_json"])
     }
     expected_keys = {
         (collection, version, closed)
@@ -168,6 +173,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
     return CatalogueReconciliation(
         partitions_expected=len(expected_keys),
         partitions_complete=len(complete_keys & expected_keys),
+        rejected_records=rejected_records,
         events=len(events),
         markets=len(markets),
         outcome_tokens=len(token_to_identities),
@@ -185,13 +191,21 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
     )
 
 
-def _checkpoint_complete(value: str) -> bool:
+def _checkpoint_ingestion_complete(value: str) -> bool:
     try:
         checkpoint = json.loads(value)
     except (TypeError, json.JSONDecodeError):
         return False
-    return (isinstance(checkpoint, dict) and checkpoint.get("complete") is True
-            and checkpoint.get("rejected_records", 0) == 0)
+    return isinstance(checkpoint, dict) and checkpoint.get("complete") is True
+
+
+def _checkpoint_rejected_records(value: str) -> int:
+    try:
+        checkpoint = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return 0
+    rejected = checkpoint.get("rejected_records", 0) if isinstance(checkpoint, dict) else 0
+    return rejected if type(rejected) is int and rejected >= 0 else 0
 
 
 def _tokens_from_payload(payload: dict[str, Any], protocol_version: str | None = None) -> tuple[tuple[str, str, str], ...]:
