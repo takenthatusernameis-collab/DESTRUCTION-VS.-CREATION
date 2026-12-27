@@ -22,6 +22,18 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 class PublicDataTransportError(RuntimeError):
     """Raised when a public market-data request fails validation or transport."""
 
+    def __init__(
+        self, message: str, *, compressed_bytes: int | None = None,
+        decompressed_bytes: int | None = None,
+        compressed_bytes_complete: bool | None = None,
+        decompressed_bytes_complete: bool | None = None,
+    ):
+        super().__init__(message)
+        self.compressed_bytes = compressed_bytes
+        self.decompressed_bytes = decompressed_bytes
+        self.compressed_bytes_complete = compressed_bytes_complete
+        self.decompressed_bytes_complete = decompressed_bytes_complete
+
 
 class PublicResponseSizeLimitError(PublicDataTransportError):
     """Raised when a public response exceeds its compressed or expanded size cap."""
@@ -50,6 +62,7 @@ def _read_bounded_body(response: Any, max_bytes: int) -> tuple[bytes, int, int]:
         raise PublicResponseSizeLimitError(
             "compressed market-data response exceeds configured size limit",
             compressed_bytes=len(encoded),
+            compressed_bytes_complete=False,
         )
 
     content_encoding = response.headers.get("Content-Encoding", "").strip().lower()
@@ -57,7 +70,8 @@ def _read_bounded_body(response: Any, max_bytes: int) -> tuple[bytes, int, int]:
         return encoded, len(encoded), len(encoded)
     if content_encoding != "gzip":
         raise PublicDataTransportError(
-            f"unsupported market-data content encoding: {content_encoding}"
+            f"unsupported market-data content encoding: {content_encoding}",
+            compressed_bytes=len(encoded), compressed_bytes_complete=True,
         )
 
     chunks = []
@@ -74,13 +88,16 @@ def _read_bounded_body(response: Any, max_bytes: int) -> tuple[bytes, int, int]:
                         "decompressed market-data response exceeds configured size limit",
                         compressed_bytes=len(encoded),
                         decompressed_bytes=total,
+                        compressed_bytes_complete=True,
+                        decompressed_bytes_complete=False,
                     )
                 chunks.append(chunk)
     except PublicDataTransportError:
         raise
     except (OSError, EOFError, zlib.error) as exc:
         raise PublicDataTransportError(
-            "market-data response advertises gzip but contains an invalid gzip stream"
+            "market-data response advertises gzip but contains an invalid gzip stream",
+            compressed_bytes=len(encoded), compressed_bytes_complete=True,
         ) from exc
     body = b"".join(chunks)
     return body, len(encoded), len(body)
@@ -135,6 +152,8 @@ class PublicJsonClient:
         self, *, route_key: str, params: dict[str, Any] | None,
         started_at: str, started_ns: int, status: int | None,
         compressed_bytes: int | None, decompressed_bytes: int | None,
+        compressed_bytes_complete: bool | None,
+        decompressed_bytes_complete: bool | None,
         outcome: str, error_class: str | None = None,
         json_parse_ms: float | None = None,
     ) -> None:
@@ -156,6 +175,8 @@ class PublicJsonClient:
             "http_status": status,
             "compressed_bytes": compressed_bytes,
             "decompressed_bytes": decompressed_bytes,
+            "compressed_bytes_complete": compressed_bytes_complete,
+            "decompressed_bytes_complete": decompressed_bytes_complete,
             "json_parse_ms": json_parse_ms,
             "outcome": outcome,
             "error_class": error_class,
@@ -190,6 +211,8 @@ class PublicJsonClient:
         status = None
         compressed_bytes = None
         decompressed_bytes = None
+        compressed_bytes_complete = None
+        decompressed_bytes_complete = None
         json_parse_ms = None
         try:
             url = self._url(route_key, params)
@@ -214,6 +237,8 @@ class PublicJsonClient:
                     body, compressed_bytes, decompressed_bytes = _read_bounded_body(
                         response, self.max_response_bytes
                     )
+                    compressed_bytes_complete = True
+                    decompressed_bytes_complete = True
             except PublicDataTransportError:
                 raise
             except HTTPError as exc:
@@ -260,17 +285,21 @@ class PublicJsonClient:
                 raise PublicDataTransportError("market-data response is not valid UTF-8 JSON") from exc
             json_parse_ms = round((time.perf_counter_ns() - parse_started) / 1_000_000, 3)
         except Exception as exc:
-            if isinstance(exc, PublicResponseSizeLimitError):
+            if isinstance(exc, PublicDataTransportError):
                 if exc.compressed_bytes is not None:
                     compressed_bytes = exc.compressed_bytes
                 if exc.decompressed_bytes is not None:
                     decompressed_bytes = exc.decompressed_bytes
+                compressed_bytes_complete = exc.compressed_bytes_complete
+                decompressed_bytes_complete = exc.decompressed_bytes_complete
             if status is None:
                 status = getattr(exc, "code", None)
             self._emit_request_metrics(
                 route_key=route_key, params=params, started_at=started_at,
                 started_ns=started_ns, status=status,
                 compressed_bytes=compressed_bytes, decompressed_bytes=decompressed_bytes,
+                compressed_bytes_complete=compressed_bytes_complete,
+                decompressed_bytes_complete=decompressed_bytes_complete,
                 outcome="error", error_class=type(exc).__name__,
                 json_parse_ms=json_parse_ms,
             )
@@ -279,6 +308,8 @@ class PublicJsonClient:
             route_key=route_key, params=params, started_at=started_at,
             started_ns=started_ns, status=status,
             compressed_bytes=compressed_bytes, decompressed_bytes=decompressed_bytes,
+            compressed_bytes_complete=compressed_bytes_complete,
+            decompressed_bytes_complete=decompressed_bytes_complete,
             outcome="success", json_parse_ms=json_parse_ms,
         )
         return result
