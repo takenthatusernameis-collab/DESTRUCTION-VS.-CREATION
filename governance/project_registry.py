@@ -163,7 +163,7 @@ def validate_registry(registry: Mapping[str, Any]) -> tuple[str, ...]:
                 return
             visiting.add(node)
             for target in edges(by_id[node]):
-                if target in by_id:
+                if isinstance(target, str) and target in by_id:
                     visit(target)
             visiting.remove(node)
             visited.add(node)
