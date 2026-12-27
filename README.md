@@ -439,3 +439,18 @@ The current `main` head is `ead557e5fe56db8f364ea12d50ed3c456679625b29d900b29f3c
 - Gamma workflow ID `465198063` remains `active` with cron `17 3 * * *` UTC. No dispatch, rerun, cancellation or workflow-control change was made. Next natural opportunity: 2026-12-28 03:17 UTC.
 - Foundation run [52067901204](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52067901204) was still `in_progress` on starting main SHA `a0fdda3b2925c5396851fa9f3fce9d21b41983f47dc5e90bd64fa80782d3df56`; no pass is claimed.
 - **State remains Foundation only.** Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains open; complete catalogue acceptance, CLOB integration and paper exposure remain blocked pending an independently inspectable, complete, conflict-free eight-partition catalogue.
+
+
+
+## Gamma runtime telemetry and resumable export
+
+The Gamma ingestion path now has a structured observability contract:
+
+- Each public GET records request start/end, elapsed time, HTTP status, bounded `Retry-After`, error class, JSON parse time, and compressed/decompressed payload sizes. Byte-count completeness flags distinguish full measurements from size-capped observations; unavailable sizes remain null.
+- Each page records response items, unique records, duplicates, rejected records, the requested/effective page limit, all attempted limits, size-limit retry count, page hash, cursor fingerprints, cumulative progress and current-run throughput. Opaque cursor values are never written to telemetry.
+- Partition events report start, already-complete, progress, completion or failure, with the current checkpoint state and run-local elapsed time. Resume throughput is calculated from work performed in the current run rather than historical cumulative totals.
+- The existing per-page SQLite transaction still commits the raw page, parsed identities, receipt and successor checkpoint atomically. Page receipts now retain the attempted request-limit history. The persistence callback separately reports checkpoint/receipt serialization time and size plus SQLite transaction time.
+- `python -m paper_factory.gamma_cli --summary-only` writes an atomic eight-partition progress JSON without making network requests. The workflow runs this summary step after the scan with `if: always()`, before cache/artifact export. The artifact includes the SQLite database and any WAL/SHM companions, the completed report when available, and the progress summary.
+- The progress summary is explicitly **not** catalogue acceptance: it does not certify page-hash reconciliation, relationships, uniqueness, SQLite integrity/foreign keys or conflict-free completion. The existing eight-partition acceptance gate remains mandatory.
+- The strict 50,000,000-byte compressed/decompressed response ceiling, public HTTPS GET-only allowlist, opaque keyset cursor semantics, per-page atomicity, unique per-run cache key and restore-prefix approach remain intact. Actual cross-run cache restoration and terminal artifacts must still be verified from the corresponding workflow run.
+
