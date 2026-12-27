@@ -116,3 +116,24 @@ No CLOB integration or paper exposure until every criterion passes.
 ## Boundaries
 
 Public Gamma HTTPS GET only. No authenticated Polymarket access, wallet, signing, orders, trading, positions or paper exposure. No CLOB integration before catalogue acceptance. No proxy, edge-control bypass, private endpoint, secret, credential or undocumented API. Do not weaken response-size, provenance, identity, reconciliation or eight-partition acceptance safeguards. Do not change the existing cron schedule, concurrency policy, permissions, runner, external automations or unrelated workflows. The 355-minute job cap and 350-minute scan-step cap in commit 9344d888b63c7d9dcaba766991a007d2e972dc31 are the only currently authorized workflow timeout settings.
+
+
+## Terminal-run export failure and next execution gate — 2026-12-27
+
+### Exact evidence
+
+Gamma run [52069870075](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52069870075), workflow 465198063, head `9344d888b63c7d9dcaba766991a007d2e972dc31e872219d2f6ba3cd1f3f8e91`, is now terminal with job `161001990883` cancelled. The scan step timed out at its 350-minute cap (`12:27:39.955 UTC`). Checkpoint-cache save then failed because `/usr/bin/tar` exited 1. Artifact ZIP creation attempted to process more than 2.8 GB of upload bytes and failed at `12:34:07.603 UTC` with `ENOENT` for the transient `runtime/polymarket-gamma.sqlite-shm` file. The run's artifact inventory is empty. This is measured checkpoint-export failure; no independently inspectable DB was produced and no catalogue acceptance can be claimed.
+
+### Next agent — execute, do not wait
+
+1. Start from the current `main` and inspect the updated PR #45 head and CI. The PR remains the telemetry implementation candidate; do not merge until the terminal-run no-overlap condition and exact acceptance are reconciled.
+2. Finish the progress-summary hardening: the summary path must use SQLite URI `mode=ro`, must not initialize schema or mutate journal mode, and missing/corrupt DB cases must fail or report explicit absence without creating an empty catalogue. Add a regression that proves writes through the summary connection are rejected.
+3. Implement a bounded consistent snapshot/export path using SQLite's backup API after scan termination. Do not upload a changing `sqlite*` glob or depend on an ephemeral SHM file. Independently validate the snapshot, its hash and exact sizes, and reconcile progress/checkpoint/page/receipt counts. Keep source DB untouched.
+4. Quantify snapshot and artifact compression/upload costs against the existing 355-minute job / 350-minute scan limits. Do not change timeout, schedule, concurrency, cache key, permissions or response ceiling without explicit authorization. A safe export optimization or an evidence-backed workflow design proposal is required before any new scan.
+5. Run focused regression tests, compile and full Foundation suite; verify exact PR-head CI and red-team sidecar disappearance, concurrent reader/writer, snapshot consistency, cache tar failure and partial artifact failure.
+6. Only after code and export tests are ready, inspect the full authorized workflow inventory and verify no equivalent run is active before allowing a naturally triggered next scan. Do not dispatch/rerun a duplicate.
+7. On a new terminal run, inspect logs and artifact inventory, independently open the exported snapshot, and apply all eight partition and conflict-free acceptance gates. Keep issue #11 open until every criterion passes.
+
+### Hard boundaries
+
+Public Gamma read-only data only; preserve opaque cursor and page-level transaction semantics, typed outcome identity, raw provenance, the strict 50 MB response ceiling, and the full eight-partition acceptance set. No CLOB integration, authenticated access, wallet, signing, order submission, trading or paper exposure. No workflow schedule/trigger/concurrency/permission/runner/cache-key change or duplicate scan dispatch.
