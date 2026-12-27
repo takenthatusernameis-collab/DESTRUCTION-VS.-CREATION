@@ -348,3 +348,11 @@ PR [#18](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/
 ### Gamma recovery boundary — 2026-12-27 01:33 UTC
 
 A complete repository-wide Actions inventory returned 408 runs across five pages. The latest scheduled Gamma run remains [51930479734](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/51930479734), terminal `cancelled`; no scheduled run for the 2026-12-27 03:17 UTC opportunity had appeared by 01:33 UTC. The workflow remains enabled with cron `17 3 * * *` UTC. Do not dispatch, rerun, cancel or change workflow controls. Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains open; catalogue acceptance, CLOB integration and paper exposure remain blocked.
+
+
+### Schema-validation hardening — 2026-12-27T01:40:45Z
+
+- Independent review found that the canonical registry validator did not enforce the declared `project_type`, `risk_level` and `branch` JSON Schema constraints. PR [#33](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/33) added those checks and regression tests; it was merged to `main` as [b96a5ad2eaf7](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/b96a5ad2eaf7b8073e5ca09a14fe2f302337b23f037950d84fecb44e9941cddb).
+- Exact PR-head Foundation run [52039274887](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039274887) and exact-main Foundation run [52039357667](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039357667) passed compilation and the full unit-test step. The preceding fixed-time fixture failures were corrected separately by deriving test timestamps from the registry's actual baseline.
+- Remaining work: finish strict schema-edge review (including the boolean `schema_version` edge), then integrate the durable store with the read-only selector through an explicit serialized coordinator. The dispatcher still does not launch work; actual parallel execution is not established.
+- Gamma recovery remains governed by issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11). No manual scan, workflow-control change, CLOB integration or paper exposure was initiated.
