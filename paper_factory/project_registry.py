@@ -87,7 +87,8 @@ def validate_registry(registry: Mapping[str, Any]) -> None:
         raise RegistryValidationError("registry must be an object")
     if set(registry) != {"schema_version", "generated_at_utc", "projects"}:
         raise RegistryValidationError("registry has missing or unexpected root fields")
-    if registry["schema_version"] != 1:
+    schema_version = registry["schema_version"]
+    if type(schema_version) is not int or schema_version != 1:
         raise RegistryValidationError("unsupported registry schema_version")
     generated = _utc(registry["generated_at_utc"], "generated_at_utc")
     projects = registry["projects"]
