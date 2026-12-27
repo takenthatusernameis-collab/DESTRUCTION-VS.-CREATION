@@ -425,9 +425,41 @@ class GammaDiscoveryAdapter:
         ):
             raise GammaDiscoveryError("checkpoint does not match this collection/version/filter/page size")
         if state.complete:
+            self._emit_progress({
+                "event": "partition_skipped_complete",
+                "collection": collection,
+                "protocol_version": protocol_version,
+                "closed": closed,
+                "pages": state.pages_completed,
+                "records": state.records_seen,
+                "duplicates": state.duplicate_records,
+                "rejected": state.rejected_records,
+                "complete": True,
+            })
             return
 
         partition_started = time.perf_counter()
+
+        def emit_partition_failure(reason: str, error_class: str,
+                                   cursor_value: str | None) -> None:
+            self._emit_progress({
+                "event": "partition_failed",
+                "collection": collection,
+                "protocol_version": protocol_version,
+                "closed": closed,
+                "reason": reason,
+                "error_class": error_class,
+                "pages": state.pages_completed,
+                "records": state.records_seen,
+                "duplicates": state.duplicate_records,
+                "rejected": state.rejected_records,
+                "effective_page_size": state.effective_page_size or self.page_size,
+                "current_cursor_sha256": self._cursor_fingerprint(cursor_value),
+                "elapsed_seconds": round(time.perf_counter() - partition_started, 3),
+                "failed_at": datetime.now(timezone.utc).isoformat(),
+                "complete": False,
+            })
+
         self._emit_progress({
             "event": "partition_start",
             "collection": collection,
@@ -467,6 +499,10 @@ class GammaDiscoveryAdapter:
                 except PublicResponseSizeLimitError as exc:
                     size_limit_failures += 1
                     if effective_page_size <= 1:
+                        emit_partition_failure(
+                            "response_size_limit_at_minimum_page_size",
+                            type(exc).__name__, request_cursor,
+                        )
                         self._emit_progress({
                             "event": "request_failed",
                             "collection": collection,
@@ -509,11 +545,18 @@ class GammaDiscoveryAdapter:
                         try:
                             on_checkpoint(updated_state)
                         except Exception as checkpoint_exc:
+                            emit_partition_failure(
+                                "adaptive_checkpoint_persistence_failed",
+                                type(checkpoint_exc).__name__, request_cursor,
+                            )
                             raise GammaDiscoveryError(
                                 "Gamma adaptive checkpoint persistence callback failed"
                             ) from checkpoint_exc
                     state = updated_state
                 except Exception as exc:
+                    emit_partition_failure(
+                        "request_failed", type(exc).__name__, request_cursor,
+                    )
                     self._emit_progress({
                         "event": "request_failed",
                         "collection": collection,
@@ -528,14 +571,17 @@ class GammaDiscoveryAdapter:
                         f"{type(exc).__name__}: {exc}"
                     ) from exc
             if not isinstance(raw_page, Mapping):
+                emit_partition_failure("response_not_object", "GammaDiscoveryError", request_cursor)
                 raise GammaDiscoveryError("Gamma keyset response must be an object")
             items = raw_page.get(collection)
             if not isinstance(items, list):
+                emit_partition_failure("response_items_not_array", "GammaDiscoveryError", request_cursor)
                 raise GammaDiscoveryError(f"Gamma keyset response must contain a {collection} array")
             next_cursor = raw_page.get("next_cursor")
             if next_cursor is not None:
                 _identifier(next_cursor, "next_cursor")
                 if next_cursor == request_cursor or next_cursor in cursor_history:
+                    emit_partition_failure("repeated_cursor", "GammaDiscoveryError", request_cursor)
                     raise GammaDiscoveryError("Gamma keyset cursor repeated; scan halted to prevent looping")
 
             page_processing_started = time.perf_counter()
@@ -570,6 +616,7 @@ class GammaDiscoveryAdapter:
             page_hash = _sha256(raw_json)
             retrieved_at = self.clock()
             if not isinstance(retrieved_at, datetime) or retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None:
+                emit_partition_failure("invalid_retrieval_clock", "GammaDiscoveryError", request_cursor)
                 raise GammaDiscoveryError("retrieval clock must return a timezone-aware datetime")
             retrieved_at = retrieved_at.astimezone(timezone.utc).isoformat()
             complete = next_cursor is None
@@ -614,6 +661,9 @@ class GammaDiscoveryAdapter:
                     if isinstance(callback_result, Mapping):
                         persistence_metrics = dict(callback_result)
                 except Exception as exc:
+                    emit_partition_failure(
+                        "page_persistence_callback_failed", type(exc).__name__, request_cursor,
+                    )
                     raise GammaDiscoveryError("Gamma page/checkpoint persistence callback failed") from exc
                 persistence_callback_ms = round(
                     (time.perf_counter() - persistence_started) * 1000, 3
