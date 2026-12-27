@@ -213,9 +213,10 @@ def _checkpoint_ingestion_complete(value: str) -> bool:
         checkpoint = json.loads(value)
     except (TypeError, json.JSONDecodeError):
         return False
-    if not isinstance(checkpoint, dict) or checkpoint.get("complete") is not True:
-        return False
-    return _checkpoint_rejected_count(value) is not None
+    # Cursor completion is independent of acceptance counters. A malformed
+    # rejection count is reported as a reconciliation conflict below; it must
+    # not rewrite a terminal ingestion state as incomplete.
+    return isinstance(checkpoint, dict) and checkpoint.get("complete") is True
 
 
 def _checkpoint_rejected_count(value: str) -> int | None:
