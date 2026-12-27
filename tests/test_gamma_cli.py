@@ -182,7 +182,7 @@ class GammaCliTests(unittest.TestCase):
             after = database.stat().st_mtime_ns
             self.assertEqual(before, after)
             self.assertEqual(summary["partition_count"], 8)
-            self.assertFalse(summary["catalogue_acceptance_verified)
+            self.assertFalse(summary["catalogue_acceptance_verified"])
 
             read_only_store = GammaDiscoveryStore(database, read_only=True)
             with read_only_store._connect() as connection:
