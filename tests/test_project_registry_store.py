@@ -14,6 +14,7 @@ from paper_factory.project_registry_store import (
     ProjectRegistryStore,
     RegistryConflictError,
     RegistryStoreError,
+    canonical_registry_bytes,
     registry_version,
 )
 
@@ -200,7 +201,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         second_candidate["projects"][0]["updated_at_utc"] = "2026-12-27T01:31:00Z"
         second_candidate["projects"][0]["last_progress_at_utc"] = "2026-12-27T01:31:00Z"
         second_candidate["projects"][0]["next_action"] = "Second serialized registry write."
-        first_payload = __import__("paper_factory.project_registry_store", fromlist=["canonical_registry_bytes"]).canonical_registry_bytes(first_candidate)
+        first_payload = canonical_registry_bytes(first_candidate)
         entered_snapshot = threading.Event()
         release_snapshot = threading.Event()
         second_started = threading.Event()
