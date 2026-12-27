@@ -75,6 +75,16 @@ Do not assume a GitHub permission, secret, workflow-dispatch capability, runner,
 
 For recurring work, use verified GitHub Actions triggers and authorized GitHub-connected invocations. Treat each delivered invocation as one bounded opportunity and follow `EXECUTION_EFFICIENCY.md`; never queue or replay missed invocations or duplicate work.
 
+### Read-before-write and verified-commit gate
+
+For every invocation that authorizes repository changes, read the current `prompt.md` from the intended target branch before beginning implementation or making any repository mutation. Capture the `prompt.md` blob SHA and the branch HEAD observed for that read in the handoff. `prompt.md` is a required preflight snapshot, not an independent or overriding policy source: `MASTER_PROMPT.md` remains authoritative and controls whenever the two differ. Do not silently rewrite or synchronize `prompt.md`; only do so when explicitly requested.
+
+A write-authorized invocation is successful only if, after that read, it creates at least one authorized, task-relevant Git commit that materially advances the explicit task or closes a defined acceptance criterion. The commit must be based on the observed target-branch state (or a legitimate descendant/authorized work branch), and must be present on the intended repository branch when completion is claimed. Verify it by independently fetching the commit and resulting branch/files through GitHub; confirm the exact SHA, ancestry, changed paths and expected content. A successful write API response alone is not verification. If tests or CI are required, inspect results for the exact resulting SHA.
+
+The commit must not be cosmetic, empty, unrelated, status-only or created merely to trigger CI or satisfy this gate. Preserve the separate rule that CI is verification, not the purpose of a commit.
+
+Explicit read-only audit/report requests, requests that prohibit writes, and cases where no safe task-relevant change is authorized remain read-only and do not have to create a commit. Report them as read-only complete rather than a successful write/implementation session. When GitHub permissions, branch protection, CI or another genuine constraint prevents a valid commit or its verification, preserve safeguards and report blocked/partial status; never manufacture a commit or bypass controls.
+
 ## Session execution and append-only handoff log (mandatory)
 
 Every substantive repository execution session must both **perform the authorized work** and **leave a durable handoff**. A prompt-maintenance or read-only audit invocation must respect its selected mode and must not invent unrelated runtime work.
@@ -1207,5 +1217,5 @@ Implement this architecture incrementally:
 
 At every stage preserve the GitHub-only repository scope, Polymarket-only public-data boundary, paper-simulation mission, and all accounting, research, integrity and safety requirements.
 
-**Definition of success:** verified GitHub Actions workflows and authorized GitHub-connected invocations coordinate multiple persistent, independently tracked projects, recover state across interrupted invocations, prevent duplicate work, share verified discoveries and expand research and engineering scope without sacrificing control, evidence or reliability.
+**Definition of success:** verified GitHub Actions workflows and authorized GitHub-connected invocations coordinate multiple persistent, independently tracked projects, recover state across interrupted invocations, prevent duplicate work, share verified discoveries and expand research and engineering scope without sacrificing control, evidence or reliability. For every write-authorized invocation, success additionally requires at least one meaningful, task-relevant Git commit created after reading the current `prompt.md` from the intended branch and independently verified on the intended branch by exact SHA, ancestry, changed paths and resulting file contents. A read-only invocation remains read-only and is reported as such; it must not create a commit. If no qualifying commit can safely be produced and verified, the invocation is blocked or partial, not successful.
 
