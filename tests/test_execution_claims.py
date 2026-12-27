@@ -152,6 +152,35 @@ class ExecutionLedgerTests(unittest.TestCase):
                     ExecutionLedger(path, max_active_tasks=value)
                 self.assertFalse(path.exists())
 
+    def test_concurrent_first_initialization_is_race_safe(self):
+        database = Path(self.temp.name) / "fresh-shared.sqlite3"
+        snapshot = Path(self.temp.name) / "fresh-PROJECT_REGISTRY.json"
+        ProjectRegistryStore(database, snapshot).load(REGISTRY)
+        barrier = threading.Barrier(2)
+        ledgers = []
+        errors = []
+        lock = threading.Lock()
+
+        def initialize():
+            barrier.wait()
+            try:
+                ledger = ExecutionLedger(database)
+                with lock:
+                    ledgers.append(ledger)
+            except Exception as exc:
+                with lock:
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=initialize) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(ledgers), 2)
+
     def test_global_single_flight_limit_rejects_second_claim(self):
         self.claim()
         with self.assertRaises(ClaimConflictError):
