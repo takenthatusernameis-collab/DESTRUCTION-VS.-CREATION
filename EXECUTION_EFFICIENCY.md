@@ -4,8 +4,8 @@ This document supplements `MASTER_PROMPT.md`. It governs recurring link-triggere
 
 ## External cadence and single-flight execution
 
-- The Windows desktop sender's configured window is **01:00–13:00 local time**, with a five-minute opportunity interval. Do not modify that external automation from a repository session.
-- A five-minute tick is an opportunity, not a deadline to interrupt work. Never submit another link while the previous ChatGPT response is still generating. Skip busy ticks; do not queue or replay missed ticks.
+- The protected sender schedule, cadence, destination, submission behavior and shutdown contract are defined exclusively in `MASTER_PROMPT.md`. This document must not duplicate or reinterpret those values. Repository agents must not inspect or modify the installed external automation as a side effect of repository work.
+- A delivered invocation is one bounded work opportunity, not a deadline to interrupt work. Follow the single-flight and skip-busy behavior defined in `MASTER_PROMPT.md`; never queue or replay missed opportunities.
 - Treat each delivered link as one bounded invocation. Never start a duplicate workflow, scan, agent, or task because another invocation arrived.
 - Do not allow parallel workers to mutate the same branch, files, database, checkpoint, issue, or paper-account state. Preserve existing locks, concurrency, idempotency, and fail-closed behavior.
 
