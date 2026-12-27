@@ -88,8 +88,10 @@ class ExecutionLedger:
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
     ) -> None:
-        if isinstance(timeout_seconds, bool) or timeout_seconds <= 0:
-            raise ValueError("timeout_seconds must be positive")
+        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)) or timeout_seconds <= 0:
+            raise ValueError("timeout_seconds must be a positive number")
+        if isinstance(max_active_tasks, bool) or not isinstance(max_active_tasks, int) or max_active_tasks < 1:
+            raise ValueError("max_active_tasks must be a positive integer")
         self.max_active_tasks = max_active_tasks
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
