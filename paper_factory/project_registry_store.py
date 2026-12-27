@@ -298,8 +298,18 @@ class ProjectRegistryStore:
                 # Validate the candidate and every transition against the exact
                 # current registry before the transaction can commit.
                 current_registry = self._decode(current_payload)
-                self._decode(candidate_payload)
-                self._validate_identity_continuity(current_registry, candidate_registry)
+                candidate = self._decode(candidate_payload)
+                current_generated = datetime.fromisoformat(
+                    current_registry["generated_at_utc"][:-1] + "+00:00"
+                )
+                candidate_generated = datetime.fromisoformat(
+                    candidate["generated_at_utc"][:-1] + "+00:00"
+                )
+                if candidate_generated < current_generated:
+                    raise RegistryStoreError(
+                        "registry generated_at_utc cannot move backwards"
+                    )
+                self._validate_identity_continuity(current_registry, candidate)
                 connection.execute(
                     "UPDATE registry_state SET payload = ?, version = ? WHERE singleton = 1",
                     (candidate_payload, candidate_version),
