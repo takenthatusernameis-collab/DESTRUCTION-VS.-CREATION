@@ -1,19 +1,19 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2026-12-27T01:40:45Z",
+  "generated_at_utc": "2026-12-27T01:40:00Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
       "title": "Persistent project orchestration foundation",
       "objective": "Establish a validated, durable index and safe lifecycle controls for distinct factory workstreams without changing the existing scheduler or financial operating boundaries.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2026-12-27T01:40:45Z",
+      "updated_at_utc": "2026-12-27T01:40:00Z",
       "status": "ACTIVE",
       "priority": "P1",
       "project_type": "infrastructure-reliability",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "Complete the remaining schema-edge review (including strict schema_version type handling), then integrate ProjectRegistryStore with the read-only selector through an explicit serialized coordinator; keep task launch and external automation outside scope until independent lifecycle, replay, restart and concurrency tests pass.",
+      "next_action": "Independently reconcile the canonical registry against repository evidence, then red-team the read-only selector/dispatcher boundary before planning coordinator integration; do not launch tasks or change external automation.",
       "acceptance_criteria": [
         "The canonical registry conforms to the versioned schema and contains unique immutable project IDs.",
         "Registry writes reject malformed records, duplicate IDs, unresolved dependencies, cycles and invalid lifecycle transitions.",
@@ -21,8 +21,8 @@
         "A read-only dispatcher selects only eligible work and never changes the external Windows automation or bypasses repository safety boundaries.",
         "Independent validation confirms registry state matches repository evidence and all reported resource usage distinguishes measured values from unknowns."
       ],
-      "last_progress_at_utc": "2026-12-27T01:40:45Z",
-      "last_execution_id": "link-invocation-20261227T014045Z",
+      "last_progress_at_utc": "2026-12-27T01:40:00Z",
+      "last_execution_id": "link-invocation-20261227T014000Z",
       "owner_role": "orchestration-maintainer",
       "branch": null,
       "evidence_paths": [
@@ -39,7 +39,9 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/21",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/33",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/b96a5ad2eaf7b8073e5ca09a14fe2f302337b23f037950d84fecb44e9941cddb",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039357667"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039357667",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/32",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039298552"
       ],
       "risk_level": "medium",
       "resource_budget": {
