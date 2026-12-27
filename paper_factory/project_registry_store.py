@@ -20,7 +20,7 @@ import sqlite3
 import tempfile
 from typing import Any, Mapping
 
-from .project_registry import RegistryValidationError, validate_registry
+from .project_registry import validate_registry
 
 
 class RegistryStoreError(RuntimeError):
