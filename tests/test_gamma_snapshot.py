@@ -90,6 +90,42 @@ class GammaSnapshotTests(unittest.TestCase):
             with self.assertRaisesRegex(GammaSnapshotError, "paths must be distinct"):
                 create_verified_snapshot(source, source, root / "manifest.json")
 
+    def test_manifest_failure_does_not_leave_stale_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            manifest.write_text('{"stale": true}', encoding="utf-8")
+            with mock.patch(
+                "paper_factory.gamma_snapshot._atomic_json",
+                side_effect=OSError("simulated manifest write failure"),
+            ):
+                with self.assertRaises(OSError):
+                    create_verified_snapshot(source, snapshot, manifest)
+            self.assertTrue(snapshot.exists())
+            self.assertFalse(manifest.exists())
+
+    def test_source_change_during_component_hashing_aborts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            with mock.patch(
+                "paper_factory.gamma_snapshot._data_version", side_effect=[1, 1, 2]
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "component hashes"):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
