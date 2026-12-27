@@ -516,3 +516,12 @@ A second complete inventory after the three documentation pushes reconciled **63
 - PR [#45](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/45) remains open, unmerged and stale-base. Its progress-summary work is not a stable SQLite backup-API snapshot/export implementation. Do not merge blindly.
 - Foundation run [52140130492](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52140130492) completed successfully on its recorded head; this is unit-test/compile evidence only, not catalogue acceptance.
 - State remains Foundation / partial-ingestion candidate. Eight-partition independent SQLite acceptance, CLOB integration and paper exposure remain blocked.
+
+
+## Gamma export hardening under review — 2026-12-27 22:12 UTC
+
+A new branch, [`gamma/stable-snapshot-export`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/tree/gamma/stable-snapshot-export), contains a proposed SQLite backup-API export path. It creates a standalone snapshot after the scan step, checks SQLite integrity and foreign keys, hashes the snapshot and source components, records a manifest, and uses the snapshot as the next-run cache payload while retaining legacy database-cache restore compatibility. Regression tests cover WAL inclusion, missing/corrupt sources, source mutation, partial manifest publication, and workflow ordering.
+
+**This work is not yet accepted.** No local test runner was available in this invocation; exact branch-head CI and red-team review are pending. The existing 2.72 GB artifact remains uninspected because the authorized download route failed previously. The latest known scan run is terminal/cancelled; a complete repository-wide Actions inventory is not exposed by the currently available connector actions, so no claim is made that no newer run exists.
+
+The operating state remains **Foundation / partial ingestion**. The eight-partition catalogue gate, CLOB integration and paper exposure remain blocked. The existing 355-minute job and 350-minute scan limits, schedule, concurrency, permissions, runner and 50 MB response ceiling are unchanged.
