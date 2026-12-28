@@ -38,6 +38,16 @@ class GammaSnapshotExportTests(unittest.TestCase):
             self.assertEqual(saved, result)
             self.assertEqual(saved["snapshot_sha256"], result["snapshot_sha256"])
             self.assertEqual(saved["integrity_check"], ["ok"])
+            self.assertEqual(saved["source_components"], result["source_components"])
+            self.assertEqual(
+                {item["name"]: item["bytes"] for item in saved["source_components"]},
+                saved["source_sidecar_sizes_after"] | {"database": saved["source_sidecar_sizes_after"]["database"]},
+            )
+            self.assertTrue(saved["source_components"][0]["sha256"])
+            self.assertEqual(saved["source_components"][1]["sha256"], None)
+            self.assertNotEqual(
+                saved["source_components"][0]["sha256"], saved["snapshot_sha256"]
+            )
             self.assertEqual(saved["foreign_key_violation_count"], 0)
             self.assertEqual(saved["catalogue_acceptance"], "NOT_ESTABLISHED_BY_SNAPSHOT_EXPORT")
             self.assertFalse(Path(str(snapshot) + "-wal").exists())
