@@ -41,6 +41,19 @@ def _source_components(database: Path) -> list[Path]:
     ]
 
 
+def _component_metadata(database: Path) -> dict[str, tuple[int, int] | None]:
+    """Capture one complete DB/WAL/SHM presence-size-mtime state vector."""
+    metadata: dict[str, tuple[int, int] | None] = {}
+    for component in _source_components(database):
+        try:
+            stat = component.stat()
+        except FileNotFoundError:
+            metadata[component.name] = None
+        else:
+            metadata[component.name] = (stat.st_size, stat.st_mtime_ns)
+    return metadata
+
+
 def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary: str | None = None
@@ -145,15 +158,7 @@ def create_verified_snapshot(
         # per-file hash checks must reconcile to this exact sample, not merely
         # compare a file to itself before/after hashing (which misses drift that
         # occurs in the gap between the backup and the hash pass).
-        source_metadata_after_backup: dict[str, tuple[int, int] | None] = {}
-        for component in _source_components(source_path):
-            if component.exists():
-                stat = component.stat()
-                source_metadata_after_backup[component.name] = (
-                    stat.st_size, stat.st_mtime_ns
-                )
-            else:
-                source_metadata_after_backup[component.name] = None
+        source_metadata_after_backup = _component_metadata(source_path)
 
         # Keep the same read-only source connection open while hashing its
         # component files; data_version detects commits by another connection.
@@ -165,32 +170,55 @@ def create_verified_snapshot(
 
         source_files: list[dict[str, Any]] = []
         for component in _source_components(source_path):
-            if component.exists():
+            expected_metadata = source_metadata_after_backup[component.name]
+            try:
                 stat_before = component.stat()
-                component_hash = _sha256(component)
-                stat_after = component.stat()
-                if (stat_before.st_size, stat_before.st_mtime_ns) != (
-                    stat_after.st_size, stat_after.st_mtime_ns
-                ):
+            except FileNotFoundError:
+                if expected_metadata is not None:
                     raise GammaSnapshotError(
-                        f"source component changed while hashing: {component.name}"
+                        f"source component disappeared after backup before hashing: {component.name}"
                     )
-                expected_metadata = source_metadata_after_backup.get(component.name)
-                if expected_metadata != (stat_after.st_size, stat_after.st_mtime_ns):
-                    raise GammaSnapshotError(
-                        f"source component changed after backup before hashing: {component.name}"
-                    )
-                source_files.append({
-                    "name": component.name,
-                    "bytes": stat_after.st_size,
-                    "sha256": component_hash,
-                })
-            else:
                 source_files.append({
                     "name": component.name,
                     "bytes": 0,
                     "sha256": None,
                 })
+                continue
+
+            if expected_metadata is None:
+                raise GammaSnapshotError(
+                    f"source component appeared after backup before hashing: {component.name}"
+                )
+            component_hash = _sha256(component)
+            try:
+                stat_after = component.stat()
+            except FileNotFoundError as exc:
+                raise GammaSnapshotError(
+                    f"source component disappeared while hashing: {component.name}"
+                ) from exc
+            observed_before = (stat_before.st_size, stat_before.st_mtime_ns)
+            observed_after = (stat_after.st_size, stat_after.st_mtime_ns)
+            if observed_before != observed_after:
+                raise GammaSnapshotError(
+                    f"source component changed while hashing: {component.name}"
+                )
+            if expected_metadata != observed_after:
+                raise GammaSnapshotError(
+                    f"source component changed after backup before hashing: {component.name}"
+                )
+            source_files.append({
+                "name": component.name,
+                "bytes": stat_after.st_size,
+                "sha256": component_hash,
+            })
+
+        # Reconcile the entire DB/WAL/SHM presence-size-mtime vector after all
+        # component hashes and immediately before publishing the manifest.
+        final_source_metadata = _component_metadata(source_path)
+        if final_source_metadata != source_metadata_after_backup:
+            raise GammaSnapshotError(
+                "source component set changed after hashing before manifest publication"
+            )
 
         # Re-check the same connection: data_version is connection-relative.
         if _data_version(source) != version_after_backup:
