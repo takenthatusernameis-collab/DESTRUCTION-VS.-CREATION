@@ -533,3 +533,14 @@ The operating state remains **Foundation / partial ingestion**. The eight-partit
 - Draft [PR #47](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/47) received exact-head Foundation CI [52180305486](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52180305486): compilation passed, but the 345-test suite had one failure. The failing regression proved that SQLite's backup copied the source WAL journal mode into the destination; closing the destination did not remove its `-wal` sidecar. This is a real standalone-snapshot defect, not a flaky test.
 - The PR branch now normalizes the destination to `PRAGMA journal_mode=DELETE` before closing it and extends the WAL regression to assert the reopened snapshot reports `delete`. `MASTER_PROMPT.md` now requires this normalization, close-before-sidecar-check, and explicit reopened-mode assertion. These remediation commits are on the PR branch only; exact-head CI is pending.
 - The historical 2.72 GB artifact remains uninspected. No SQLite integrity, eight-partition or catalogue acceptance is claimed. Keep issue #11 open; no CLOB, authenticated access, orders or paper exposure.
+
+
+
+## 2026-12-28 13:15 UTC — active Gamma run and stable-snapshot PR reconciliation
+
+- Complete Actions inventory refreshed: 666 runs, page vector 100/100/100/100/100/100/66, 666 unique IDs = total_count. No duplicate IDs.
+- Scheduled Gamma run [52283552331](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52283552331) is active on head `c6bb703203a93e6b3b66b16ca006ce3bb23bf89d34d32bd71c950bb1659d099d`; scan step 6 active, cache/export pending, no artifact yet. Do not merge scanner-path PRs or trigger another scan while it runs.
+- Main SHA `286d4f003684e4c24c2ad20efac7d3148ea1008e87e371ef8c12bcd77436f005` has exact-head Foundation run [52289704900](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52289704900) successful. Foundation only.
+- PR #47 remains the stronger snapshot/cache-resume candidate; PR #48 is competing and leaves the live DB/WAL/SHM glob in cache. PR #45 has telemetry/progress-summary improvements to reconcile. No PR merge is currently claimed.
+- Added source-component baseline reconciliation and a same-size WAL mtime drift regression on PR #47; exact latest PR-head CI pending.
+- Next task: [Gamma snapshot PR reconciliation and active-run acceptance](tasks/GAMMA-PR47-RECONCILE-ACTIVE-RUN-AND-ACCEPTANCE-2026-12-28.md). Issue #11 remains the single controlling recovery task. Catalogue acceptance, CLOB and paper exposure remain gated.
