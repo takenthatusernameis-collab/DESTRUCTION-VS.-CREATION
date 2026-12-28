@@ -455,7 +455,7 @@ class GammaSnapshotTests(unittest.TestCase):
             with mock.patch.object(exporter, "_sha256", side_effect=hash_then_mutate):
                 with self.assertRaisesRegex(
                     GammaSnapshotError,
-                    "source component set changed after snapshot hashing",
+                    "source component set changed after hashing the snapshot",
                 ):
                     create_verified_snapshot(source, root / "snapshot.sqlite", root / "manifest.json")
             self.assertTrue(mutated["done"])

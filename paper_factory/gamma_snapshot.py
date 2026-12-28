@@ -253,7 +253,7 @@ def create_verified_snapshot(
         final_source_metadata = _component_metadata(source_path)
         if final_source_metadata != source_metadata_after_backup:
             raise GammaSnapshotError(
-                "source component set changed after snapshot hashing before manifest publication"
+                "source component set changed after hashing the snapshot before manifest publication"
             )
 
         # Re-check the same connection after all hashing; data_version detects
