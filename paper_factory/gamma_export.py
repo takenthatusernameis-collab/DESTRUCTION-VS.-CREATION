@@ -32,6 +32,19 @@ def _sidecar_sizes(source: Path) -> dict[str, int | None]:
     return result
 
 
+def _sidecar_metadata(source: Path) -> dict[str, tuple[int, int] | None]:
+    """Capture size and mtime for DB/WAL/SHM to detect same-size mutations."""
+    result = {}
+    for suffix in ("", "-wal", "-shm"):
+        candidate = Path(str(source) + suffix)
+        if candidate.exists():
+            stat = candidate.stat()
+            result[suffix or "database"] = (stat.st_size, stat.st_mtime_ns)
+        else:
+            result[suffix or "database"] = None
+    return result
+
+
 def _source_component_manifest(source: Path) -> list[dict]:
     """Hash each source DB/WAL/SHM component and detect mutation while reading."""
     components = []
@@ -109,6 +122,7 @@ def export_gamma_snapshot(
         with closing(sqlite3.connect(source_uri, uri=True, timeout=30)) as src:
             src.execute("PRAGMA query_only=ON")
             before = _sidecar_sizes(source)
+            metadata_before = _sidecar_metadata(source)
             with closing(sqlite3.connect(temporary, timeout=30)) as dst:
                 src.backup(dst, pages=2048, sleep=0.05)
                 integrity = [row[0] for row in dst.execute("PRAGMA integrity_check")]
@@ -130,9 +144,12 @@ def export_gamma_snapshot(
                 f"standalone snapshot retained WAL/SHM sidecars: {snapshot_sidecars}"
             )
         after = _sidecar_sizes(source)
-        if before != after:
+        metadata_after = _sidecar_metadata(source)
+        if before != after or metadata_before != metadata_after:
             raise GammaSnapshotError(
-                f"source database or WAL/SHM sidecars changed during backup: before={before}, after={after}"
+                "source database or WAL/SHM sidecars changed during backup: "
+                f"sizes_before={before}, sizes_after={after}, "
+                f"metadata_before={metadata_before}, metadata_after={metadata_after}"
             )
         source_components = _source_component_manifest(source)
         hashed_sizes = {
