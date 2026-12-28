@@ -621,3 +621,20 @@ Exact PR-head Foundation CI: [run #52386316560](https://github.com/takenthatuser
 - Naturally push-triggered Gamma workflow [#52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560), head \`089ec18561714400c167841a66998a3422c80a2ab075417ed727344218518921\`, remains \`in_progress\`. Checkpoint restore, verified snapshot restore and source compilation passed. The catalogue scan step remains active; snapshot export, cache save and artifact upload are pending. The run currently lists zero artifacts.
 - The Gamma job-log endpoint returned BlobNotFound for this active job. This is an observability limitation, not evidence that the scan failed.
 - **Catalogue remains NOT_ACCEPTED and not yet independently inspectable.** Do not dispatch/rerun/cancel another scan. Follow run #52386653560 to its terminal state, then inspect its snapshot/manifest artifact through the authorized artifact route and independently verify ZIP digest, manifest, SQLite integrity/foreign keys and all eight catalogue partitions before acceptance.
+
+
+## Independent Gamma snapshot acceptance audit — 2026-12-28
+
+Draft PR #50 adds a read-only audit command and integrates its machine-readable result into the existing Gamma artifact path:
+
+[PR #50 — independent read-only audit](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/50)
+
+The audit does not trust the exporter's catalogue_acceptance field as proof. It independently requires the matching snapshot manifest, validates the snapshot digest/size and SQLite standalone state, checks integrity and foreign keys, enumerates exactly eight partitions, re-hashes every raw page, reconstructs cursor/page/receipt/rejected-record accounting, compares record fingerprints/checkpoints, reconciles stored event/market/typed-token rows to raw pages, and requires conflict-free cross-partition reconciliation.
+
+The Gamma workflow change on the PR branch runs this audit after snapshot creation and before cache/artifact persistence. A machine-readable report is added to the same artifact as the snapshot and manifest, including failure diagnostics when the scan is incomplete. The PR adds tests for report generation and workflow ordering. No schedule, timeout, concurrency, permission, runner, public HTTP, CLOB or paper-account behavior is changed.
+
+Exact audit implementation/workflow head db16560f81b56f0937d9953a30eaa74c15c08e41561454ec8e3f75a071b76962 passed Foundation CI [run #52393130878](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52393130878): compilation passed and **368 tests passed**. An earlier exact-head CI caught an escaped-newline issue in the report writer; it was corrected before the green run.
+
+**Merge is intentionally deferred.** The current main-head Gamma run [#52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560) is still active. Merging this Gamma-path code while that run is active would trigger another scan. The only active Actions run in the full 698/698 unique-run inventory is this existing Gamma run. Its scan step is still running; snapshot export, cache save and artifact upload have not started; no artifact is listed.
+
+Catalogue status remains **NOT_ACCEPTED** until a produced artifact is downloaded, independently audited, and all eight partitions pass. PR #50 remains a draft.
