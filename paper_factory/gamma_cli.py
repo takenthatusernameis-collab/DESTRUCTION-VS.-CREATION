@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
+from .gamma_export import export_gamma_snapshot
 from .gamma_scan import run_gamma_catalogue
 from .gamma_store import GammaDiscoveryStore
 from .polymarket import GammaDiscoveryAdapter
@@ -92,6 +93,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--report", default="runtime/polymarket-gamma-report.json")
     parser.add_argument("--page-size", type=int, default=100)
     parser.add_argument("--timeout", type=int, default=20)
+    parser.add_argument(
+        "--snapshot-only", action="store_true",
+        help="create and verify a standalone SQLite backup-API snapshot without network access",
+    )
+    parser.add_argument("--snapshot", default="runtime/polymarket-gamma-snapshot.sqlite")
+    parser.add_argument("--manifest", default="runtime/polymarket-gamma-snapshot-manifest.json")
     return parser
 
 
@@ -103,6 +110,25 @@ def main(argv: list[str] | None = None) -> int:
     if not 1 <= args.timeout <= 120:
         print("--timeout must be between 1 and 120 seconds", file=sys.stderr)
         return 2
+
+    if args.snapshot_only:
+        try:
+            manifest = export_gamma_snapshot(args.database, args.snapshot, args.manifest)
+        except Exception as exc:
+            print(
+                f"Gamma SQLite snapshot export failed: {type(exc).__name__}: {exc}",
+                file=sys.stderr,
+            )
+            return 1
+        print(json.dumps({
+            "snapshot": manifest["snapshot_file"],
+            "snapshot_bytes": manifest["snapshot_bytes"],
+            "snapshot_sha256": manifest["snapshot_sha256"],
+            "integrity_check": manifest["integrity_check"],
+            "foreign_key_violation_count": manifest["foreign_key_violation_count"],
+            "catalogue_acceptance": manifest["catalogue_acceptance"],
+        }, sort_keys=True))
+        return 0
 
     def adapter_factory() -> GammaDiscoveryAdapter:
         return build_gamma_adapter(
