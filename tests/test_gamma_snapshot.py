@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -155,6 +156,49 @@ class GammaSnapshotTests(unittest.TestCase):
             db.close()
             self.assertFalse((root / "snapshot.sqlite").exists())
             self.assertFalse((root / "manifest.json").exists())
+
+
+    def test_same_size_source_component_mtime_drift_between_sample_and_hash_aborts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            writer = sqlite3.connect(source)
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("CREATE TABLE sample (value INTEGER)")
+            writer.execute("INSERT INTO sample VALUES (1)")
+            writer.commit()
+            wal = Path(str(source) + "-wal")
+            self.assertTrue(wal.exists())
+
+            original_components = __import__(
+                "paper_factory.gamma_snapshot", fromlist=["_source_components"]
+            )._source_components
+            calls = {"count": 0}
+
+            def drift_after_metadata_sample(database):
+                calls["count"] += 1
+                components = original_components(database)
+                if calls["count"] == 2 and wal.exists():
+                    stat = wal.stat()
+                    # Preserve byte size but change mtime in the gap between the
+                    # post-backup metadata sample and the component hash pass.
+                    os.utime(wal, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+                return components
+
+            with mock.patch(
+                "paper_factory.gamma_snapshot._source_components",
+                side_effect=drift_after_metadata_sample,
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "changed after backup before hashing"
+                ):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            writer.close()
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
 
 
 if __name__ == "__main__":
