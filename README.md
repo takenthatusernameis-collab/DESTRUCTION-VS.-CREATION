@@ -638,3 +638,12 @@ Exact audit implementation/workflow head db16560f81b56f0937d9953a30eaa74c15c08e4
 **Merge is intentionally deferred.** The current main-head Gamma run [#52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560) is still active. Merging this Gamma-path code while that run is active would trigger another scan. The only active Actions run in the full 698/698 unique-run inventory is this existing Gamma run. Its scan step is still running; snapshot export, cache save and artifact upload have not started; no artifact is listed.
 
 Catalogue status remains **NOT_ACCEPTED** until a produced artifact is downloaded, independently audited, and all eight partitions pass. PR #50 remains a draft.
+
+## Independent Gamma audit hardening — 2026-12-29
+
+- Red-team review found that a synthetic `gamma_scans` checkpoint could claim `complete=true` with zero completed pages and no `gamma_pages` receipts. The scanner's real keyset loop always fetches and persists its initial response page, even when the response contains zero records; a zero-page completed partition is therefore not source evidence.
+- Draft [PR #50](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/50) now rejects any partition with no persisted source page. Its regression test explicitly mutates a completed checkpoint to zero pages and confirms the independent audit rejects the snapshot.
+- The new test is in `GammaAuditTests` and was verified as discovered and passing in exact-head Foundation run [#52401686529](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52401686529): **375 tests passed** on `6da10cb8a982f42d4396726d0925fb3ade5315c30376cdf65ba96abd047a8c06`.
+- `MASTER_PROMPT.md`, the PR description and the Issue #11 handoff now state the same minimum source-page evidence requirement. The PR remains open/draft and unmerged.
+- The production Gamma run [#52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560) remains API-reported `in_progress`; scan step 7 is active, export/cache/artifact steps have not started, and its artifact inventory is empty. Do not merge scanner-path changes or start a duplicate scan before the run is terminal and reconciled.
+- Production catalogue acceptance remains `NOT_ACCEPTED`; CLOB and paper exposure remain disabled.
