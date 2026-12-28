@@ -296,5 +296,81 @@ class GammaAuditTests(unittest.TestCase):
             self.assertTrue(any("item_count must be a nonnegative JSON integer" in error
                                 for error in result["errors"]))
 
+    def test_receipt_retrieved_at_must_be_timezone_aware(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["retrieved_at"] = "2026-12-28T00:00:00"
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("retrieved_at must be timezone-aware" in error
+                                for error in result["errors"]))
+
+    def test_receipt_closed_must_be_json_boolean(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["closed"] = 0
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("closed must be a JSON boolean" in error
+                                for error in result["errors"]))
+
+    def test_persisted_event_record_must_match_raw_page_identity(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            replacement = json.dumps({
+                "id": "event-1",
+                "slug": "tampered-slug",
+                "title": "Tampered event",
+                "markets": [{"id": "market-1"}],
+            }, sort_keys=True, separators=(",", ":"))
+            db.execute(
+                "UPDATE gamma_events SET raw_json=? WHERE scan_id=?",
+                (replacement, scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("event event-1 stored raw SHA-256 mismatch" in error
+                                for error in result["errors"]))
+            self.assertTrue(any("persisted event identity rows differ" in error
+                                for error in result["errors"]))
+
+    def test_persisted_typed_token_rows_must_match_raw_market_pages(self):
+        def mutate(db):
+            scan_id = "markets:v1:closed=0:limit=100"
+            db.execute(
+                "UPDATE gamma_tokens SET identifier_value=? WHERE scan_id=? AND outcome=?",
+                ("tampered-token", scan_id, "YES"),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("persisted typed outcome-token rows differ" in error
+                                for error in result["errors"]))
+            self.assertTrue(result["reconciliation"]["complete"])
+
+
 if __name__ == "__main__":
     unittest.main()
