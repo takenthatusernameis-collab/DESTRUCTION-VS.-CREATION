@@ -87,6 +87,31 @@ class GammaSnapshotExportTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT value FROM sample").fetchall(), [("before",)])
 
 
+    def test_same_size_source_mutation_during_backup_aborts(self):
+        from unittest.mock import patch
+        import paper_factory.gamma_export as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value TEXT)")
+                db.execute("INSERT INTO sample VALUES ('stable')")
+            original = exporter._sidecar_metadata
+            first = original(source)
+            changed = dict(first)
+            size, mtime = changed["database"]
+            changed["database"] = (size, mtime + 1)
+            with patch.object(
+                exporter, "_sidecar_metadata", side_effect=[first, changed]
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "changed during backup"):
+                    export_gamma_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
     def test_source_sidecar_change_aborts_and_removes_partial_snapshot(self):
         from unittest.mock import patch
         import paper_factory.gamma_export as exporter
