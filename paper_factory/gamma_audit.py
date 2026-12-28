@@ -13,6 +13,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+from datetime import datetime
 from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
@@ -60,10 +61,6 @@ def _table_names(db: sqlite3.Connection) -> set[str]:
             "SELECT name FROM sqlite_master WHERE type='table'"
         )
     }
-
-
-def _row_dict(row: sqlite3.Row) -> dict[str, Any]:
-    return {key: row[key] for key in row.keys()}
 
 
 def _audit_partition(
@@ -140,7 +137,7 @@ def _audit_partition(
 
     expected_event_rows: dict[str, tuple[str, str]] = {}
     expected_market_rows: dict[str, tuple[str, str, str | None, str]] = {}
-    expected_tokens: set[tuple[str, str, str, str | None]] = set()
+    expected_tokens: set[tuple[str, str, str, str, str | None]] = set()
 
     for expected_page_number, page in enumerate(pages, start=1):
         page_number = int(page["page_number"])
@@ -257,8 +254,26 @@ def _audit_partition(
         try:
             receipt_text = str(page["receipt_json"])
             receipt = json.loads(receipt_text)
+            if not isinstance(receipt, dict):
+                errors.append(f"page {page_number} receipt root must be an object")
+                request_cursor = next_cursor
+                continue
             if _canonical_json(receipt) != receipt_text:
                 errors.append(f"page {page_number} receipt JSON is not canonical")
+            if type(receipt.get("closed")) is not bool:
+                errors.append(f"page {page_number} receipt closed must be a JSON boolean")
+            if type(receipt.get("scan_complete")) is not bool:
+                errors.append(f"page {page_number} receipt scan_complete must be a JSON boolean")
+            for counter_name in ("item_count", "unique_count", "duplicate_count", "rejected_count"):
+                if not _is_int(receipt.get(counter_name), minimum=0):
+                    errors.append(f"page {page_number} receipt {counter_name} must be a nonnegative JSON integer")
+            retrieved_at = receipt.get("retrieved_at")
+            try:
+                parsed_retrieved_at = datetime.fromisoformat(retrieved_at) if isinstance(retrieved_at, str) else None
+            except ValueError:
+                parsed_retrieved_at = None
+            if parsed_retrieved_at is None or parsed_retrieved_at.tzinfo is None or parsed_retrieved_at.utcoffset() is None:
+                errors.append(f"page {page_number} receipt retrieved_at must be timezone-aware ISO-8601")
             expected_receipt = {
                 "source_host": "gamma-api.polymarket.com",
                 "endpoint": endpoint,
@@ -286,7 +301,7 @@ def _audit_partition(
                     errors.append(f"page {page_number} item_count exceeds request_limit")
             if page_items != page_unique + page_duplicates + page_rejected:
                 errors.append(f"page {page_number} receipt counters do not reconcile")
-        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        except (TypeError, ValueError, AttributeError, json.JSONDecodeError) as exc:
             errors.append(f"page {page_number} receipt invalid: {exc}")
 
         request_cursor = next_cursor

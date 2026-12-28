@@ -258,5 +258,43 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(payload["partitions_verified"], 8)
 
 
+    def test_receipt_boolean_fields_must_be_json_booleans(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["scan_complete"] = 1
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("scan_complete must be a JSON boolean" in error
+                                for error in result["errors"]))
+
+    def test_receipt_counters_must_be_json_integers_not_booleans(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["item_count"] = True
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("item_count must be a nonnegative JSON integer" in error
+                                for error in result["errors"]))
+
 if __name__ == "__main__":
     unittest.main()
