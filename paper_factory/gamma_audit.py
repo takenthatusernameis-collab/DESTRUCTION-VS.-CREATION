@@ -114,6 +114,8 @@ def _audit_partition(
         (scan_id,),
     ).fetchall()
     result["pages"] = len(pages)
+    if not pages:
+        errors.append("partition has no persisted source pages")
 
     rejected_rows = db.execute(
         """SELECT page_number, item_index, raw_json, reason
