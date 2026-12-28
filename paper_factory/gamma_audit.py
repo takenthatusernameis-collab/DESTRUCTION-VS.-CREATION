@@ -9,8 +9,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sqlite3
 import sys
+import tempfile
 from collections import defaultdict
 from contextlib import closing
 from pathlib import Path
@@ -520,6 +522,34 @@ def audit_gamma_database(
         "errors": errors,
     }
     return result
+
+
+def _write_report_atomic(path: str | Path, payload: dict[str, Any]) -> None:
+    """Atomically publish a machine-readable audit report."""
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(
+        payload, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False
+    ) + "\\n"
+    temporary_name: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\\n",
+            dir=destination.parent, prefix=f".{destination.name}.",
+            suffix=".tmp", delete=False,
+        ) as handle:
+            temporary_name = handle.name
+            handle.write(encoded)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_name, destination)
+        temporary_name = None
+    finally:
+        if temporary_name is not None:
+            try:
+                os.unlink(temporary_name)
+            except FileNotFoundError:
+                pass
 
 
 def build_parser() -> argparse.ArgumentParser:
