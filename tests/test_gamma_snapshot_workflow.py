@@ -27,10 +27,12 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         scan_at = workflow.index("name: Resume complete public Gamma catalogue scan")
         snapshot_at = workflow.index("name: Create and verify standalone Gamma snapshot")
+        audit_at = workflow.index("name: Independently audit standalone Gamma snapshot")
         cache_at = workflow.index("name: Save latest durable Gamma checkpoint")
         upload_at = workflow.index("name: Preserve SQLite checkpoints and completed report")
         self.assertLess(scan_at, snapshot_at)
-        self.assertLess(snapshot_at, cache_at)
+        self.assertLess(snapshot_at, audit_at)
+        self.assertLess(audit_at, cache_at)
         self.assertLess(cache_at, upload_at)
 
         snapshot_step = workflow[snapshot_at:cache_at]
@@ -38,6 +40,13 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("python -m paper_factory.gamma_snapshot", snapshot_step)
         self.assertIn("--snapshot runtime/polymarket-gamma-snapshot.sqlite", snapshot_step)
         self.assertIn("--manifest runtime/polymarket-gamma-snapshot-manifest.json", snapshot_step)
+
+        audit_step = workflow[audit_at:cache_at]
+        self.assertIn("if: always()", audit_step)
+        self.assertIn("python -m paper_factory.gamma_audit", audit_step)
+        self.assertIn("--database runtime/polymarket-gamma-snapshot.sqlite", audit_step)
+        self.assertIn("--manifest runtime/polymarket-gamma-snapshot-manifest.json", audit_step)
+        self.assertIn("--report runtime/polymarket-gamma-audit-report.json", audit_step)
 
         cache_step = workflow[cache_at:upload_at]
         self.assertIn("if: always()", cache_step)
@@ -50,6 +59,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("runtime/polymarket-gamma-snapshot.sqlite", upload_step)
         self.assertIn("runtime/polymarket-gamma-snapshot-manifest.json", upload_step)
         self.assertIn("runtime/polymarket-gamma-report.json", upload_step)
+        self.assertIn("runtime/polymarket-gamma-audit-report.json", upload_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", upload_step)
 
     def test_schedule_concurrency_permissions_and_time_caps_remain_unchanged(self):

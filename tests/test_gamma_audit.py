@@ -242,6 +242,21 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(result["partitions_verified"], 8)
             self.assertTrue(any("manifest is required" in error for error in result["errors"]))
 
+    def test_cli_writes_machine_readable_report_and_returns_acceptance_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            report = Path(tmp) / "audit-report.json"
+            from paper_factory.gamma_audit import main
+            exit_code = main([
+                "--database", str(snapshot),
+                "--manifest", str(manifest),
+                "--report", str(report),
+            ])
+            self.assertEqual(exit_code, 0)
+            payload = json.loads(report.read_text(encoding="utf-8"))
+            self.assertTrue(payload["accepted"])
+            self.assertEqual(payload["partitions_verified"], 8)
+
 
 if __name__ == "__main__":
     unittest.main()

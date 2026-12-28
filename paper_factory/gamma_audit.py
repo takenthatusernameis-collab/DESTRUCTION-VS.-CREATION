@@ -558,6 +558,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--database", required=True, help="Standalone Gamma snapshot SQLite path")
     parser.add_argument("--manifest", required=True, help="Required matching standalone snapshot manifest JSON path")
+    parser.add_argument("--report", help="Optional path for an atomically written full audit report JSON")
     return parser
 
 
@@ -565,10 +566,48 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         result = audit_gamma_database(args.database, manifest_path=args.manifest)
-    except GammaAuditError as exc:
-        print(json.dumps({"accepted": False, "error": str(exc)}, sort_keys=True))
+    except Exception as exc:
+        result = {
+            "schema_version": 1,
+            "accepted": False,
+            "errors": [f"{type(exc).__name__}: {exc}"],
+        }
+        try:
+            if args.report:
+                _write_report_atomic(args.report, result)
+        except Exception as report_exc:
+            print(json.dumps({
+                "accepted": False,
+                "error": f"audit failed: {type(exc).__name__}: {exc}; report write failed: {type(report_exc).__name__}: {report_exc}",
+            }, sort_keys=True))
+            return 2
+        print(json.dumps({
+            "accepted": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "report_path": args.report,
+        }, sort_keys=True))
         return 2
-    print(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False))
+
+    try:
+        if args.report:
+            _write_report_atomic(args.report, result)
+    except Exception as exc:
+        print(json.dumps({
+            "accepted": False,
+            "error": f"audit report write failed: {type(exc).__name__}: {exc}",
+        }, sort_keys=True))
+        return 2
+
+    if args.report:
+        print(json.dumps({
+            "accepted": result["accepted"],
+            "partitions_verified": result["partitions_verified"],
+            "partitions_expected": result["partitions_expected"],
+            "error_count": len(result["errors"]),
+            "report_path": str(args.report),
+        }, sort_keys=True))
+    else:
+        print(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False))
     return 0 if result["accepted"] else 1
 
 

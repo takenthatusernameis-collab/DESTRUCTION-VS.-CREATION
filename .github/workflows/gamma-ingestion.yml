@@ -79,6 +79,14 @@ jobs:
           --snapshot runtime/polymarket-gamma-snapshot.sqlite
           --manifest runtime/polymarket-gamma-snapshot-manifest.json
 
+      - name: Independently audit standalone Gamma snapshot
+        if: always()
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_audit
+          --database runtime/polymarket-gamma-snapshot.sqlite
+          --manifest runtime/polymarket-gamma-snapshot-manifest.json
+          --report runtime/polymarket-gamma-audit-report.json
+
       - name: Save latest durable Gamma checkpoint
         if: always()
         uses: actions/cache/save@v4
@@ -97,5 +105,6 @@ jobs:
             runtime/polymarket-gamma-snapshot.sqlite
             runtime/polymarket-gamma-snapshot-manifest.json
             runtime/polymarket-gamma-report.json
+            runtime/polymarket-gamma-audit-report.json
           if-no-files-found: warn
           retention-days: 30
