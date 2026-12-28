@@ -37,10 +37,25 @@ jobs:
       - name: Restore latest durable Gamma checkpoint
         uses: actions/cache/restore@v4
         with:
-          path: runtime/polymarket-gamma.sqlite*
+          path: |
+            runtime/polymarket-gamma.sqlite*
+            runtime/polymarket-gamma-snapshot.sqlite
+            runtime/polymarket-gamma-snapshot-manifest.json
           key: polymarket-gamma-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             polymarket-gamma-${{ runner.os }}-
+
+      - name: Verify and restore standalone Gamma snapshot
+        shell: bash
+        run: |
+          if [ -f runtime/polymarket-gamma-snapshot.sqlite ] || [ -f runtime/polymarket-gamma-snapshot-manifest.json ]; then
+            PYTHONPATH=. python -m paper_factory.gamma_snapshot \
+              --database runtime/polymarket-gamma.sqlite \
+              --snapshot runtime/polymarket-gamma-snapshot.sqlite \
+              --manifest runtime/polymarket-gamma-snapshot-manifest.json \
+              --restore-existing
+            rm -f runtime/polymarket-gamma-snapshot.sqlite runtime/polymarket-gamma-snapshot-manifest.json
+          fi
 
       - name: Compile source
         run: python -m compileall -q paper_factory
@@ -56,11 +71,21 @@ jobs:
           --page-size 100
           --timeout 20
 
+      - name: Create and verify standalone Gamma snapshot
+        if: always()
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_snapshot
+          --database runtime/polymarket-gamma.sqlite
+          --snapshot runtime/polymarket-gamma-snapshot.sqlite
+          --manifest runtime/polymarket-gamma-snapshot-manifest.json
+
       - name: Save latest durable Gamma checkpoint
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: runtime/polymarket-gamma.sqlite*
+          path: |
+            runtime/polymarket-gamma-snapshot.sqlite
+            runtime/polymarket-gamma-snapshot-manifest.json
           key: polymarket-gamma-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Preserve SQLite checkpoints and completed report
@@ -69,7 +94,8 @@ jobs:
         with:
           name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            runtime/polymarket-gamma.sqlite*
+            runtime/polymarket-gamma-snapshot.sqlite
+            runtime/polymarket-gamma-snapshot-manifest.json
             runtime/polymarket-gamma-report.json
           if-no-files-found: warn
           retention-days: 30
