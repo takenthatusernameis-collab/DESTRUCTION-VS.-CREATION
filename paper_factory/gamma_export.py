@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import tempfile
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
@@ -73,7 +74,8 @@ def export_gamma_snapshot(
 
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    before = _sidecar_sizes(source)
+    if snapshot.exists() or manifest.exists():
+        raise GammaSnapshotError("snapshot and manifest destinations must not already exist")
     fd, temp_name = tempfile.mkstemp(prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent)
     os.close(fd)
     temporary = Path(temp_name)
@@ -81,9 +83,10 @@ def export_gamma_snapshot(
     started = datetime.now(timezone.utc)
     try:
         source_uri = "file:" + quote(source.as_posix(), safe="/:") + "?mode=ro"
-        with sqlite3.connect(source_uri, uri=True, timeout=30) as src:
+        with closing(sqlite3.connect(source_uri, uri=True, timeout=30)) as src:
             src.execute("PRAGMA query_only=ON")
-            with sqlite3.connect(temporary, timeout=30) as dst:
+            before = _sidecar_sizes(source)
+            with closing(sqlite3.connect(temporary, timeout=30)) as dst:
                 src.backup(dst, pages=2048, sleep=0.05)
                 integrity = [row[0] for row in dst.execute("PRAGMA integrity_check")]
                 foreign_key_violations = [tuple(row) for row in dst.execute("PRAGMA foreign_key_check")]
@@ -104,7 +107,7 @@ def export_gamma_snapshot(
             raise GammaSnapshotError(
                 f"snapshot foreign_key_check found {len(foreign_key_violations)} violations"
             )
-        with temporary.open("rb") as handle:
+        with temporary.open("rb+") as handle:
             os.fsync(handle.fileno())
         snapshot_sha256 = _sha256(temporary)
         snapshot_bytes = temporary.stat().st_size
@@ -135,8 +138,9 @@ def export_gamma_snapshot(
         _atomic_json(manifest, payload)
         return payload
     except Exception:
-        if not published:
-            temporary.unlink(missing_ok=True)
+        if published:
+            snapshot.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
         raise
     finally:
         temporary.unlink(missing_ok=True)
