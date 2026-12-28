@@ -32,6 +32,29 @@ def _sidecar_sizes(source: Path) -> dict[str, int | None]:
     return result
 
 
+def _source_component_manifest(source: Path) -> list[dict]:
+    """Hash each source DB/WAL/SHM component and detect mutation while reading."""
+    components = []
+    for suffix in ("", "-wal", "-shm"):
+        path = Path(str(source) + suffix)
+        name = path.name
+        if not path.exists():
+            components.append({"name": name, "bytes": 0, "sha256": None, "mtime_ns": None})
+            continue
+        before = path.stat()
+        digest = _sha256(path)
+        after = path.stat()
+        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
+            raise GammaSnapshotError(f"source component changed while hashing: {name}")
+        components.append({
+            "name": name,
+            "bytes": after.st_size,
+            "sha256": digest,
+            "mtime_ns": after.st_mtime_ns,
+        })
+    return components
+
+
 def _atomic_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -111,6 +134,20 @@ def export_gamma_snapshot(
             raise GammaSnapshotError(
                 f"source database or WAL/SHM sidecars changed during backup: before={before}, after={after}"
             )
+        source_components = _source_component_manifest(source)
+        hashed_sizes = {
+            item["name"]: item["bytes"] for item in source_components
+        }
+        expected_sizes = {
+            source.name: after["database"] or 0,
+            source.name + "-wal": after["-wal"] or 0,
+            source.name + "-shm": after["-shm"] or 0,
+        }
+        if hashed_sizes != expected_sizes:
+            raise GammaSnapshotError(
+                f"source components changed between size sampling and hashing: "
+                f"expected={expected_sizes}, hashed={hashed_sizes}"
+            )
         if integrity != ["ok"]:
             raise GammaSnapshotError(f"snapshot integrity_check failed: {integrity[:10]}")
         if foreign_key_violations:
@@ -130,6 +167,8 @@ def export_gamma_snapshot(
             "source_database": source.name,
             "source_sidecar_sizes_before": before,
             "source_sidecar_sizes_after": after,
+            "source_components": source_components,
+            "source_total_bytes": sum(item["bytes"] for item in source_components),
             "snapshot_file": snapshot.name,
             "snapshot_bytes": snapshot_bytes,
             "snapshot_sha256": snapshot_sha256,
