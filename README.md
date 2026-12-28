@@ -556,3 +556,9 @@ A second complete inventory after the three documentation pushes reconciled **63
 ## Snapshot-export hardening checkpoint — 2026-12-28
 
 The draft stable SQLite snapshot exporter now records per-component source DB/WAL/SHM SHA-256, byte counts and modification timestamps in addition to the standalone snapshot digest. The exporter checks component sizes against the before/after source-sidecar samples and aborts if component metadata changes while hashing. The regression test reconciles the three component byte counts and validates digest formats. This is provenance hardening only; no Gamma scan or catalogue acceptance is claimed. Exact-head Foundation CI and local test execution remain pending.
+
+
+
+### Same-size source mutation red-team correction — 2026-12-28
+
+A further review found that comparing source DB/WAL/SHM byte counts alone could miss a same-size commit during snapshot creation. The exporter now captures both size and nanosecond mtime for each source component before and after the backup, and fails closed if either differs. A regression simulates unchanged byte count with changed mtime and verifies that no snapshot or manifest is published. This test and change await exact-head CI; local execution was not available.
