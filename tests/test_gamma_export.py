@@ -93,11 +93,15 @@ class GammaSnapshotExportTests(unittest.TestCase):
             calls = {"count": 0}
 
             def changing_sizes(path):
-                calls["count"] += 1
                 sizes = original(path)
-                if calls["count"] >= 2:
-                    sizes = dict(sizes)
-                    sizes["-wal"] = 123
+                # The exporter also inspects the destination snapshot's sidecars.
+                # Simulate a source mutation only for the source database; do not
+                # accidentally inject a WAL into the independent destination.
+                if Path(path).resolve() == source.resolve():
+                    calls["count"] += 1
+                    if calls["count"] >= 2:
+                        sizes = dict(sizes)
+                        sizes["-wal"] = 123
                 return sizes
 
             with patch.object(exporter, "_sidecar_sizes", side_effect=changing_sizes):
