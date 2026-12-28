@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -95,7 +96,10 @@ class GammaAuditTests(unittest.TestCase):
     def test_complete_standalone_snapshot_passes_independent_eight_partition_audit(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot, manifest = make_snapshot(Path(tmp))
+            digest_before = hashlib.sha256(snapshot.read_bytes()).hexdigest()
             result = audit_gamma_database(snapshot, manifest_path=manifest)
+            digest_after = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+            self.assertEqual(digest_after, digest_before)
             self.assertTrue(result["accepted"], result["errors"])
             self.assertTrue(result["manifest_verified"])
             self.assertEqual(result["partitions_expected"], 8)
