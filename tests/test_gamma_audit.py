@@ -229,5 +229,15 @@ class GammaAuditTests(unittest.TestCase):
                                 for error in result["errors"]))
 
 
+    def test_missing_manifest_blocks_even_otherwise_valid_catalogue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            result = audit_gamma_database(snapshot, manifest_path=None)
+            self.assertFalse(result["accepted"])
+            self.assertIs(result["manifest_verified"], False)
+            self.assertEqual(result["partitions_verified"], 8)
+            self.assertTrue(any("manifest is required" in error for error in result["errors"]))
+
+
 if __name__ == "__main__":
     unittest.main()

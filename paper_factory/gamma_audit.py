@@ -417,7 +417,10 @@ def audit_gamma_database(
     reconciliation: dict[str, Any] | None = None
     manifest_verified: bool | None = None
 
-    if manifest_path is not None:
+    if manifest_path is None:
+        manifest_verified = False
+        errors.append("matching standalone snapshot manifest is required for catalogue acceptance")
+    else:
         try:
             from .gamma_snapshot import verify_existing_snapshot
             verified = verify_existing_snapshot(path, manifest_path)
@@ -524,7 +527,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Read-only independent integrity, provenance and eight-partition Gamma catalogue audit."
     )
     parser.add_argument("--database", required=True, help="Standalone Gamma snapshot SQLite path")
-    parser.add_argument("--manifest", help="Matching snapshot manifest JSON path")
+    parser.add_argument("--manifest", required=True, help="Required matching standalone snapshot manifest JSON path")
     return parser
 
 
