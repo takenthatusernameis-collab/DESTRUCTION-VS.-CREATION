@@ -185,5 +185,40 @@ class GammaAuditTests(unittest.TestCase):
             self.assertTrue(any("manifest verification failed" in error for error in result["errors"]))
 
 
+    def test_record_fingerprint_checkpoint_tampering_is_rejected(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT checkpoint_json FROM gamma_scans WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["seen_fingerprints"][0][1] = "0" * 64
+            db.execute(
+                "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("fingerprints differ from checkpoint" in error
+                                for error in result["errors"]))
+
+    def test_partition_primary_key_tampering_is_rejected(self):
+        def mutate(db):
+            # The v2/closed market partition has no child rows in the fixture,
+            # so this changes only its parent key and isolates the key invariant.
+            db.execute(
+                "UPDATE gamma_scans SET scan_id=? WHERE scan_id=?",
+                ("markets:v2:closed=1:limit=101", "markets:v2:closed=1:limit=100"),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("primary key does not match" in error
+                                for error in result["errors"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -72,6 +72,7 @@ def _audit_partition(
     closed = bool(scan["closed"])
     page_size = int(scan["page_size"])
     scan_id = str(scan["scan_id"])
+    expected_scan_id = f"{collection}:{version}:closed={int(closed)}:limit={page_size}"
     endpoint = f"/{collection}/keyset"
     errors: list[str] = []
     result: dict[str, Any] = {
@@ -97,6 +98,8 @@ def _audit_partition(
         errors.append(f"checkpoint invalid: {type(exc).__name__}: {exc}")
         return result
 
+    if scan_id != expected_scan_id:
+        errors.append("gamma_scans primary key does not match its partition filters and page size")
     if (
         checkpoint.collection != collection
         or checkpoint.protocol_version != version
@@ -131,6 +134,7 @@ def _audit_partition(
     sum_duplicates = 0
     sum_rejected = 0
     sum_items = 0
+    request_limits: list[int] = []
 
     expected_event_rows: dict[str, tuple[str, str]] = {}
     expected_market_rows: dict[str, tuple[str, str, str | None, str]] = {}
@@ -274,8 +278,10 @@ def _audit_partition(
             request_limit = receipt.get("request_limit")
             if not _is_int(request_limit, minimum=1) or request_limit > page_size:
                 errors.append(f"page {page_number} request_limit is invalid")
-            elif page_items > request_limit:
-                errors.append(f"page {page_number} item_count exceeds request_limit")
+            else:
+                request_limits.append(request_limit)
+                if page_items > request_limit:
+                    errors.append(f"page {page_number} item_count exceeds request_limit")
             if page_items != page_unique + page_duplicates + page_rejected:
                 errors.append(f"page {page_number} receipt counters do not reconcile")
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
@@ -293,6 +299,13 @@ def _audit_partition(
         errors.append("final page cursor differs from checkpoint after_cursor")
     if tuple(sorted(cursor_history)) != checkpoint.cursor_history:
         errors.append("page cursor chain differs from checkpoint cursor_history")
+    if tuple(seen.items()) != checkpoint.seen_fingerprints:
+        errors.append("recomputed record ID/SHA-256 fingerprints differ from checkpoint")
+    if request_limits:
+        if request_limits[-1] != checkpoint.effective_page_size:
+            errors.append("final page request_limit differs from checkpoint effective_page_size")
+        if any(later > earlier for earlier, later in zip(request_limits, request_limits[1:])):
+            errors.append("page request_limit increased after an adaptive reduction")
     if sum_unique != checkpoint.records_seen or len(seen) != checkpoint.records_seen:
         errors.append("unique page record count differs from checkpoint records_seen")
     if sum_duplicates != checkpoint.duplicate_records:
