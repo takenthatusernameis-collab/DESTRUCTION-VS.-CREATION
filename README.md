@@ -550,3 +550,9 @@ A second complete inventory after the three documentation pushes reconciled **63
 
 - First PR-head CI [52233310886](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52233310886) compiled successfully but failed one exporter test: the backup destination retained a WAL sidecar. The exporter now switches the destination to DELETE journal mode after validation and verifies no snapshot WAL/SHM sidecars remain after close.
 - Corrective implementation is committed on the same draft PR branch. Exact latest-head CI is pending; do not merge or claim tests pass until that run succeeds.
+
+
+
+## Snapshot-export hardening checkpoint — 2026-12-28
+
+The draft stable SQLite snapshot exporter now records per-component source DB/WAL/SHM SHA-256, byte counts and modification timestamps in addition to the standalone snapshot digest. The exporter checks component sizes against the before/after source-sidecar samples and aborts if component metadata changes while hashing. The regression test reconciles the three component byte counts and validates digest formats. This is provenance hardening only; no Gamma scan or catalogue acceptance is claimed. Exact-head Foundation CI and local test execution remain pending.
