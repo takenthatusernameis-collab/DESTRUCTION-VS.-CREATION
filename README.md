@@ -544,3 +544,13 @@ A second complete inventory after the three documentation pushes reconciled **63
 - PR #48 is still open/draft and its mergeability is false after the main prompt update; do not merge until the base is reconciled and exact-head CI is rerun. PR #47 is a parallel snapshot-export candidate; review its unique tests/implementation before deciding whether to supersede or close it. PR #45 telemetry remains separate source material. Do not create another snapshot-export PR.
 - A complete Actions inventory after these pushes reconciled 662 runs across pages 1–7 (100/100/100/100/100/100/62), with 662 unique IDs and no duplicates. No queued/in-progress runs were present at the final inventory check.
 - No Gamma scan, dispatch, rerun or cancellation occurred. No schedule, concurrency, permissions, cache key, timeout or response-size control changed. Catalogue acceptance remains unverified; no CLOB integration or paper exposure.
+
+
+## Invocation update — 2026-12-28 16:36 UTC
+
+- Current complete GitHub Actions inventory: seven pages, counts `100/100/100/100/100/100/66`, `total_count=666`, 666 unique run IDs. Refresh before any scanner-path modification.
+- Gamma scheduled run [52283552331](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52283552331) remains in progress on head `c6bb703203a93e6b3b66b16ca006ce3bb23bf89d34d32bd71c950bb1659d099d`. Restore/compile succeeded; scan is active; checkpoint and artifact steps pending. No new dispatch, rerun or cancellation.
+- Exact-main Foundation CI [52289704900](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52289704900) passed on main SHA `286d4f003684e4c24c2ad20efac7d3148ea1008e87e371ef8c12bcd77436f005`; compile/unit evidence only, not catalogue acceptance.
+- Snapshot exporter PR #48 has a source-manifest provenance gap: post-backup metadata is captured, but its final hash reconciliation compares byte counts and not the exact sampled `mtime_ns`/presence tuple. PR #47 includes stronger exact tuple reconciliation and unique restore/manifest cleanup tests; choose one canonical lane and port unique coverage before exact-head CI.
+- MASTER_PROMPT.md now mandates exact post-backup component presence, size and `mtime_ns` reconciliation at hash time and before manifest publication, with fail-closed regression coverage. Full details and exact file hashes are in the append-only SESSION_LOG.
+- Catalogue remains partial/unverified. All eight partitions, independent DB bytes/integrity and CLOB/paper gates remain unmet. No authenticated access, wallet/order/trading/paper exposure.
