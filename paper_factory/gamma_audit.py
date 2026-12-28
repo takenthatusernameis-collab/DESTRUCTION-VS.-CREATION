@@ -530,11 +530,11 @@ def _write_report_atomic(path: str | Path, payload: dict[str, Any]) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(
         payload, sort_keys=True, indent=2, ensure_ascii=False, allow_nan=False
-    ) + "\\n"
+    ) + "\n"
     temporary_name: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", newline="\\n",
+            mode="w", encoding="utf-8", newline="\n",
             dir=destination.parent, prefix=f".{destination.name}.",
             suffix=".tmp", delete=False,
         ) as handle:
