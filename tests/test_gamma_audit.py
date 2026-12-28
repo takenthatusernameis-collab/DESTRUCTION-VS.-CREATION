@@ -371,10 +371,6 @@ class GammaAuditTests(unittest.TestCase):
                                 for error in result["errors"]))
             self.assertTrue(result["reconciliation"]["complete"])
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_completed_checkpoint_without_any_source_page_is_rejected(self):
         def mutate(db):
             scan_id = "events:v2:closed=1:limit=100"
@@ -410,4 +406,8 @@ if __name__ == "__main__":
                 if item["scan_id"] == "events:v2:closed=1:limit=100"
             )
             self.assertIn("partition has no persisted source pages", partition["errors"])
+
+
+if __name__ == "__main__":
+    unittest.main()
 
