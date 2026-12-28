@@ -28,8 +28,11 @@ class GammaSnapshotTests(unittest.TestCase):
 
             result = create_verified_snapshot(source, snapshot, manifest)
             with sqlite3.connect(snapshot) as copied:
+                journal_mode = copied.execute("PRAGMA journal_mode").fetchone()[0]
                 rows = copied.execute("SELECT value FROM sample").fetchall()
             db.close()
+
+            self.assertEqual(journal_mode.lower(), "delete")
 
             self.assertEqual(rows, [("committed-in-wal",)])
             self.assertEqual(result["verification"]["sqlite_integrity_check"], ["ok"])
