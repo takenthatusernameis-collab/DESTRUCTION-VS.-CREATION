@@ -594,3 +594,7 @@ PR #47 branch head is now `173c9c450e7e653fb46fe78f4d0a669f2f4526070e9c98b118d9f
 ### Documentation-commit verification correction — 2026-12-28
 
 The main-branch documentation updates subsequently advanced HEAD beyond `3eb8cfa2a381c5a1193d4e37ca926d768427e12e198adafd21cc01ecf013f7c2` to `87e0a5599e5dcad2113ae8167bc63a60501292edd5ac4786c35999d16c17b324`. The successful Foundation run `52365865789` belongs to the earlier `3eb8cfa...` commit, not the current documentation HEAD. A newer run was observed for session commit `326c851...` but was still in progress when last checked; the final timestamp-correction commit `87e0a559...` has no verified exact-head CI result yet. Do not treat earlier green CI as current-head verification.
+
+### Final documentation-head verification — 2026-12-28
+
+The latest append-only session-log commit is `95caccd44a4ce57fc3bbcf2589d0961c3bb6a4f11a8a914dd332c8953456b609`. This advances main beyond the previously recorded README CI-boundary correction commit `d372800174e2e5fbb0e25d4d1525751141635de436dbaf5c0e031435485e9b92`. No exact-head Foundation result is claimed for this final documentation commit; use the live Actions inventory before treating it as validated.
