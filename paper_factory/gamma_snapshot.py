@@ -141,6 +141,20 @@ def create_verified_snapshot(
         destination.close()
         destination = None
 
+        # Capture the source component metadata immediately after backup. Later
+        # per-file hash checks must reconcile to this exact sample, not merely
+        # compare a file to itself before/after hashing (which misses drift that
+        # occurs in the gap between the backup and the hash pass).
+        source_metadata_after_backup: dict[str, tuple[int, int] | None] = {}
+        for component in _source_components(source_path):
+            if component.exists():
+                stat = component.stat()
+                source_metadata_after_backup[component.name] = (
+                    stat.st_size, stat.st_mtime_ns
+                )
+            else:
+                source_metadata_after_backup[component.name] = None
+
         # Keep the same read-only source connection open while hashing its
         # component files; data_version detects commits by another connection.
         # A standalone backup must not depend on transient WAL/SHM sidecars.
@@ -160,6 +174,11 @@ def create_verified_snapshot(
                 ):
                     raise GammaSnapshotError(
                         f"source component changed while hashing: {component.name}"
+                    )
+                expected_metadata = source_metadata_after_backup.get(component.name)
+                if expected_metadata != (stat_after.st_size, stat_after.st_mtime_ns):
+                    raise GammaSnapshotError(
+                        f"source component changed after backup before hashing: {component.name}"
                     )
                 source_files.append({
                     "name": component.name,
