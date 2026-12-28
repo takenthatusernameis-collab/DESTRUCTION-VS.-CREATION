@@ -2012,3 +2012,11 @@
 - README updated with the evidence boundary and implementation-candidate status. No existing historical session entries changed.
 - **Next agent:** inspect draft PR and exact-head Foundation CI; run focused exporter tests and full suite. Red-team active writer/WAL behavior, sidecar-size stability, crash between snapshot and manifest, manifest atomicity, large DB runtime and artifact size. Fix any failures on the same branch. Merge only after exact-head CI and review pass. Then reconcile a naturally scheduled run (no manual dispatch/rerun) and inspect the new compact artifact; independently validate all eight partitions, cursors, page hashes/receipts, rejected records, typed identity, conflicts/orphans and SQLite integrity. Keep issue #11 open and no CLOB/paper exposure until the complete catalogue acceptance gate passes.
 - **Safety:** no Polymarket API requests, workflow dispatch/rerun/cancel, schedule/concurrency/permission/runner/cache-key/timeout/response-ceiling changes, authenticated access, wallet, signing, orders, trading, CLOB integration or paper exposure.
+
+
+### Follow-up CI red-team finding — 2026-12-28
+
+- First exact PR-head Foundation run [52233310886](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52233310886) compiled successfully and ran 341 tests; one new test failed because SQLite retained a destination `-wal` sidecar after backup. This exposed a real packaging defect: uploading only the main snapshot file would not yet be a safe standalone artifact.
+- Corrective change committed on the same PR branch: after integrity/foreign-key validation, the exporter now explicitly switches the destination journal mode to `DELETE`, closes the destination connection, and fails closed if any snapshot WAL/SHM sidecar remains. The artifact remains the standalone main DB plus manifest, never a live source glob.
+- Latest branch head: `7e9b90679eff4129da135b3148faecc31df79947c59c290a1a6a12c59476d212`. Exact-head Foundation run [52233390128](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52233390128) is queued; no passing result claimed.
+- The previous CI failure is preserved as a regression finding, not hidden. Next agent must inspect exact-head logs, run focused/full tests, and red-team sidecar cleanup and snapshot durability before any merge.
