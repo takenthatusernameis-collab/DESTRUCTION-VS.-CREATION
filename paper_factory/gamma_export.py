@@ -95,7 +95,17 @@ def export_gamma_snapshot(
                 schema_version = dst.execute("PRAGMA schema_version").fetchone()[0]
                 sqlite_version = sqlite3.sqlite_version
                 dst.commit()
+                destination_journal_mode = dst.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
+                if destination_journal_mode.lower() != "delete":
+                    raise GammaSnapshotError(
+                        f"snapshot journal mode did not become DELETE: {destination_journal_mode}"
+                    )
 
+        snapshot_sidecars = _sidecar_sizes(snapshot)
+        if snapshot_sidecars["-wal"] is not None or snapshot_sidecars["-shm"] is not None:
+            raise GammaSnapshotError(
+                f"standalone snapshot retained WAL/SHM sidecars: {snapshot_sidecars}"
+            )
         after = _sidecar_sizes(source)
         if before != after:
             raise GammaSnapshotError(
@@ -130,6 +140,8 @@ def export_gamma_snapshot(
             "page_count": page_count,
             "page_size": page_size,
             "schema_version": schema_version,
+            "snapshot_journal_mode": destination_journal_mode,
+            "snapshot_sidecar_sizes": snapshot_sidecars,
             "integrity_check": integrity,
             "foreign_key_violation_count": len(foreign_key_violations),
             "source_changed_during_backup": False,
