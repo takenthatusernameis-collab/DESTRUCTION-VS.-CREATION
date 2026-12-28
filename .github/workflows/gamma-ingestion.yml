@@ -56,6 +56,15 @@ jobs:
           --page-size 100
           --timeout 20
 
+      - name: Export stable SQLite backup-API snapshot
+        if: always()
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_cli
+          --database runtime/polymarket-gamma.sqlite
+          --snapshot runtime/polymarket-gamma-snapshot.sqlite
+          --manifest runtime/polymarket-gamma-snapshot-manifest.json
+          --snapshot-only
+
       - name: Save latest durable Gamma checkpoint
         if: always()
         uses: actions/cache/save@v4
@@ -63,13 +72,14 @@ jobs:
           path: runtime/polymarket-gamma.sqlite*
           key: polymarket-gamma-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
-      - name: Preserve SQLite checkpoints and completed report
+      - name: Preserve stable SQLite snapshot and reports
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            runtime/polymarket-gamma.sqlite*
+            runtime/polymarket-gamma-snapshot.sqlite
+            runtime/polymarket-gamma-snapshot-manifest.json
             runtime/polymarket-gamma-report.json
           if-no-files-found: warn
           retention-days: 30
