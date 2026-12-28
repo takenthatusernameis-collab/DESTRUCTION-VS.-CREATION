@@ -374,3 +374,40 @@ class GammaAuditTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_completed_checkpoint_without_any_source_page_is_rejected(self):
+        def mutate(db):
+            scan_id = "events:v2:closed=1:limit=100"
+            row = db.execute(
+                "SELECT checkpoint_json FROM gamma_scans WHERE scan_id=?",
+                (scan_id,),
+            ).fetchone()
+            checkpoint = json.loads(row[0])
+            checkpoint.update({
+                "after_cursor": None,
+                "pages_completed": 0,
+                "records_seen": 0,
+                "duplicate_records": 0,
+                "seen_fingerprints": [],
+                "page_hashes": [],
+                "cursor_history": [],
+                "complete": True,
+                "rejected_records": 0,
+                "effective_page_size": 100,
+            })
+            db.execute("DELETE FROM gamma_pages WHERE scan_id=?", (scan_id,))
+            db.execute(
+                "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
+                (json.dumps(checkpoint, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            partition = next(
+                item for item in result["partitions"]
+                if item["scan_id"] == "events:v2:closed=1:limit=100"
+            )
+            self.assertIn("partition has no persisted source pages", partition["errors"])
+
