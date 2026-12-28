@@ -2092,3 +2092,12 @@ The immediately preceding entry's `20:5x UTC` timestamp placeholder denotes **20
 - PR #49 merged into main as 089ec18561714400c167841a66998a3422c80a2ab075417ed727344218518921. The merge naturally triggered Foundation run [52386653427](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653427) and Gamma ingestion run [52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560). At this entry, Gamma run 52386653560 was in progress and no artifact had yet been listed. This was an ordinary push trigger from the merge, not a workflow_dispatch.
 - A fresh full Actions inventory before merge was repeated twice: 686/686 unique records each time (100/100/100/100/100/100/86); no active jobs in either pre-merge snapshot.
 - Catalogue acceptance remains NOT_ESTABLISHED. Snapshot transport checks are separate. No CLOB integration, paper exposure, wallet use, signatures, orders or trading were enabled.
+
+
+### Post-merge CI and Gamma-run status update — 2026-12-28 21:14 UTC
+
+- Current main at this note: \`e9ddde9c1a7778fafb3547d2a9e5dceb5264bedef8374106127844e05c56ccb6\`.
+- Post-merge Foundation workflow [#52386828887](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386828887) completed successfully on that exact main SHA. Compilation passed and **357 tests passed** in 0.952 seconds.
+- Naturally push-triggered Gamma workflow [#52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560), head \`089ec18561714400c167841a66998a3422c80a2ab075417ed727344218518921\`, remains \`in_progress\`. Checkpoint restore, verified snapshot restore and source compilation passed. The catalogue scan step remains active; snapshot export, cache save and artifact upload are pending. The run currently lists zero artifacts.
+- The Gamma job-log endpoint returned BlobNotFound for this active job. This is an observability limitation, not evidence that the scan failed.
+- **Catalogue remains NOT_ACCEPTED and not yet independently inspectable.** Do not dispatch/rerun/cancel another scan. Follow run #52386653560 to its terminal state, then inspect its snapshot/manifest artifact through the authorized artifact route and independently verify ZIP digest, manifest, SQLite integrity/foreign keys and all eight catalogue partitions before acceptance.
