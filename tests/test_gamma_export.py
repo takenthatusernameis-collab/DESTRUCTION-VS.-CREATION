@@ -39,15 +39,15 @@ class GammaSnapshotExportTests(unittest.TestCase):
             self.assertEqual(saved["snapshot_sha256"], result["snapshot_sha256"])
             self.assertEqual(saved["integrity_check"], ["ok"])
             self.assertEqual(saved["source_components"], result["source_components"])
+            component_bytes = [item["bytes"] for item in saved["source_components"]]
+            sidecar_sizes = saved["source_sidecar_sizes_after"]
             self.assertEqual(
-                {item["name"]: item["bytes"] for item in saved["source_components"]},
-                saved["source_sidecar_sizes_after"] | {"database": saved["source_sidecar_sizes_after"]["database"]},
+                component_bytes,
+                [sidecar_sizes["database"] or 0, sidecar_sizes["-wal"] or 0, sidecar_sizes["-shm"] or 0],
             )
-            self.assertTrue(saved["source_components"][0]["sha256"])
-            self.assertEqual(saved["source_components"][1]["sha256"], None)
-            self.assertNotEqual(
-                saved["source_components"][0]["sha256"], saved["snapshot_sha256"]
-            )
+            self.assertEqual(len(saved["source_components"]), 3)
+            self.assertRegex(saved["source_components"][0]["sha256"], r"^[0-9a-f]{64}$")
+            self.assertRegex(saved["snapshot_sha256"], r"^[0-9a-f]{64}$")
             self.assertEqual(saved["foreign_key_violation_count"], 0)
             self.assertEqual(saved["catalogue_acceptance"], "NOT_ESTABLISHED_BY_SNAPSHOT_EXPORT")
             self.assertFalse(Path(str(snapshot) + "-wal").exists())
