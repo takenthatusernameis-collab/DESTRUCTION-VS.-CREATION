@@ -1,0 +1,189 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+from paper_factory.gamma_audit import audit_gamma_database
+from paper_factory.gamma_scan import run_gamma_catalogue
+from paper_factory.gamma_snapshot import create_verified_snapshot
+from paper_factory.gamma_store import GammaDiscoveryStore
+from paper_factory.polymarket import GammaDiscoveryAdapter
+
+
+def event_record():
+    return {
+        "id": "event-1",
+        "slug": "event-1",
+        "title": "Synthetic audit event",
+        "markets": [{"id": "market-1"}],
+    }
+
+
+def market_record(version="v1"):
+    base = {
+        "id": "market-1",
+        "version": version,
+        "conditionId": "condition-1",
+        "events": [{"id": "event-1"}],
+        "active": True,
+        "closed": False,
+        "archived": False,
+        "acceptingOrders": True,
+        "enableOrderBook": True,
+    }
+    if version == "v1":
+        base.update({
+            "outcomes": '["YES","NO"]',
+            "clobTokenIds": '["token-yes","token-no"]',
+        })
+    else:
+        base.update({
+            "outcomes": '["YES","NO"]',
+            "positionIds": '["position-yes","position-no"]',
+        })
+    return base
+
+
+class FixtureGammaClient:
+    host = "gamma-api.polymarket.com"
+    routes = {"events": "/events/keyset", "markets": "/markets/keyset"}
+
+    def __init__(self, responses):
+        self.responses = responses
+
+    def get_json(self, route, params):
+        key = (route, params["version"], params["closed"])
+        return self.responses[key]
+
+
+def make_snapshot(root: Path, mutation=None):
+    database = root / "source.sqlite"
+    responses = {}
+    for collection in ("events", "markets"):
+        for version in ("v1", "v2"):
+            for closed in (False, True):
+                records = []
+                if not closed and version == "v1" and collection == "events":
+                    records = [event_record()]
+                if not closed and version == "v1" and collection == "markets":
+                    records = [market_record("v1")]
+                responses[(collection, version, closed)] = {
+                    collection: records,
+                    "next_cursor": None,
+                }
+
+    clock = lambda: datetime(2026, 12, 28, tzinfo=timezone.utc)
+    def adapter_factory():
+        return GammaDiscoveryAdapter(FixtureGammaClient(responses), page_size=100, clock=clock)
+
+    store = GammaDiscoveryStore(database)
+    report = run_gamma_catalogue(adapter_factory, store)
+    if not report.complete:
+        raise AssertionError("synthetic eight-partition catalogue must reconcile")
+    if mutation is not None:
+        with sqlite3.connect(database) as db:
+            mutation(db)
+    snapshot = root / "polymarket-gamma-snapshot.sqlite"
+    manifest = root / "polymarket-gamma-snapshot-manifest.json"
+    create_verified_snapshot(database, snapshot, manifest)
+    return snapshot, manifest
+
+
+class GammaAuditTests(unittest.TestCase):
+    def test_complete_standalone_snapshot_passes_independent_eight_partition_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertTrue(result["accepted"], result["errors"])
+            self.assertTrue(result["manifest_verified"])
+            self.assertEqual(result["partitions_expected"], 8)
+            self.assertEqual(result["partitions_verified"], 8)
+            self.assertEqual(result["reconciliation"]["events"], 1)
+            self.assertEqual(result["reconciliation"]["markets"], 1)
+            self.assertEqual(result["integrity_check"], ["ok"])
+            self.assertEqual(result["foreign_key_violations"], [])
+
+    def test_page_hash_tampering_is_rejected_even_when_reconciliation_looks_complete(self):
+        def mutate(db):
+            db.execute(
+                "UPDATE gamma_pages SET raw_sha256=? WHERE scan_id=?",
+                ("0" * 64, "events:v1:closed=0:limit=100"),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("raw SHA-256 mismatch" in error for error in result["errors"]))
+            self.assertTrue(result["reconciliation"]["complete"])
+
+    def test_receipt_cursor_tampering_is_rejected(self):
+        def mutate(db):
+            db.execute(
+                "UPDATE gamma_pages SET next_cursor='tampered' WHERE scan_id=?",
+                ("events:v1:closed=0:limit=100",),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("next cursor" in error or "receipt field next_cursor" in error
+                                for error in result["errors"]))
+
+    def test_incomplete_partition_is_rejected(self):
+        def mutate(db):
+            row = db.execute(
+                "SELECT checkpoint_json FROM gamma_scans WHERE scan_id=?",
+                ("markets:v2:closed=1:limit=100",),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["complete"] = False
+            db.execute(
+                "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")),
+                 "markets:v2:closed=1:limit=100"),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertLess(result["partitions_verified"], 8)
+            self.assertTrue(any("null completion cursor" in error for error in result["errors"]))
+
+    def test_missing_partition_is_rejected(self):
+        def mutate(db):
+            db.execute("PRAGMA foreign_keys=OFF")
+            scan_id = "events:v2:closed=1:limit=100"
+            db.execute("DELETE FROM gamma_pages WHERE scan_id=?", (scan_id,))
+            db.execute("DELETE FROM gamma_scans WHERE scan_id=?", (scan_id,))
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertLess(result["partitions_verified"], 8)
+            self.assertTrue(any("missing partition" in error for error in result["errors"]))
+
+    def test_non_standalone_wal_database_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            snapshot, manifest = make_snapshot(root)
+            with sqlite3.connect(snapshot) as db:
+                db.execute("PRAGMA journal_mode=WAL")
+            result = audit_gamma_database(snapshot, manifest_path=None)
+            self.assertFalse(result["accepted"])
+            self.assertNotEqual(result["journal_mode"], "delete")
+
+    def test_manifest_tampering_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            with snapshot.open("ab") as handle:
+                handle.write(b"tamper")
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertFalse(result["manifest_verified"])
+            self.assertTrue(any("manifest verification failed" in error for error in result["errors"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

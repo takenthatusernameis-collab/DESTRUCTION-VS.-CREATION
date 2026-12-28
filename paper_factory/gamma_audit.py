@@ -1,0 +1,530 @@
+"""Independent, read-only acceptance audit for exported Gamma SQLite snapshots.
+
+This audit re-hashes stored raw pages and reconstructs cursor, receipt, rejected
+record, checkpoint and typed-identity accounting. It is intentionally separate
+from the scanner's write path and never modifies the database.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sqlite3
+import sys
+from collections import defaultdict
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+from .gamma_reconcile import reconcile_gamma_catalogue
+from .polymarket import (
+    EventIdentity,
+    GammaCheckpoint,
+    GammaDiscoveryError,
+    MarketIdentity,
+)
+
+
+EXPECTED_PARTITIONS = {
+    (collection, version, closed)
+    for collection in ("events", "markets")
+    for version in ("v1", "v2")
+    for closed in (False, True)
+}
+
+
+class GammaAuditError(RuntimeError):
+    """Raised when a database cannot be independently audited."""
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"),
+        ensure_ascii=False, allow_nan=False,
+    )
+
+
+def _sha256_text(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _is_int(value: Any, *, minimum: int = 0) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= minimum
+
+
+def _table_names(db: sqlite3.Connection) -> set[str]:
+    return {
+        str(row[0]) for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+    }
+
+
+def _row_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return {key: row[key] for key in row.keys()}
+
+
+def _audit_partition(
+    db: sqlite3.Connection, scan: sqlite3.Row
+) -> dict[str, Any]:
+    collection = str(scan["collection"])
+    version = str(scan["protocol_version"])
+    closed = bool(scan["closed"])
+    page_size = int(scan["page_size"])
+    scan_id = str(scan["scan_id"])
+    endpoint = f"/{collection}/keyset"
+    errors: list[str] = []
+    result: dict[str, Any] = {
+        "scan_id": scan_id,
+        "collection": collection,
+        "protocol_version": version,
+        "closed": closed,
+        "page_size": page_size,
+        "complete": False,
+        "pages": 0,
+        "records_seen": 0,
+        "duplicate_records": 0,
+        "rejected_records": 0,
+        "unique_events": 0,
+        "unique_markets": 0,
+        "unique_tokens": 0,
+        "errors": errors,
+    }
+
+    try:
+        checkpoint = GammaCheckpoint.from_json(str(scan["checkpoint_json"]))
+    except (GammaDiscoveryError, TypeError, ValueError) as exc:
+        errors.append(f"checkpoint invalid: {type(exc).__name__}: {exc}")
+        return result
+
+    if (
+        checkpoint.collection != collection
+        or checkpoint.protocol_version != version
+        or checkpoint.closed != closed
+        or checkpoint.page_size != page_size
+    ):
+        errors.append("checkpoint identity does not match gamma_scans row")
+
+    pages = db.execute(
+        """SELECT page_number, request_cursor, next_cursor, raw_json,
+                  raw_sha256, receipt_json, retrieved_at
+           FROM gamma_pages WHERE scan_id=? ORDER BY page_number""",
+        (scan_id,),
+    ).fetchall()
+    result["pages"] = len(pages)
+
+    rejected_rows = db.execute(
+        """SELECT page_number, item_index, raw_json, reason
+           FROM gamma_rejected_records WHERE scan_id=?
+           ORDER BY page_number, item_index""",
+        (scan_id,),
+    ).fetchall()
+    rejected_by_page: dict[int, list[sqlite3.Row]] = defaultdict(list)
+    for rejected in rejected_rows:
+        rejected_by_page[int(rejected["page_number"])].append(rejected)
+
+    seen: dict[str, str] = {}
+    page_hashes: list[str] = []
+    cursor_history: set[str] = set()
+    request_cursor: str | None = None
+    sum_unique = 0
+    sum_duplicates = 0
+    sum_rejected = 0
+    sum_items = 0
+
+    expected_event_rows: dict[str, tuple[str, str]] = {}
+    expected_market_rows: dict[str, tuple[str, str, str | None, str]] = {}
+    expected_tokens: set[tuple[str, str, str, str | None]] = set()
+
+    for expected_page_number, page in enumerate(pages, start=1):
+        page_number = int(page["page_number"])
+        if page_number != expected_page_number:
+            errors.append(
+                f"page sequence gap: expected {expected_page_number}, found {page_number}"
+            )
+
+        if page["request_cursor"] != request_cursor:
+            errors.append(
+                f"page {page_number} request cursor does not continue the prior page"
+            )
+
+        try:
+            raw_page = json.loads(str(page["raw_json"]))
+            canonical = _canonical_json(raw_page)
+            if canonical != page["raw_json"]:
+                errors.append(f"page {page_number} raw JSON is not canonical")
+            digest = _sha256_text(str(page["raw_json"]))
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            errors.append(f"page {page_number} raw JSON invalid: {exc}")
+            continue
+
+        page_hashes.append(digest)
+        if digest != page["raw_sha256"]:
+            errors.append(f"page {page_number} raw SHA-256 mismatch")
+
+        if not isinstance(raw_page, dict):
+            errors.append(f"page {page_number} root must be an object")
+            continue
+        items = raw_page.get(collection)
+        if not isinstance(items, list):
+            errors.append(f"page {page_number} lacks its {collection} array")
+            continue
+
+        next_cursor = raw_page.get("next_cursor")
+        if next_cursor != page["next_cursor"]:
+            errors.append(f"page {page_number} stored next cursor differs from raw page")
+        if next_cursor is not None:
+            if not isinstance(next_cursor, str) or not next_cursor.strip():
+                errors.append(f"page {page_number} next cursor is malformed")
+            elif next_cursor == request_cursor or next_cursor in cursor_history:
+                errors.append(f"page {page_number} repeats a keyset cursor")
+            else:
+                cursor_history.add(next_cursor)
+
+        expected_rejected: dict[int, tuple[str, str]] = {}
+        page_unique = 0
+        page_duplicates = 0
+
+        for item_index, item in enumerate(items):
+            try:
+                record = (
+                    EventIdentity.from_payload(item)
+                    if collection == "events"
+                    else MarketIdentity.from_payload(item, requested_version=version)
+                )
+                record_id = record.event_id if isinstance(record, EventIdentity) else record.market_id
+                record_hash = record.raw_sha256
+            except (GammaDiscoveryError, TypeError, ValueError) as exc:
+                try:
+                    raw_item_json = _canonical_json(item)
+                except (TypeError, ValueError) as json_exc:
+                    errors.append(f"page {page_number} rejected item {item_index} cannot be canonicalized: {json_exc}")
+                    continue
+                expected_rejected[item_index] = (
+                    raw_item_json, f"{type(exc).__name__}: {exc}"
+                )
+                continue
+
+            previous_hash = seen.get(record_id)
+            if previous_hash is not None:
+                if previous_hash == record_hash:
+                    page_duplicates += 1
+                else:
+                    expected_rejected[item_index] = (
+                        record.raw_json,
+                        f"GammaDiscoveryError: duplicate {collection[:-1]} ID has conflicting raw payload: {record_id}",
+                    )
+                continue
+
+            seen[record_id] = record_hash
+            page_unique += 1
+            if isinstance(record, EventIdentity):
+                expected_event_rows[record_id] = (record.raw_json, record_hash)
+            else:
+                expected_market_rows[record_id] = (
+                    record.protocol_version, record.raw_json,
+                    record.condition_id, record_hash,
+                )
+                for token in record.outcome_tokens:
+                    expected_tokens.add((
+                        record_id, token.outcome, token.identifier_kind,
+                        token.identifier_value, token.token_id,
+                    ))
+
+        persisted_rejected = rejected_by_page.pop(page_number, [])
+        persisted_by_index: dict[int, tuple[str, str]] = {}
+        for item in persisted_rejected:
+            item_index = int(item["item_index"])
+            if item_index in persisted_by_index:
+                errors.append(f"page {page_number} has duplicate rejected item index {item_index}")
+            persisted_by_index[item_index] = (str(item["raw_json"]), str(item["reason"]))
+        if persisted_by_index != expected_rejected:
+            errors.append(f"page {page_number} rejected-record rows do not match raw response validation")
+
+        page_rejected = len(expected_rejected)
+        page_items = len(items)
+        sum_unique += page_unique
+        sum_duplicates += page_duplicates
+        sum_rejected += page_rejected
+        sum_items += page_items
+
+        try:
+            receipt_text = str(page["receipt_json"])
+            receipt = json.loads(receipt_text)
+            if _canonical_json(receipt) != receipt_text:
+                errors.append(f"page {page_number} receipt JSON is not canonical")
+            expected_receipt = {
+                "source_host": "gamma-api.polymarket.com",
+                "endpoint": endpoint,
+                "protocol_version": version,
+                "closed": closed,
+                "request_cursor": page["request_cursor"],
+                "next_cursor": page["next_cursor"],
+                "retrieved_at": page["retrieved_at"],
+                "page_sha256": digest,
+                "item_count": page_items,
+                "unique_count": page_unique,
+                "duplicate_count": page_duplicates,
+                "rejected_count": page_rejected,
+                "scan_complete": next_cursor is None,
+            }
+            for key, value in expected_receipt.items():
+                if receipt.get(key) != value:
+                    errors.append(f"page {page_number} receipt field {key} mismatch")
+            request_limit = receipt.get("request_limit")
+            if not _is_int(request_limit, minimum=1) or request_limit > page_size:
+                errors.append(f"page {page_number} request_limit is invalid")
+            elif page_items > request_limit:
+                errors.append(f"page {page_number} item_count exceeds request_limit")
+            if page_items != page_unique + page_duplicates + page_rejected:
+                errors.append(f"page {page_number} receipt counters do not reconcile")
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            errors.append(f"page {page_number} receipt invalid: {exc}")
+
+        request_cursor = next_cursor
+
+    if rejected_by_page:
+        errors.append("rejected records reference pages absent from gamma_pages")
+    if len(pages) != checkpoint.pages_completed:
+        errors.append("gamma_pages count differs from checkpoint pages_completed")
+    if tuple(page_hashes) != checkpoint.page_hashes:
+        errors.append("ordered raw page hashes differ from checkpoint")
+    if request_cursor != checkpoint.after_cursor:
+        errors.append("final page cursor differs from checkpoint after_cursor")
+    if tuple(sorted(cursor_history)) != checkpoint.cursor_history:
+        errors.append("page cursor chain differs from checkpoint cursor_history")
+    if sum_unique != checkpoint.records_seen or len(seen) != checkpoint.records_seen:
+        errors.append("unique page record count differs from checkpoint records_seen")
+    if sum_duplicates != checkpoint.duplicate_records:
+        errors.append("duplicate page count differs from checkpoint duplicate_records")
+    if sum_rejected != checkpoint.rejected_records:
+        errors.append("rejected page count differs from checkpoint rejected_records")
+    if sum_items != sum_unique + sum_duplicates + sum_rejected:
+        errors.append("raw page item totals do not reconcile")
+    if not checkpoint.complete or request_cursor is not None:
+        errors.append("partition has not reached a null completion cursor")
+    if checkpoint.rejected_records != 0:
+        errors.append("partition contains rejected records and is not acceptable")
+
+    if collection == "events":
+        rows = db.execute(
+            "SELECT event_id, raw_json, raw_sha256 FROM gamma_events WHERE scan_id=?",
+            (scan_id,),
+        ).fetchall()
+        observed: dict[str, tuple[str, str]] = {}
+        for row in rows:
+            event_id = str(row["event_id"])
+            raw_json = str(row["raw_json"])
+            digest = _sha256_text(raw_json)
+            if digest != row["raw_sha256"]:
+                errors.append(f"event {event_id} stored raw SHA-256 mismatch")
+            try:
+                payload = json.loads(raw_json)
+                if _canonical_json(payload) != raw_json or payload.get("id") != event_id:
+                    errors.append(f"event {event_id} stored raw record identity/canonical form mismatch")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                errors.append(f"event {event_id} stored raw JSON is invalid")
+            observed[event_id] = (raw_json, digest)
+        if observed != expected_event_rows:
+            errors.append("persisted event identity rows differ from accepted raw page records")
+        result["unique_events"] = len(observed)
+    else:
+        rows = db.execute(
+            """SELECT market_id, protocol_version, condition_id, raw_json, raw_sha256
+               FROM gamma_markets WHERE scan_id=?""",
+            (scan_id,),
+        ).fetchall()
+        observed_markets: dict[str, tuple[str, str, str | None, str]] = {}
+        for row in rows:
+            market_id = str(row["market_id"])
+            raw_json = str(row["raw_json"])
+            digest = _sha256_text(raw_json)
+            if digest != row["raw_sha256"]:
+                errors.append(f"market {market_id} stored raw SHA-256 mismatch")
+            try:
+                parsed = MarketIdentity.from_payload(json.loads(raw_json), requested_version=version)
+                if parsed.raw_json != raw_json or parsed.market_id != market_id:
+                    errors.append(f"market {market_id} stored raw identity/canonical form mismatch")
+                observed_markets[market_id] = (
+                    str(row["protocol_version"]), raw_json,
+                    row["condition_id"], digest,
+                )
+            except (GammaDiscoveryError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                errors.append(f"market {market_id} stored record invalid: {exc}")
+        if observed_markets != expected_market_rows:
+            errors.append("persisted market identity rows differ from accepted raw page records")
+
+        token_rows = db.execute(
+            """SELECT market_id, outcome, identifier_kind, identifier_value, token_id
+               FROM gamma_tokens WHERE scan_id=?""",
+            (scan_id,),
+        ).fetchall()
+        observed_tokens = {
+            (
+                str(row["market_id"]), str(row["outcome"]),
+                str(row["identifier_kind"]), str(row["identifier_value"]),
+                row["token_id"],
+            )
+            for row in token_rows
+        }
+        if observed_tokens != expected_tokens:
+            errors.append("persisted typed outcome-token rows differ from market records")
+        result["unique_markets"] = len(observed_markets)
+        result["unique_tokens"] = len(observed_tokens)
+
+    result["records_seen"] = checkpoint.records_seen
+    result["duplicate_records"] = checkpoint.duplicate_records
+    result["rejected_records"] = checkpoint.rejected_records
+    result["complete"] = not errors
+    return result
+
+
+def audit_gamma_database(
+    database_path: str | Path,
+    *,
+    manifest_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Independently verify snapshot, SQLite, all eight partitions and reconciliation."""
+    path = Path(database_path).resolve()
+    errors: list[str] = []
+    if not path.is_file() or path.stat().st_size <= 0:
+        raise GammaAuditError("database is missing or empty")
+
+    sidecars = [
+        str(Path(str(path) + suffix))
+        for suffix in ("-wal", "-shm")
+        if Path(str(path) + suffix).exists()
+    ]
+    standalone = not sidecars
+    journal_mode = None
+    integrity: list[str] = []
+    foreign_keys: list[list[Any]] = []
+    partitions: list[dict[str, Any]] = []
+    partition_errors: list[str] = []
+    reconciliation: dict[str, Any] | None = None
+    manifest_verified: bool | None = None
+
+    if manifest_path is not None:
+        try:
+            from .gamma_snapshot import verify_existing_snapshot
+            verified = verify_existing_snapshot(path, manifest_path)
+            manifest_verified = True
+            if verified["sqlite"]["journal_mode"] != "delete":
+                errors.append("manifest-verified snapshot is not in DELETE journal mode")
+        except Exception as exc:
+            manifest_verified = False
+            errors.append(f"snapshot manifest verification failed: {type(exc).__name__}: {exc}")
+
+    try:
+        uri = path.as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
+            db.row_factory = sqlite3.Row
+            journal_mode = str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+            integrity = [str(row[0]) for row in db.execute("PRAGMA integrity_check")]
+            foreign_keys = [list(row) for row in db.execute("PRAGMA foreign_key_check")]
+            required_tables = {
+                "gamma_scans", "gamma_pages", "gamma_events", "gamma_markets",
+                "gamma_tokens", "gamma_rejected_records",
+            }
+            missing_tables = required_tables - _table_names(db)
+            if missing_tables:
+                errors.append("missing required tables: " + ", ".join(sorted(missing_tables)))
+            else:
+                scans = db.execute(
+                    """SELECT scan_id, collection, protocol_version, closed,
+                              page_size, checkpoint_json
+                       FROM gamma_scans ORDER BY collection, protocol_version, closed, page_size"""
+                ).fetchall()
+                scan_groups: dict[tuple[str, str, bool], list[sqlite3.Row]] = defaultdict(list)
+                unexpected: list[str] = []
+                for scan in scans:
+                    key = (str(scan["collection"]), str(scan["protocol_version"]), bool(scan["closed"]))
+                    if key not in EXPECTED_PARTITIONS:
+                        unexpected.append(str(scan["scan_id"]))
+                    else:
+                        scan_groups[key].append(scan)
+                if unexpected:
+                    errors.append("unexpected scan partitions: " + ", ".join(sorted(unexpected)))
+
+                for key in sorted(EXPECTED_PARTITIONS):
+                    grouped = scan_groups.get(key, [])
+                    if not grouped:
+                        partition_errors.append(f"missing partition: {key}")
+                        continue
+                    if len(grouped) != 1:
+                        partition_errors.append(f"ambiguous partition has {len(grouped)} scan IDs: {key}")
+                        continue
+                    partition = _audit_partition(db, grouped[0])
+                    partitions.append(partition)
+                    for problem in partition["errors"]:
+                        partition_errors.append(f"{key}: {problem}")
+                if set(scan_groups) != EXPECTED_PARTITIONS:
+                    errors.append("persisted scan set does not equal the expected eight partitions")
+    except sqlite3.Error as exc:
+        raise GammaAuditError(f"database cannot be opened read-only: {exc}") from exc
+
+    if not standalone:
+        errors.append("snapshot has WAL/SHM sidecars and is not independently standalone")
+    if journal_mode != "delete":
+        errors.append(f"journal mode is not DELETE: {journal_mode!r}")
+    if integrity != ["ok"]:
+        errors.append("PRAGMA integrity_check did not return exactly ['ok']")
+    if foreign_keys:
+        errors.append(f"PRAGMA foreign_key_check found {len(foreign_keys)} violations")
+
+    errors.extend(partition_errors)
+
+    try:
+        reconciliation = reconcile_gamma_catalogue(path).to_dict()
+    except Exception as exc:
+        errors.append(f"cross-partition reconciliation failed: {type(exc).__name__}: {exc}")
+    if reconciliation is not None:
+        if not reconciliation.get("ingestion_complete"):
+            errors.append("cross-partition reconciliation reports ingestion_complete=false")
+        if not reconciliation.get("complete") or reconciliation.get("conflict_count") != 0:
+            errors.append("cross-partition reconciliation is not conflict-free and complete")
+        if reconciliation.get("events", 0) <= 0 or reconciliation.get("markets", 0) <= 0:
+            errors.append("catalogue has no verified events or markets")
+
+    result = {
+        "schema_version": 1,
+        "database_path": str(path),
+        "database_bytes": path.stat().st_size,
+        "standalone": standalone,
+        "sidecars": sidecars,
+        "journal_mode": journal_mode,
+        "integrity_check": integrity,
+        "foreign_key_violations": foreign_keys,
+        "manifest_verified": manifest_verified,
+        "partitions_expected": 8,
+        "partitions_verified": sum(bool(item["complete"]) for item in partitions),
+        "partitions": partitions,
+        "reconciliation": reconciliation,
+        "accepted": not errors,
+        "errors": errors,
+    }
+    return result
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Read-only independent integrity, provenance and eight-partition Gamma catalogue audit."
+    )
+    parser.add_argument("--database", required=True, help="Standalone Gamma snapshot SQLite path")
+    parser.add_argument("--manifest", help="Matching snapshot manifest JSON path")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        result = audit_gamma_database(args.database, manifest_path=args.manifest)
+    except GammaAuditError as exc:
+        print(json.dumps({"accepted": False, "error": str(exc)}, sort_keys=True))
+        return 2
+    print(json.dumps(result, sort_keys=True, ensure_ascii=False, allow_nan=False))
+    return 0 if result["accepted"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
