@@ -126,6 +126,18 @@ def create_verified_snapshot(
                 "source changed during backup; refusing to publish an unstable snapshot"
             )
 
+        # The backup copies the source database's journal-mode header. A WAL-mode
+        # source can therefore leave the destination in WAL mode even though it
+        # was newly created. Normalize the destination before closing it so the
+        # published snapshot is a single self-contained SQLite file.
+        journal_mode = str(
+            destination.execute("PRAGMA journal_mode = DELETE").fetchone()[0]
+        ).lower()
+        if journal_mode != "delete":
+            raise GammaSnapshotError(
+                f"snapshot journal mode is not standalone: {journal_mode!r}"
+            )
+        destination.commit()
         destination.close()
         destination = None
 
