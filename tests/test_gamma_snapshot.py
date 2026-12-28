@@ -200,6 +200,85 @@ class GammaSnapshotTests(unittest.TestCase):
             self.assertFalse((root / "manifest.json").exists())
 
 
+    def test_sampled_present_wal_disappearing_before_manifest_fails_closed(self):
+        import paper_factory.gamma_snapshot as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            writer = sqlite3.connect(source)
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("CREATE TABLE sample (value INTEGER)")
+            writer.execute("INSERT INTO sample VALUES (1)")
+            writer.commit()
+            wal = Path(str(source) + "-wal")
+            self.assertTrue(wal.exists())
+            initial = exporter._component_metadata(source)
+            final = dict(initial)
+            final[wal.name] = None
+            with mock.patch.object(
+                exporter, "_component_metadata", side_effect=[initial, final]
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "component set changed after hashing"
+                ):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            writer.close()
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+    def test_sampled_absent_wal_appearing_before_manifest_fails_closed(self):
+        import paper_factory.gamma_snapshot as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            initial = exporter._component_metadata(source)
+            final = dict(initial)
+            final[Path(str(source) + "-wal").name] = (0, 1)
+            with mock.patch.object(
+                exporter, "_component_metadata", side_effect=[initial, final]
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "component set changed after hashing"
+                ):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+    def test_same_size_mtime_drift_after_hash_before_manifest_fails_closed(self):
+        import paper_factory.gamma_snapshot as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            initial = exporter._component_metadata(source)
+            final = dict(initial)
+            name = source.name
+            size, mtime_ns = final[name]
+            final[name] = (size, mtime_ns + 1)
+            with mock.patch.object(
+                exporter, "_component_metadata", side_effect=[initial, final]
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "component set changed after hashing"
+                ):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
 
 if __name__ == "__main__":
     unittest.main()
