@@ -104,7 +104,6 @@ class GammaSnapshotTests(unittest.TestCase):
             with sqlite3.connect(source) as db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
-            manifest.write_text('{"stale": true}', encoding="utf-8")
             with mock.patch(
                 "paper_factory.gamma_snapshot._atomic_json",
                 side_effect=OSError("simulated manifest write failure"),
@@ -433,6 +432,35 @@ class GammaSnapshotTests(unittest.TestCase):
                     restore_verified_snapshot(snapshot, manifest, target)
             with sqlite3.connect(target) as db:
                 self.assertEqual(db.execute("SELECT value FROM legacy").fetchall(), [("old",)])
+
+
+
+    def test_source_component_change_during_snapshot_hash_aborts_before_manifest(self):
+        import paper_factory.gamma_snapshot as exporter
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value TEXT)")
+                db.execute("INSERT INTO sample VALUES ('stable')")
+            original_hash = exporter._sha256
+            mutated = {"done": False}
+            def hash_then_mutate(path):
+                result = original_hash(path)
+                if Path(path).name.startswith(".snapshot.sqlite.") and not mutated["done"]:
+                    stat = source.stat()
+                    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+                    mutated["done"] = True
+                return result
+            with mock.patch.object(exporter, "_sha256", side_effect=hash_then_mutate):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError,
+                    "source component set changed after snapshot hashing",
+                ):
+                    create_verified_snapshot(source, root / "snapshot.sqlite", root / "manifest.json")
+            self.assertTrue(mutated["done"])
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
 
 
 if __name__ == "__main__":

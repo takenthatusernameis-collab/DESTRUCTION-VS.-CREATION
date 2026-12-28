@@ -180,8 +180,14 @@ def create_verified_snapshot(
             reopened_pages = int(reopened.execute("PRAGMA page_count").fetchone()[0])
             reopened_page_size = int(reopened.execute("PRAGMA page_size").fetchone()[0])
             reopened_schema_version = int(reopened.execute("PRAGMA schema_version").fetchone()[0])
+            reopened_integrity_rows = [str(row[0]) for row in reopened.execute("PRAGMA integrity_check")]
+            reopened_foreign_key_violations = [list(row) for row in reopened.execute("PRAGMA foreign_key_check")]
         finally:
             reopened.close()
+        if reopened_integrity_rows != ["ok"] or reopened_integrity_rows != integrity_rows:
+            raise GammaSnapshotError("snapshot integrity check changed after destination close")
+        if reopened_foreign_key_violations:
+            raise GammaSnapshotError("snapshot foreign key check failed after destination close")
         if reopened_journal_mode != "delete":
             raise GammaSnapshotError(f"reopened snapshot journal mode is not DELETE: {reopened_journal_mode!r}")
         if (reopened_pages, reopened_page_size, reopened_schema_version) != (
@@ -237,28 +243,30 @@ def create_verified_snapshot(
                 "sha256": component_hash,
             })
 
-        # Reconcile the entire DB/WAL/SHM presence-size-mtime vector after all
-        # component hashes and immediately before publishing the manifest.
-        final_source_metadata = _component_metadata(source_path)
-        if final_source_metadata != source_metadata_after_backup:
-            raise GammaSnapshotError(
-                "source component set changed after hashing before manifest publication"
-            )
-
-        # Re-check the same connection: data_version is connection-relative.
-        if _data_version(source) != version_after_backup:
-            raise GammaSnapshotError(
-                "source changed while its component hashes were being recorded"
-            )
-        source.close()
-        source = None
-
         with temporary_path.open("rb") as handle:
             os.fsync(handle.fileno())
         snapshot_bytes = temporary_path.stat().st_size
         snapshot_hash = _sha256(temporary_path)
 
-        # Remove a stale manifest before publishing a replacement snapshot.
+        # Reconcile the complete source DB/WAL/SHM presence-size-mtime vector
+        # after hashing the snapshot, immediately before publication.
+        final_source_metadata = _component_metadata(source_path)
+        if final_source_metadata != source_metadata_after_backup:
+            raise GammaSnapshotError(
+                "source component set changed after snapshot hashing before manifest publication"
+            )
+
+        # Re-check the same connection after all hashing; data_version detects
+        # another SQLite connection committing during snapshot hashing.
+        if _data_version(source) != version_after_backup:
+            raise GammaSnapshotError(
+                "source changed while snapshot and component hashes were being recorded"
+            )
+        source.close()
+        source = None
+
+        # No pre-existing destinations are permitted; remove only a manifest
+        # created by an interrupted older implementation, then publish atomically.
         # If manifest publication then fails, consumers fail closed rather than
         # pairing the new database with metadata for an older snapshot.
         manifest.unlink(missing_ok=True)
