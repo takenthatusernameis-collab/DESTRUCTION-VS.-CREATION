@@ -208,9 +208,18 @@ class GammaAuditTests(unittest.TestCase):
         def mutate(db):
             # The v2/closed market partition has no child rows in the fixture,
             # so this changes only its parent key and isolates the key invariant.
+            old_id = "events:v2:closed=1:limit=100"
+            new_id = "corrupted-partition-key"
+            # Move the page child first, then its parent, with foreign-key
+            # enforcement off on this test connection; the final snapshot
+            # still has a valid FK graph but a non-canonical scan primary key.
+            db.execute(
+                "UPDATE gamma_pages SET scan_id=? WHERE scan_id=?",
+                (new_id, old_id),
+            )
             db.execute(
                 "UPDATE gamma_scans SET scan_id=? WHERE scan_id=?",
-                ("markets:v2:closed=1:limit=101", "markets:v2:closed=1:limit=100"),
+                (new_id, old_id),
             )
         with tempfile.TemporaryDirectory() as tmp:
             snapshot, manifest = make_snapshot(Path(tmp), mutate)
