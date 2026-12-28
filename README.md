@@ -598,3 +598,17 @@ The main-branch documentation updates subsequently advanced HEAD beyond `3eb8cfa
 ### Final documentation-head verification — 2026-12-28
 
 The latest append-only session-log commit is `95caccd44a4ce57fc3bbcf2589d0961c3bb6a4f11a8a914dd332c8953456b609`. This advances main beyond the previously recorded README CI-boundary correction commit `d372800174e2e5fbb0e25d4d1525751141635de436dbaf5c0e031435485e9b92`. No exact-head Foundation result is claimed for this final documentation commit; use the live Actions inventory before treating it as validated.
+
+
+## Standalone Gamma snapshot exporter integrated — 2026-12-28
+
+The canonical exporter/restore integration was merged in [PR #49](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/49), merge commit 089ec18561714400c167841a66998a3422c80a2ab075417ed727344218518921.
+
+- paper_factory/gamma_snapshot.py uses SQLite's backup API to produce a standalone snapshot; it records source DB/WAL/SHM presence, bytes, mtime_ns and SHA-256; it re-samples the complete source vector after snapshot hashing immediately before publication; and it reopens the closed destination to verify DELETE journal mode, integrity and foreign keys.
+- The paired manifest is now part of both Actions cache restore/save and artifact upload. A cached snapshot is verified before it can replace the scanner database. Restore is staged, fsynced, re-hashed and independently checked; prior scanner files are retained as rollback copies. A legacy DB-only cache remains supported when neither snapshot nor manifest exists; a partial pair fails closed.
+- The export manifest explicitly records catalogue_acceptance: not_assessed. A valid transport snapshot is not a complete Gamma catalogue.
+- Draft PR #47's stronger source-provenance checks were retained. PR #48's snapshot-independence regression was ported. PRs #47 and #48 were superseded by the current-main integration and must not be merged separately.
+
+Exact PR-head Foundation CI: [run #52386316560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386316560) passed compilation and all 357 tests on head 7edc95d0ac1bf6d10bc1ea7567b2c82e5ee276414c7ec16d96240c63666ca1db. The merge triggered new main-head Foundation tests [#52386653427](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653427) and the existing push-triggered Gamma workflow [#52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560). These post-merge runs must be inspected separately.
+
+**Catalogue status remains NOT_ACCEPTED.** The next acceptance step requires an inspectable snapshot and independent eight-partition verification: events/markets × v1/v2 × open/closed; every partition complete; cursor/page/raw-hash/receipt/rejection reconciliation; typed outcome-token identity and event-market relations; zero unresolved conflicts/orphans; PRAGMA integrity_check = ok; empty PRAGMA foreign_key_check; and ingestion_complete=true plus complete=true. CLOB access and paper exposure remain disabled until these conditions and the other governing gates pass.
