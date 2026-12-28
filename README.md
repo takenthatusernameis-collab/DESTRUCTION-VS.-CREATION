@@ -544,3 +544,9 @@ A second complete inventory after the three documentation pushes reconciled **63
 - Implementation candidate adds `paper_factory/gamma_export.py`, an offline CLI mode, tests, and a workflow export step. It uses SQLite backup API, read-only source access, source DB/WAL/SHM size stability checks, integrity/foreign-key validation, SHA-256/size/time/page metadata, atomic manifest output, and a stable snapshot artifact. The resumable source DB/WAL/SHM glob remains in the existing cache path; it is removed from the artifact path.
 - The master prompt now states the stable snapshot publication invariant. No scan was dispatched and no workflow schedule, concurrency, permission, runner, cache-key, timeout or response-size control was changed.
 - This is a draft implementation candidate only until exact branch CI passes and the exporter is reviewed. Snapshot integrity does not establish eight-partition catalogue acceptance. State remains Foundation / partial ingestion unverified; no CLOB or paper exposure.
+
+
+### Verification update — 2026-12-28
+
+- First PR-head CI [52233310886](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52233310886) compiled successfully but failed one exporter test: the backup destination retained a WAL sidecar. The exporter now switches the destination to DELETE journal mode after validation and verifies no snapshot WAL/SHM sidecars remain after close.
+- Corrective implementation is committed on the same draft PR branch. Exact latest-head CI is pending; do not merge or claim tests pass until that run succeeds.
