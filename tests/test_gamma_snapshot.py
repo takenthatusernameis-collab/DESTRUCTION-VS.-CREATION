@@ -1,0 +1,467 @@
+import hashlib
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from paper_factory.gamma_snapshot import (
+    GammaSnapshotError,
+    create_verified_snapshot,
+    restore_verified_snapshot,
+)
+
+
+class GammaSnapshotTests(unittest.TestCase):
+    def test_backup_includes_committed_wal_and_manifest_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            db = sqlite3.connect(source)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+            db.execute("INSERT INTO sample VALUES ('committed-in-wal')")
+            db.commit()
+            self.assertTrue(Path(str(source) + "-wal").exists())
+
+            result = create_verified_snapshot(source, snapshot, manifest)
+            with sqlite3.connect(snapshot) as copied:
+                journal_mode = copied.execute("PRAGMA journal_mode").fetchone()[0]
+                rows = copied.execute("SELECT value FROM sample").fetchall()
+            db.close()
+
+            self.assertEqual(journal_mode.lower(), "delete")
+
+            self.assertEqual(rows, [("committed-in-wal",)])
+            self.assertEqual(result["verification"]["sqlite_integrity_check"], ["ok"])
+            self.assertEqual(result["verification"]["foreign_key_violations"], [])
+            self.assertTrue(result["snapshot"]["standalone"])
+            self.assertFalse(Path(str(snapshot) + "-wal").exists())
+            self.assertFalse(Path(str(snapshot) + "-shm").exists())
+            self.assertEqual(
+                result["snapshot"]["sha256"],
+                hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+            )
+            saved = json.loads(manifest.read_text(encoding="utf-8"))
+            self.assertEqual(saved["snapshot"]["sha256"], result["snapshot"]["sha256"])
+            self.assertEqual(saved["catalogue_acceptance"], "not_assessed")
+
+    def test_missing_source_fails_without_publishing_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with self.assertRaisesRegex(GammaSnapshotError, "missing or empty"):
+                create_verified_snapshot(root / "missing.sqlite", snapshot, manifest)
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+
+    def test_corrupt_source_fails_without_publishing_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            source.write_bytes(b"not a sqlite database")
+            with self.assertRaises(GammaSnapshotError):
+                create_verified_snapshot(source, root / "snapshot.sqlite", root / "manifest.json")
+            self.assertFalse((root / "snapshot.sqlite").exists())
+
+    def test_source_data_version_change_aborts_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            with mock.patch(
+                "paper_factory.gamma_snapshot._data_version", side_effect=[1, 2]
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "source changed"):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+    def test_distinct_paths_are_required(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+            with self.assertRaisesRegex(GammaSnapshotError, "paths must be distinct"):
+                create_verified_snapshot(source, source, root / "manifest.json")
+
+    def test_manifest_failure_does_not_leave_stale_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            with mock.patch(
+                "paper_factory.gamma_snapshot._atomic_json",
+                side_effect=OSError("simulated manifest write failure"),
+            ):
+                with self.assertRaises(GammaSnapshotError):
+                    create_verified_snapshot(source, snapshot, manifest)
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+
+    def test_source_change_during_component_hashing_aborts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            with mock.patch(
+                "paper_factory.gamma_snapshot._data_version", side_effect=[1, 1, 2]
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "component hashes"):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+    def test_disappearing_wal_sidecar_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            db = sqlite3.connect(source)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("CREATE TABLE sample (value INTEGER)")
+            db.execute("INSERT INTO sample VALUES (1)")
+            db.commit()
+            self.assertTrue(Path(str(source) + "-wal").exists())
+
+            def missing_wal(path):
+                if path.name.endswith("-wal"):
+                    raise FileNotFoundError("simulated WAL sidecar disappearance")
+                return "0" * 64
+
+            with mock.patch(
+                "paper_factory.gamma_snapshot._sha256", side_effect=missing_wal
+            ):
+                with self.assertRaises(GammaSnapshotError):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            db.close()
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+
+    def test_same_size_source_component_mtime_drift_between_sample_and_hash_aborts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            writer = sqlite3.connect(source)
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("CREATE TABLE sample (value INTEGER)")
+            writer.execute("INSERT INTO sample VALUES (1)")
+            writer.commit()
+            wal = Path(str(source) + "-wal")
+            self.assertTrue(wal.exists())
+
+            original_components = __import__(
+                "paper_factory.gamma_snapshot", fromlist=["_source_components"]
+            )._source_components
+            calls = {"count": 0}
+
+            def drift_after_metadata_sample(database):
+                calls["count"] += 1
+                components = original_components(database)
+                if calls["count"] == 2 and wal.exists():
+                    stat = wal.stat()
+                    # Preserve byte size but change mtime in the gap between the
+                    # post-backup metadata sample and the component hash pass.
+                    os.utime(wal, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+                return components
+
+            with mock.patch(
+                "paper_factory.gamma_snapshot._source_components",
+                side_effect=drift_after_metadata_sample,
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "changed after backup before hashing"
+                ):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            writer.close()
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+
+    def test_sampled_present_wal_disappearing_before_manifest_fails_closed(self):
+        import paper_factory.gamma_snapshot as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            writer = sqlite3.connect(source)
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("CREATE TABLE sample (value INTEGER)")
+            writer.execute("INSERT INTO sample VALUES (1)")
+            writer.commit()
+            wal = Path(str(source) + "-wal")
+            self.assertTrue(wal.exists())
+            initial = exporter._component_metadata(source)
+            final = dict(initial)
+            final[wal.name] = None
+            with mock.patch.object(
+                exporter, "_component_metadata", side_effect=[initial, final]
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "component set changed after hashing"
+                ):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            writer.close()
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+    def test_sampled_absent_wal_appearing_before_manifest_fails_closed(self):
+        import paper_factory.gamma_snapshot as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            initial = exporter._component_metadata(source)
+            final = dict(initial)
+            final[Path(str(source) + "-wal").name] = (0, 1)
+            with mock.patch.object(
+                exporter, "_component_metadata", side_effect=[initial, final]
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "component set changed after hashing"
+                ):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+    def test_same_size_mtime_drift_after_hash_before_manifest_fails_closed(self):
+        import paper_factory.gamma_snapshot as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            initial = exporter._component_metadata(source)
+            final = dict(initial)
+            name = source.name
+            size, mtime_ns = final[name]
+            final[name] = (size, mtime_ns + 1)
+            with mock.patch.object(
+                exporter, "_component_metadata", side_effect=[initial, final]
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "component set changed after hashing"
+                ):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json"
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+
+
+    def test_snapshot_is_independent_of_later_source_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value TEXT)")
+                db.execute("INSERT INTO sample VALUES ('before')")
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            create_verified_snapshot(source, snapshot, manifest)
+            with sqlite3.connect(source) as db:
+                db.execute("INSERT INTO sample VALUES ('after')")
+            with sqlite3.connect(snapshot) as db:
+                self.assertEqual(db.execute("SELECT value FROM sample").fetchall(), [("before",)])
+
+    def test_manifest_records_presence_size_mtime_and_hash_for_all_components(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            result = create_verified_snapshot(source, root / "snapshot.sqlite", root / "manifest.json")
+            components = result["source"]["components"]
+            self.assertEqual(len(components), 3)
+            by_name = {item["name"]: item for item in components}
+            self.assertEqual(set(by_name), {source.name, source.name + "-wal", source.name + "-shm"})
+            self.assertTrue(by_name[source.name]["present"])
+            self.assertGreater(by_name[source.name]["bytes"], 0)
+            self.assertIsInstance(by_name[source.name]["mtime_ns"], int)
+            self.assertRegex(by_name[source.name]["sha256"], r"^[0-9a-f]{64}$")
+            for suffix in ("-wal", "-shm"):
+                item = by_name[source.name + suffix]
+                self.assertIsInstance(item["present"], bool)
+                if not item["present"]:
+                    self.assertEqual(item["bytes"], 0)
+                    self.assertIsNone(item["mtime_ns"])
+                    self.assertIsNone(item["sha256"])
+
+    def test_existing_destination_is_rejected_without_overwriting_old_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            snapshot.write_bytes(b"old-snapshot")
+            manifest.write_text('{"old": true}', encoding="utf-8")
+            with self.assertRaisesRegex(GammaSnapshotError, "destinations must not already exist"):
+                create_verified_snapshot(source, snapshot, manifest)
+            self.assertEqual(snapshot.read_bytes(), b"old-snapshot")
+            self.assertEqual(json.loads(manifest.read_text(encoding="utf-8")), {"old": True})
+
+    def test_valid_cached_snapshot_restores_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            writer = sqlite3.connect(source)
+            writer.execute("PRAGMA journal_mode=WAL")
+            writer.execute("CREATE TABLE sample (value TEXT)")
+            writer.execute("INSERT INTO sample VALUES ('checkpoint')")
+            writer.commit()
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            create_verified_snapshot(source, snapshot, manifest)
+            writer.close()
+            target = root / "runtime" / "polymarket-gamma.sqlite"
+            target.parent.mkdir()
+            with sqlite3.connect(target) as db:
+                db.execute("CREATE TABLE legacy (value TEXT)")
+                db.execute("INSERT INTO legacy VALUES ('old')")
+            result = restore_verified_snapshot(snapshot, manifest, target)
+            self.assertTrue(result["restored"])
+            with sqlite3.connect(target) as db:
+                self.assertEqual(db.execute("SELECT value FROM sample").fetchall(), [("checkpoint",)])
+                self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0].lower(), "delete")
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertFalse(Path(str(target) + "-wal").exists())
+            self.assertFalse(Path(str(target) + "-shm").exists())
+            self.assertFalse(Path(str(target) + "-journal").exists())
+
+    def test_tampered_snapshot_is_rejected_without_touching_existing_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value TEXT)")
+                db.execute("INSERT INTO sample VALUES ('valid')")
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            create_verified_snapshot(source, snapshot, manifest)
+            with snapshot.open("ab") as handle:
+                handle.write(b"tamper")
+            target = root / "target.sqlite"
+            with sqlite3.connect(target) as db:
+                db.execute("CREATE TABLE legacy (value TEXT)")
+                db.execute("INSERT INTO legacy VALUES ('preserve')")
+            with self.assertRaisesRegex(GammaSnapshotError, "byte count does not match"):
+                restore_verified_snapshot(snapshot, manifest, target)
+            with sqlite3.connect(target) as db:
+                self.assertEqual(db.execute("SELECT value FROM legacy").fetchall(), [("preserve",)])
+
+    def test_missing_manifest_is_rejected_without_touching_existing_database(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            create_verified_snapshot(source, snapshot, manifest)
+            manifest.unlink()
+            target = root / "target.sqlite"
+            with sqlite3.connect(target) as db:
+                db.execute("CREATE TABLE legacy (value TEXT)")
+                db.execute("INSERT INTO legacy VALUES ('preserve')")
+            with self.assertRaisesRegex(GammaSnapshotError, "must both exist"):
+                restore_verified_snapshot(snapshot, manifest, target)
+            with sqlite3.connect(target) as db:
+                self.assertEqual(db.execute("SELECT value FROM legacy").fetchall(), [("preserve",)])
+
+    def test_restore_failure_rolls_back_original_database(self):
+        from unittest import mock
+        import paper_factory.gamma_snapshot as exporter
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value TEXT)")
+                db.execute("INSERT INTO sample VALUES ('new')")
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            create_verified_snapshot(source, snapshot, manifest)
+            target = root / "target.sqlite"
+            with sqlite3.connect(target) as db:
+                db.execute("CREATE TABLE legacy (value TEXT)")
+                db.execute("INSERT INTO legacy VALUES ('old')")
+            original_verify = exporter._verify_sqlite_snapshot
+            calls = {"count": 0}
+            def fail_after_install(path):
+                calls["count"] += 1
+                result = original_verify(path)
+                if calls["count"] == 3:
+                    raise GammaSnapshotError("simulated post-install verification failure")
+                return result
+            with mock.patch.object(exporter, "_verify_sqlite_snapshot", side_effect=fail_after_install):
+                with self.assertRaisesRegex(GammaSnapshotError, "simulated post-install"):
+                    restore_verified_snapshot(snapshot, manifest, target)
+            with sqlite3.connect(target) as db:
+                self.assertEqual(db.execute("SELECT value FROM legacy").fetchall(), [("old",)])
+
+
+
+    def test_source_component_change_during_snapshot_hash_aborts_before_manifest(self):
+        import paper_factory.gamma_snapshot as exporter
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value TEXT)")
+                db.execute("INSERT INTO sample VALUES ('stable')")
+            original_hash = exporter._sha256
+            mutated = {"done": False}
+            def hash_then_mutate(path):
+                result = original_hash(path)
+                if Path(path).name.startswith(".snapshot.sqlite.") and not mutated["done"]:
+                    stat = source.stat()
+                    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+                    mutated["done"] = True
+                return result
+            with mock.patch.object(exporter, "_sha256", side_effect=hash_then_mutate):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError,
+                    "source component set changed after hashing the snapshot",
+                ):
+                    create_verified_snapshot(source, root / "snapshot.sqlite", root / "manifest.json")
+            self.assertTrue(mutated["done"])
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
