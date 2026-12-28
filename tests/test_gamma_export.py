@@ -77,5 +77,57 @@ class GammaSnapshotExportTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT value FROM sample").fetchall(), [("before",)])
 
 
+    def test_source_sidecar_change_aborts_and_removes_partial_snapshot(self):
+        from unittest.mock import patch
+        import paper_factory.gamma_export as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value TEXT)")
+                db.execute("INSERT INTO sample VALUES ('stable')")
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            original = exporter._sidecar_sizes
+            calls = {"count": 0}
+
+            def changing_sizes(path):
+                calls["count"] += 1
+                sizes = original(path)
+                if calls["count"] >= 2:
+                    sizes = dict(sizes)
+                    sizes["-wal"] = 123
+                return sizes
+
+            with patch.object(exporter, "_sidecar_sizes", side_effect=changing_sizes):
+                with self.assertRaisesRegex(GammaSnapshotError, "changed during backup"):
+                    export_gamma_snapshot(source, snapshot, manifest)
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+
+    def test_corrupt_source_fails_without_publishing_partial_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "corrupt.sqlite"
+            source.write_bytes(b"not a sqlite database")
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with self.assertRaises(sqlite3.DatabaseError):
+                export_gamma_snapshot(source, snapshot, manifest)
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+
+    def test_workflow_artifact_uses_snapshot_not_live_database_sidecars(self):
+        workflow = (Path(__file__).parents[1] / ".github" / "workflows" / "gamma-ingestion.yml").read_text()
+        artifact_section = workflow.split("name: Preserve stable SQLite snapshot and reports", 1)[1]
+        artifact_section = artifact_section.split("retention-days:", 1)[0]
+        self.assertIn("runtime/polymarket-gamma-snapshot.sqlite", artifact_section)
+        self.assertIn("runtime/polymarket-gamma-snapshot-manifest.json", artifact_section)
+        self.assertNotIn("polymarket-gamma.sqlite*", artifact_section)
+        self.assertIn("path: runtime/polymarket-gamma.sqlite*", workflow)
+        self.assertIn("--snapshot-only", workflow)
+
+
 if __name__ == "__main__":
     unittest.main()
