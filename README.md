@@ -621,3 +621,12 @@ Exact PR-head Foundation CI: [run #52386316560](https://github.com/takenthatuser
 - Naturally push-triggered Gamma workflow [#52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560), head \`089ec18561714400c167841a66998a3422c80a2ab075417ed727344218518921\`, remains \`in_progress\`. Checkpoint restore, verified snapshot restore and source compilation passed. The catalogue scan step remains active; snapshot export, cache save and artifact upload are pending. The run currently lists zero artifacts.
 - The Gamma job-log endpoint returned BlobNotFound for this active job. This is an observability limitation, not evidence that the scan failed.
 - **Catalogue remains NOT_ACCEPTED and not yet independently inspectable.** Do not dispatch/rerun/cancel another scan. Follow run #52386653560 to its terminal state, then inspect its snapshot/manifest artifact through the authorized artifact route and independently verify ZIP digest, manifest, SQLite integrity/foreign keys and all eight catalogue partitions before acceptance.
+
+
+## Latest execution handoff — 2026-12-29
+
+- Prompt PR #51 merged as `1f4b27c8f6fd426498942a1f8fd602ae22c5d2eaec4a39e184a2144a73efdf4f`; the master prompt now distinguishes scanner-step, job and workflow-run terminal state. Exact-head PR CI passed; post-merge exact-main Foundation run #52450475923 is still in progress.
+- Complete Actions inventory: 712 unique runs, pages 100/100/100/100/100/100/100/12; one active Foundation run, no active Gamma run.
+- Gamma run #52386653560 ended cancelled. Scanner step failed; snapshot step was still reported in progress; no artifact was listed. Job logs returned BlobNotFound. Artifact #17993450988 remains metadata-visible but the authorized download action returned opaque UNKNOWN; no artifact bytes or database have been independently inspected.
+- The standalone SQLite snapshot exporter from PR #49 is integrated, but its completion within the five-minute post-scan reserve remains unproven. Do not attribute the failure to a particular phase without logs/telemetry.
+- Next: phase-level durable snapshot/export telemetry and deterministic slow/interrupted export tests under unchanged 355/350-minute caps, then exact-head CI and a naturally triggered scan. Issue #11 remains the controlling recovery task; catalogue acceptance, CLOB and paper exposure remain disabled.
