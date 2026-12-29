@@ -53,6 +53,7 @@ class GammaSnapshotTests(unittest.TestCase):
             phase_events = [json.loads(line) for line in telemetry.read_text(encoding="utf-8").splitlines()]
             completed = [item["phase"] for item in phase_events if item["event"] == "complete"]
             self.assertEqual(completed, [
+                "snapshot_preflight",
                 "snapshot_backup",
                 "snapshot_integrity_check",
                 "source_component_hashing",
@@ -470,6 +471,25 @@ class GammaSnapshotTests(unittest.TestCase):
                 ):
                     create_verified_snapshot(source, root / "snapshot.sqlite", root / "manifest.json")
             self.assertTrue(mutated["done"])
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+
+    def test_preflight_failure_is_recorded_and_telemetry_error_does_not_mask_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            telemetry = root / "phases.jsonl"
+            with mock.patch(
+                "paper_factory.gamma_snapshot.record_phase_event",
+                side_effect=[None, OSError("telemetry disk full")],
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "source database is missing or empty"):
+                    create_verified_snapshot(
+                        root / "missing.sqlite",
+                        root / "snapshot.sqlite",
+                        root / "manifest.json",
+                        telemetry,
+                    )
             self.assertFalse((root / "snapshot.sqlite").exists())
             self.assertFalse((root / "manifest.json").exists())
 
