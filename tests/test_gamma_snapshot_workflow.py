@@ -83,6 +83,15 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("timeout-minutes: 350", workflow)
         self.assertIn("max_response_bytes", Path(ROOT / "paper_factory" / "gamma_cli.py").read_text(encoding="utf-8"))
 
+    def test_operational_handoff_documents_keep_acceptance_and_safety_gates_explicit(self):
+        master = (ROOT / "MASTER_PROMPT.md").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        task = (ROOT / "tasks" / "GAMMA-TRANSPORT-RESET-AND-CANONICAL-PR-INTEGRATION-2026-12-29.md").read_text(encoding="utf-8")
+        self.assertIn("Workflow failure-preservation and audit independence", master)
+        self.assertIn("NOT_ESTABLISHED", readme)
+        self.assertIn("all eight", task.lower())
+        self.assertIn("no dispatch", task.lower())
+
 
 if __name__ == "__main__":
     unittest.main()
