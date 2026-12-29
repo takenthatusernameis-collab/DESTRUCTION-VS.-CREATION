@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 _ALLOWED_PHASES = {
+    "snapshot_preflight",
     "snapshot_backup",
     "snapshot_integrity_check",
     "source_component_hashing",
