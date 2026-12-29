@@ -6,7 +6,7 @@ from pathlib import Path
 from paper_factory.gamma_store import GammaDiscoveryStore
 from paper_factory.gamma_scan import (run_all_gamma_partitions, run_gamma_partition,
                                        run_gamma_catalogue)
-from paper_factory.polymarket import GammaDiscoveryAdapter
+from paper_factory.polymarket import GammaDiscoveryAdapter, GammaDiscoveryError
 from paper_factory.public_http import PublicDataTransportError
 
 
@@ -84,7 +84,7 @@ class GammaScanTests(unittest.TestCase):
         })
         with tempfile.TemporaryDirectory() as tmp:
             store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
-            with self.assertRaisesRegex(PublicDataTransportError, "Connection reset by peer"):
+            with self.assertRaisesRegex(GammaDiscoveryError, "Connection reset by peer"):
                 run_gamma_partition(
                     self.adapter(first_client), store, "markets", "v1", closed=True,
                 )
