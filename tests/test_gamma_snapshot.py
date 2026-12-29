@@ -494,5 +494,26 @@ class GammaSnapshotTests(unittest.TestCase):
             self.assertFalse((root / "manifest.json").exists())
 
 
+    def test_preflight_completion_telemetry_failure_cleans_temporary_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            telemetry = root / "phases.jsonl"
+            with mock.patch(
+                "paper_factory.gamma_snapshot.record_phase_event",
+                side_effect=[None, OSError("telemetry disk full")],
+            ):
+                with self.assertRaisesRegex(OSError, "telemetry disk full"):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json", telemetry
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+            self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
+
+
 if __name__ == "__main__":
     unittest.main()
