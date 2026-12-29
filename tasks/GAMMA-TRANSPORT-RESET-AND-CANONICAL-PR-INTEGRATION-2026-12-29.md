@@ -47,3 +47,7 @@ Public Polymarket data only; paper-only. No authenticated API, wallet, signing, 
 ## Next dependency
 
 Only after full independent catalogue acceptance may the next task implement public-read-only CLOB book/price decoding with protocol-selected asset IDs, freshness, depth, tick-size, minimum-size and market-state validation. No CLOB or paper exposure before acceptance.
+
+## Integration checkpoint — 2026-12-29
+
+A canonical branch based on main 5ea54c64783e607eed454bf7bc59359802ab3c6047fb6c48c80a05c9ed380d0b now contains the PR #50 audit/reconciliation modules and tests plus the PR #52 snapshot/telemetry modules and tests. The shared workflow was reconciled manually: telemetry wraps cache save and primary artifact upload; independent audit runs after primary artifact preservation and publishes a distinct optional report artifact. Workflow contract tests were combined to assert the intended ordering. Master prompt now explicitly requires audit/report failure not to mask primary recovery outcomes. This branch is not yet CI-verified. Continue with exact-head CI, transport-reset/resume regressions and red-team review; do not merge or claim acceptance before successful exact-head CI and the eight-partition runtime audit.
