@@ -630,3 +630,12 @@ Exact PR-head Foundation CI: [run #52386316560](https://github.com/takenthatuser
 - Gamma run #52386653560 ended cancelled. Scanner step failed; snapshot step was still reported in progress; no artifact was listed. Job logs returned BlobNotFound. Artifact #17993450988 remains metadata-visible but the authorized download action returned opaque UNKNOWN; no artifact bytes or database have been independently inspected.
 - The standalone SQLite snapshot exporter from PR #49 is integrated, but its completion within the five-minute post-scan reserve remains unproven. Do not attribute the failure to a particular phase without logs/telemetry.
 - Next: phase-level durable snapshot/export telemetry and deterministic slow/interrupted export tests under unchanged 355/350-minute caps, then exact-head CI and a naturally triggered scan. Issue #11 remains the controlling recovery task; catalogue acceptance, CLOB and paper exposure remain disabled.
+
+
+## Gamma export phase telemetry — implementation under review (2026-12-29)
+
+The current main-head Foundation run [#52450550894](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52450550894) completed successfully on exact main SHA `a9c54c272d3dba5eadf9a19be25d99f9a31786caccf67489239b8346ab85753d`; compilation and the full unit-test step passed. This validates the existing main revision only.
+
+The next P0 increment is isolated on branch `gamma/phase-telemetry-resumability-20261229`: durable JSONL phase records for SQLite backup, integrity/foreign-key checks, source component hashing, snapshot hashing, manifest publication, cache save and artifact upload. The snapshot/cache/upload phase records are designed to retain bounded outcomes and elapsed times without recording cursors or market payloads. Artifact-upload completion is emitted to the post-upload GitHub Actions log because an artifact cannot contain its own final completion event.
+
+The branch is not merged and has not yet passed exact-head CI. The five-minute post-scan reserve, 350-minute scan cap, 355-minute job cap, schedule, concurrency, permissions and cache-key scheme remain unchanged. The Gamma catalogue remains **NOT ACCEPTED**: all eight partitions and independent snapshot acceptance have not been verified. No CLOB integration or paper exposure is authorized.
