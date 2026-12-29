@@ -68,7 +68,19 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("python -m paper_factory.gamma_audit", workflow)
         self.assertIn("name: Preserve independent Gamma audit report", workflow)
         self.assertIn("runtime/polymarket-gamma-audit-report.json", workflow)
-        self.assertLess(workflow.index("Preserve SQLite checkpoints and completed report"), workflow.index("Independently audit standalone Gamma snapshot"))
+        primary_at = workflow.index("name: Preserve SQLite checkpoints and completed report")
+        audit_at = workflow.index("name: Independently audit standalone Gamma snapshot")
+        audit_upload_at = workflow.index("name: Preserve independent Gamma audit report")
+        primary_step = workflow[primary_at:audit_at]
+        audit_step = workflow[audit_at:audit_upload_at]
+        audit_upload_step = workflow[audit_upload_at:]
+        self.assertIn("if: always()", primary_step)
+        self.assertIn("if: always()", audit_step)
+        self.assertIn("if: always()", audit_upload_step)
+        self.assertIn("name: polymarket-gamma-catalogue-", primary_step)
+        self.assertIn("name: polymarket-gamma-audit-", audit_upload_step)
+        self.assertNotIn("runtime/polymarket-gamma-audit-report.json", primary_step)
+        self.assertLess(primary_at, audit_at)
         self.assertLess(workflow.index("Save latest durable Gamma checkpoint"), workflow.index("Record cache-save telemetry"))
         self.assertLess(workflow.index("Record cache-save telemetry"), workflow.index("Preserve SQLite checkpoints and completed report"))
         self.assertLess(workflow.index("Preserve SQLite checkpoints and completed report"), workflow.index("Record artifact-upload telemetry"))
