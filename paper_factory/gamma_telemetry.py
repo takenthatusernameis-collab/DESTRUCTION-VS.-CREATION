@@ -51,7 +51,7 @@ def record_phase_event(
         payload["outcome"] = str(outcome)[:80]
     if detail is not None:
         payload["detail"] = str(detail)[:240]
-    encoded = (json.dumps(payload, sort_keys=True, allow_nan=False) + "\\n").encode("utf-8")
+    encoded = (json.dumps(payload, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(destination, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
