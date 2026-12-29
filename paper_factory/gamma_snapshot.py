@@ -129,10 +129,15 @@ def create_verified_snapshot(
         raise
     else:
         if telemetry_path is not None:
-            record_phase_event(
-                telemetry_path, "snapshot_preflight", "complete",
-                started_at_ns=preflight_started_ns, outcome="success",
-            )
+            try:
+                record_phase_event(
+                    telemetry_path, "snapshot_preflight", "complete",
+                    started_at_ns=preflight_started_ns, outcome="success",
+                )
+            except Exception:
+                for suffix in ("", "-wal", "-shm", "-journal"):
+                    Path(str(temporary_path) + suffix).unlink(missing_ok=True)
+                raise
     source: sqlite3.Connection | None = None
     destination: sqlite3.Connection | None = None
     published = False
