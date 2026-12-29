@@ -98,21 +98,41 @@ def create_verified_snapshot(
     source_path = Path(database_path).resolve()
     snapshot = Path(snapshot_path).resolve()
     manifest = Path(manifest_path).resolve()
-    if not source_path.is_file() or source_path.stat().st_size == 0:
-        raise GammaSnapshotError("source database is missing or empty")
-    if len({source_path, snapshot, manifest}) != 3:
-        raise GammaSnapshotError("source, snapshot and manifest paths must be distinct")
-    if snapshot.exists() or snapshot.is_symlink() or manifest.exists() or manifest.is_symlink():
-        raise GammaSnapshotError("snapshot and manifest destinations must not already exist")
-    if snapshot.parent != manifest.parent:
-        raise GammaSnapshotError("snapshot and manifest must share a directory")
-    snapshot.parent.mkdir(parents=True, exist_ok=True)
-
-    fd, temporary_snapshot = tempfile.mkstemp(
-        prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
-    )
-    os.close(fd)
-    temporary_path = Path(temporary_snapshot)
+    preflight_started_ns = time.time_ns()
+    if telemetry_path is not None:
+        record_phase_event(telemetry_path, "snapshot_preflight", "start")
+    try:
+        if not source_path.is_file() or source_path.stat().st_size == 0:
+            raise GammaSnapshotError("source database is missing or empty")
+        if len({source_path, snapshot, manifest}) != 3:
+            raise GammaSnapshotError("source, snapshot and manifest paths must be distinct")
+        if snapshot.exists() or snapshot.is_symlink() or manifest.exists() or manifest.is_symlink():
+            raise GammaSnapshotError("snapshot and manifest destinations must not already exist")
+        if snapshot.parent != manifest.parent:
+            raise GammaSnapshotError("snapshot and manifest must share a directory")
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary_snapshot = tempfile.mkstemp(
+            prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
+        )
+        os.close(fd)
+        temporary_path = Path(temporary_snapshot)
+    except Exception as exc:
+        if telemetry_path is not None:
+            try:
+                record_phase_event(
+                    telemetry_path, "snapshot_preflight", "failure",
+                    started_at_ns=preflight_started_ns,
+                    outcome=type(exc).__name__, detail=str(exc),
+                )
+            except Exception as telemetry_exc:
+                print(f"Gamma phase telemetry write failed while recording preflight error: {type(telemetry_exc).__name__}", file=sys.stderr)
+        raise
+    else:
+        if telemetry_path is not None:
+            record_phase_event(
+                telemetry_path, "snapshot_preflight", "complete",
+                started_at_ns=preflight_started_ns, outcome="success",
+            )
     source: sqlite3.Connection | None = None
     destination: sqlite3.Connection | None = None
     published = False
@@ -335,14 +355,20 @@ def create_verified_snapshot(
         return payload
     except (sqlite3.Error, OSError) as exc:
         if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
-            record_phase_event(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
+            try:
+                record_phase_event(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
+            except Exception as telemetry_exc:
+                print(f"Gamma phase telemetry write failed while preserving {type(exc).__name__}: {type(telemetry_exc).__name__}", file=sys.stderr)
         if published:
             manifest.unlink(missing_ok=True)
             snapshot.unlink(missing_ok=True)
         raise GammaSnapshotError(f"snapshot/export failed: {type(exc).__name__}: {exc}") from exc
     except Exception as exc:
         if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
-            record_phase_event(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
+            try:
+                record_phase_event(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
+            except Exception as telemetry_exc:
+                print(f"Gamma phase telemetry write failed while preserving {type(exc).__name__}: {type(telemetry_exc).__name__}", file=sys.stderr)
         if published:
             manifest.unlink(missing_ok=True)
             snapshot.unlink(missing_ok=True)
