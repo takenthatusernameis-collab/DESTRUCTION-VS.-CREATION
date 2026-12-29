@@ -28,7 +28,8 @@ class GammaSnapshotTests(unittest.TestCase):
             db.commit()
             self.assertTrue(Path(str(source) + "-wal").exists())
 
-            result = create_verified_snapshot(source, snapshot, manifest)
+            telemetry = root / "phases.jsonl"
+            result = create_verified_snapshot(source, snapshot, manifest, telemetry)
             with sqlite3.connect(snapshot) as copied:
                 journal_mode = copied.execute("PRAGMA journal_mode").fetchone()[0]
                 rows = copied.execute("SELECT value FROM sample").fetchall()
@@ -49,6 +50,17 @@ class GammaSnapshotTests(unittest.TestCase):
             saved = json.loads(manifest.read_text(encoding="utf-8"))
             self.assertEqual(saved["snapshot"]["sha256"], result["snapshot"]["sha256"])
             self.assertEqual(saved["catalogue_acceptance"], "not_assessed")
+            phase_events = [json.loads(line) for line in telemetry.read_text(encoding="utf-8").splitlines()]
+            completed = [item["phase"] for item in phase_events if item["event"] == "complete"]
+            self.assertEqual(completed, [
+                "snapshot_preflight",
+                "snapshot_backup",
+                "snapshot_integrity_check",
+                "source_component_hashing",
+                "snapshot_hashing",
+                "manifest_publication",
+            ])
+            self.assertTrue(all(item["elapsed_ms"] >= 0 for item in phase_events if "elapsed_ms" in item))
 
     def test_missing_source_fails_without_publishing_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -461,6 +473,46 @@ class GammaSnapshotTests(unittest.TestCase):
             self.assertTrue(mutated["done"])
             self.assertFalse((root / "snapshot.sqlite").exists())
             self.assertFalse((root / "manifest.json").exists())
+
+
+    def test_preflight_failure_is_recorded_and_telemetry_error_does_not_mask_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            telemetry = root / "phases.jsonl"
+            with mock.patch(
+                "paper_factory.gamma_snapshot.record_phase_event",
+                side_effect=[None, OSError("telemetry disk full")],
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "source database is missing or empty"):
+                    create_verified_snapshot(
+                        root / "missing.sqlite",
+                        root / "snapshot.sqlite",
+                        root / "manifest.json",
+                        telemetry,
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+
+
+    def test_preflight_completion_telemetry_failure_cleans_temporary_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            telemetry = root / "phases.jsonl"
+            with mock.patch(
+                "paper_factory.gamma_snapshot.record_phase_event",
+                side_effect=[None, OSError("telemetry disk full")],
+            ):
+                with self.assertRaisesRegex(OSError, "telemetry disk full"):
+                    create_verified_snapshot(
+                        source, root / "snapshot.sqlite", root / "manifest.json", telemetry
+                    )
+            self.assertFalse((root / "snapshot.sqlite").exists())
+            self.assertFalse((root / "manifest.json").exists())
+            self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
 
 
 if __name__ == "__main__":
