@@ -52,6 +52,22 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("runtime/polymarket-gamma-report.json", upload_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", upload_step)
 
+    def test_snapshot_cache_and_artifact_phases_are_measured_and_flushed(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("--telemetry runtime/polymarket-gamma-phase-telemetry.jsonl", workflow)
+        self.assertIn("id: cache_save_timer", workflow)
+        self.assertIn("id: cache_save", workflow)
+        self.assertIn("Record cache-save telemetry", workflow)
+        self.assertIn("id: artifact_upload_timer", workflow)
+        self.assertIn("id: artifact_upload", workflow)
+        self.assertIn("Record artifact-upload telemetry", workflow)
+        self.assertIn("runtime/polymarket-gamma-phase-telemetry.jsonl", workflow)
+        self.assertIn("steps.cache_save.outcome", workflow)
+        self.assertIn("steps.artifact_upload.outcome", workflow)
+        self.assertLess(workflow.index("Save latest durable Gamma checkpoint"), workflow.index("Record cache-save telemetry"))
+        self.assertLess(workflow.index("Record cache-save telemetry"), workflow.index("Preserve SQLite checkpoints and completed report"))
+        self.assertLess(workflow.index("Preserve SQLite checkpoints and completed report"), workflow.index("Record artifact-upload telemetry"))
+
     def test_schedule_concurrency_permissions_and_time_caps_remain_unchanged(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn('cron: "17 3 * * *"', workflow)
