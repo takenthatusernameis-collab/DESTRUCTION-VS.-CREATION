@@ -106,9 +106,13 @@ jobs:
           OUTCOME: ${{ steps.cache_save.outcome }}
         shell: bash
         run: |
-          EVENT=complete
-          if [ "$OUTCOME" != "success" ]; then EVENT=failure; fi
-          PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase cache_save --event "$EVENT" --started-at-ns "$STARTED_AT_NS" --outcome "$OUTCOME"
+          if [ -n "$STARTED_AT_NS" ]; then
+            EVENT=complete
+            if [ "$OUTCOME" != "success" ]; then EVENT=failure; fi
+            PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase cache_save --event "$EVENT" --started-at-ns "$STARTED_AT_NS" --outcome "$OUTCOME"
+          else
+            echo "Cache-save telemetry start timestamp unavailable; action outcome=$OUTCOME"
+          fi
 
       - name: Start artifact-upload telemetry
         id: artifact_upload_timer
@@ -140,7 +144,11 @@ jobs:
           OUTCOME: ${{ steps.artifact_upload.outcome }}
         shell: bash
         run: |
-          EVENT=complete
-          if [ "$OUTCOME" != "success" ]; then EVENT=failure; fi
-          PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase artifact_upload --event "$EVENT" --started-at-ns "$STARTED_AT_NS" --outcome "$OUTCOME"
-          cat runtime/polymarket-gamma-phase-telemetry.jsonl
+          if [ -n "$STARTED_AT_NS" ]; then
+            EVENT=complete
+            if [ "$OUTCOME" != "success" ]; then EVENT=failure; fi
+            PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase artifact_upload --event "$EVENT" --started-at-ns "$STARTED_AT_NS" --outcome "$OUTCOME"
+          else
+            echo "Artifact-upload telemetry start timestamp unavailable; action outcome=$OUTCOME"
+          fi
+          if [ -f runtime/polymarket-gamma-phase-telemetry.jsonl ]; then cat runtime/polymarket-gamma-phase-telemetry.jsonl; fi
