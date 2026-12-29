@@ -98,7 +98,7 @@ def create_verified_snapshot(
     source_path = Path(database_path).resolve()
     snapshot = Path(snapshot_path).resolve()
     manifest = Path(manifest_path).resolve()
-    preflight_started_ns = time.time_ns()
+    preflight_started_ns = time.monotonic_ns()
     if telemetry_path is not None:
         record_phase_event(telemetry_path, "snapshot_preflight", "start")
     try:
@@ -147,7 +147,7 @@ def create_verified_snapshot(
     def begin_phase(name: str) -> None:
         nonlocal active_phase, active_phase_started_ns
         active_phase = name
-        active_phase_started_ns = time.time_ns()
+        active_phase_started_ns = time.monotonic_ns()
         if telemetry_path is not None:
             record_phase_event(telemetry_path, name, "start")
 

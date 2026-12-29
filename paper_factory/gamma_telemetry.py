@@ -36,7 +36,7 @@ def record_phase_event(
         raise ValueError(f"unsupported telemetry phase: {phase}")
     if event not in _ALLOWED_EVENTS:
         raise ValueError(f"unsupported telemetry event: {event}")
-    now_ns = time.time_ns()
+    now_ns = time.monotonic_ns()
     payload: dict[str, Any] = {
         "schema_version": 1,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
@@ -57,10 +57,22 @@ def record_phase_event(
     destination.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(destination, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
     try:
-        written = os.write(fd, encoded)
-        if written != len(encoded):
-            raise OSError("short write while appending phase telemetry")
-        os.fsync(fd)
+        original_size = os.fstat(fd).st_size
+        try:
+            written = os.write(fd, encoded)
+            if written != len(encoded):
+                raise OSError("short write while appending phase telemetry")
+            os.fsync(fd)
+        except OSError:
+            # Preserve earlier durable events if a short/failed append occurs.
+            try:
+                os.ftruncate(fd, original_size)
+                os.fsync(fd)
+            except OSError as rollback_error:
+                raise OSError(
+                    "phase telemetry append failed and partial-record rollback failed"
+                ) from rollback_error
+            raise
     finally:
         os.close(fd)
     return payload

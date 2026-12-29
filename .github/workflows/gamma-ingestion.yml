@@ -85,7 +85,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          STARTED_AT_NS=$(python -c 'import time; print(time.time_ns())')
+          STARTED_AT_NS=$(python -c 'import time; print(time.monotonic_ns())')
           echo "started_at_ns=$STARTED_AT_NS" >> "$GITHUB_OUTPUT"
           PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase cache_save --event start
 
@@ -119,7 +119,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          STARTED_AT_NS=$(python -c 'import time; print(time.time_ns())')
+          STARTED_AT_NS=$(python -c 'import time; print(time.monotonic_ns())')
           echo "started_at_ns=$STARTED_AT_NS" >> "$GITHUB_OUTPUT"
           PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase artifact_upload --event start
 
