@@ -47,3 +47,21 @@ Public Polymarket data only; paper-only. No authenticated API, wallet, signing, 
 ## Next dependency
 
 Only after full independent catalogue acceptance may the next task implement public-read-only CLOB book/price decoding with protocol-selected asset IDs, freshness, depth, tick-size, minimum-size and market-state validation. No CLOB or paper exposure before acceptance.
+
+## Integration checkpoint — 2026-12-29
+
+A canonical branch based on main 5ea54c64783e607eed454bf7bc59359802ab3c6047fb6c48c80a05c9ed380d0b now contains the PR #50 audit/reconciliation modules and tests plus the PR #52 snapshot/telemetry modules and tests. The shared workflow was reconciled manually: telemetry wraps cache save and primary artifact upload; independent audit runs after primary artifact preservation and publishes a distinct optional report artifact. Workflow contract tests were combined to assert the intended ordering. Master prompt now explicitly requires audit/report failure not to mask primary recovery outcomes. This branch is not yet CI-verified. Continue with exact-head CI, transport-reset/resume regressions and red-team review; do not merge or claim acceptance before successful exact-head CI and the eight-partition runtime audit.
+
+### Exact-head integration validation — 2026-12-29
+
+- Canonical PR #53 head `5576b2605d79c5a631eca66c2e0a2db5b87a21d816479cfc551d63c512f5e906` is 15 commits ahead / 0 behind its exact main base `5ea54c64783e607eed454bf7bc59359802ab3c6047fb6c48c80a05c9ed380d0b`; merge-base equals that base.
+- The first explicit transport-reset regression correctly exposed the adapter contract: `PublicDataTransportError` is wrapped as `GammaDiscoveryError`. The test was corrected to assert the public adapter boundary, not the inner transport exception.
+- Exact-head Foundation run [52589794440](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52589794440) passed compilation and all **382 tests** on the exact head above. The independent audit fixture reported `accepted=true`, `error_count=0`, `partitions_expected=8`, `partitions_verified=8`. This is deterministic fixture validation, not acceptance of the live catalogue snapshot.
+- The latest follow-up commit adds the explicit connection-reset-after-committed-page regression and asserts that the last opaque cursor is resumed. A new exact-head CI run for that follow-up is pending; do not treat the preceding 382-test pass as validation of the newer head.
+
+### Final exact-head CI result — 2026-12-29
+
+- Final integrated head before this handoff update: `5bc50570c813ba0c57979abb7eaf6d2d598d2b4b87e6df145e3b3aea1ad2f5b2`.
+- Exact-head Foundation run [52589943943](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52589943943) completed successfully. Source/test compilation passed; unit tests passed: **382 tests**. The independent audit fixture returned `accepted=true`, zero errors, and all eight expected partitions verified.
+- The first transport-reset test attempt failed because the adapter intentionally wraps `PublicDataTransportError` as `GammaDiscoveryError`; the test was corrected to assert the public adapter boundary. The corrected exact-head run passed.
+- This is fixture and implementation validation only. The live 9.7 GB snapshot has not been materialized/audited; live catalogue acceptance remains NOT_ESTABLISHED. The next agent must continue with audit-failure/primary-artifact-preservation tests and natural-scan artifact acceptance.

@@ -71,7 +71,10 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
     if not path.exists():
         raise FileNotFoundError(path)
 
-    with closing(sqlite3.connect(path)) as db:
+    # Reconciliation is a diagnostic read path. Open SQLite explicitly in
+    # read-only mode so auditing cannot create or alter catalogue state.
+    uri = path.resolve().as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
         scans = db.execute(
             """SELECT collection, protocol_version, closed, page_size,

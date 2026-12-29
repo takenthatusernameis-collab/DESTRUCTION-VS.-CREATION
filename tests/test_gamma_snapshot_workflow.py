@@ -52,6 +52,27 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("runtime/polymarket-gamma-report.json", upload_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", upload_step)
 
+    def test_snapshot_cache_and_artifact_phases_are_measured_and_flushed(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("--telemetry runtime/polymarket-gamma-phase-telemetry.jsonl", workflow)
+        self.assertIn("id: cache_save_timer", workflow)
+        self.assertIn("id: cache_save", workflow)
+        self.assertIn("Record cache-save telemetry", workflow)
+        self.assertIn("id: artifact_upload_timer", workflow)
+        self.assertIn("id: artifact_upload", workflow)
+        self.assertIn("Record artifact-upload telemetry", workflow)
+        self.assertIn("runtime/polymarket-gamma-phase-telemetry.jsonl", workflow)
+        self.assertIn("steps.cache_save.outcome", workflow)
+        self.assertIn("steps.artifact_upload.outcome", workflow)
+        self.assertIn("name: Independently audit standalone Gamma snapshot", workflow)
+        self.assertIn("python -m paper_factory.gamma_audit", workflow)
+        self.assertIn("name: Preserve independent Gamma audit report", workflow)
+        self.assertIn("runtime/polymarket-gamma-audit-report.json", workflow)
+        self.assertLess(workflow.index("Preserve SQLite checkpoints and completed report"), workflow.index("Independently audit standalone Gamma snapshot"))
+        self.assertLess(workflow.index("Save latest durable Gamma checkpoint"), workflow.index("Record cache-save telemetry"))
+        self.assertLess(workflow.index("Record cache-save telemetry"), workflow.index("Preserve SQLite checkpoints and completed report"))
+        self.assertLess(workflow.index("Preserve SQLite checkpoints and completed report"), workflow.index("Record artifact-upload telemetry"))
+
     def test_schedule_concurrency_permissions_and_time_caps_remain_unchanged(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn('cron: "17 3 * * *"', workflow)
@@ -61,6 +82,15 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("timeout-minutes: 355", workflow)
         self.assertIn("timeout-minutes: 350", workflow)
         self.assertIn("max_response_bytes", Path(ROOT / "paper_factory" / "gamma_cli.py").read_text(encoding="utf-8"))
+
+    def test_operational_handoff_documents_keep_acceptance_and_safety_gates_explicit(self):
+        master = (ROOT / "MASTER_PROMPT.md").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        task = (ROOT / "tasks" / "GAMMA-TRANSPORT-RESET-AND-CANONICAL-PR-INTEGRATION-2026-12-29.md").read_text(encoding="utf-8")
+        self.assertIn("Workflow failure-preservation and audit independence", master)
+        self.assertIn("NOT_ESTABLISHED", readme)
+        self.assertIn("all eight", task.lower())
+        self.assertIn("no dispatch", task.lower())
 
 
 if __name__ == "__main__":

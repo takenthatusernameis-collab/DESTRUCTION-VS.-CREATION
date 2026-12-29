@@ -6,7 +6,8 @@ from pathlib import Path
 from paper_factory.gamma_store import GammaDiscoveryStore
 from paper_factory.gamma_scan import (run_all_gamma_partitions, run_gamma_partition,
                                        run_gamma_catalogue)
-from paper_factory.polymarket import GammaDiscoveryAdapter
+from paper_factory.polymarket import GammaDiscoveryAdapter, GammaDiscoveryError
+from paper_factory.public_http import PublicDataTransportError
 
 
 class FakeGammaClient:
@@ -68,14 +69,22 @@ class GammaScanTests(unittest.TestCase):
             self.assertEqual(again, result)
 
     def test_failed_next_request_leaves_last_committed_checkpoint_resumable(self):
-        first_client = FakeGammaClient({
+        class ResetAfterCommittedPage(FakeGammaClient):
+            def get_json(self, route, params):
+                if params.get("after_cursor") == "cursor-1":
+                    raise PublicDataTransportError(
+                        "public market-data GET failed: Connection reset by peer"
+                    )
+                return super().get_json(route, params)
+
+        first_client = ResetAfterCommittedPage({
             ("markets", "v1", True, None): {
                 "markets": [market("m1")], "next_cursor": "cursor-1",
             },
         })
         with tempfile.TemporaryDirectory() as tmp:
             store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
-            with self.assertRaises(Exception):
+            with self.assertRaisesRegex(GammaDiscoveryError, "Connection reset by peer"):
                 run_gamma_partition(
                     self.adapter(first_client), store, "markets", "v1", closed=True,
                 )
