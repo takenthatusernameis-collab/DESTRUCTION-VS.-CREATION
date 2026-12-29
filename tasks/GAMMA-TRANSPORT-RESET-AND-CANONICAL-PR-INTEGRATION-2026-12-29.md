@@ -58,3 +58,10 @@ A canonical branch based on main 5ea54c64783e607eed454bf7bc59359802ab3c6047fb6c4
 - The first explicit transport-reset regression correctly exposed the adapter contract: `PublicDataTransportError` is wrapped as `GammaDiscoveryError`. The test was corrected to assert the public adapter boundary, not the inner transport exception.
 - Exact-head Foundation run [52589794440](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52589794440) passed compilation and all **382 tests** on the exact head above. The independent audit fixture reported `accepted=true`, `error_count=0`, `partitions_expected=8`, `partitions_verified=8`. This is deterministic fixture validation, not acceptance of the live catalogue snapshot.
 - The latest follow-up commit adds the explicit connection-reset-after-committed-page regression and asserts that the last opaque cursor is resumed. A new exact-head CI run for that follow-up is pending; do not treat the preceding 382-test pass as validation of the newer head.
+
+### Final exact-head CI result — 2026-12-29
+
+- Final integrated head before this handoff update: `5bc50570c813ba0c57979abb7eaf6d2d598d2b4b87e6df145e3b3aea1ad2f5b2`.
+- Exact-head Foundation run [52589943943](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52589943943) completed successfully. Source/test compilation passed; unit tests passed: **382 tests**. The independent audit fixture returned `accepted=true`, zero errors, and all eight expected partitions verified.
+- The first transport-reset test attempt failed because the adapter intentionally wraps `PublicDataTransportError` as `GammaDiscoveryError`; the test was corrected to assert the public adapter boundary. The corrected exact-head run passed.
+- This is fixture and implementation validation only. The live 9.7 GB snapshot has not been materialized/audited; live catalogue acceptance remains NOT_ESTABLISHED. The next agent must continue with audit-failure/primary-artifact-preservation tests and natural-scan artifact acceptance.
