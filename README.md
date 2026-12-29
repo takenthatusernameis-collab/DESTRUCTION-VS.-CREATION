@@ -647,3 +647,13 @@ Catalogue status remains **NOT_ACCEPTED** until a produced artifact is downloade
 - `MASTER_PROMPT.md`, the PR description and the Issue #11 handoff now state the same minimum source-page evidence requirement. The PR remains open/draft and unmerged.
 - The production Gamma run [#52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560) remains API-reported `in_progress`; scan step 7 is active, export/cache/artifact steps have not started, and its artifact inventory is empty. Do not merge scanner-path changes or start a duplicate scan before the run is terminal and reconciled.
 - Production catalogue acceptance remains `NOT_ACCEPTED`; CLOB and paper exposure remain disabled.
+
+
+## Latest Actions reconciliation — 2026-12-29
+
+- Complete repository Actions inventory: pages 1–8 returned 100/100/100/100/100/100/100/5 records; every page reported total_count=705. Retrieved 705 records, 705 unique run IDs, zero duplicates. Exactly one run was active: Gamma push run [#52386653560](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52386653560), head `089ec18561714400c167841a66998a3422c80a2ab075417ed727344218518921`.
+- Re-fetched run #52386653560: checkout, Python setup, checkpoint restore, standalone snapshot verification/restore and source compilation passed. Scan step 7 remains in progress; snapshot export, cache save and primary artifact upload remain pending. Run artifact inventory is zero. No duplicate scan or workflow mutation was performed.
+- Attempted one authorized download of the prior 2,720,874,656-byte artifact #17993450988; the connector returned opaque `UNKNOWN: Action failed`. No bytes were materialized and no database acceptance is claimed.
+- Draft PR #50 remains open/unmerged. Its final head `ad103c463340d54cf6d40a2d0e4100f3a7907692162c3a43e16abe68e38c5031` passed exact-head Foundation run [#52401920694](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52401920694): compilation and 375 unit tests passed. It includes a zero-source-page rejection in the independent audit and prompt, plus a separate audit-report artifact after primary snapshot upload.
+- Added a normative prompt clarification: primary standalone snapshot, matching manifest and scan report must be uploaded before running the independent audit; the audit JSON is a separate supplementary artifact. This preserves the primary inspectable evidence if the audit exceeds remaining runner time.
+- Catalogue remains `NOT_ACCEPTED`. Follow run #52386653560 to terminal, reconcile its artifact, and independently audit all eight partitions before any CLOB integration or paper exposure.
