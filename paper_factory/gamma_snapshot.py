@@ -14,9 +14,12 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from .gamma_telemetry import record_phase_event
 
 
 class GammaSnapshotError(RuntimeError):
@@ -84,6 +87,7 @@ def create_verified_snapshot(
     database_path: str | Path,
     snapshot_path: str | Path,
     manifest_path: str | Path,
+    telemetry_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Back up a quiescent SQLite source and verify the standalone destination.
 
@@ -112,6 +116,23 @@ def create_verified_snapshot(
     source: sqlite3.Connection | None = None
     destination: sqlite3.Connection | None = None
     published = False
+    active_phase: str | None = None
+    active_phase_started_ns: int | None = None
+
+    def begin_phase(name: str) -> None:
+        nonlocal active_phase, active_phase_started_ns
+        active_phase = name
+        active_phase_started_ns = time.time_ns()
+        if telemetry_path is not None:
+            record_phase_event(telemetry_path, name, "start")
+
+    def finish_phase() -> None:
+        nonlocal active_phase, active_phase_started_ns
+        if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
+            record_phase_event(telemetry_path, active_phase, "complete", started_at_ns=active_phase_started_ns, outcome="success")
+        active_phase = None
+        active_phase_started_ns = None
+
     try:
         source_uri = source_path.as_uri() + "?mode=ro"
         source = sqlite3.connect(source_uri, uri=True, timeout=30)
@@ -119,9 +140,12 @@ def create_verified_snapshot(
         version_before = _data_version(source)
 
         destination = sqlite3.connect(str(temporary_path), timeout=30)
+        begin_phase("snapshot_backup")
         source.backup(destination, pages=8192, sleep=0.01)
         destination.commit()
+        finish_phase()
 
+        begin_phase("snapshot_integrity_check")
         integrity_rows = [
             str(row[0]) for row in destination.execute("PRAGMA integrity_check")
         ]
@@ -137,6 +161,7 @@ def create_verified_snapshot(
                 f"snapshot foreign_key_check found {len(foreign_key_violations)} violations"
             )
 
+        finish_phase()
         version_after_backup = _data_version(source)
         if version_after_backup != version_before:
             raise GammaSnapshotError(
@@ -195,6 +220,7 @@ def create_verified_snapshot(
         ):
             raise GammaSnapshotError("snapshot metadata changed after destination close")
 
+        begin_phase("source_component_hashing")
         source_files: list[dict[str, Any]] = []
         for component in _source_components(source_path):
             expected_metadata = source_metadata_after_backup[component.name]
@@ -243,6 +269,8 @@ def create_verified_snapshot(
                 "sha256": component_hash,
             })
 
+        finish_phase()
+        begin_phase("snapshot_hashing")
         with temporary_path.open("rb") as handle:
             os.fsync(handle.fileno())
         snapshot_bytes = temporary_path.stat().st_size
@@ -250,6 +278,7 @@ def create_verified_snapshot(
 
         # Reconcile the complete source DB/WAL/SHM presence-size-mtime vector
         # after hashing the snapshot, immediately before publication.
+        finish_phase()
         final_source_metadata = _component_metadata(source_path)
         if final_source_metadata != source_metadata_after_backup:
             raise GammaSnapshotError(
@@ -269,6 +298,7 @@ def create_verified_snapshot(
         # created by an interrupted older implementation, then publish atomically.
         # If manifest publication then fails, consumers fail closed rather than
         # pairing the new database with metadata for an older snapshot.
+        begin_phase("manifest_publication")
         manifest.unlink(missing_ok=True)
         os.replace(temporary_path, snapshot)
         published = True
@@ -301,13 +331,18 @@ def create_verified_snapshot(
             "catalogue_acceptance": "not_assessed",
         }
         _atomic_json(manifest, payload)
+        finish_phase()
         return payload
     except (sqlite3.Error, OSError) as exc:
+        if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
+            record_phase_event(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
         if published:
             manifest.unlink(missing_ok=True)
             snapshot.unlink(missing_ok=True)
         raise GammaSnapshotError(f"snapshot/export failed: {type(exc).__name__}: {exc}") from exc
-    except Exception:
+    except Exception as exc:
+        if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
+            record_phase_event(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
         if published:
             manifest.unlink(missing_ok=True)
             snapshot.unlink(missing_ok=True)
@@ -532,6 +567,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--database", default="runtime/polymarket-gamma.sqlite")
     parser.add_argument("--snapshot", default="runtime/polymarket-gamma-snapshot.sqlite")
     parser.add_argument("--manifest", default="runtime/polymarket-gamma-snapshot-manifest.json")
+    parser.add_argument("--telemetry", help="append durable phase events to this JSONL file")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--verify-existing", action="store_true")
     modes.add_argument("--restore-existing", action="store_true")
@@ -544,7 +580,7 @@ def main(argv: list[str] | None = None) -> int:
             result = verify_existing_snapshot(args.snapshot, args.manifest)
             summary = {"verified": True, "snapshot_bytes": result["bytes"], "snapshot_sha256": result["sha256"], "journal_mode": result["sqlite"]["journal_mode"]}
         else:
-            result = create_verified_snapshot(args.database, args.snapshot, args.manifest)
+            result = create_verified_snapshot(args.database, args.snapshot, args.manifest, args.telemetry)
             summary = {
                 "snapshot_bytes": result["snapshot"]["bytes"],
                 "snapshot_sha256": result["snapshot"]["sha256"],
