@@ -362,6 +362,40 @@ class DeterministicBacktestTests(unittest.TestCase):
                 strategy=FixedTarget({}), config=config(), quotes=[late_quote],
             )
 
+    def test_reconstructed_execution_quote_is_revalidated_at_backtest_boundary(self):
+        corrupted = quote(1)
+        # Bypass the frozen dataclass constructor as a deserializer could.
+        object.__setattr__(corrupted, "available_at", dt(1) - timedelta(seconds=1))
+        with self.assertRaisesRegex(BacktestError, "available_at cannot precede observed_at"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(), quotes=[corrupted],
+            )
+
+    def test_non_quote_objects_are_rejected_at_backtest_boundary(self):
+        with self.assertRaisesRegex(BacktestError, "only ExecutionQuote records"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(), quotes=[object()],
+            )
+
+    def test_reconstructed_resolution_is_revalidated_before_settlement(self):
+        corrupted = resolution(3)
+        # A forged fractional payout would corrupt terminal cash if trusted.
+        object.__setattr__(corrupted, "payout_per_token", D("0.5"))
+        with self.assertRaisesRegex(BacktestError, "exactly zero or one"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(), resolutions=[corrupted],
+            )
+
+    def test_non_resolution_objects_are_rejected_at_backtest_boundary(self):
+        with self.assertRaisesRegex(BacktestError, "only Resolution records"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(), resolutions=[object()],
+            )
+
     def test_post_resolution_observations_are_rejected(self):
         for observed_day in (2, 3):
             with self.subTest(observed_day=observed_day):
