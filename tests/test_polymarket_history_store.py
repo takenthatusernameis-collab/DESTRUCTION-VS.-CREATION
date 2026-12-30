@@ -33,7 +33,8 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
             point_count=2, first_timestamp=100, last_timestamp=200,
             terminal_cursor_reached=True, response_hashes=self.hashes,
             cursor_chain=("opaque-next",),
-            request_parameters=(("interval", "1d"), ("token_id", "token-1")),
+            request_parameters=(("interval", "1d"), ("limit", "10000"),
+                                ("token_id", "token-1")),
         )
 
     def _rewrite_manifest_with_new_identity(self, dataset_id, manifest):
