@@ -116,6 +116,30 @@ class OOSRobustnessTests(unittest.TestCase):
         self.assertEqual(result.leave_one_fold_out_min_compounded_return, D("0.045"))
         self.assertEqual(result.leave_one_fold_out_max_compounded_return, D("0.32"))
 
+    def test_high_precision_fold_returns_survive_oos_diagnostics(self):
+        precise = D("0.12345678901234567890123456789")
+        result = summarize_oos_robustness([precise, D("-0.1")])
+        self.assertEqual(
+            result.mean_fold_return,
+            D("0.011728394506172839450617283945"),
+        )
+        self.assertEqual(
+            result.median_fold_return,
+            D("0.011728394506172839450617283945"),
+        )
+        self.assertEqual(
+            result.compounded_return,
+            D("0.011111110111111111011111111101"),
+        )
+        self.assertEqual(result.leave_one_fold_out_min_compounded_return, D("-0.1"))
+        self.assertEqual(result.leave_one_fold_out_max_compounded_return, precise)
+
+    def test_single_high_precision_fold_compounds_without_rounding(self):
+        precise = D("0.12345678901234567890123456789")
+        result = summarize_oos_robustness([precise])
+        self.assertEqual(result.mean_fold_return, precise)
+        self.assertEqual(result.compounded_return, precise)
+
     def test_single_fold_has_no_leave_one_out_diagnostic(self):
         result = summarize_oos_robustness([D("0.05")])
         self.assertIsNone(result.leave_one_fold_out_min_compounded_return)
