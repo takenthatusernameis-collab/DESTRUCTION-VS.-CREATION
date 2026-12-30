@@ -73,6 +73,77 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
             self.store.save(bad_hash, self.coverage)
 
+    def test_save_rejects_page_hash_mismatch(self):
+        relabelled = PriceHistoryPoint(
+            "token-1", 100, Decimal("0.4"), 60,
+            self.retrieved, self.hashes[0], 1,
+        )
+        with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
+            self.store.save((relabelled, self.points[1]), self.coverage)
+        self.assertEqual(self.store.integrity_check(), "ok")
+        self.assertEqual(self.store.load_points("missing"), ())
+
+    def test_save_rejects_mutated_observation_scalars_at_trust_boundary(self):
+        malformed = (
+            {"timestamp": True},
+            {"timestamp": 100.0},
+            {"timestamp": "not-an-epoch"},
+            {"timestamp": 0},
+            {"resolution_seconds": True},
+            {"resolution_seconds": 0},
+            {"resolution_seconds": -1},
+            {"page_index": True},
+            {"response_sha256": "A" * 64},
+            {"retrieved_at": datetime(2026, 12, 26)},
+        )
+        for fields in malformed:
+            with self.subTest(fields=fields):
+                malformed_point = PriceHistoryPoint(
+                    "token-1", 100, Decimal("0.4"), 60,
+                    self.retrieved, self.hashes[0], 0,
+                )
+                points = (malformed_point, self.points[1])
+                for name, value in fields.items():
+                    object.__setattr__(malformed_point, name, value)
+                with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
+                    self.store.save(points, self.coverage)
+                self.assertEqual(self.store.integrity_check(), "ok")
+                self.assertEqual(self.store.load_points("missing"), ())
+
+    def test_save_rejects_mutated_coverage_at_trust_boundary(self):
+        malformed = (
+            {"token_id": ""},
+            {"requested_window": ""},
+            {"pages": True},
+            {"pages": 0},
+            {"point_count": True},
+            {"first_timestamp": True},
+            {"last_timestamp": 0},
+            {"last_timestamp": 99},
+            {"terminal_cursor_reached": 1},
+            {"response_hashes": list(self.hashes)},
+            {"cursor_chain": ["opaque-next"]},
+            {"cursor_chain": (["unhashable-cursor"],)},
+            {"request_parameters": list(self.coverage.request_parameters)},
+            {"request_parameters": (("interval", "1d"), ("interval", "1w"))},
+            {"request_parameters": (("interval", "1d"),)},
+            {"request_parameters": (("interval", "1d"), ("token_id", "other-token"))},
+        )
+        for fields in malformed:
+            with self.subTest(fields=fields):
+                coverage = PriceHistoryCoverage(
+                    token_id="token-1", requested_window="interval:1d", pages=2,
+                    point_count=2, first_timestamp=100, last_timestamp=200,
+                    terminal_cursor_reached=True, response_hashes=self.hashes,
+                    cursor_chain=("opaque-next",),
+                    request_parameters=(("interval", "1d"), ("token_id", "token-1")),
+                )
+                for name, value in fields.items():
+                    object.__setattr__(coverage, name, value)
+                with self.assertRaises(PriceHistoryStoreError):
+                    self.store.save(self.points, coverage)
+                self.assertEqual(self.store.integrity_check(), "ok")
+
     def test_rejects_out_of_order_observations(self):
         with self.assertRaisesRegex(PriceHistoryStoreError, "chronological"):
             self.store.save(tuple(reversed(self.points)), self.coverage)

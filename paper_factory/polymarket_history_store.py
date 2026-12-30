@@ -65,16 +65,39 @@ class PriceHistoryDatasetStore:
     def _manifest(coverage: PriceHistoryCoverage) -> dict:
         if not isinstance(coverage, PriceHistoryCoverage):
             raise PriceHistoryStoreError("coverage must be a PriceHistoryCoverage")
-        if (not coverage.token_id or coverage.pages < 1 or coverage.point_count < 1
+        if (not isinstance(coverage.token_id, str) or not coverage.token_id.strip()
+                or not isinstance(coverage.requested_window, str) or not coverage.requested_window.strip()
+                or type(coverage.pages) is not int or coverage.pages < 1
+                or type(coverage.point_count) is not int or coverage.point_count < 1
+                or type(coverage.first_timestamp) is not int or coverage.first_timestamp <= 0
+                or type(coverage.last_timestamp) is not int or coverage.last_timestamp <= 0
+                or coverage.first_timestamp > coverage.last_timestamp
+                or type(coverage.terminal_cursor_reached) is not bool
                 or not coverage.terminal_cursor_reached
+                or not isinstance(coverage.response_hashes, tuple)
                 or len(coverage.response_hashes) != coverage.pages
+                or not isinstance(coverage.cursor_chain, tuple)
                 or len(coverage.cursor_chain) != coverage.pages - 1
+                or not isinstance(coverage.request_parameters, tuple)
                 or not coverage.request_parameters):
             raise PriceHistoryStoreError("coverage is incomplete or internally inconsistent")
         for digest in coverage.response_hashes:
             if (not isinstance(digest, str) or len(digest) != 64
                     or any(ch not in "0123456789abcdef" for ch in digest)):
                 raise PriceHistoryStoreError("invalid response hash in coverage")
+        if any(not isinstance(cursor, str) or not cursor for cursor in coverage.cursor_chain):
+            raise PriceHistoryStoreError("invalid cursor chain in coverage")
+        if len(set(coverage.cursor_chain)) != len(coverage.cursor_chain):
+            raise PriceHistoryStoreError("cursor chain contains a repeated cursor")
+        parameter_keys = set()
+        for item in coverage.request_parameters:
+            if (not isinstance(item, tuple) or len(item) != 2
+                    or any(not isinstance(value, str) or not value for value in item)
+                    or item[0] in parameter_keys):
+                raise PriceHistoryStoreError("invalid request parameters in coverage")
+            parameter_keys.add(item[0])
+        if dict(coverage.request_parameters).get("token_id") != coverage.token_id:
+            raise PriceHistoryStoreError("request parameters do not match coverage token identity")
         return {
             "token_id": coverage.token_id,
             "requested_window": coverage.requested_window,
@@ -94,22 +117,32 @@ class PriceHistoryDatasetStore:
         manifest = self._manifest(coverage)
         if not isinstance(points, tuple) or len(points) != coverage.point_count:
             raise PriceHistoryStoreError("point count does not match coverage")
-        ordered = tuple(sorted(points, key=lambda point: point.timestamp))
-        if ordered != points:
-            raise PriceHistoryStoreError("observations must be in strict chronological order")
         timestamps = set()
         for point in points:
             if (not isinstance(point, PriceHistoryPoint)
+                    or not isinstance(point.token_id, str) or not point.token_id.strip()
                     or point.token_id != coverage.token_id
+                    or type(point.timestamp) is not int or point.timestamp <= 0
                     or point.timestamp in timestamps
                     or not isinstance(point.price, Decimal)
                     or not point.price.is_finite()
                     or not Decimal("0") <= point.price <= Decimal("1")
-                    or point.page_index < 0 or point.page_index >= coverage.pages
+                    or type(point.resolution_seconds) is not int or point.resolution_seconds <= 0
+                    or not isinstance(point.retrieved_at, datetime)
+                    or point.retrieved_at.tzinfo is None
+                    or point.retrieved_at.utcoffset() is None
+                    or not isinstance(point.response_sha256, str)
+                    or len(point.response_sha256) != 64
+                    or any(ch not in "0123456789abcdef" for ch in point.response_sha256)
+                    or type(point.page_index) is not int
+                    or not 0 <= point.page_index < coverage.pages
                     or point.response_sha256 not in coverage.response_hashes
-                    or point.retrieved_at.tzinfo is None):
+                    or point.response_sha256 != coverage.response_hashes[point.page_index]):
                 raise PriceHistoryStoreError("observation identity or provenance is invalid")
             timestamps.add(point.timestamp)
+        ordered = tuple(sorted(points, key=lambda point: point.timestamp))
+        if ordered != points:
+            raise PriceHistoryStoreError("observations must be in strict chronological order")
         if (points[0].timestamp != coverage.first_timestamp
                 or points[-1].timestamp != coverage.last_timestamp
                 or len({point.page_index for point in points}) > coverage.pages):
