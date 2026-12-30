@@ -2295,3 +2295,22 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 3. Re-run focused and full Foundation tests and require CI on the exact final PR head. Do not merge until the missing acceptance evidence is supplied or the governing requirement is explicitly reconciled with a documented, technically justified boundary.
 4. Before any scanner-path merge, obtain a fresh complete paginated Actions inventory and prove no Gamma ingestion run is active/queued; do not dispatch/rerun/cancel or alter protected workflow controls.
 5. Keep issue #11 open and catalogue acceptance NOT_ESTABLISHED. Independently inspect a materialized primary snapshot against all eight partitions, page/cursor/receipt/rejection provenance, typed identity, conflicts/orphans, SQLite integrity/FKs and both completion flags. Do not start CLOB integration or paper exposure before every catalogue gate passes.
+
+
+## 2026-12-30 02:35 UTC — isolate Gamma audit from ingestion runner
+
+- Starting main SHA: `c53eb570915559491aba64330d309332689a18d3935045eae496ab3efb72af44`.
+- Opened PR [#55](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/55) from `agent/separate-gamma-audit-job-20261230`. The change moves the independent audit into a separate job that runs after `ingest` with job-level `if: always()`, downloads the immutable primary snapshot/manifest artifact, runs the existing read-only audit CLI, and uploads a separate report with `if: always()`.
+- Added workflow-contract assertions for job dependency, artifact handoff, independent report upload and preservation ordering. Added CLI regressions for a missing primary artifact producing a failure report and a failed audit leaving its snapshot/manifest inputs unchanged.
+- Preserved schedule, concurrency, `contents: read`, runner, response-size ceiling, 350-minute scan cap, 355-minute ingest-job cap and eight-partition acceptance criteria. No custom timeout was added to the audit job because the governing prompt authorizes only the existing 350/355-minute timeout settings.
+- Exact PR Foundation run [#52645477808](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52645477808) compiled successfully but failed one workflow test: the test still asserted the removed 60-minute audit timeout. The suite ran 386 tests with one failure. This was a stale test assertion; it is absent from the currently re-fetched branch test file (blob `60dca6ca38e0714339766c8dd84fa2ee3705738d4b10bb746ad752c38550390f`). A new exact-head CI run is required; no passing result is claimed for the current PR head.
+- The current GitHub connector still exposes commit-scoped/run-by-ID Actions inspection but no repository-wide paginated run inventory. Do not merge this workflow-path change until that inventory is available and proves no Gamma run is active/queued. No dispatch, rerun or cancellation was performed.
+- Catalogue acceptance remains **NOT_ESTABLISHED**. The 13,367,242,752-byte snapshot and uploaded artifact have not been materialized and independently audited; CLOB integration and paper exposure remain disabled.
+
+### Next agent task
+
+1. Re-fetch PR #55 head, workflow, both changed test files and exact changed-path set; reconcile the test file against the failure log.
+2. Obtain and inspect the next exact-head Foundation run. Require compile and all unit tests to pass; inspect test count and failure logs.
+3. Red-team the separate-job semantics: ingest success/failure/cancellation, missing primary artifact, failed audit, failed report upload and runner shutdown after primary upload. Do not claim runtime failure injection where only static YAML assertions exist.
+4. Obtain a complete authorized repository-wide Actions inventory before merging the Gamma workflow change. If the connector still lacks the listing route, preserve PR #55 open and report the exact capability gap.
+5. Keep issue #11 open and catalogue acceptance NOT_ESTABLISHED until an artifact is materialized and the full independent eight-partition audit passes.
