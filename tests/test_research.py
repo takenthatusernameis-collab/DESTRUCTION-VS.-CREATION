@@ -65,6 +65,8 @@ class HistoricalResearchContractTests(unittest.TestCase):
         ) as caught:
             validate_observations(broken(), dataset_as_of=dt(8))
         self.assertNotIn("private iterator detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
 
     def test_validate_observations_normalizes_iterator_construction_failures(self):
         class BrokenIterable:
@@ -76,6 +78,8 @@ class HistoricalResearchContractTests(unittest.TestCase):
         ) as caught:
             validate_observations(BrokenIterable(), dataset_as_of=dt(8))
         self.assertNotIn("private iterator construction detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
 
     def test_validate_observations_bounds_unbounded_iterables_during_consumption(self):
         consumed = []
