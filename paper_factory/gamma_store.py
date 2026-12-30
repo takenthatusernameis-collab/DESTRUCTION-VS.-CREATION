@@ -7,6 +7,7 @@ account ledger.
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 import json
 import sqlite3
 import time
@@ -188,34 +189,170 @@ class GammaDiscoveryStore:
             raise GammaStoreError("page raw_json is not canonical")
         return hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
 
+    def _encode_checkpoint_head(self, checkpoint) -> str:
+        from .polymarket import GammaCheckpoint
+        if not isinstance(checkpoint, GammaCheckpoint):
+            raise GammaStoreError("checkpoint has the wrong type")
+        try:
+            checkpoint.validate()
+            compact = checkpoint if checkpoint.compact_storage else replace(
+                checkpoint, seen_fingerprints=(), page_hashes=(),
+                cursor_history=(), compact_storage=True,
+            )
+            return compact.to_json()
+        except GammaDiscoveryError as exc:
+            raise GammaStoreError(str(exc)) from exc
+
+    def _restore_compact_checkpoint(self, db: sqlite3.Connection, scan_id: str, head):
+        """Rebuild the in-memory checkpoint from append-only normalized ledgers."""
+        from .polymarket import GammaCheckpoint
+
+        pages = db.execute(
+            """SELECT page_number, request_cursor, next_cursor, raw_json,
+                      raw_sha256, receipt_json, retrieved_at
+               FROM gamma_pages WHERE scan_id=? ORDER BY page_number""",
+            (scan_id,),
+        ).fetchall()
+        if len(pages) != head.pages_completed:
+            raise GammaStoreError("compact checkpoint page count differs from normalized page ledger")
+
+        page_hashes: list[str] = []
+        cursor_history: list[str] = []
+        duplicate_total = 0
+        rejected_total = 0
+        expected_cursor = None
+        last_complete = False
+        for expected_page, page in enumerate(pages, start=1):
+            if page["page_number"] != expected_page:
+                raise GammaStoreError("compact checkpoint page sequence is not contiguous")
+            if page["request_cursor"] != expected_cursor:
+                raise GammaStoreError("compact checkpoint cursor chain does not continue")
+            digest = self._canonical_hash(page["raw_json"])
+            if digest != page["raw_sha256"]:
+                raise GammaStoreError(f"compact checkpoint page {expected_page} hash mismatch")
+            try:
+                receipt_text = str(page["receipt_json"])
+                receipt = json.loads(receipt_text)
+                canonical_receipt = json.dumps(
+                    receipt, sort_keys=True, separators=(",", ":")
+                )
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise GammaStoreError(f"compact checkpoint page {expected_page} receipt is invalid") from exc
+            if not isinstance(receipt, dict) or canonical_receipt != receipt_text:
+                raise GammaStoreError(f"compact checkpoint page {expected_page} receipt is not canonical")
+            if (receipt.get("page_sha256") != digest
+                    or receipt.get("request_cursor") != page["request_cursor"]
+                    or receipt.get("next_cursor") != page["next_cursor"]
+                    or receipt.get("retrieved_at") != page["retrieved_at"]):
+                raise GammaStoreError(f"compact checkpoint page {expected_page} receipt provenance mismatch")
+            for key in ("duplicate_count", "rejected_count", "unique_count", "item_count"):
+                value = receipt.get(key)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise GammaStoreError(f"compact checkpoint page {expected_page} receipt {key} is invalid")
+            next_cursor = page["next_cursor"]
+            if receipt.get("scan_complete") is not (next_cursor is None):
+                raise GammaStoreError(f"compact checkpoint page {expected_page} completion flag mismatch")
+            if next_cursor is not None:
+                if not isinstance(next_cursor, str) or not next_cursor.strip():
+                    raise GammaStoreError(f"compact checkpoint page {expected_page} cursor is malformed")
+                if next_cursor == expected_cursor or next_cursor in cursor_history:
+                    raise GammaStoreError(f"compact checkpoint page {expected_page} cursor repeats")
+                cursor_history.append(next_cursor)
+            if receipt["item_count"] != (
+                receipt["unique_count"] + receipt["duplicate_count"] + receipt["rejected_count"]
+            ):
+                raise GammaStoreError(f"compact checkpoint page {expected_page} receipt counters do not reconcile")
+            page_hashes.append(digest)
+            duplicate_total += receipt["duplicate_count"]
+            rejected_total += receipt["rejected_count"]
+            expected_cursor = next_cursor
+            last_complete = bool(receipt["scan_complete"])
+
+        if expected_cursor != head.after_cursor:
+            raise GammaStoreError("compact checkpoint cursor differs from normalized page ledger")
+        if bool(pages) and last_complete != head.complete:
+            raise GammaStoreError("compact checkpoint completion differs from final page receipt")
+        if not pages and (head.complete or head.after_cursor is not None):
+            raise GammaStoreError("empty compact checkpoint cannot be complete or have a cursor")
+        if duplicate_total != head.duplicate_records:
+            raise GammaStoreError("compact checkpoint duplicate count differs from page receipts")
+
+        if head.collection == "events":
+            identity_rows = db.execute(
+                "SELECT event_id AS record_id, raw_sha256 FROM gamma_events WHERE scan_id=? ORDER BY event_id",
+                (scan_id,),
+            ).fetchall()
+        else:
+            identity_rows = db.execute(
+                "SELECT market_id AS record_id, raw_sha256 FROM gamma_markets WHERE scan_id=? ORDER BY market_id",
+                (scan_id,),
+            ).fetchall()
+        fingerprints = tuple(
+            (str(row["record_id"]), str(row["raw_sha256"])) for row in identity_rows
+        )
+        if len(fingerprints) != head.records_seen:
+            raise GammaStoreError("compact checkpoint record count differs from normalized identity ledger")
+        persisted_rejected = db.execute(
+            "SELECT COUNT(*) AS n FROM gamma_rejected_records WHERE scan_id=?",
+            (scan_id,),
+        ).fetchone()["n"]
+        if int(persisted_rejected) != head.rejected_records or rejected_total != head.rejected_records:
+            raise GammaStoreError("compact checkpoint rejected count differs from normalized rejection ledger")
+
+        restored = GammaCheckpoint(
+            collection=head.collection,
+            protocol_version=head.protocol_version,
+            closed=head.closed,
+            page_size=head.page_size,
+            after_cursor=head.after_cursor,
+            pages_completed=head.pages_completed,
+            records_seen=head.records_seen,
+            duplicate_records=head.duplicate_records,
+            seen_fingerprints=fingerprints,
+            page_hashes=tuple(page_hashes),
+            cursor_history=tuple(sorted(cursor_history)),
+            complete=head.complete,
+            rejected_records=head.rejected_records,
+            effective_page_size=head.effective_page_size,
+        )
+        try:
+            restored.validate()
+        except GammaDiscoveryError as exc:
+            raise GammaStoreError(f"normalized checkpoint reconstruction failed: {exc}") from exc
+        return restored
+
     def load_checkpoint(self, collection: str, protocol_version: str,
                         *, closed: bool, page_size: int):
-        """Return the persisted GammaCheckpoint, or None before the first page."""
+        """Return a fully reconstructed in-memory checkpoint, or None before page one."""
         from .polymarket import GammaCheckpoint
         scan_id = self.scan_id(collection, protocol_version, closed, page_size)
         with closing(self._connect()) as db:
             row = db.execute(
-                "SELECT checkpoint_json FROM gamma_scans WHERE scan_id = ?",
+                """SELECT collection, protocol_version, closed, page_size, checkpoint_json
+                   FROM gamma_scans WHERE scan_id = ?""",
                 (scan_id,),
             ).fetchone()
-        return GammaCheckpoint.from_json(row["checkpoint_json"]) if row else None
+            if row is None:
+                return None
+            if (row["collection"], row["protocol_version"], bool(row["closed"]), row["page_size"]) != (
+                collection, protocol_version, closed, page_size
+            ):
+                raise GammaStoreError("persisted scan identity differs from requested checkpoint")
+            checkpoint = GammaCheckpoint.from_json(row["checkpoint_json"])
+            if (checkpoint.collection, checkpoint.protocol_version, checkpoint.closed, checkpoint.page_size) != (
+                collection, protocol_version, closed, page_size
+            ):
+                raise GammaStoreError("checkpoint identity differs from requested partition")
+            if checkpoint.compact_storage:
+                return self._restore_compact_checkpoint(db, scan_id, checkpoint)
+            return checkpoint
 
     def save_checkpoint(self, checkpoint) -> None:
-        """Persist a reduced request limit without advancing the scan cursor.
-
-        This checkpoint is deliberately allowed to change only the effective
-        page size. Page counters, hashes, fingerprints and cursor state must
-        remain identical to the last durable state.
-        """
+        """Persist a reduced request limit without advancing durable scan progress."""
         from .polymarket import GammaCheckpoint
         if not isinstance(checkpoint, GammaCheckpoint):
             raise GammaStoreError("adaptive checkpoint has the wrong type")
-        try:
-            checkpoint.validate()
-            encoded = checkpoint.to_json()
-        except GammaDiscoveryError as exc:
-            raise GammaStoreError(str(exc)) from exc
-
+        encoded = self._encode_checkpoint_head(checkpoint)
         scan_id = self.scan_id(
             checkpoint.collection, checkpoint.protocol_version,
             checkpoint.closed, checkpoint.page_size,
@@ -251,6 +388,8 @@ class GammaDiscoveryStore:
                     )
                 else:
                     prior = GammaCheckpoint.from_json(current["checkpoint_json"])
+                    if prior.compact_storage and not checkpoint.compact_storage:
+                        prior = self._restore_compact_checkpoint(db, scan_id, prior)
                     same_progress = (
                         prior.collection == checkpoint.collection
                         and prior.protocol_version == checkpoint.protocol_version
@@ -261,11 +400,14 @@ class GammaDiscoveryStore:
                         and prior.records_seen == checkpoint.records_seen
                         and prior.duplicate_records == checkpoint.duplicate_records
                         and prior.rejected_records == checkpoint.rejected_records
-                        and prior.seen_fingerprints == checkpoint.seen_fingerprints
-                        and prior.page_hashes == checkpoint.page_hashes
-                        and prior.cursor_history == checkpoint.cursor_history
                         and prior.complete == checkpoint.complete
                     )
+                    if not checkpoint.compact_storage:
+                        same_progress = same_progress and (
+                            prior.seen_fingerprints == checkpoint.seen_fingerprints
+                            and prior.page_hashes == checkpoint.page_hashes
+                            and prior.cursor_history == checkpoint.cursor_history
+                        )
                     prior_limit = prior.effective_page_size or prior.page_size
                     next_limit = checkpoint.effective_page_size or checkpoint.page_size
                     if prior.complete or not same_progress:
@@ -287,16 +429,21 @@ class GammaDiscoveryStore:
                 raise
 
     def save_page(self, page: GammaScanPage) -> dict[str, float]:
-        """Atomically persist one page and return bounded serialization/write timings."""
+        """Atomically persist one page and its compact scalar checkpoint head."""
+        from .polymarket import GammaCheckpoint
         receipt = page.receipt
         checkpoint = page.checkpoint
+        if not isinstance(checkpoint, GammaCheckpoint):
+            raise GammaStoreError("page checkpoint has the wrong type")
         try:
             checkpoint.validate()
             digest = self._canonical_hash(page.raw_json)
         except (GammaDiscoveryError, GammaStoreError) as exc:
             raise GammaStoreError(str(exc)) from exc
-        if (receipt.page_sha256 != digest or not checkpoint.page_hashes
-                or checkpoint.page_hashes[-1] != digest):
+        if receipt.page_sha256 != digest or (
+            not checkpoint.compact_storage
+            and (not checkpoint.page_hashes or checkpoint.page_hashes[-1] != digest)
+        ):
             raise GammaStoreError("page, receipt and checkpoint hashes do not agree")
         if (receipt.next_cursor != checkpoint.after_cursor
                 or checkpoint.pages_completed < 1
@@ -339,7 +486,7 @@ class GammaDiscoveryStore:
         )
         page_number = checkpoint.pages_completed
         checkpoint_started = time.perf_counter_ns()
-        checkpoint_json = checkpoint.to_json()
+        checkpoint_json = self._encode_checkpoint_head(checkpoint)
         checkpoint_serialization_ms = round(
             (time.perf_counter_ns() - checkpoint_started) / 1_000_000, 3
         )
@@ -369,16 +516,32 @@ class GammaDiscoveryStore:
                     (scan_id,),
                 ).fetchone()
                 if current is None:
-                    if page_number != 1 or receipt.request_cursor is not None:
-                        raise GammaStoreError("first persisted page must start at the initial cursor")
+                    prior_pages = prior_records = prior_duplicates = prior_rejected = 0
+                    prior_cursor = None
+                    prior_complete = False
                 else:
-                    from .polymarket import GammaCheckpoint
                     prior = GammaCheckpoint.from_json(current["checkpoint_json"])
-                    if prior.complete:
-                        raise GammaStoreError("cannot append a page to a completed scan")
-                    if (prior.pages_completed + 1 != page_number
-                            or prior.after_cursor != receipt.request_cursor):
-                        raise GammaStoreError("page does not continue the persisted cursor checkpoint")
+                    prior_pages = prior.pages_completed
+                    prior_records = prior.records_seen
+                    prior_duplicates = prior.duplicate_records
+                    prior_rejected = prior.rejected_records
+                    prior_cursor = prior.after_cursor
+                    prior_complete = prior.complete
+                if prior_complete:
+                    raise GammaStoreError("cannot append a page to a completed scan")
+                if page_number != prior_pages + 1 or receipt.request_cursor != prior_cursor:
+                    if current is None:
+                        raise GammaStoreError("first persisted page must start at the initial cursor")
+                    raise GammaStoreError("page does not continue the persisted cursor checkpoint")
+                if (checkpoint.records_seen != prior_records + receipt.unique_count
+                        or checkpoint.duplicate_records != prior_duplicates + receipt.duplicate_count
+                        or checkpoint.rejected_records != prior_rejected + receipt.rejected_count
+                        or checkpoint.pages_completed != prior_pages + 1
+                        or checkpoint.after_cursor != receipt.next_cursor
+                        or checkpoint.complete != receipt.scan_complete
+                        or (checkpoint.effective_page_size or checkpoint.page_size) != receipt.request_limit):
+                    raise GammaStoreError("page checkpoint counters do not continue the persisted scalar head")
+
                 db.execute(
                     """INSERT INTO gamma_scans
                     (scan_id, collection, protocol_version, closed, page_size, checkpoint_json, updated_at)
@@ -411,10 +574,12 @@ class GammaDiscoveryStore:
                             "SELECT raw_sha256 FROM gamma_events WHERE scan_id=? AND event_id=?",
                             (scan_id, record.event_id),
                         ).fetchone()
-                        if old and old["raw_sha256"] != record.raw_sha256:
-                            raise GammaStoreError(f"conflicting event identity: {record.event_id}")
+                        if old:
+                            if old["raw_sha256"] != record.raw_sha256:
+                                raise GammaStoreError(f"conflicting event identity: {record.event_id}")
+                            raise GammaStoreError(f"page repeats persisted event identity: {record.event_id}")
                         db.execute(
-                            "INSERT OR IGNORE INTO gamma_events VALUES (?, ?, ?, ?)",
+                            "INSERT INTO gamma_events VALUES (?, ?, ?, ?)",
                             (scan_id, record.event_id, record.raw_json, record.raw_sha256),
                         )
                     else:
@@ -422,10 +587,12 @@ class GammaDiscoveryStore:
                             "SELECT raw_sha256 FROM gamma_markets WHERE scan_id=? AND market_id=?",
                             (scan_id, record.market_id),
                         ).fetchone()
-                        if old and old["raw_sha256"] != record.raw_sha256:
-                            raise GammaStoreError(f"conflicting market identity: {record.market_id}")
+                        if old:
+                            if old["raw_sha256"] != record.raw_sha256:
+                                raise GammaStoreError(f"conflicting market identity: {record.market_id}")
+                            raise GammaStoreError(f"page repeats persisted market identity: {record.market_id}")
                         db.execute(
-                            """INSERT OR IGNORE INTO gamma_markets
+                            """INSERT INTO gamma_markets
                             VALUES (?, ?, ?, ?, ?, ?)""",
                             (scan_id, record.market_id, record.protocol_version,
                              record.condition_id, record.raw_json, record.raw_sha256),
@@ -462,7 +629,6 @@ class GammaDiscoveryStore:
             "receipt_json_bytes": len(receipt_json.encode("utf-8")),
             "sqlite_transaction_ms": sqlite_transaction_ms,
         }
-
 
     def progress_summary(self, *, page_size: int = 100) -> dict[str, Any]:
         """Return a fast, read-only checkpoint summary without materializing identity/hash arrays."""
