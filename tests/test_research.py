@@ -81,6 +81,25 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, "availability precedes observation"):
             validate_observations([impossible, obs(2)], dataset_as_of=dt(8))
 
+    def test_reconstructed_observations_revalidate_all_constructor_invariants(self):
+        cases = (
+            ("resolved", 0, "resolved must be a boolean"),
+            ("price", 0.5, "exact finite Decimal"),
+            ("market_id", None, "market_id"),
+            ("available_at", "2026-01-01T00:00:00Z", "available_at"),
+        )
+        for field, value, message in cases:
+            with self.subTest(field=field):
+                row = obs(1)
+                # Simulate deserialization that bypasses frozen-dataclass validation.
+                object.__setattr__(row, field, value)
+                with self.assertRaisesRegex(ResearchValidationError, message):
+                    validate_observations([row], dataset_as_of=dt(8))
+
+    def test_dataset_as_of_must_be_a_datetime(self):
+        with self.assertRaisesRegex(ResearchValidationError, "dataset_as_of"):
+            validate_observations([obs(1)], dataset_as_of="2026-01-08T00:00:00Z")
+
     def test_future_available_data_rejected(self):
         with self.assertRaisesRegex(ResearchValidationError, "not available"):
             validate_observations([obs(1, available_day=9)], dataset_as_of=dt(8))
