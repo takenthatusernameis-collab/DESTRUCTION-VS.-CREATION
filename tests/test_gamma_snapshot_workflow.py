@@ -84,6 +84,8 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("if: ${{ always() && needs.ingest.outputs.primary_artifact_id != '' }}", audit)
         self.assertIn("timeout-minutes: 60", audit)
         self.assertIn("actions/download-artifact@v6", audit)
+        audit_cli = audit.split("name: Independently audit preserved Gamma snapshot", 1)[1].split("name: Preserve independent Gamma audit report", 1)[0]
+        self.assertIn("if: always()", audit_cli)
         self.assertIn("artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}", audit)
         self.assertIn("path: runtime/artifacts", audit)
         self.assertIn("--database runtime/artifacts/polymarket-gamma-snapshot.sqlite", audit)
