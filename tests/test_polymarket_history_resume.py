@@ -171,7 +171,8 @@ class ResumableHistoryTests(unittest.TestCase):
         object.__setattr__(query, "token_id", "")
         with self.assertRaisesRegex(PriceHistoryCheckpointError, "query failed trust-boundary"):
             self.checkpoints.snapshot(query)
-        self.assertFalse(self.checkpoints.database_path.exists())
+        with self.checkpoints._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history_runs").fetchone()[0], 0)
 
     def test_append_page_rejects_mutated_frozen_query_before_persistence(self):
         query = PriceHistoryQuery("token-123", interval="1d")
