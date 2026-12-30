@@ -92,7 +92,7 @@ class EventIdentity:
     raw_sha256: str
 
     @classmethod
-    def from_payload(cls, payload: Any) -> "EventIdentity":
+    def from_payload(cls, payload: Any, *, requested_version: str) -> "EventIdentity":
         if not isinstance(payload, Mapping):
             raise GammaDiscoveryError("Gamma event must be an object")
         event_id = _identifier(payload.get("id"), "event.id")
@@ -109,6 +109,11 @@ class EventIdentity:
             raise GammaDiscoveryError("event.markets entries must be objects")
         if len(set(market_ids)) != len(market_ids):
             raise GammaDiscoveryError("event.markets contains duplicate market IDs")
+        # Event pages embed full market objects. Validate their protocol and
+        # outcome identities with the same typed parser used by market pages;
+        # the event query filter is not a substitute for per-market evidence.
+        for market in markets:
+            MarketIdentity.from_payload(market, requested_version=requested_version)
         return cls(
             event_id, _optional_text(payload.get("slug"), "event.slug"),
             _optional_text(payload.get("title"), "event.title"),
@@ -608,7 +613,8 @@ class GammaDiscoveryAdapter:
             records, rejected, duplicate_count = [], [], 0
             for item_index, item in enumerate(items):
                 try:
-                    record = (EventIdentity.from_payload(item) if collection == "events"
+                    record = (EventIdentity.from_payload(item, requested_version=protocol_version)
+                              if collection == "events"
                               else MarketIdentity.from_payload(item, requested_version=protocol_version))
                 except (GammaDiscoveryError, TypeError, ValueError) as exc:
                     rejected.append(GammaRejectedRecord(
