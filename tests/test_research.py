@@ -1,4 +1,6 @@
 import unittest
+from itertools import count
+from unittest.mock import patch
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -53,6 +55,39 @@ def manifest(**overrides):
 
 
 class HistoricalResearchContractTests(unittest.TestCase):
+    def test_validate_observations_bounds_unbounded_iterables_during_consumption(self):
+        consumed = []
+
+        def endless():
+            for index in count():
+                consumed.append(index)
+                yield obs(1, token=f"token-{index}")
+
+        with patch("paper_factory.research.MAX_RESEARCH_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchValidationError, "observation budget"):
+                validate_observations(endless(), dataset_as_of=dt(8))
+        self.assertEqual(consumed, [0, 1, 2, 3])
+
+    def test_direct_research_split_bounds_each_partition_during_consumption(self):
+        consumed = []
+
+        def endless():
+            for index in count():
+                consumed.append(index)
+                yield obs(1, token=f"token-{index}")
+
+        with patch("paper_factory.research.MAX_RESEARCH_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchValidationError, "observation budget"):
+                ResearchSplit(training=endless(), out_of_sample=[obs(5)])
+        self.assertEqual(consumed, [0, 1, 2, 3])
+
+    def test_observation_budget_accepts_exact_limit(self):
+        rows = [obs(1), obs(2), obs(3)]
+        with patch("paper_factory.research.MAX_RESEARCH_OBSERVATIONS", 3):
+            self.assertEqual(
+                validate_observations(rows, dataset_as_of=dt(8)), tuple(rows)
+            )
+
     def test_research_split_detaches_input_lists_and_mutated_observations(self):
         training_row = obs(1)
         oos_row = obs(5)
