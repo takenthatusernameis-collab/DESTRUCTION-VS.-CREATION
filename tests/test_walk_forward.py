@@ -496,7 +496,7 @@ class WalkForwardTests(unittest.TestCase):
                     "UPDATE experiments SET result_json=? WHERE experiment_id=?",
                     (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
                 )
-            with self.assertRaisesRegex(WalkForwardError, "does not reconcile"):
+            with self.assertRaisesRegex(WalkForwardError, "accounting invariants"):
                 store.load(p.experiment_id)
             self.assertFalse(store.integrity_check())
 
