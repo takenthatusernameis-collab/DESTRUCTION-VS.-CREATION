@@ -156,7 +156,7 @@ class GammaAuditTests(unittest.TestCase):
             (
                 "unpaired telemetry fields",
                 lambda payload: payload.pop("request_attempts"),
-                ("fields must appear together",),
+                ("fields must be supplied together",),
             ),
         ]
         for label, change, expected_errors in mutations:
