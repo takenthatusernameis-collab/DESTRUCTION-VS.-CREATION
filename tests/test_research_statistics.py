@@ -106,6 +106,16 @@ class MultipleTestingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
                     adjust_p_values({"a": D("0.1")}, method=method)
 
+    def test_method_subclasses_are_rejected_before_overridden_hashing(self):
+        class DeceptiveMethod(str):
+            def __hash__(self):
+                raise AssertionError("method subclass hash must not be called")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
+            adjust_p_values(
+                {"a": D("0.1")}, method=DeceptiveMethod("holm")
+            )
+
     def test_unbounded_hypothesis_iterable_is_stopped_at_observation_budget(self):
         consumed = []
         def endless():
