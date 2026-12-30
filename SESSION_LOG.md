@@ -3153,3 +3153,12 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Safety:** no Gamma scanner/parser path, workflow schedule, dispatch, rerun, cancellation, workflow control, CLOB integration, authenticated access, wallet/signing, order submission, paper position or paper exposure was changed. PRs #70 and #71 remain closed; #67 remains isolated while the Gamma run is active. Catalogue acceptance remains NOT_ESTABLISHED.
 - **Next action:** verify exact-head CI after the README and this handoff update; continue observing the same Gamma run to terminal and independently inspect its snapshot/cache/artifacts and all eight partition/provenance/identity/reconciliation gates. Do not edit frozen scanner paths while the run is active.
 
+
+
+## 2026-12-30 18:56 UTC — exact-main verification after README and handoff updates
+
+- Final source/test main SHA `17ba8ad69654c3e790077e55fe4d55c66e8166c000756f5631e7d38c450d27e5` passed exact-head Foundation run [`52817624235`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52817624235): compilation passed and **428 unit tests passed**.
+- README verification update commit `1c2803095b2dfc2bebfa5455da6e137fd9ac591437df80e51dd42ee2aeb88e57` and this handoff update were present on main SHA `f00f6136089f27ce5c493e3fe373600e512e60795268bad2dddbd85ddc0f40ff`. Exact-head Foundation run [`52817928929`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52817928929) also passed compilation and **428 unit tests** on that exact SHA.
+- The latest confirmed main at this verification was `f00f6136089f27ce5c493e3fe373600e512e60795268bad2dddbd85ddc0f40ff`. The current test suite contains 428 tests, including 20 deterministic backtest regressions.
+- Gamma run [`52732513057`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52732513057) remains in progress with no artifact at the latest inventory. The measured single-partition sample is documented in issue #11; catalogue acceptance remains NOT_ESTABLISHED. No scanner paths or workflow controls were changed.
+- **Next action:** continue observing the same Gamma run to terminal and independently inspect any resulting snapshot/artifact against all eight acceptance partitions. Do not dispatch, rerun, cancel, or alter workflow controls; do not begin CLOB integration or paper exposure before the complete catalogue gate passes.
