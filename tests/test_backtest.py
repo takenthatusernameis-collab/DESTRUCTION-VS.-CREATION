@@ -202,6 +202,35 @@ class DeterministicBacktestTests(unittest.TestCase):
         with self.assertRaisesRegex(BacktestError, "cannot precede resolved_at"):
             resolution(3, available_day=2)
 
+    def test_post_resolution_observations_are_rejected_instead_of_silently_ignored(self):
+        with self.assertRaisesRegex(BacktestError, "observation observed_at cannot be at or after"):
+            run_backtest(
+                manifest=manifest(),
+                observations=[observation(1), observation(3, "0.9")],
+                strategy=FixedTarget({}), config=config(),
+                resolutions=[resolution(2, available_day=4)],
+            )
+
+    def test_post_resolution_execution_quotes_are_rejected(self):
+        with self.assertRaisesRegex(BacktestError, "execution quote observed_at cannot be at or after"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(),
+                quotes=[quote(3)],
+                resolutions=[resolution(2, available_day=4)],
+            )
+
+    def test_pre_resolution_observation_may_arrive_after_resolution_without_leaking(self):
+        late = observation(1, "0.5", available_day=3)
+        strategy = FixedTarget({})
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1), late],
+            strategy=strategy, config=config(),
+            resolutions=[resolution(2, available_day=4)],
+        )
+        self.assertEqual(strategy.contexts, [])
+        self.assertEqual(result.ending_cash, D("100"))
+
     def test_resolution_at_decision_timestamp_prevents_trade(self):
         strategy = FixedTarget(lambda c: {"yes": D("1")} if c.decision_at == dt(2) else {})
         result = run_backtest(
