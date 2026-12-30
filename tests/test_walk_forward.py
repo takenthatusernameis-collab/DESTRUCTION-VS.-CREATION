@@ -79,6 +79,7 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(result.folds[0].oos_min_observed_at, dt(4))
 
     def test_training_callback_never_receives_oos_and_fold_reconciles(self):
+        p = protocol()
         seen = []
         def fit(training, fold):
             seen.append((training, fold))
@@ -86,7 +87,7 @@ class WalkForwardTests(unittest.TestCase):
             return FixedStrategy()
 
         result = run_walk_forward(
-            protocol=protocol(), observations=[obs(1), obs(2, "0.5")],
+            protocol=p, observations=[obs(1), obs(2, "0.5")],
             strategy_factory=fit,
             resolutions=[Resolution("m1", "yes", dt(3), dt(3), D("1"), "r1", "fixture", "resolution-1")],
         )
@@ -98,7 +99,19 @@ class WalkForwardTests(unittest.TestCase):
         self.assertFalse(result.promotion_eligible)
         self.assertEqual(result.compounded_oos_return, D("0.00484900"))
         self.assertEqual(result.mean_fold_return, D("0.00484900"))
-        self.assertTrue(fold.as_dict()["backtest"]["accounting_reconciled"])
+        backtest = fold.as_dict()["backtest"]
+        self.assertTrue(backtest["accounting_reconciled"])
+        self.assertEqual(backtest["schema_version"], 2)
+        self.assertEqual(backtest["settlement_cash"], "1")
+        self.assertEqual(backtest["settlement_realized_pnl"], "0.5")
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            self.assertTrue(store.save(p, result))
+            loaded = store.load(p.experiment_id)
+            self.assertEqual(loaded["result"], result.as_dict())
+            persisted_backtest = loaded["result"]["folds"][0]["backtest"]
+            self.assertEqual(persisted_backtest["settlement_cash"], "1")
+            self.assertEqual(persisted_backtest["settlement_realized_pnl"], "0.5")
 
     def test_strategy_factory_cannot_mutate_validated_protocol_fold(self):
         frozen = protocol()
