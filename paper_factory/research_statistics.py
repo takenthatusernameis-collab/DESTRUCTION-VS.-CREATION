@@ -207,13 +207,15 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
     # significant places when added to one). This also preserves finite
     # products and sums; non-terminating divisions use a fixed rounding rule.
     nonzero = [value for value in values if value]
-    # The coefficient-digit sum bounds exact products. The global
-    # adjusted-exponent/exponent span separately bounds exact sums when folds
-    # have very different scales (for example 1E+100 and 1E-100).
-    product_precision = sum(
-        max(0, value.adjusted()) - min(0, value.as_tuple().exponent) + 1
-        for value in nonzero
-    ) + 2
+    # The compounded factor is (1 + return), whose exact coefficient may
+    # gain a carry digit. Bound products from those factor widths, not from
+    # the narrower input-return widths.
+    factor_widths = [
+        1 if value == 0 or value == Decimal(-1) else
+        max(0, value.adjusted()) - min(0, value.as_tuple().exponent) + 2
+        for value in values
+    ]
+    product_precision = sum(factor_widths) + 2
     sum_precision = (
         max([0, *(value.adjusted() for value in nonzero)])
         - min([0, *(value.as_tuple().exponent for value in nonzero)])
@@ -225,18 +227,18 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
         median = ordered[middle] if count % 2 else (
             ordered[middle - 1] + ordered[middle]
         ) / Decimal(2)
-        compounded_factor = Decimal(1)
-        for value in values:
-            compounded_factor *= Decimal(1) + value
-        compounded_return = compounded_factor - Decimal(1)
-        loo = []
-        if count >= 2:
-            for omitted in range(count):
-                factor = Decimal(1)
-                for index, value in enumerate(values):
-                    if index != omitted:
-                        factor *= Decimal(1) + value
-                loo.append(factor - Decimal(1))
+        factors = [Decimal(1) + value for value in values]
+        prefix = [Decimal(1)]
+        for factor in factors:
+            prefix.append(prefix[-1] * factor)
+        suffix = [Decimal(1)] * (count + 1)
+        for index in range(count - 1, -1, -1):
+            suffix[index] = factors[index] * suffix[index + 1]
+        compounded_return = prefix[-1] - Decimal(1)
+        loo = [
+            prefix[index] * suffix[index + 1] - Decimal(1)
+            for index in range(count)
+        ] if count >= 2 else []
         positive = sum(value > 0 for value in values)
         total_return = sum(values, Decimal(0))
         # Preserve the established 50-digit HALF_EVEN contract for repeating
