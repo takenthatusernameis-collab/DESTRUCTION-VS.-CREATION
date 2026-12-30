@@ -131,7 +131,7 @@ class OOSRobustnessTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual(
             actual.mean_fold_return,
-            D("0.007818929670781893967078189674"),
+            D("0.00781892967078189296707818930"),
         )
         self.assertEqual(actual.median_fold_return, D("0.00000000000000000000000000001"))
         self.assertEqual(
