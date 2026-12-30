@@ -563,8 +563,8 @@ class ImmutableExperimentStore:
         return True
 
     @staticmethod
-    def _canonical_json(value: object) -> str:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    def _canonical_json(value: object, *, ensure_ascii: bool = True) -> str:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=ensure_ascii)
 
     @staticmethod
     def _parse_timestamp(value: object, field: str) -> datetime:
@@ -675,7 +675,7 @@ class ImmutableExperimentStore:
                 oos_min_observed_at=cls._parse_timestamp(raw["oos_min_observed_at"], "oos_min_observed_at"),
                 oos_max_observed_at=cls._parse_timestamp(raw["oos_max_observed_at"], "oos_max_observed_at"),
                 oos_late_arrivals=raw["oos_late_arrivals"],
-                result_json=cls._canonical_json(raw["backtest"]),
+                result_json=cls._canonical_json(raw["backtest"], ensure_ascii=False),
             ))
         try:
             result = WalkForwardResult(
@@ -712,7 +712,7 @@ class ImmutableExperimentStore:
         protocol = self._decode_protocol(protocol_payload)
         if protocol.experiment_id != experiment_id:
             raise WalkForwardError("stored protocol experiment identity mismatch")
-        if self._canonical_json(result_payload) != result_json:
+        if self._canonical_json(result_payload, ensure_ascii=False) != result_json:
             raise WalkForwardError("stored result JSON is not canonical")
         result = self._decode_result(result_payload, protocol)
         if result.protocol_sha256 != digest:
