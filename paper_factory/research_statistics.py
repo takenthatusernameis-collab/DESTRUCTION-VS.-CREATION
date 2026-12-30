@@ -130,12 +130,16 @@ def adjust_p_values(
             raise ResearchStatisticsError(pair_error)
         if not isinstance(hypothesis_id, str):
             raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
-        total_hypothesis_id_chars += len(hypothesis_id)
+        # Use base-str operations: subclasses can override __len__, isspace and
+        # __hash__, otherwise bypassing the budget or making validation unbounded.
+        hypothesis_id_length = str.__len__(hypothesis_id)
+        total_hypothesis_id_chars += hypothesis_id_length
         if total_hypothesis_id_chars > MAX_TOTAL_HYPOTHESIS_ID_CHARS:
             raise ResearchStatisticsError(
                 "multiple-testing input exceeds supported hypothesis ID character budget"
             )
-        if not hypothesis_id or hypothesis_id.isspace():
+        hypothesis_id = str.__str__(hypothesis_id)
+        if not hypothesis_id or str.isspace(hypothesis_id):
             raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
         if hypothesis_id in seen:
             raise ResearchStatisticsError("hypothesis IDs must be unique")
