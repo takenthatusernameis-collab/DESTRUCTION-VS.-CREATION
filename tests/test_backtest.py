@@ -275,19 +275,29 @@ class DeterministicBacktestTests(unittest.TestCase):
 
     def test_observations_inside_manifest_embargo_are_rejected(self):
         embargoed = replace(manifest(), embargo=timedelta(days=1))
+        embargo_end = embargoed.decision_cutoff + embargoed.embargo
+        just_before_boundary = replace(
+            observation(1),
+            observed_at=embargo_end - timedelta(microseconds=1),
+            available_at=embargo_end - timedelta(microseconds=1),
+        )
         with self.assertRaisesRegex(BacktestError, "precedes manifest embargo end"):
             run_backtest(
-                manifest=embargoed, observations=[observation(1)],
+                manifest=embargoed, observations=[just_before_boundary],
                 strategy=FixedTarget({}), config=config(),
             )
 
     def test_observations_at_manifest_embargo_end_are_allowed(self):
         embargoed = replace(manifest(), embargo=timedelta(days=1))
+        embargo_end = embargoed.decision_cutoff + embargoed.embargo
+        at_boundary = replace(
+            observation(1), observed_at=embargo_end, available_at=embargo_end,
+        )
         result = run_backtest(
-            manifest=embargoed, observations=[observation(2)],
+            manifest=embargoed, observations=[at_boundary],
             strategy=FixedTarget({}), config=config(),
         )
-        self.assertEqual(result.equity_curve[0][0], dt(2))
+        self.assertEqual(result.equity_curve[0][0], embargo_end)
         self.assertTrue(result.accounting_reconciled)
 
     def test_observations_unavailable_after_oos_end_are_rejected(self):
