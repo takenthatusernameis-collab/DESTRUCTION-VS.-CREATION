@@ -277,6 +277,30 @@ class WalkForwardTests(unittest.TestCase):
                 backtest_config=BacktestConfig(D("100"), D("0.02"), D("0.02")),
             )
 
+    def test_backtest_configuration_cannot_override_quote_freshness(self):
+        with self.assertRaisesRegex(WalkForwardError, "assumptions must match"):
+            run_walk_forward(
+                protocol=protocol(),
+                observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+                backtest_config=BacktestConfig(
+                    D("100"), D("0.01"), D("0.02"),
+                    max_quote_age=timedelta(seconds=1),
+                ),
+            )
+
+    def test_backtest_configuration_cannot_override_executable_evidence_gate(self):
+        with self.assertRaisesRegex(WalkForwardError, "assumptions must match"):
+            run_walk_forward(
+                protocol=protocol(),
+                observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+                backtest_config=BacktestConfig(
+                    D("100"), D("0.01"), D("0.02"),
+                    require_executable=True,
+                ),
+            )
+
     def test_identical_replay_is_byte_identical_and_store_is_idempotent(self):
         p = protocol()
         kwargs = dict(protocol=p, observations=[obs(1), obs(2)],
