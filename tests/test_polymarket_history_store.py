@@ -112,6 +112,7 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
             {"terminal_cursor_reached": 1},
             {"response_hashes": list(self.hashes)},
             {"cursor_chain": ["opaque-next"]},
+            {"cursor_chain": (["unhashable-cursor"],)},
             {"request_parameters": list(self.coverage.request_parameters)},
             {"request_parameters": (("interval", "1d"), ("interval", "1w"))},
             {"request_parameters": (("interval", "1d"),)},
