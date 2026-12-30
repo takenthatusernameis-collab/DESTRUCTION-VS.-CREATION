@@ -301,9 +301,23 @@ def run_walk_forward(
             raise WalkForwardError(f"fold {fold.fold_id}: train/OOS overlap")
         if max(r.available_at for r in training) > fold.training_cutoff:
             raise WalkForwardError(f"fold {fold.fold_id}: training availability leakage")
-        # Give user strategy code a detached fold value. Frozen dataclasses can
-        # still be altered with object.__setattr__; never expose the validated
-        # protocol's own fold because it is used below for execution and hashing.
+        # Strategy code is an untrusted extension boundary. Frozen observation
+        # dataclasses can still be altered with object.__setattr__; never expose
+        # the validated rows reused by later folds to the fitting callback.
+        callback_training = tuple(
+            HistoricalObservation(
+                market_id=row.market_id,
+                token_id=row.token_id,
+                observed_at=row.observed_at,
+                available_at=row.available_at,
+                price=row.price,
+                source=row.source,
+                source_hash=row.source_hash,
+                resolved=row.resolved,
+            )
+            for row in training
+        )
+        # Give user strategy code a detached fold value for the same reason.
         callback_fold = WalkForwardFold(
             fold_id=fold.fold_id,
             training_cutoff=fold.training_cutoff,
@@ -312,7 +326,7 @@ def run_walk_forward(
             embargo=fold.embargo,
         )
         # No OOS rows, quotes or resolutions are passed to the fitting callback.
-        strategy = strategy_factory(training, callback_fold)
+        strategy = strategy_factory(callback_training, callback_fold)
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
