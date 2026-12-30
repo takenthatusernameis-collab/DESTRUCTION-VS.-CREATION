@@ -247,9 +247,11 @@ def run_backtest(
 
     Decisions occur only when new observations become available. At a shared
     timestamp, resolutions are applied before strategy decisions. The strategy
-    receives only rows observed and available by that timestamp. Missing
-    executable quotes either fail closed (require_executable=True) or use a
-    clearly classified chart-mark execution with the configured slippage.
+    receives only rows observed and available by that timestamp. The
+    simulation is bounded by manifest.oos_end; resolution payouts disclosed
+    after the OOS horizon are not credited to that OOS result. Missing
+    executable quotes either fail closed (require_executable=True) or use
+    clearly classified chart-mark execution with configured slippage.
     """
     for name in ("experiment_id", "strategy_version", "dataset_id"):
         value = getattr(manifest, name, None)
@@ -258,9 +260,9 @@ def run_backtest(
     rows = tuple(observations)
     if not rows:
         raise BacktestError("observations are empty")
-    as_of = max(row.available_at for row in rows)
+    _aware(manifest.oos_end, "manifest oos_end")
     try:
-        rows = validate_observations(rows, dataset_as_of=as_of)
+        rows = validate_observations(rows, dataset_as_of=manifest.oos_end)
     except ResearchValidationError as exc:
         raise BacktestError(str(exc)) from exc
 
@@ -295,9 +297,13 @@ def run_backtest(
 
     decision_times = {row.available_at for row in rows}
     timeline = sorted(
-        decision_times
-        | {item.resolved_at for item in resolution_rows}
-        | {item.available_at for item in resolution_rows}
+        timestamp for timestamp in (
+            decision_times
+            | {item.resolved_at for item in resolution_rows}
+            | {item.available_at for item in resolution_rows}
+            | {manifest.oos_end}
+        )
+        if timestamp <= manifest.oos_end
     )
     latest: dict[str, HistoricalObservation] = {}
     positions: dict[str, Decimal] = {}

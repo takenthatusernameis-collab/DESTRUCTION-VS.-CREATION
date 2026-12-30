@@ -178,7 +178,8 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertIn("yes", strategy.contexts[-1].latest_by_token)
         self.assertEqual(strategy.contexts[-1].cash, D("99.495"))
         self.assertEqual(strategy.contexts[-1].positions, {"yes": D("1")})
-        self.assertEqual(result.equity_curve[-2], (dt(3), D("99.995")))
+        self.assertIn((dt(3), D("99.995")), result.equity_curve)
+        self.assertEqual(result.equity_curve[-1], (dt(5), D("100.495")))
         self.assertEqual(result.ending_cash, D("100.495"))
         self.assertEqual(result.settled_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
@@ -201,6 +202,35 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.unfilled_orders[0]["reason"], "market_resolved")
         self.assertEqual(result.settled_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
+
+    def test_resolution_payout_after_oos_end_is_excluded_from_oos_result(self):
+        strategy = FixedTarget(
+            lambda c: {"yes": D("1")} if c.decision_at == dt(1) else {}
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1, "0.5"), observation(3, "0.6", token="no")],
+            strategy=strategy,
+            config=config(slippage_rate=D("0")),
+            resolutions=[resolution(4, available_day=6)],
+        )
+        # The token is locked at resolution, but its later-disclosed payout
+        # must not leak into a backtest whose OOS horizon ends on day 5.
+        self.assertEqual(result.equity_curve[-1][0], dt(5))
+        self.assertEqual(result.ending_cash, D("99.495"))
+        self.assertEqual(result.ending_equity, D("99.995"))
+        self.assertEqual(result.settled_inventory, {})
+        self.assertEqual(result.unresolved_inventory, {"yes": D("1")})
+        self.assertTrue(result.accounting_reconciled)
+
+    def test_observations_unavailable_after_oos_end_are_rejected(self):
+        with self.assertRaisesRegex(BacktestError, "not available at dataset_as_of"):
+            run_backtest(
+                manifest=manifest(),
+                observations=[observation(6)],
+                strategy=FixedTarget({"yes": D("1")}),
+                config=config(),
+            )
 
     def test_resolution_information_cannot_precede_actual_resolution(self):
         with self.assertRaisesRegex(BacktestError, "cannot precede resolved_at"):
