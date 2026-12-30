@@ -172,7 +172,33 @@ class MultipleTestingTests(unittest.TestCase):
                 raise AssertionError("subclass isspace must not be used")
 
         result = adjust_p_values([(DeceptiveId("candidate"), D("0.1"))], method="holm")
-        self.assertIn("candidate", result)
+        self.assertEqual(result.results[0].hypothesis_id, "candidate")
+
+    def test_decimal_subclasses_are_rejected_before_overridden_methods(self):
+        class DeceptiveDecimal(Decimal):
+            def is_finite(self):
+                raise AssertionError("subclass is_finite must not be called")
+
+            def as_tuple(self):
+                raise AssertionError("subclass as_tuple must not be called")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "exact finite Decimal"):
+            adjust_p_values({"candidate": DeceptiveDecimal("0.1")}, method="holm")
+        with self.assertRaisesRegex(ResearchStatisticsError, "exact finite Decimal"):
+            summarize_oos_robustness([DeceptiveDecimal("0.1")])
+
+    def test_family_size_integer_subclasses_are_rejected_before_overrides(self):
+        class DeceptiveInt(int):
+            def __str__(self):
+                raise AssertionError("subclass str must not be called")
+
+            def __lt__(self, other):
+                raise AssertionError("subclass comparison must not be called")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "family_size must"):
+            adjust_p_values(
+                {"candidate": D("0.1")}, method="holm", family_size=DeceptiveInt(1)
+            )
 
     def test_hypothesis_id_character_budget_is_aggregate(self):
         consumed = []
