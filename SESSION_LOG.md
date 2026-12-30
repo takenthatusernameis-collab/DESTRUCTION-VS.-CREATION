@@ -2364,3 +2364,19 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 3. After CI/branch activity settles, obtain two consecutive complete paginated Actions inventories with identical `total_count`, page-count vector and unique-ID count; require zero duplicates and no queued/active Gamma ingestion run.
 4. Red-team the complete PR diff and mergeability against live main. Merge PR #57 only after exact-head CI and stable no-overlap inventory pass; independently verify the merge commit and main head.
 5. Follow the naturally triggered Gamma run and reconcile scan, snapshot, cache, primary artifact, audit and report outcomes separately. Keep issue #11 open and catalogue acceptance **NOT_ESTABLISHED** until a materialized snapshot independently passes all eight partition, provenance, typed-identity, reconciliation, conflict/orphan, SQLite integrity/FK and completion-flag gates.
+
+
+## 2026-12-30 00:36 UTC — latest exact-head regression verification
+
+- Canonical PR #57 exact head `0d3d98fb7053d12a009f44de0707d5f236f3312f55c4bc8ac8cc5fe3b6c3507d` passed Foundation CI run [#52647099157](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52647099157): source/test compilation succeeded and all **393 tests** passed in 2.983 seconds.
+- The latest regression addition distinguishes a completed-but-rejected audit report from an audit execution exception. Exact-head tests cover scan failure after primary preservation, audit exception/rejection, report-upload failure, cancellation, missing primary artifact, malformed receipt, missing-artifact CLI report, immutable primary inputs and workflow contract.
+- PR #57 remains the only canonical open implementation lane; PR #55 and PR #56 are closed unmerged as superseded. Current base remains main SHA `c53eb570915559491aba64330d309332689a18d3935045eae496ab3efb72af44`. No merge or main push has occurred.
+- The audit job remains unconditional with `needs: ingest`; it downloads only the current run/attempt-named primary artifact, audits the immutable snapshot plus manifest, and uploads a separate optional report. Existing schedule, trigger set, concurrency, permissions, runner, cache controls, response ceiling, 350-minute scan cap and 355-minute ingest cap remain unchanged. No custom audit timeout was added.
+- No real GitHub-hosted runner cancellation or artifact-service failure was simulated. The earlier primary artifact remains unmaterialized; live catalogue acceptance is **NOT_ESTABLISHED**. No CLOB integration, authenticated access, wallet/signing, orders, trading or paper exposure is enabled.
+
+### Next action
+
+1. Reconcile two consecutive full paginated Actions inventories after this documentation commit. Require identical page counts and total_count, returned-record count equal to total_count, unique IDs equal to record count, zero duplicates, and no active/queued Gamma ingestion run.
+2. Re-fetch the exact latest PR #57 head, full compare, mergeability and exact-head Foundation CI. If all remain green and no Gamma run is active/queued, merge with an expected-head SHA.
+3. Verify resulting main SHA and main-head Foundation CI; follow the naturally triggered Gamma run only. Inspect both primary and independent audit artifact inventories. Do not dispatch/rerun/cancel or start a duplicate.
+4. Keep issue #11 open and catalogue acceptance **NOT_ESTABLISHED** until the primary artifact is materialized and independently passes all eight partition, cursor/provenance, typed-identity, reconciliation, conflict/orphan, SQLite integrity/FK and completion-flag gates.
