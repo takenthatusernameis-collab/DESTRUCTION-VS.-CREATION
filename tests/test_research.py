@@ -332,5 +332,42 @@ class HistoricalResearchContractTests(unittest.TestCase):
         self.assertFalse(replace(evidence, costs_included=1).eligible_for_forward_testing())
 
 
+    def test_hostile_observation_iterator_failures_are_normalized(self):
+        class BrokenConstruction:
+            def __iter__(self):
+                raise RuntimeError("private iterator construction detail")
+
+        class BrokenAdvance:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise RuntimeError("private iterator advancement detail")
+
+        cases = (
+            (BrokenConstruction(), "must be iterable"),
+            (BrokenAdvance(), "iteration failed"),
+        )
+        for supplied, expected in cases:
+            with self.subTest(error=expected):
+                with self.assertRaisesRegex(
+                    ResearchValidationError, expected
+                ) as caught:
+                    validate_observations(supplied, dataset_as_of=dt(8))
+                self.assertNotIn("private iterator", str(caught.exception))
+
+        split_cases = (
+            (BrokenConstruction(), "training must be iterable"),
+            (BrokenAdvance(), "training iteration failed"),
+        )
+        for supplied, expected in split_cases:
+            with self.subTest(split_error=expected):
+                with self.assertRaisesRegex(
+                    ResearchValidationError, expected
+                ) as caught:
+                    ResearchSplit(training=supplied, out_of_sample=[obs(5)])
+                self.assertNotIn("private iterator", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
