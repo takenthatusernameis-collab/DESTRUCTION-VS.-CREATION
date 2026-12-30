@@ -891,8 +891,9 @@ class GammaDiscoveryStore:
             "database_available": True,
             "progress_only": True,
             "checkpoint_validation_scope": (
-                "JSON syntax, scalar fields, partition identity and normalized ledger counts; "
-                "not full page-hash/cursor-chain or cross-partition identity audit"
+                "JSON syntax, scalar fields and partition identity only; not full checkpoint, "
+                "page-hash/cursor-chain or persisted rejection-ledger reconciliation, "
+                "or cross-partition identity audit"
             ),
             "partition_count": len(partitions),
             "present_partition_count": present_count,
