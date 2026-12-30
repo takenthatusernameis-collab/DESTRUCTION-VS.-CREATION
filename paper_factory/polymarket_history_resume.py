@@ -128,8 +128,9 @@ class PriceHistoryCheckpointStore:
                     or any(not isinstance(cursor, str) or not cursor for cursor in cursor_chain)
                     or len(set(cursor_chain)) != len(cursor_chain)):
                 raise ValueError("invalid cursor chain")
-            if type(run["page_count"]) is not int or run["page_count"] != len(pages):
-                raise ValueError("page count mismatch")
+            if (run["status"] not in {"running", "complete"}
+                    or type(run["page_count"]) is not int or run["page_count"] != len(pages)):
+                raise ValueError("checkpoint status/page count mismatch")
             if type(run["point_count"]) is not int or run["point_count"] != len(points):
                 raise ValueError("point count mismatch")
             if run["token_id"] != query.token_id:
@@ -220,13 +221,8 @@ class PriceHistoryCheckpointStore:
             "point_count": run["point_count"],
             "first_timestamp": run["first_timestamp"],
             "last_timestamp": run["last_timestamp"],
-            "pages": tuple(dict(row) for row in pages),
-            "points": tuple(PriceHistoryPoint(
-                query.token_id, row["timestamp"], Decimal(row["price"]),
-                row["resolution_seconds"],
-                datetime.fromisoformat(row["retrieved_at"]),
-                row["response_sha256"], row["page_index"],
-            ) for row in points),
+            "pages": tuple(restored_pages),
+            "points": tuple(restored_points),
         }
 
     def append_page(
