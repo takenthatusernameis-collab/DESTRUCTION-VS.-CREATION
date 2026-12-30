@@ -49,6 +49,34 @@ class FixedStrategy:
 
 
 class WalkForwardTests(unittest.TestCase):
+
+    def test_resolved_observations_are_excluded_from_training_and_oos(self):
+        fold = WalkForwardFold("fold-1", dt(2), dt(3), dt(4), timedelta(0))
+        fitted_rows = []
+
+        def fit(training, _fold):
+            fitted_rows.extend(training)
+            return FixedStrategy()
+
+        result = run_walk_forward(
+            protocol=protocol(folds=(fold,)),
+            observations=[
+                obs(1),
+                replace(obs(2), resolved=True),
+                replace(obs(3), resolved=True),
+                obs(4),
+            ],
+            strategy_factory=fit,
+        )
+
+        self.assertEqual([(row.observed_at, row.resolved) for row in fitted_rows],
+                         [(dt(1), False)])
+        self.assertEqual(
+            (result.folds[0].training_observations, result.folds[0].oos_observations),
+            (1, 1),
+        )
+        self.assertEqual(result.folds[0].oos_min_observed_at, dt(4))
+
     def test_training_callback_never_receives_oos_and_fold_reconciles(self):
         seen = []
         def fit(training, fold):

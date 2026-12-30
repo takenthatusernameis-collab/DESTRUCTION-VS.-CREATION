@@ -211,14 +211,16 @@ def run_walk_forward(
     for fold in protocol.folds:
         training = tuple(
             r for r in rows
-            if r.observed_at <= fold.training_cutoff
+            if not r.resolved
+            and r.observed_at <= fold.training_cutoff
             and r.available_at <= fold.training_cutoff
             and is_pre_resolution(r.token_id, r.observed_at)
         )
         embargo_end = fold.training_cutoff + fold.embargo
         oos = tuple(
             r for r in rows
-            if fold.oos_start <= r.observed_at <= fold.oos_end
+            if not r.resolved
+            and fold.oos_start <= r.observed_at <= fold.oos_end
             and r.observed_at >= embargo_end
             and r.available_at <= fold.oos_end
             and is_pre_resolution(r.token_id, r.observed_at)
@@ -320,7 +322,7 @@ def _validate_result_for_protocol(
         for stamp in stamps:
             if not isinstance(stamp, datetime) or stamp.tzinfo is None or stamp.utcoffset() is None:
                 raise WalkForwardError(f"fold {spec.fold_id}: result timestamps must be timezone-aware")
-        if (evaluation.training_max_available_at < evaluation.training_max_observed_at):
+        if evaluation.training_max_available_at < evaluation.training_max_observed_at:
             raise WalkForwardError(f"fold {spec.fold_id}: training availability precedes observations")
         if (evaluation.training_max_observed_at > spec.training_cutoff
                 or evaluation.training_max_available_at > spec.training_cutoff):
