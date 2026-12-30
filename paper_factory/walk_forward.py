@@ -103,6 +103,50 @@ class WalkForwardProtocol:
             raise WalkForwardError("require_executable must be boolean")
 
 
+def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
+    """Reconstruct the complete frozen protocol at each execution/persistence boundary.
+
+    Frozen dataclasses are shallow and can be altered after construction (or
+    reconstructed from untrusted serialized state). Revalidate both the outer
+    protocol and every nested fold before using its dates or hashing its identity.
+    """
+    if type(protocol) is not WalkForwardProtocol:
+        raise WalkForwardError("protocol must be a WalkForwardProtocol instance")
+    try:
+        folds = tuple(
+            WalkForwardFold(
+                fold_id=fold.fold_id,
+                training_cutoff=fold.training_cutoff,
+                oos_start=fold.oos_start,
+                oos_end=fold.oos_end,
+                embargo=fold.embargo,
+            )
+            for fold in protocol.folds
+            if type(fold) is WalkForwardFold
+        )
+        if len(folds) != len(protocol.folds):
+            raise WalkForwardError("protocol folds must contain only WalkForwardFold instances")
+        return WalkForwardProtocol(
+            experiment_id=protocol.experiment_id,
+            hypothesis=protocol.hypothesis,
+            dataset_id=protocol.dataset_id,
+            strategy_family=protocol.strategy_family,
+            folds=folds,
+            initial_cash=protocol.initial_cash,
+            fee_rate=protocol.fee_rate,
+            slippage_rate=protocol.slippage_rate,
+            min_training_observations=protocol.min_training_observations,
+            min_oos_observations=protocol.min_oos_observations,
+            max_quote_age=protocol.max_quote_age,
+            require_executable=protocol.require_executable,
+            hypotheses_tested=protocol.hypotheses_tested,
+        )
+    except WalkForwardError:
+        raise
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise WalkForwardError("protocol fields violate the frozen walk-forward contract") from exc
+
+
 def _stamp(value: datetime) -> str:
     return value.isoformat()
 
@@ -189,6 +233,7 @@ def run_walk_forward(
     resolutions: Sequence[Resolution] = (),
 ) -> WalkForwardResult:
     """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
+    protocol = _validated_protocol(protocol)
     rows = tuple(observations)
     if not rows:
         raise WalkForwardError("dataset is empty")
@@ -403,6 +448,7 @@ class ImmutableExperimentStore:
         return db
 
     def save(self, protocol: WalkForwardProtocol, result: WalkForwardResult) -> bool:
+        protocol = _validated_protocol(protocol)
         if result.experiment_id != protocol.experiment_id:
             raise WalkForwardError("result/protocol experiment identity mismatch")
         pjson = json.dumps(protocol_dict(protocol), sort_keys=True, separators=(",", ":"))
