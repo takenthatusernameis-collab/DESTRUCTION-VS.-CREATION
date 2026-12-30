@@ -4048,7 +4048,7 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Next action:** continue the existing issue #11 Gamma recovery only after its current run becomes terminal; independently inspect the resulting snapshot/artifact and all catalogue acceptance evidence before CLOB or paper-account work.
 
 
-## 2026-12-31 00:2x UTC — reconcile persisted backtest inventory quantities
+## 2026-12-31 — reconcile persisted backtest inventory quantities
 
 - **Starting main SHA:** `cec3c8d8fbbe9ef5b67dd8ac03dcf49340098f06992a90bc17ba3724b7a86e70`. **Implementation merge SHA:** `4393d388af54efaf6e305969e4a08457a4894673a219da00e8b1542b014f3812`. **PR:** [#173](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/173).
 - **Destruction finding:** `BacktestResult` checked cash, realized/unrealized P&L, fees, equity and fill aggregates, but did not prove that the reported unresolved plus settled token quantities equalled net buy/sell quantities in the fill ledger. A tampered inventory map could therefore survive result reconstruction.
