@@ -121,8 +121,8 @@ def _parse_point(row: Any, *, token_id: str, retrieved_at: datetime,
         raise PriceHistoryError("price-history timestamp must be positive epoch seconds")
     if type(resolution) is not int or resolution <= 0:
         raise PriceHistoryError("resolution_seconds must be a positive integer")
-    if isinstance(price_raw, bool) or not isinstance(price_raw, (str, int, float, Decimal)):
-        raise PriceHistoryError("price must be a decimal-compatible scalar")
+    if isinstance(price_raw, bool) or isinstance(price_raw, float) or not isinstance(price_raw, (str, int, Decimal)):
+        raise PriceHistoryError("price must retain exact JSON decimal precision")
     try:
         price = Decimal(str(price_raw))
     except InvalidOperation as exc:
@@ -143,6 +143,9 @@ class PolymarketPriceHistoryClient:
             timeout_seconds=timeout_seconds,
             max_response_bytes=max_response_bytes,
             opener=opener,
+            # Preserve the JSON number's original decimal digits before Decimal
+            # accounting; the default float decoder would round long prices.
+            json_parse_float=Decimal,
         )
 
     def fetch_all(self, query: PriceHistoryQuery) -> tuple[tuple[PriceHistoryPoint, ...], PriceHistoryCoverage]:
