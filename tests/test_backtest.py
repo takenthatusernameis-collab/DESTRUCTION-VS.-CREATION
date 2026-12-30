@@ -528,5 +528,30 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_completed_backtest_result_containers_are_immutable(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1, ask_size="1")],
+        )
+        original_json = result.to_json()
+        self.assertTrue(result.unfilled_orders)
+        self.assertTrue(result.provenance)
+
+        with self.assertRaises(TypeError):
+            result.unresolved_inventory["injected"] = D("1")
+        with self.assertRaises(TypeError):
+            result.settled_inventory["injected"] = D("1")
+        with self.assertRaises(TypeError):
+            result.unfilled_orders[0]["reason"] = "rewritten"
+        with self.assertRaises(TypeError):
+            result.provenance[0]["source"] = "rewritten"
+        with self.assertRaises(TypeError):
+            result.assumptions["fee_rate"] = "0"
+
+        self.assertEqual(result.to_json(), original_json)
+
 if __name__ == "__main__":
     unittest.main()
