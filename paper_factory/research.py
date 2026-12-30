@@ -101,13 +101,14 @@ class ResearchSplit:
                     f"{field_name} must be an iterable of historical observations"
                 ) from exc
             detached: list[HistoricalObservation] = []
+            partition_keys: set[tuple[str, str, datetime]] = set()
             for row in supplied:
                 if type(row) is not HistoricalObservation:
                     raise ResearchValidationError(
                         f"{field_name} must contain HistoricalObservation instances"
                     )
                 try:
-                    detached.append(HistoricalObservation(
+                    validated_row = HistoricalObservation(
                         market_id=row.market_id,
                         token_id=row.token_id,
                         observed_at=row.observed_at,
@@ -116,13 +117,24 @@ class ResearchSplit:
                         source=row.source,
                         source_hash=row.source_hash,
                         resolved=row.resolved,
-                    ))
+                    )
                 except ResearchValidationError:
                     raise
                 except (AttributeError, TypeError, ValueError, OverflowError) as exc:
                     raise ResearchValidationError(
                         f"{field_name} contains an invalid historical observation"
                     ) from exc
+                key = (
+                    validated_row.market_id,
+                    validated_row.token_id,
+                    validated_row.observed_at,
+                )
+                if key in partition_keys:
+                    raise ResearchValidationError(
+                        f"{field_name} contains duplicate observations"
+                    )
+                partition_keys.add(key)
+                detached.append(validated_row)
             if not detached:
                 raise ResearchValidationError(f"{field_name} must not be empty")
             previous: datetime | None = None
