@@ -44,11 +44,25 @@ class SnapshotRecoveryError(RegistryStoreError):
     """The SQLite commit succeeded but the JSON snapshot could not be refreshed."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class RegistryWriteResult:
-    registry: dict[str, Any]
+    """Immutable receipt whose registry view is detached on every access."""
+
+    _registry_payload: bytes
     version: str
     replayed: bool
+
+    def __init__(self, registry: Mapping[str, Any], version: str, replayed: bool) -> None:
+        # A frozen dataclass does not freeze nested dict/list values. Retain the
+        # canonical validated bytes instead, so neither the caller's input nor
+        # a returned registry view can mutate this receipt after construction.
+        object.__setattr__(self, "_registry_payload", canonical_registry_bytes(registry))
+        object.__setattr__(self, "version", version)
+        object.__setattr__(self, "replayed", replayed)
+
+    @property
+    def registry(self) -> dict[str, Any]:
+        return json.loads(self._registry_payload.decode("utf-8"))
 
 
 def canonical_registry_bytes(registry: Mapping[str, Any]) -> bytes:
