@@ -10,6 +10,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
 from .research import (
@@ -176,6 +177,20 @@ class BacktestFill:
 
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
+    def __post_init__(self) -> None:
+        """Freeze owned containers so a completed result cannot drift after creation."""
+        object.__setattr__(self, "fills", tuple(self.fills))
+        object.__setattr__(self, "equity_curve", tuple(tuple(point) for point in self.equity_curve))
+        object.__setattr__(self, "unresolved_inventory", MappingProxyType(dict(self.unresolved_inventory)))
+        object.__setattr__(self, "settled_inventory", MappingProxyType(dict(self.settled_inventory)))
+        object.__setattr__(self, "unfilled_orders", tuple(
+            MappingProxyType(dict(item)) for item in self.unfilled_orders
+        ))
+        object.__setattr__(self, "provenance", tuple(
+            MappingProxyType(dict(item)) for item in self.provenance
+        ))
+        object.__setattr__(self, "assumptions", MappingProxyType(dict(self.assumptions)))
+
     experiment_id: str
     strategy_version: str
     dataset_id: str
