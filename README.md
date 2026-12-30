@@ -716,3 +716,16 @@ The latest observed Gamma run [#52611515281](https://github.com/takenthatusernam
 ### Additional exact log evidence — 2026-12-30 02:20 UTC
 
 The scan failure was a public Gamma HTTP 500 Internal Server Error (CloudFront response), not the previously observed connection reset. The standalone snapshot log reports `integrity_check=["ok"]`, zero foreign-key violations, snapshot size **13,367,242,752 bytes**, SHA-256 `d7b603366a1733b9407c98cfae1f7453a162a65f5847bd660ad6c7bc90e9725d`, and `catalogue_acceptance="not_assessed"`. The job then completed cache save and primary artifact upload. The independent audit step was cancelled after the runner shutdown signal at 23:07:22 UTC. These exact facts supersede any generic characterization of the scan failure; they still do not establish all-eight-partition acceptance or artifact materialization.
+
+## Separate Gamma audit job — PR #55 pending
+
+PR [#55](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/55) proposes moving the independent SQLite snapshot audit to a separate GitHub Actions job. The audit job waits for ingestion to terminate, downloads only the immutable primary snapshot/manifest artifact, and publishes its own report artifact with `if: always()`. This isolates the audit from the ingestion runner's shutdown and five-minute export reserve. The existing 350-minute scan and 355-minute ingest-job caps, schedule, concurrency, permissions, response ceiling and eight-partition acceptance gate are unchanged. The audit job uses the GitHub-hosted runner's platform execution limit and adds no custom timeout, separate from the unchanged 350-minute scan and 355-minute ingest-job caps.
+
+**Pending verification:** PR #55 is unmerged. Its latest exact-head Foundation CI must pass, and the complete repository-wide Actions inventory must be available before any merge that changes the Gamma workflow. Catalogue acceptance remains **NOT_ESTABLISHED**; the prior primary artifact has not been materialized and independently audited.
+
+
+### Deterministic Gamma audit-job orchestration boundary
+
+`paper_factory/gamma_audit_orchestration.py` defines an injectable, deterministic boundary for the downstream audit job. It keeps the upstream scan conclusion, primary-artifact preservation, audit outcome and audit-report upload outcome separate. The audit is still attempted when ingestion failed or the primary artifact is unavailable; a report-upload exception cannot overwrite the primary-artifact status; and an injected cancellation after primary preservation leaves that preservation result intact. Five unit tests cover these behaviors and malformed artifact receipts.
+
+These are local orchestration-contract tests, not GitHub-hosted runner failure-injection evidence. In particular, they do not prove how GitHub behaves when an entire workflow is cancelled or a hosted runner is forcibly terminated. The separate audit job remains unmerged pending exact-head CI and review; live catalogue acceptance remains NOT_ESTABLISHED.
