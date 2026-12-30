@@ -73,6 +73,31 @@ class MultipleTestingTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchStatisticsError, "within"):
             adjust_p_values({"a": D("1.1")}, method="holm")
 
+    def test_high_precision_values_above_alpha_never_round_down_to_rejection(self):
+        # With the default Decimal precision, multiplying this 29-digit p-value
+        # by two rounds 0.100000...0002 down to exactly 0.1.
+        p_value = D("0.050000000000000000000000000001")
+        for method in ("bonferroni", "holm", "benjamini-hochberg"):
+            with self.subTest(method=method):
+                result = adjust_p_values(
+                    {"candidate": p_value}, method=method, family_size=2,
+                    alpha=D("0.1"),
+                )
+                row = result.results[0]
+                self.assertGreater(row.adjusted_p_value, D("0.1"))
+                self.assertFalse(row.reject_null)
+
+    def test_exact_alpha_boundary_remains_rejected(self):
+        for method in ("bonferroni", "holm", "benjamini-hochberg"):
+            with self.subTest(method=method):
+                result = adjust_p_values(
+                    {"candidate": D("0.05")}, method=method, family_size=2,
+                    alpha=D("0.1"),
+                )
+                row = result.results[0]
+                self.assertEqual(row.adjusted_p_value, D("0.10"))
+                self.assertTrue(row.reject_null)
+
     def test_unknown_method_rejected(self):
         with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
             adjust_p_values({"a": D("0.1")}, method="sidak")
