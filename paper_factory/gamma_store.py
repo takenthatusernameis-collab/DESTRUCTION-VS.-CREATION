@@ -625,6 +625,7 @@ class GammaDiscoveryStore:
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "source": "gamma-api.polymarket.com",
             "database_path": str(self.database_path),
+            "database_available": True,
             "progress_only": True,
             "checkpoint_validation_scope": (
                 "JSON syntax, scalar fields and partition identity only; not full checkpoint, "
