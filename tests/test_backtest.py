@@ -282,6 +282,29 @@ class DeterministicBacktestTests(unittest.TestCase):
                 config=config(),
             )
 
+    def test_execution_quotes_before_oos_start_are_rejected(self):
+        pre_oos_quote = replace(
+            quote(1), observed_at=dt(1) - timedelta(seconds=1),
+            available_at=dt(1),
+        )
+        with self.assertRaisesRegex(
+            BacktestError, "execution quote observed_at precedes manifest.oos_start"
+        ):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(), quotes=[pre_oos_quote],
+            )
+
+    def test_execution_quotes_unavailable_after_oos_end_are_rejected(self):
+        late_quote = replace(quote(2), available_at=dt(6))
+        with self.assertRaisesRegex(
+            BacktestError, "execution quote available_at exceeds manifest.oos_end"
+        ):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(), quotes=[late_quote],
+            )
+
     def test_post_resolution_observations_are_rejected(self):
         for observed_day in (2, 3):
             with self.subTest(observed_day=observed_day):
