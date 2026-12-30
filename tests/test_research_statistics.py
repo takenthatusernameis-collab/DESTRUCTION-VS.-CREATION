@@ -164,6 +164,25 @@ class OOSRobustnessTests(unittest.TestCase):
         self.assertEqual(actual.leave_one_fold_out_min_compounded_return, D("1E-100"))
         self.assertEqual(actual.leave_one_fold_out_max_compounded_return, D("1E+100"))
 
+    def test_many_carrying_return_factors_preserve_exact_compounding(self):
+        fold_count = 900
+        fold_return = D("9.999999999")
+        factor = D("10.999999999")
+        with localcontext() as context:
+            context.prec = 12000
+            expected_compounded = factor ** fold_count - D(1)
+            expected_leave_one_out = factor ** (fold_count - 1) - D(1)
+
+        with localcontext() as context:
+            context.prec = 3
+            context.rounding = ROUND_DOWN
+            result = summarize_oos_robustness([fold_return] * fold_count)
+
+        self.assertEqual(result.mean_fold_return, fold_return)
+        self.assertEqual(result.compounded_return, expected_compounded)
+        self.assertEqual(result.leave_one_fold_out_min_compounded_return, expected_leave_one_out)
+        self.assertEqual(result.leave_one_fold_out_max_compounded_return, expected_leave_one_out)
+
     def test_single_fold_has_no_leave_one_out_diagnostic(self):
         result = summarize_oos_robustness([D("0.05")])
         self.assertIsNone(result.leave_one_fold_out_min_compounded_return)
