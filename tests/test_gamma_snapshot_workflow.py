@@ -94,7 +94,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", audit)
         # The independent audit has its own bounded runner budget; the
         # existing ingestion and scan caps remain 355 and 350 minutes.
-        self.assertIn("timeout-minutes: 60", audit)
+        self.assertNotIn("timeout-minutes:", audit)
         self.assertIn("actions/download-artifact@v6", audit)
         self.assertIn("polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}", audit)
         self.assertIn("path: runtime/audit-input", audit)
@@ -111,7 +111,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", workflow)
         self.assertIn("timeout-minutes: 355", workflow)
         self.assertIn("timeout-minutes: 350", workflow)
-        self.assertEqual(audit.count("timeout-minutes:"), 1)
+        self.assertEqual(audit.count("timeout-minutes:"), 0)
         self.assertIn("max_response_bytes", Path(ROOT / "paper_factory" / "gamma_cli.py").read_text(encoding="utf-8"))
 
     def test_operational_handoff_documents_keep_acceptance_and_safety_gates_explicit(self):
