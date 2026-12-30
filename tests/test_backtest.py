@@ -290,6 +290,36 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.equity_curve[0][0], dt(2))
         self.assertTrue(result.accounting_reconciled)
 
+    def test_execution_quotes_inside_manifest_embargo_are_rejected(self):
+        embargoed = replace(manifest(), embargo=timedelta(days=1))
+        embargo_end = embargoed.decision_cutoff + embargoed.embargo
+        inside_embargo = replace(
+            quote(2), observed_at=embargo_end - timedelta(microseconds=1),
+            available_at=embargo_end,
+        )
+        with self.assertRaisesRegex(
+            BacktestError, "execution quote observed_at precedes manifest embargo end"
+        ):
+            run_backtest(
+                manifest=embargoed, observations=[observation(2)],
+                strategy=FixedTarget({}), config=config(), quotes=[inside_embargo],
+            )
+
+    def test_execution_quotes_at_manifest_embargo_end_are_allowed(self):
+        embargoed = replace(manifest(), embargo=timedelta(days=1))
+        embargo_end = embargoed.decision_cutoff + embargoed.embargo
+        at_boundary = replace(
+            quote(2), observed_at=embargo_end, available_at=embargo_end,
+        )
+        result = run_backtest(
+            manifest=embargoed, observations=[observation(2)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+            quotes=[at_boundary],
+        )
+        self.assertEqual(result.fills[0].price, D("0.52"))
+        self.assertEqual(result.fills[0].timestamp, embargo_end)
+        self.assertTrue(result.accounting_reconciled)
+
     def test_observations_unavailable_after_oos_end_are_rejected(self):
         with self.assertRaisesRegex(BacktestError, "not available at dataset_as_of"):
             run_backtest(
