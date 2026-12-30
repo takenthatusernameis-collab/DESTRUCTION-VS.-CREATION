@@ -48,6 +48,9 @@ class AppendOnlyLedger:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 30000")
         connection.execute("PRAGMA foreign_keys = ON")
+        # REPLACE normally suppresses delete-trigger execution unless recursive
+        # triggers are enabled on this connection. Keep that escape hatch closed.
+        connection.execute("PRAGMA recursive_triggers = ON")
         return connection
 
     def _initialize(self) -> None:
@@ -66,6 +69,26 @@ class AppendOnlyLedger:
                     previous_hash TEXT NOT NULL,
                     event_hash TEXT NOT NULL UNIQUE
                 )
+                """
+            )
+            # Install guards on every open so existing databases are upgraded
+            # without rewriting their event history.
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS ledger_events_reject_update
+                BEFORE UPDATE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS ledger_events_reject_delete
+                BEFORE DELETE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
                 """
             )
 
@@ -225,6 +248,21 @@ class AppendOnlyLedger:
         expected_sequence = 1
         expected_previous_hash = _GENESIS
         with closing(self._connect()) as connection:
+            triggers = {
+                row["name"]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'ledger_events'"
+                )
+            }
+            required_triggers = {
+                "ledger_events_reject_update",
+                "ledger_events_reject_delete",
+            }
+            if not required_triggers.issubset(triggers):
+                missing = ", ".join(sorted(required_triggers - triggers))
+                raise LedgerIntegrityError(
+                    f"append-only protection triggers are missing: {missing}"
+                )
             rows = connection.execute(
                 "SELECT * FROM ledger_events ORDER BY sequence"
             ).fetchall()

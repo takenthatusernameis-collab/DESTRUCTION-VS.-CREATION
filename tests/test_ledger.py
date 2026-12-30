@@ -64,18 +64,67 @@ class LedgerTests(unittest.TestCase):
                 payload={"quantity": "3"},
             )
 
+    def test_sql_updates_deletes_and_replacements_are_blocked(self):
+        event = self.ledger.append(
+            event_id="evt-protected", account_id="paper-1", event_type="observation",
+            payload={"price": "20.00"},
+        )
+        with self.ledger._connect() as connection:
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
+                    ('{"price":"999.00"}', event.event_id),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "DELETE FROM ledger_events WHERE event_id = ?", (event.event_id,)
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    """
+                    INSERT OR REPLACE INTO ledger_events(
+                        sequence, event_id, account_id, event_type, occurred_at,
+                        payload_json, previous_hash, event_hash
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (event.sequence, event.event_id, event.account_id, event.event_type,
+                     event.occurred_at, '{"price":"999.00"}', event.previous_hash,
+                     event.event_hash),
+                )
+        self.assertEqual(self.ledger.events()[0], event)
+        self.assertTrue(self.ledger.verify_integrity())
+
+    def test_reopening_existing_database_restores_missing_guards(self):
+        self.ledger.append(
+            event_id="evt-migration", account_id="paper-1", event_type="observation",
+            payload={"price": "1.00"},
+        )
+        with sqlite3.connect(self.db) as connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute("DROP TRIGGER ledger_events_reject_delete")
+        with self.assertRaises(LedgerIntegrityError):
+            self.ledger.verify_integrity()
+        reopened = AppendOnlyLedger(self.db)
+        self.assertTrue(reopened.verify_integrity())
+        self.assertEqual(len(reopened.events()), 1)
+
     def test_tampering_is_detected(self):
         self.ledger.append(
             event_id="evt-tamper", account_id="paper-1", event_type="observation",
             payload={"price": "20.00"},
         )
         with sqlite3.connect(self.db) as connection:
+            # Simulate a privileged/offline file edit that bypasses SQL guards.
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
             connection.execute(
                 "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
                 ('{"price":"999.00"}', "evt-tamper"),
             )
-        with self.assertRaises(LedgerIntegrityError):
-            self.ledger.verify_integrity()
+        # Reopening restores the guard; the hash-chain check must still catch
+        # the privileged edit rather than relying only on the missing-trigger check.
+        reopened = AppendOnlyLedger(self.db)
+        with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
+            reopened.verify_integrity()
 
     def test_rejects_non_json_and_binary_float_values(self):
         with self.assertRaises(ValueError):
