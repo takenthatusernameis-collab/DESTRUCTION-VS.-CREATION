@@ -1,6 +1,6 @@
 """Deterministic orchestration boundary for the separate Gamma audit job.
 
-This module models the job-level contract independently of GitHub Actions:
+This models the job-level contract independently of GitHub Actions:
 the primary artifact is already durable before this job starts; the audit
 consumes it read-only; and report-upload failure or audit-runner cancellation
 must not rewrite the primary-artifact outcome.
@@ -14,6 +14,9 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from typing import Callable
+
+
+_SCAN_RESULTS = {"success", "failure", "cancelled", "skipped"}
 
 
 @dataclass(frozen=True)
@@ -66,6 +69,7 @@ class AuditJobResult:
     scan_conclusion: str
     primary_artifact_preserved: bool
     audit_status: str
+    audit_accepted: bool | None
     report_upload_status: str
     report_sha256: str | None = None
     audit_error: str | None = None
@@ -90,8 +94,8 @@ def execute_gamma_audit_job(
     changed by downstream audit or report-upload failures. The audit callback
     receives an immutable receipt (or None when the artifact is unavailable).
     """
-    if not isinstance(scan_conclusion, str) or not scan_conclusion.strip():
-        raise ValueError("scan_conclusion must be non-empty")
+    if scan_conclusion not in _SCAN_RESULTS:
+        raise ValueError(f"unsupported scan conclusion: {scan_conclusion!r}")
 
     primary_preserved = primary_artifact is not None
     try:
@@ -103,6 +107,7 @@ def execute_gamma_audit_job(
             scan_conclusion=scan_conclusion,
             primary_artifact_preserved=primary_preserved,
             audit_status="cancelled",
+            audit_accepted=None,
             report_upload_status="not_attempted",
             audit_error=f"{type(exc).__name__}: {exc}",
         )
@@ -111,19 +116,20 @@ def execute_gamma_audit_job(
             scan_conclusion=scan_conclusion,
             primary_artifact_preserved=primary_preserved,
             audit_status="failure",
+            audit_accepted=None,
             report_upload_status="not_attempted",
             audit_error=f"{type(exc).__name__}: {exc}",
         )
 
     report_digest = hashlib.sha256(report.content).hexdigest()
-    audit_status = "accepted" if report.accepted else "rejected"
     try:
         upload_report(report.content)
     except Exception as exc:
         return AuditJobResult(
             scan_conclusion=scan_conclusion,
             primary_artifact_preserved=primary_preserved,
-            audit_status=audit_status,
+            audit_status="success",
+            audit_accepted=report.accepted,
             report_upload_status="failure",
             report_sha256=report_digest,
             report_upload_error=f"{type(exc).__name__}: {exc}",
@@ -132,7 +138,8 @@ def execute_gamma_audit_job(
     return AuditJobResult(
         scan_conclusion=scan_conclusion,
         primary_artifact_preserved=primary_preserved,
-        audit_status=audit_status,
+        audit_status="success",
+        audit_accepted=report.accepted,
         report_upload_status="success",
         report_sha256=report_digest,
     )
