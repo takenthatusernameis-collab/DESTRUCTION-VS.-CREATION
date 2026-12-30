@@ -494,7 +494,26 @@ class GammaSnapshotTests(unittest.TestCase):
             self.assertFalse((root / "manifest.json").exists())
 
 
-    def test_preflight_completion_telemetry_failure_cleans_temporary_snapshot(self):
+    def test_preflight_start_telemetry_failure_does_not_block_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            telemetry = root / "phases.jsonl"
+            with mock.patch(
+                "paper_factory.gamma_snapshot.record_phase_event",
+                side_effect=OSError("telemetry disk full"),
+            ):
+                result = create_verified_snapshot(
+                    source, root / "snapshot.sqlite", root / "manifest.json", telemetry
+                )
+            self.assertTrue(result["snapshot"]["standalone"])
+            self.assertTrue((root / "snapshot.sqlite").is_file())
+            self.assertTrue((root / "manifest.json").is_file())
+
+    def test_preflight_completion_telemetry_failure_does_not_delete_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
@@ -506,13 +525,49 @@ class GammaSnapshotTests(unittest.TestCase):
                 "paper_factory.gamma_snapshot.record_phase_event",
                 side_effect=[None, OSError("telemetry disk full")],
             ):
-                with self.assertRaisesRegex(OSError, "telemetry disk full"):
+                result = create_verified_snapshot(
+                    source, root / "snapshot.sqlite", root / "manifest.json", telemetry
+                )
+            self.assertTrue(result["snapshot"]["standalone"])
+            self.assertTrue((root / "snapshot.sqlite").is_file())
+            self.assertTrue((root / "manifest.json").is_file())
+            self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
+
+    def test_phase_start_and_completion_telemetry_failures_do_not_abort_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            telemetry = root / "phases.jsonl"
+            with mock.patch(
+                "paper_factory.gamma_snapshot.record_phase_event",
+                side_effect=[None, None, OSError("phase start failed"), OSError("phase finish failed")],
+            ):
+                result = create_verified_snapshot(
+                    source, root / "snapshot.sqlite", root / "manifest.json", telemetry
+                )
+            self.assertTrue(result["snapshot"]["standalone"])
+            self.assertEqual(result["verification"]["sqlite_integrity_check"], ["ok"])
+            self.assertTrue((root / "manifest.json").is_file())
+
+    def test_telemetry_failure_does_not_mask_primary_snapshot_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "corrupt.sqlite"
+            source.write_bytes(b"not a sqlite database")
+            telemetry = root / "phases.jsonl"
+            with mock.patch(
+                "paper_factory.gamma_snapshot.record_phase_event",
+                side_effect=[None, None, OSError("phase start failed"), OSError("failure event failed")],
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "snapshot/export failed"):
                     create_verified_snapshot(
                         source, root / "snapshot.sqlite", root / "manifest.json", telemetry
                     )
             self.assertFalse((root / "snapshot.sqlite").exists())
             self.assertFalse((root / "manifest.json").exists())
-            self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
 
 
 if __name__ == "__main__":
