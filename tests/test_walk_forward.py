@@ -529,7 +529,7 @@ class WalkForwardTests(unittest.TestCase):
             backtest = loaded["result"]["folds"][0]["backtest"]
             self.assertEqual(backtest["schema_version"], 2)
             self.assertEqual(backtest["settlement_cash"], "1")
-            self.assertEqual(backtest["settlement_realized_pnl"], "0.49")
+            self.assertEqual(D(backtest["settlement_realized_pnl"]), D("0.49"))
             self.assertTrue(store.integrity_check())
 
     def test_store_load_migrates_legacy_v1_without_settled_inventory(self):
