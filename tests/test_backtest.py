@@ -458,5 +458,26 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_reconstructed_execution_quote_revalidates_availability_order(self):
+        forged = quote(2)
+        # Simulate deserialization that bypassed the frozen dataclass constructor.
+        object.__setattr__(forged, "available_at", dt(1))
+        with self.assertRaisesRegex(BacktestError, "available_at cannot precede observed_at"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(), quotes=[forged],
+            )
+
+    def test_reconstructed_resolution_revalidates_binary_payout(self):
+        forged = resolution(3)
+        # A forged persisted instance must not bypass the binary settlement rule.
+        object.__setattr__(forged, "payout_per_token", D("0.5"))
+        with self.assertRaisesRegex(BacktestError, "exactly zero or one"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(), resolutions=[forged],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
