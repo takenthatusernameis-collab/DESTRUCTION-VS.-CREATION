@@ -316,6 +316,21 @@ class PolymarketPaperAccountTests(unittest.TestCase):
                 expected_final_hash=events[-1].event_hash,
             )
 
+    def test_from_events_rejects_truncated_valid_prefix(self):
+        self.initialize()
+        self.fill("buy", "1", "0.50")
+        events = self.ledger.events()
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "truncated or does not match"
+        ):
+            PolymarketPaperAccountProjection.from_events(
+                "pm-paper",
+                "USDC",
+                events[:-1],
+                expected_final_sequence=events[-1].sequence,
+                expected_final_hash=events[-1].event_hash,
+            )
+
     def test_from_events_requires_full_stream_across_other_accounts(self):
         self.initialize()
         self.ledger.append(
