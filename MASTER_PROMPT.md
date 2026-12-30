@@ -65,3 +65,16 @@ When a run is active, record the newest log-event timestamp separately from the 
 
 For each evidenced partition, report the observed page-number range, distinct event count, cumulative checkpoint counters, and any missing or repeated page-event numbers. A telemetry gap is a gap in the log evidence—not proof of a missing database page—until it is reconciled against persisted page receipts and the SQLite ledger. Never use the number of log events as a substitute for the durable page count. Distinguish cumulative checkpoint totals from work performed in the current run. Compare progress between observations only when partition identities and counter semantics match; otherwise mark the delta unavailable. Do not infer completion of partitions absent from the log window.
 
+
+
+## Scanner-path merge and queued-run isolation
+Before merging, rebasing onto main, or pushing any change to a path watched by a single-flight data-ingestion workflow:
+
+1. Inspect the workflow's actual `on.push.paths`, branch filters and concurrency group from the current default-branch workflow file; do not rely only on a PR description or historical handoff.
+2. Reconcile all runs of that exact workflow, including every `queued`, `pending`, `in_progress` and `waiting` run. A queued/pending run with no jobs is still a live concurrency reservation, not an absent run.
+3. If any equivalent run is queued or active, do not merge, rebase-and-push, or otherwise update watched paths on the default branch. Continue only read-only review and independent work outside those paths. Do not cancel or reorder queued work unless the current user explicitly authorizes that exact action.
+4. After all equivalent runs are terminal, inspect each run's jobs, final logs, checkpoint/cache state and artifact inventory before deciding whether the candidate change can proceed. A terminal failure does not itself authorize a retry or weaken acceptance.
+5. Re-query the workflow inventory immediately before the protected merge/push and again after it. If a new run appeared, preserve single-flight behavior and follow the existing run rather than creating another.
+6. Record the workflow ID/name, concurrency group, run IDs/statuses, watched paths, exact branch heads and the reason the merge/push gate is open or closed.
+
+This rule applies even when the candidate branch has green CI: branch CI does not remove the risk that a default-branch push will enqueue a second long-running scan. It also applies when logs are stale; run/job status controls the concurrency decision, while stale logs are only an observability gap.
