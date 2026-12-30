@@ -408,6 +408,49 @@ class GammaAuditTests(unittest.TestCase):
             self.assertIn("partition has no persisted source pages", partition["errors"])
 
 
+
+    def test_cli_writes_failure_report_when_primary_artifact_is_missing(self):
+        from paper_factory.gamma_audit import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / "audit-report.json"
+            exit_code = main([
+                "--database", str(root / "missing.sqlite"),
+                "--manifest", str(root / "missing-manifest.json"),
+                "--report", str(report),
+            ])
+            self.assertEqual(exit_code, 2)
+            payload = json.loads(report.read_text(encoding="utf-8"))
+            self.assertFalse(payload["accepted"])
+            self.assertTrue(payload["errors"])
+
+    def test_failed_audit_preserves_primary_snapshot_and_manifest(self):
+        from paper_factory.gamma_audit import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            snapshot, manifest = make_snapshot(root)
+            snapshot_before = snapshot.read_bytes()
+            report = root / "audit-report.json"
+
+            # A corrupted manifest must produce a failed report without changing
+            # either immutable primary artifact input.
+            manifest.write_text("{", encoding="utf-8")
+            corrupted_manifest = manifest.read_bytes()
+            exit_code = main([
+                "--database", str(snapshot),
+                "--manifest", str(manifest),
+                "--report", str(report),
+            ])
+            self.assertEqual(exit_code, 1)
+            payload = json.loads(report.read_text(encoding="utf-8"))
+            self.assertFalse(payload["accepted"])
+            self.assertTrue(any("manifest" in error.lower() for error in payload["errors"]))
+            self.assertEqual(snapshot.read_bytes(), snapshot_before)
+            self.assertEqual(manifest.read_bytes(), corrupted_manifest)
+
+
 if __name__ == "__main__":
     unittest.main()
 
