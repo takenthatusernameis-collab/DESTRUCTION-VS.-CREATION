@@ -99,6 +99,39 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
                 self.assertEqual(self.store.integrity_check(), "ok")
                 self.assertEqual(self.store.load_points("missing"), ())
 
+    def test_save_rejects_mutated_coverage_at_trust_boundary(self):
+        malformed = (
+            {"token_id": ""},
+            {"requested_window": ""},
+            {"pages": True},
+            {"pages": 0},
+            {"point_count": True},
+            {"first_timestamp": True},
+            {"last_timestamp": 0},
+            {"last_timestamp": 99},
+            {"terminal_cursor_reached": 1},
+            {"response_hashes": list(self.hashes)},
+            {"cursor_chain": ["opaque-next"]},
+            {"request_parameters": list(self.coverage.request_parameters)},
+            {"request_parameters": (("interval", "1d"), ("interval", "1w"))},
+            {"request_parameters": (("interval", "1d"),)},
+            {"request_parameters": (("interval", "1d"), ("token_id", "other-token"))},
+        )
+        for fields in malformed:
+            with self.subTest(fields=fields):
+                coverage = PriceHistoryCoverage(
+                    token_id="token-1", requested_window="interval:1d", pages=2,
+                    point_count=2, first_timestamp=100, last_timestamp=200,
+                    terminal_cursor_reached=True, response_hashes=self.hashes,
+                    cursor_chain=("opaque-next",),
+                    request_parameters=(("interval", "1d"), ("token_id", "token-1")),
+                )
+                for name, value in fields.items():
+                    object.__setattr__(coverage, name, value)
+                with self.assertRaises(PriceHistoryStoreError):
+                    self.store.save(self.points, coverage)
+                self.assertEqual(self.store.integrity_check(), "ok")
+
     def test_rejects_out_of_order_observations(self):
         with self.assertRaisesRegex(PriceHistoryStoreError, "chronological"):
             self.store.save(tuple(reversed(self.points)), self.coverage)
