@@ -195,19 +195,38 @@ def run_walk_forward(
         protocol.initial_cash, protocol.fee_rate, protocol.slippage_rate
     ):
         raise WalkForwardError("backtest config costs/capital must match frozen protocol")
+    resolution_by_token: dict[str, Resolution] = {}
+    for item in resolutions:
+        if item.token_id in resolution_by_token:
+            raise WalkForwardError("duplicate resolution token in walk-forward inputs")
+        resolution_by_token[item.token_id] = item
+
+    def is_pre_resolution(token_id: str, observed_at) -> bool:
+        resolution = resolution_by_token.get(token_id)
+        return resolution is None or observed_at < resolution.resolved_at
+
     evaluations = []
     returns = []
     classifications = set()
     for fold in protocol.folds:
-        training = tuple(r for r in rows if r.observed_at <= fold.training_cutoff
-                         and r.available_at <= fold.training_cutoff)
+        training = tuple(
+            r for r in rows
+            if r.observed_at <= fold.training_cutoff
+            and r.available_at <= fold.training_cutoff
+            and is_pre_resolution(r.token_id, r.observed_at)
+        )
         embargo_end = fold.training_cutoff + fold.embargo
-        oos = tuple(r for r in rows if fold.oos_start <= r.observed_at <= fold.oos_end
-                    and r.observed_at >= embargo_end and r.available_at <= fold.oos_end)
+        oos = tuple(
+            r for r in rows
+            if fold.oos_start <= r.observed_at <= fold.oos_end
+            and r.observed_at >= embargo_end
+            and r.available_at <= fold.oos_end
+            and is_pre_resolution(r.token_id, r.observed_at)
+        )
         if len(training) < protocol.min_training_observations:
-            raise WalkForwardError(f"fold {fold.fold_id}: insufficient training observations")
+            raise WalkForwardError(f"fold {fold.fold_id}: insufficient training observations after excluding post-resolution rows")
         if len(oos) < protocol.min_oos_observations:
-            raise WalkForwardError(f"fold {fold.fold_id}: insufficient OOS observations")
+            raise WalkForwardError(f"fold {fold.fold_id}: insufficient OOS observations after excluding post-resolution rows")
         if max(r.observed_at for r in training) >= min(r.observed_at for r in oos):
             raise WalkForwardError(f"fold {fold.fold_id}: train/OOS overlap")
         if max(r.available_at for r in training) > fold.training_cutoff:
@@ -217,11 +236,21 @@ def run_walk_forward(
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
-        fold_quotes = tuple(q for q in quotes if q.token_id in token_ids
-                            and fold.oos_start <= q.observed_at <= fold.oos_end
-                            and q.available_at <= fold.oos_end)
-        fold_resolutions = tuple(x for x in resolutions if x.token_id in token_ids
-                                 and x.available_at <= fold.oos_end)
+        fold_quotes = tuple(
+            q for q in quotes
+            if q.token_id in token_ids
+            and fold.oos_start <= q.observed_at <= fold.oos_end
+            and q.available_at <= fold.oos_end
+            and is_pre_resolution(q.token_id, q.observed_at)
+        )
+        # Pass actual resolution times through the OOS horizon for internal
+        # execution locking, even when the resolution record/payout arrives
+        # later. run_backtest separately gates status and settlement by
+        # available_at, so the strategy cannot observe the delayed resolution.
+        fold_resolutions = tuple(
+            item for item in resolutions
+            if item.token_id in token_ids and item.resolved_at <= fold.oos_end
+        )
         manifest = ExperimentManifest(
             experiment_id=f"{protocol.experiment_id}:{fold.fold_id}",
             hypothesis=protocol.hypothesis, strategy_version=protocol.strategy_family,
