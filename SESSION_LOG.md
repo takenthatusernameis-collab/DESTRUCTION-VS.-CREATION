@@ -4482,3 +4482,12 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Verification:** exact-main Foundation run [#52863610713](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52863610713) passed on `5a793b6234da0bb343465b469fca4d1f70b904a8d6e202ffc8f4de9c6ef5649e`; compilation and the complete unit-test step succeeded. The run log/test-count line was not retrieved, so no count is asserted. No local Python execution is claimed.
 - **Single-flight:** Gamma run [#52821019403](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403) remained `in_progress` on scanner SHA `bc3276c8afcad7e923f60d5525813ed58d5085e5a33cd3d01758ebb6c8803e54` at the latest observation. No dispatch, rerun, cancellation or workflow-control mutation occurred.
 - **Remaining gate:** issue #11 remains open; Gamma catalogue acceptance remains unestablished. Continue non-invasive observation of the exact active run; inspect its final standalone snapshot, manifest, cache and artifacts and independently verify all eight partitions, provenance, typed identities, cross-partition relationships, conflicts/orphans, SQLite integrity/foreign keys and both completion flags before any CLOB integration or paper exposure.
+
+
+## 2026-12-30 23:39 UTC — cover research iterator-construction regression
+
+- Main commit `5a793b6234da0bb343465b469fca4d1f70b904a8d6e202ffc8f4de9c6ef5649e` independently completed the shared `_bounded_observation_snapshot()` exception normalization and added an iterator-advancement regression. The earlier proposed source repair is already present on main and is not duplicated by this PR.
+- One precise coverage gap remains: no direct regression exercises an iterable whose `__iter__` raises a non-`TypeError`. Add a focused test asserting `ResearchValidationError` and ensuring the underlying exception detail is not exposed.
+- This change is test-only in `tests/test_research.py`, plus this append-only handoff. No production source, Gamma scanner/store paths, workflow controls, venue access or paper-account state are changed.
+- Exact PR-head Foundation CI is required; no local test run is claimed.
+- Gamma run [#52821019403](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403) remains `in_progress`; no dispatch, rerun or cancellation occurred. Issue #11 remains open and catalogue acceptance is not established.

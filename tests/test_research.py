@@ -98,6 +98,17 @@ class HistoricalResearchContractTests(unittest.TestCase):
             ResearchSplit(training=BrokenIterable(), out_of_sample=[obs(5)])
         self.assertNotIn("private iterator-construction failure", str(raised.exception))
 
+    def test_observation_iterator_construction_failures_are_normalized(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private iterator construction detail")
+
+        with self.assertRaisesRegex(
+            ResearchValidationError, "observations must be iterable"
+        ) as caught:
+            validate_observations(BrokenIterable(), dataset_as_of=dt(8))
+        self.assertNotIn("private iterator construction detail", str(caught.exception))
+
     def test_observation_iterator_advancement_failures_are_normalized(self):
         class BrokenIterator:
             def __iter__(self):
