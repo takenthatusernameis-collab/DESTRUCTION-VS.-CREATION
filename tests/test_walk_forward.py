@@ -538,7 +538,7 @@ class WalkForwardTests(unittest.TestCase):
                         )
                     ],
                 )
-                backtest = result.folds[0].backtest.as_dict()
+                backtest = result.folds[0].as_dict()["backtest"]
                 self.assertGreater(D(backtest["settlement_cash"]), D("0"))
                 self.assertGreater(D(backtest["settlement_realized_pnl"]), D("0"))
 
