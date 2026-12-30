@@ -3728,7 +3728,7 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 
 ## 2026-12-30 21:18 UTC — bound realized sale P&L to binary payoff
 
-- **Starting main SHA:** `cd716bfee2a3a965656bc6d4a47d01030d4968bc84208faaf7f8a30cb2a3a965656bc6d4a47d01030d4968bc84208faaf7f8a30de1592b9b`.
+- **Starting main SHA:** `cd716bfee2a3a965656bc6d4a47d01030d4968bc84208faaf7f8a30de1592b9b`.
 - **Destruction finding:** `BacktestFill` validation still accepted arbitrary sell-side realized P&L. For a long outcome-token sale, each sold token's realized gain/loss is the sale price minus its FIFO acquisition price; both prices are bounded by [0,1]. Therefore absolute realized P&L cannot exceed the sold quantity.
 - **Repair:** enforce `abs(realized_pnl) <= quantity` after exact finite-Decimal validation; add positive and negative out-of-bound sell-fill regressions. README now records the binary realized-P&L bound and the updated backtest regression count.
 - **Verification:** source and regression are on PR #139 branch. Foundation CI is required on the final PR head; no local test run is claimed.
