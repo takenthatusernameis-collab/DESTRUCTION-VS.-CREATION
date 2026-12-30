@@ -84,8 +84,46 @@ class ExperimentManifest:
 
 @dataclass(frozen=True, slots=True)
 class ResearchSplit:
+    """Immutable, detached training and OOS partitions.
+
+    Snapshot both containers and their rows: frozen dataclasses do not protect
+    caller-owned lists, nor instances deliberately altered with object.__setattr__.
+    """
     training: tuple[HistoricalObservation, ...]
     out_of_sample: tuple[HistoricalObservation, ...]
+
+    def __post_init__(self) -> None:
+        for field_name in ("training", "out_of_sample"):
+            try:
+                supplied = tuple(getattr(self, field_name))
+            except TypeError as exc:
+                raise ResearchValidationError(
+                    f"{field_name} must be an iterable of historical observations"
+                ) from exc
+            detached: list[HistoricalObservation] = []
+            for row in supplied:
+                if type(row) is not HistoricalObservation:
+                    raise ResearchValidationError(
+                        f"{field_name} must contain HistoricalObservation instances"
+                    )
+                try:
+                    detached.append(HistoricalObservation(
+                        market_id=row.market_id,
+                        token_id=row.token_id,
+                        observed_at=row.observed_at,
+                        available_at=row.available_at,
+                        price=row.price,
+                        source=row.source,
+                        source_hash=row.source_hash,
+                        resolved=row.resolved,
+                    ))
+                except ResearchValidationError:
+                    raise
+                except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+                    raise ResearchValidationError(
+                        f"{field_name} contains an invalid historical observation"
+                    ) from exc
+            object.__setattr__(self, field_name, tuple(detached))
 
 
 def validate_manifest(manifest: ExperimentManifest) -> ExperimentManifest:
