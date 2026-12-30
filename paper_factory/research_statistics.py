@@ -24,6 +24,7 @@ MAX_EXACT_DECIMAL_SCALE = 100_000
 # Bound aggregate caller input before allocating exact Fractions or OOS arrays.
 MAX_STATISTICAL_OBSERVATIONS = 100_000
 MAX_TOTAL_EXACT_DECIMAL_DIGITS = 1_000_000
+MAX_HYPOTHESIS_ID_LENGTH = 4_096
 MAX_TOTAL_HYPOTHESIS_ID_CHARS = 1_000_000
 
 
@@ -33,7 +34,7 @@ def _decimal_resource_cost(value: Decimal) -> int:
 
 
 def _decimal(value: object, name: str) -> Decimal:
-    if not isinstance(value, Decimal) or not value.is_finite():
+    if type(value) is not Decimal or not value.is_finite():
         raise ResearchStatisticsError(f"{name} must be an exact finite Decimal")
     parts = value.as_tuple()
     if (
@@ -103,7 +104,7 @@ def adjust_p_values(
     members are conservatively represented as p=1 in the correction.
     """
     pairs = p_values.items() if isinstance(p_values, Mapping) else iter(p_values)
-    if not isinstance(method, str) or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
+    if type(method) is not str or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
         raise ResearchStatisticsError("method must be bonferroni, holm, or benjamini-hochberg")
     alpha = _decimal(alpha, "alpha")
     if not Decimal(0) < alpha < Decimal(1):
@@ -128,8 +129,10 @@ def adjust_p_values(
             raise ResearchStatisticsError(pair_error) from exc
         if extra is not sentinel:
             raise ResearchStatisticsError(pair_error)
-        if not isinstance(hypothesis_id, str):
+        if type(hypothesis_id) is not str:
             raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
+        if len(hypothesis_id) > MAX_HYPOTHESIS_ID_LENGTH:
+            raise ResearchStatisticsError("hypothesis ID exceeds supported length budget")
         total_hypothesis_id_chars += len(hypothesis_id)
         if total_hypothesis_id_chars > MAX_TOTAL_HYPOTHESIS_ID_CHARS:
             raise ResearchStatisticsError(
@@ -154,7 +157,7 @@ def adjust_p_values(
     rows.sort(key=lambda item: (item[1], item[0]))
     n = len(rows)
     m = n if family_size is None else family_size
-    if isinstance(m, bool) or not isinstance(m, int) or m < n:
+    if type(m) is not int or m < n:
         raise ResearchStatisticsError("family_size must be an integer >= supplied p-value count")
     try:
         family_size_digits = len(str(m))
