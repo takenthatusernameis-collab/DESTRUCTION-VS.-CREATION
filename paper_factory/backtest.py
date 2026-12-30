@@ -284,16 +284,20 @@ def run_backtest(
     ))
 
     resolution_rows = tuple(resolutions)
-    resolved_ids: set[str] = set()
+    resolutions_by_token: dict[str, Resolution] = {}
     for item in resolution_rows:
         if item.token_id not in token_identity or token_identity[item.token_id] != item.market_id:
             raise BacktestError("resolution has an unknown or conflicting token identity")
-        if item.token_id in resolved_ids:
+        if item.token_id in resolutions_by_token:
             raise BacktestError("duplicate token resolution")
-        resolved_ids.add(item.token_id)
+        resolutions_by_token[item.token_id] = item
     resolution_rows = tuple(sorted(
         resolution_rows, key=lambda r: (r.available_at, r.resolved_at, r.token_id)
     ))
+
+    def is_pre_resolution_observation(row: HistoricalObservation) -> bool:
+        resolution = resolutions_by_token.get(row.token_id)
+        return resolution is None or row.observed_at < resolution.resolved_at
 
     decision_times = {row.available_at for row in rows}
     timeline = sorted(
@@ -443,7 +447,13 @@ def run_backtest(
                 settled[item.token_id] = settled.get(item.token_id, _ZERO) + quantity
                 positions[item.token_id] = _ZERO
 
-        newly_available = [row for row in rows if row.available_at == timestamp]
+        # Terminal/post-resolution marks can encode the outcome. Keep the
+        # last valid pre-resolution mark visible, but never pass later marks
+        # into strategy history before or after the resolution record arrives.
+        newly_available = [
+            row for row in rows
+            if row.available_at == timestamp and is_pre_resolution_observation(row)
+        ]
         for row in newly_available:
             if row.token_id in resolution_known:
                 continue
@@ -457,7 +467,8 @@ def run_backtest(
             visible_history = tuple(sorted(
                 (row for row in rows
                  if row.available_at <= timestamp and row.observed_at <= timestamp
-                 and row.token_id not in resolution_known),
+                 and row.token_id not in resolution_known
+                 and is_pre_resolution_observation(row)),
                 key=lambda row: (row.observed_at, row.market_id, row.token_id, row.source_hash),
             ))
             visible_latest = {
