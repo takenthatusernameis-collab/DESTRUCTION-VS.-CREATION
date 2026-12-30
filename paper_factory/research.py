@@ -39,7 +39,7 @@ class HistoricalObservation:
             if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
                 raise ResearchValidationError(f"{field_name} must be a timezone-aware datetime")
         if self.available_at < self.observed_at:
-            raise ResearchValidationError("available_at cannot precede observed_at")
+            raise ResearchValidationError("observation availability precedes observation")
         if type(self.resolved) is not bool:
             raise ResearchValidationError("resolved must be a boolean")
         if not isinstance(self.price, Decimal) or not self.price.is_finite():
