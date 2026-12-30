@@ -148,6 +148,32 @@ class MultipleTestingTests(unittest.TestCase):
             with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID character budget"):
                 adjust_p_values([(OversizedId("x" * 6), D("0.1"))], method="holm")
 
+    def test_hypothesis_id_budget_uses_base_str_length_before_overridden_methods(self):
+        class DeceptiveId(str):
+            def __len__(self):
+                return 1
+
+            def __hash__(self):
+                raise AssertionError("identifier was hashed before base-str length validation")
+
+            def isspace(self):
+                raise AssertionError("overridden isspace was called")
+
+        with patch("paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID character budget"):
+                adjust_p_values([(DeceptiveId("x" * 6), D("0.1"))], method="holm")
+
+    def test_hypothesis_id_subclass_is_normalized_before_hashing(self):
+        class DeceptiveId(str):
+            def __hash__(self):
+                raise AssertionError("subclass hash must not be used")
+
+            def isspace(self):
+                raise AssertionError("subclass isspace must not be used")
+
+        result = adjust_p_values([(DeceptiveId("candidate"), D("0.1"))], method="holm")
+        self.assertIn("candidate", result)
+
     def test_hypothesis_id_character_budget_is_aggregate(self):
         consumed = []
         def identifiers():
