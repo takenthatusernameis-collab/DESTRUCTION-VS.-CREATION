@@ -30,16 +30,16 @@ def _bounded_input_snapshot(values, name: str):
     """Snapshot untrusted iterables with one-row overflow detection."""
     try:
         iterator = iter(values)
-    except Exception as exc:
-        raise WalkForwardError(f"{name} must be iterable") from exc
+    except Exception:
+        raise WalkForwardError(f"{name} must be iterable") from None
     rows = []
     while len(rows) <= MAX_RESEARCH_OBSERVATIONS:
         try:
             rows.append(next(iterator))
         except StopIteration:
             return tuple(rows)
-        except Exception as exc:
-            raise WalkForwardError(f"{name} iteration failed") from exc
+        except Exception:
+            raise WalkForwardError(f"{name} iteration failed") from None
     raise WalkForwardError(
         f"{name} exceeds supported input budget ({MAX_RESEARCH_OBSERVATIONS})"
     )
