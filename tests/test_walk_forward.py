@@ -252,6 +252,50 @@ class WalkForwardTests(unittest.TestCase):
             with self.assertRaisesRegex(WalkForwardError, "immutable experiment conflict"):
                 store.save(p, changed)
 
+    def test_store_rejects_incomplete_fold_set(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        incomplete = replace(result, folds=())
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "every protocol fold"):
+                store.save(p, incomplete)
+            self.assertIsNone(store.load(p.experiment_id))
+
+    def test_store_rejects_aggregate_metrics_not_reconciled_to_folds(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        forged = replace(result, compounded_oos_return=D("0.5"))
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "does not reconcile"):
+                store.save(p, forged)
+            self.assertIsNone(store.load(p.experiment_id))
+
+    def test_store_rejects_unreconciled_fold_accounting(self):
+        import json
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        backtest = json.loads(result.folds[0].result_json)
+        backtest["accounting_reconciled"] = False
+        corrupted = replace(result, folds=(replace(
+            result.folds[0], result_json=json.dumps(backtest),
+        ),))
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "accounting is not reconciled"):
+                store.save(p, corrupted)
+            self.assertIsNone(store.load(p.experiment_id))
+
     def test_store_rejects_result_from_different_protocol(self):
         p = protocol()
         result = run_walk_forward(
