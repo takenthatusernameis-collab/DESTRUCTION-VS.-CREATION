@@ -2330,3 +2330,17 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 2. Review the audit job's failure semantics: missing/failed artifact download must still reach the audit CLI and preserve a machine-readable failure report; verify the 60-minute bound, artifact naming/separation and primary-before-audit ordering on the exact head.
 3. Add executable orchestration/failure-injection coverage for scan failure with successful primary upload, audit failure, audit-report upload failure and cancellation after primary preservation. Keep static YAML assertions labelled as static coverage; do not claim they simulate runner behavior.
 4. Keep issue #11 open and catalogue acceptance NOT_ESTABLISHED until a materialized immutable snapshot independently passes all eight partitions, provenance, typed identity, conflict/orphan and SQLite integrity/FK checks. Preserve the existing schedule, concurrency, permissions, cache keys, response ceiling and 350/355-minute limits.
+
+
+## 2026-12-30 00:27 UTC — exact-head bounded-audit CI verification
+
+- PR #55 latest branch head `fa5376ec36c256f3a0b6d01162322658a0f9897655973d39a4a6f8474738e8ab` was tested by Foundation run [52645713809](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52645713809) on that exact SHA. Compilation and the complete unit-test step succeeded; the job log reports **386 tests**. This supersedes the earlier pending-CI statement in the preceding handoff.
+- Independently re-fetched the branch head and the changed workflow/test files. The audit job now has an explicit 60-minute timeout; tests require that timeout and preserve the existing 350-minute scan and 355-minute ingest caps. The separate job uses the immutable primary artifact, has its own report artifact, and runs with `if: always()` after the ingest job.
+- The PR remains open. Do not claim runtime workflow failure resilience: current evidence consists of exact-head Foundation CI, static workflow-contract tests, and CLI-level tests for missing artifact reporting and immutable audit inputs. GitHub Actions runner cancellation and artifact-upload failure have not been runtime-injected.
+- No merge, workflow dispatch, rerun or cancellation was performed. Catalogue acceptance remains NOT_ESTABLISHED; CLOB integration and paper exposure remain disabled.
+
+### Next agent task
+1. Add an executable orchestration/failure-injection harness or another independently testable runtime contract for primary artifact preservation, audit failure, audit-report upload failure and cancellation after primary preservation. Clearly distinguish simulated orchestration from an actual GitHub runner failure.
+2. Re-run focused and full Foundation CI on the exact final PR head, independently inspect its logs, and red-team the workflow's `always()` behavior and artifact isolation.
+3. Before any merge that can trigger Gamma ingestion, repeat the complete paginated Actions inventory, reconcile all run IDs and confirm no equivalent Gamma run is queued or active. Keep the existing protected workflow controls unchanged.
+4. Keep issue #11 open and catalogue acceptance NOT_ESTABLISHED until an immutable snapshot is materialized and independently passes every eight-partition/provenance/identity/reconciliation/integrity criterion.
