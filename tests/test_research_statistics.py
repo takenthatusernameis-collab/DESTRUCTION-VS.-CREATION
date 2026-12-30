@@ -1,5 +1,5 @@
 import unittest
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN, localcontext
 
 from paper_factory.research_statistics import (
     ResearchStatisticsError,
@@ -108,13 +108,36 @@ class OOSRobustnessTests(unittest.TestCase):
         result = summarize_oos_robustness([D("0.10"), D("-0.05"), D("0.20")])
         self.assertEqual(result.fold_count, 3)
         self.assertEqual(result.positive_fold_count, 2)
-        self.assertEqual(result.positive_fold_fraction, D(2) / D(3))
+        self.assertEqual(result.positive_fold_fraction, D("0." + "6" * 49 + "7"))
         self.assertEqual(result.median_fold_return, D("0.10"))
         self.assertEqual(result.worst_fold_return, D("-0.05"))
         self.assertEqual(result.best_fold_return, D("0.20"))
         self.assertEqual(result.compounded_return, D("0.25400"))
         self.assertEqual(result.leave_one_fold_out_min_compounded_return, D("0.045"))
         self.assertEqual(result.leave_one_fold_out_max_compounded_return, D("0.32"))
+
+    def test_diagnostics_are_independent_of_ambient_decimal_context(self):
+        returns = [
+            D("0.12345678901234567890123456789"),
+            D("0.00000000000000000000000000001"),
+            D("-0.1"),
+        ]
+        expected = summarize_oos_robustness(returns)
+        with localcontext() as context:
+            context.prec = 3
+            context.rounding = ROUND_DOWN
+            actual = summarize_oos_robustness(returns)
+
+        self.assertEqual(actual, expected)
+        self.assertEqual(
+            actual.mean_fold_return,
+            D("0.007818929670781893967078189674"),
+        )
+        self.assertEqual(actual.median_fold_return, D("0.00000000000000000000000000001"))
+        self.assertEqual(
+            actual.positive_fold_fraction,
+            D("0." + "6" * 49 + "7"),
+        )
 
     def test_single_fold_has_no_leave_one_out_diagnostic(self):
         result = summarize_oos_robustness([D("0.05")])
