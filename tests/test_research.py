@@ -74,10 +74,14 @@ class HistoricalResearchContractTests(unittest.TestCase):
             validate_observations([obs(2), obs(1)], dataset_as_of=dt(8))
 
     def test_availability_cannot_precede_observation_even_when_aggregate_maxima_hide_it(self):
-        impossible = replace(
-            obs(1), available_at=datetime(2025, 12, 31, tzinfo=UTC)
+        # Bypass the dataclass constructor deliberately: this verifies that the
+        # public dataset validator independently rejects a corrupted instance,
+        # rather than merely retesting HistoricalObservation.__post_init__.
+        impossible = obs(1)
+        object.__setattr__(
+            impossible, "available_at", datetime(2025, 12, 31, tzinfo=UTC)
         )
-        # A later valid row keeps the aggregate maxima equal, hiding the invalid row.
+        # A later valid row keeps aggregate maxima equal, hiding the invalid row.
         with self.assertRaisesRegex(ResearchValidationError, "availability precedes observation"):
             validate_observations([impossible, obs(2)], dataset_as_of=dt(8))
 
