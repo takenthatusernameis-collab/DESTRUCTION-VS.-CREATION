@@ -222,6 +222,24 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(decision_times, [dt(3)])
         self.assertEqual(result.folds[0].oos_late_arrivals, 1)
 
+    def test_resolution_identity_is_validated_before_strategy_fitting(self):
+        fold = WalkForwardFold("fold-1", dt(3), dt(4), dt(5))
+        seen = []
+        mismatched_resolution = Resolution(
+            "different-market", "yes", dt(2), dt(3), D("1"),
+            "wrong-market-resolution", "fixture", "wrong-market-hash",
+        )
+        with self.assertRaisesRegex(WalkForwardError, "unknown or conflicting token identity"):
+            run_walk_forward(
+                protocol=protocol(folds=(fold,)),
+                observations=[obs(1), obs(2), obs(4)],
+                strategy_factory=lambda rows, spec: seen.append(rows) or FixedStrategy(),
+                resolutions=[mismatched_resolution],
+            )
+        # The invalid resolution must not be allowed to change the training
+        # sample before the backtest engine eventually rejects it.
+        self.assertEqual(seen, [])
+
     def test_resolution_before_oos_window_excludes_post_resolution_oos_observations(self):
         training_row = replace(
             obs(1), observed_at=dt(1) - timedelta(hours=1),
