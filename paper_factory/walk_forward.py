@@ -211,14 +211,16 @@ def run_walk_forward(
     for fold in protocol.folds:
         training = tuple(
             r for r in rows
-            if r.observed_at <= fold.training_cutoff
+            if not r.resolved
+            and r.observed_at <= fold.training_cutoff
             and r.available_at <= fold.training_cutoff
             and is_pre_resolution(r.token_id, r.observed_at)
         )
         embargo_end = fold.training_cutoff + fold.embargo
         oos = tuple(
             r for r in rows
-            if fold.oos_start <= r.observed_at <= fold.oos_end
+            if not r.resolved
+            and fold.oos_start <= r.observed_at <= fold.oos_end
             and r.observed_at >= embargo_end
             and r.available_at <= fold.oos_end
             and is_pre_resolution(r.token_id, r.observed_at)
