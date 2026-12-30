@@ -127,6 +127,22 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
         self.assertFalse(result.audit_accepted)
         self.assertEqual(result.report_upload_status, "success")
 
+    def test_invalid_audit_callback_result_preserves_primary_and_skips_upload(self):
+        artifact = primary_artifact()
+
+        result = execute_gamma_audit_job(
+            scan_conclusion="failure",
+            primary_artifact=artifact,
+            audit=lambda _receipt: {"accepted": True},
+            upload_report=lambda _content: self.fail("report upload must not run"),
+        )
+
+        self.assertTrue(result.primary_artifact_preserved)
+        self.assertEqual(result.audit_status, "failure")
+        self.assertIsNone(result.audit_accepted)
+        self.assertEqual(result.report_upload_status, "not_attempted")
+        self.assertIn("audit callback must return AuditReport", result.audit_error)
+
     def test_primary_artifact_receipt_rejects_malformed_digest(self):
         with self.assertRaises(ValueError):
             PrimaryArtifact(
