@@ -3735,3 +3735,24 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Gamma single-flight:** run [#52821019403](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403) remained `in_progress` on immutable scan head `bc3276c8afcad7e923f60d5525813ed58d5085e5a33cd3d01758ebb6c8803e54`; scan step 7 was active, post-scan snapshot/cache/artifact steps pending, and artifact inventory empty at the latest observation. Its last retrievable page event remains 21:02:23 UTC (events/v1/closed page 6,154; 615,092 cumulative unique records; 308 rejected; zero duplicates). Later ingestion progress is unverified.
 - **Scope/safety:** no Gamma scanner/store path, workflow definition/control, Polymarket endpoint, paper position, wallet/signing, order submission or external account changed. The merge did not start a duplicate Gamma run. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
 - **Next action:** continue non-invasive observation of run #52821019403; after terminal completion independently inspect the standalone snapshot/artifact and verify SQLite integrity/foreign keys, all eight partitions, page/cursor/hash provenance, typed identities, rejected-record accounting, cross-partition relationships, zero conflicts/orphans and both completion flags. Keep PR #81 unmerged until the same active-run boundary clears and its exact-head compatibility/CI is re-established.
+
+
+## 2026-12-30 23:16 EET — reject semantically corrupted backtest fills
+
+- **Starting main SHA:** `e95073ac2fda90003827bcb2df39d82ca4911b92d283dbecd0dcd9d1b69fcdb1`.
+- **Destruction finding:** the latest immutable-fill snapshot work detached caller-owned `BacktestFill` objects, but the fill record itself had no validating constructor. A forged or post-construction-corrupted record could therefore survive snapshot reconstruction with an invalid side, negative/zero quantity, out-of-range binary price, negative fee/slippage, inconsistent notional, impossible buy-side realized P&L, or mismatched quote-side execution basis.
+- **Repair:** added fail-closed `BacktestFill.__post_init__` domain validation. The `BacktestResult` reconstruction boundary now inherits those checks when detaching fill records. Added regressions for invalid constructed fills and for `object.__setattr__` corruption at the result boundary.
+- **Scope/safety:** only backtest result validation, its tests, README capability precision and this append-only handoff changed. No Gamma scanner/store path, workflow control, ingestion run, Polymarket endpoint, paper position or external account changed. Gamma run #52821019403 remains single-flight.
+- **Acceptance:** compile and full unit suite required on the resulting exact main SHA. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
+
+
+
+
+## 2026-12-30 21:18 UTC — bound realized sale P&L to binary payoff
+
+- **Starting main SHA:** `cd716bfee2a3a965656bc6d4a47d01030d4968bc84208faaf7f8a30de1592b9b`.
+- **Destruction finding:** `BacktestFill` validation still accepted arbitrary sell-side realized P&L. For a long outcome-token sale, each sold token's realized gain/loss is the sale price minus its FIFO acquisition price; both prices are bounded by [0,1]. Therefore absolute realized P&L cannot exceed the sold quantity.
+- **Repair:** enforce `abs(realized_pnl) <= quantity` after exact finite-Decimal validation; add positive and negative out-of-bound sell-fill regressions. README now records the binary realized-P&L bound and the updated backtest regression count.
+- **Verification:** source and regression are on PR #139 branch. Foundation CI is required on the final PR head; no local test run is claimed.
+- **Safety:** no Gamma scanner/store paths, workflow controls, ingestion runs, venue access, paper positions or external accounts changed. Gamma run #52821019403 remains untouched. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
+- **Next action:** inspect exact-head Foundation CI for PR #139, red-team the full diff, then integrate only if the final checks pass. Continue non-invasive observation of the existing Gamma run; do not dispatch, rerun or cancel it.
