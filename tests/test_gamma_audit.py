@@ -151,7 +151,7 @@ class GammaAuditTests(unittest.TestCase):
                     "request_attempts": [100],
                     "size_limit_failures": 1,
                 }),
-                ("size_limit_failures differs",),
+                ("size_limit_failures does not reconcile",),
             ),
             (
                 "unpaired telemetry fields",
@@ -576,7 +576,7 @@ class GammaAuditTests(unittest.TestCase):
                 "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
             ).fetchone()
             payload = json.loads(row[0])
-            payload["request_attempts"] = [100]
+            payload.pop("size_limit_failures", None)
             db.execute(
                 "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
                 (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
