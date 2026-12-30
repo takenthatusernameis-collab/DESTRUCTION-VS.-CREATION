@@ -73,6 +73,16 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
             self.store.save(bad_hash, self.coverage)
 
+    def test_save_rejects_page_hash_mismatch(self):
+        relabelled = PriceHistoryPoint(
+            "token-1", 100, Decimal("0.4"), 60,
+            self.retrieved, self.hashes[0], 1,
+        )
+        with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
+            self.store.save((relabelled, self.points[1]), self.coverage)
+        self.assertEqual(self.store.integrity_check(), "ok")
+        self.assertEqual(self.store.load_points("missing"), ())
+
     def test_save_rejects_mutated_observation_scalars_at_trust_boundary(self):
         malformed = (
             {"timestamp": True},
