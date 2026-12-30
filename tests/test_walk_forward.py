@@ -108,6 +108,22 @@ class WalkForwardTests(unittest.TestCase):
                 strategy_factory=lambda rows, fold: FixedStrategy(),
             )
         self.assertNotIn("private iterator failure", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
+    def test_observation_iterator_construction_failure_suppresses_private_context(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private iterator-construction failure")
+
+        with self.assertRaisesRegex(WalkForwardError, "observations must be iterable") as raised:
+            run_walk_forward(
+                protocol=protocol(), observations=BrokenIterable(),
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+            )
+        self.assertNotIn("private iterator-construction failure", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
 
     def test_resolved_observations_are_excluded_from_training_and_oos(self):
         fold = WalkForwardFold("fold-1", dt(2), dt(3), dt(4), timedelta(0))
