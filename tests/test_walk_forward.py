@@ -111,7 +111,7 @@ class WalkForwardTests(unittest.TestCase):
 
     def test_resolution_unavailable_after_oos_cutoff_cannot_extend_or_settle_fold(self):
         result = run_walk_forward(
-            protocol=protocol(), observations=[obs(1), obs(2)],
+            protocol=protocol(), observations=[obs(1), obs(2), obs(3)],
             strategy_factory=lambda rows, fold: FixedStrategy(),
             resolutions=[Resolution(
                 "m1", "yes", dt(3), dt(4), D("1"), "late-resolution",
