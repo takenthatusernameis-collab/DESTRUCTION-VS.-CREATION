@@ -1,64 +1,141 @@
-"""Deterministic policy for preserving Gamma audit outcomes across jobs.
+"""Deterministic, injectable outcome boundary for the independent Gamma audit job.
 
-This module models workflow decisions independently of GitHub's runner service.
-It does not claim to emulate GitHub Actions scheduling or artifact transport.
+This models job-level outcomes independently of GitHub Actions. It is an
+executable failure-policy seam, not a simulation of GitHub's runner or artifact
+service.
 """
 from __future__ import annotations
 
-from typing import Any
+import hashlib
+from dataclasses import dataclass
+from typing import Callable
 
 
-_INGEST_RESULTS = {"success", "failure", "cancelled", "skipped"}
-_AUDIT_RESULTS = {"success", "failure", "cancelled", "skipped"}
-_UPLOAD_RESULTS = {"success", "failure", "cancelled", "skipped", "not_run"}
+_SCAN_RESULTS = {"success", "failure", "cancelled", "skipped"}
+
+
+@dataclass(frozen=True)
+class PrimaryArtifact:
+    """Immutable receipt for a primary artifact preserved by the ingest job."""
+
+    artifact_id: str
+    run_id: int
+    run_attempt: int
+    name: str
+    sha256: str
+    size_bytes: int
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.artifact_id, str) or not self.artifact_id.strip():
+            raise ValueError("artifact_id must be non-empty")
+        if type(self.run_id) is not int or self.run_id <= 0:
+            raise ValueError("run_id must be a positive integer")
+        if type(self.run_attempt) is not int or self.run_attempt <= 0:
+            raise ValueError("run_attempt must be a positive integer")
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise ValueError("artifact name must be non-empty")
+        if (
+            not isinstance(self.sha256, str)
+            or len(self.sha256) != 64
+            or any(c not in "0123456789abcdef" for c in self.sha256)
+        ):
+            raise ValueError("sha256 must be 64 lowercase hexadecimal characters")
+        if type(self.size_bytes) is not int or self.size_bytes < 0:
+            raise ValueError("size_bytes must be a nonnegative integer")
+
+
+@dataclass(frozen=True)
+class AuditReport:
+    """Report bytes plus the independent audit's acceptance result."""
+
+    content: bytes
+    accepted: bool
+
+    def __post_init__(self) -> None:
+        if type(self.accepted) is not bool:
+            raise TypeError("accepted must be a boolean")
+        if not isinstance(self.content, bytes):
+            raise TypeError("report content must be bytes")
+        if not self.content:
+            raise ValueError("report content must not be empty")
+
+
+@dataclass(frozen=True)
+class AuditJobResult:
+    """Independent scan, artifact, audit and report-upload outcomes."""
+
+    scan_conclusion: str
+    primary_artifact_preserved: bool
+    audit_status: str
+    report_upload_status: str
+    report_sha256: str | None = None
+    audit_error: str | None = None
+    report_upload_error: str | None = None
+
+
+class AuditJobCancelled(RuntimeError):
+    """Injected cancellation boundary used by deterministic tests."""
 
 
 def audit_job_should_run(primary_artifact_id: str | None, ingest_result: str) -> bool:
-    """Run audit whenever the primary artifact was preserved, regardless of scan result."""
-    if ingest_result not in _INGEST_RESULTS:
+    """Mirror the workflow gate: run after any ingest result if upload succeeded."""
+    if ingest_result not in _SCAN_RESULTS:
         raise ValueError(f"unsupported ingest result: {ingest_result!r}")
     return isinstance(primary_artifact_id, str) and bool(primary_artifact_id.strip())
 
 
-def summarize_gamma_workflow_outcome(
+def execute_gamma_audit_job(
     *,
-    ingest_result: str,
-    primary_artifact_id: str | None,
-    audit_job_result: str,
-    audit_report: dict[str, Any] | None,
-    audit_report_exists: bool,
-    audit_report_upload_result: str,
-) -> dict[str, Any]:
-    """Keep scan, primary-artifact, audit, and audit-report persistence outcomes separate."""
-    eligible = audit_job_should_run(primary_artifact_id, ingest_result)
-    if audit_job_result not in _AUDIT_RESULTS:
-        raise ValueError(f"unsupported audit result: {audit_job_result!r}")
-    if audit_report_upload_result not in _UPLOAD_RESULTS:
-        raise ValueError(
-            f"unsupported audit report upload result: {audit_report_upload_result!r}"
+    scan_conclusion: str,
+    primary_artifact: PrimaryArtifact,
+    audit: Callable[[PrimaryArtifact], AuditReport],
+    upload_report: Callable[[bytes], None],
+) -> AuditJobResult:
+    """Inject audit/upload callbacks while keeping primary preservation immutable."""
+    if scan_conclusion not in _SCAN_RESULTS:
+        raise ValueError(f"unsupported scan conclusion: {scan_conclusion!r}")
+    if not isinstance(primary_artifact, PrimaryArtifact):
+        raise TypeError("a preserved PrimaryArtifact receipt is required")
+
+    try:
+        report = audit(primary_artifact)
+        if not isinstance(report, AuditReport):
+            raise TypeError("audit callback must return AuditReport")
+    except AuditJobCancelled as exc:
+        return AuditJobResult(
+            scan_conclusion=scan_conclusion,
+            primary_artifact_preserved=True,
+            audit_status="cancelled",
+            report_upload_status="not_attempted",
+            audit_error=f"{type(exc).__name__}: {exc}",
+        )
+    except Exception as exc:
+        return AuditJobResult(
+            scan_conclusion=scan_conclusion,
+            primary_artifact_preserved=True,
+            audit_status="failure",
+            report_upload_status="not_attempted",
+            audit_error=f"{type(exc).__name__}: {exc}",
         )
 
-    report_accepted = (
-        isinstance(audit_report, dict) and audit_report.get("accepted") is True
+    report_digest = hashlib.sha256(report.content).hexdigest()
+    audit_status = "accepted" if report.accepted else "rejected"
+    try:
+        upload_report(report.content)
+    except Exception as exc:
+        return AuditJobResult(
+            scan_conclusion=scan_conclusion,
+            primary_artifact_preserved=True,
+            audit_status=audit_status,
+            report_upload_status="failure",
+            report_sha256=report_digest,
+            report_upload_error=f"{type(exc).__name__}: {exc}",
+        )
+
+    return AuditJobResult(
+        scan_conclusion=scan_conclusion,
+        primary_artifact_preserved=True,
+        audit_status=audit_status,
+        report_upload_status="success",
+        report_sha256=report_digest,
     )
-    report_persisted = (
-        eligible
-        and audit_report_exists
-        and audit_report_upload_result == "success"
-    )
-    catalogue_accepted = (
-        eligible
-        and audit_job_result == "success"
-        and report_accepted
-        and report_persisted
-    )
-    return {
-        "ingest_result": ingest_result,
-        "primary_artifact_preserved": eligible,
-        "primary_artifact_id": primary_artifact_id if eligible else None,
-        "audit_job_eligible": eligible,
-        "audit_job_result": audit_job_result if eligible else "not_run",
-        "audit_report_accepted": report_accepted,
-        "audit_report_persisted": report_persisted,
-        "catalogue_acceptance": "VERIFIED" if catalogue_accepted else "NOT_ESTABLISHED",
-    }
