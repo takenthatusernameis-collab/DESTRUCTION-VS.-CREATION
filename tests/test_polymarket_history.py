@@ -1,11 +1,14 @@
 import json
 import unittest
+from datetime import datetime, timezone
+from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
 from paper_factory.polymarket_history import (
     PriceHistoryError,
     PriceHistoryQuery,
     PolymarketPriceHistoryClient,
+    _parse_point,
 )
 
 
@@ -73,6 +76,42 @@ class PriceHistoryQueryTests(unittest.TestCase):
 
 
 class PriceHistoryClientTests(unittest.TestCase):
+    def test_float_price_is_rejected_at_parser_trust_boundary(self):
+        with self.assertRaisesRegex(PriceHistoryError, "exact JSON decimal precision"):
+            _parse_point(
+                {"timestamp": 100, "price": 0.1, "resolution_seconds": 60},
+                token_id="123",
+                retrieved_at=datetime(2026, 12, 30, tzinfo=timezone.utc),
+                response_hash="a" * 64,
+                page_index=0,
+            )
+
+    def test_numeric_json_prices_preserve_all_decimal_digits(self):
+        class RawResponse:
+            def __init__(self, body, url):
+                self.body = body
+                self.url = url
+                self.headers = Headers({"Content-Type": "application/json"})
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def geturl(self): return self.url
+            def read(self, size=-1): return self.body[:size]
+
+        class RawOpener:
+            def __call__(self, request, timeout):
+                return RawResponse(
+                    b'{"data":[{"timestamp":100,"price":0.12345678901234567890123456789,'
+                    b'"resolution_seconds":60}],"pagination":{"next_cursor":null}}',
+                    request.full_url,
+                )
+
+        rows, _ = PolymarketPriceHistoryClient(opener=RawOpener()).fetch_all(
+            PriceHistoryQuery("123", interval="1d")
+        )
+        self.assertEqual(
+            rows[0].price, Decimal("0.12345678901234567890123456789")
+        )
+
     def test_fetches_all_cursor_pages_and_records_page_provenance(self):
         opener = SequenceOpener([
             {"data": [point(100, "0.4")], "pagination": {"next_cursor": "opaque-cursor"}},
