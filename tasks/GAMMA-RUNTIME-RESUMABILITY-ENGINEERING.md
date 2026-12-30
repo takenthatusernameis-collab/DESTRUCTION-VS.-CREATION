@@ -70,6 +70,22 @@ Use measured request duration, response sizes, records/page, partition progress 
 
 Implement only measured, bounded improvements. Avoid concurrency/parallel partition ingestion unless a separate correctness and rate-limit analysis demonstrates it is safe and necessary. Keep the existing opaque keyset cursor semantics.
 
+### 4A. Measured checkpoint write amplification — mandatory follow-through
+
+The 2026-12-30 scheduled run [#52732513057](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52732513057) exposed a concrete persistence-cost signal in the available job log (job 163282959654, log window 13:02:49–16:00:25 UTC): 6,199 page callbacks were recorded. Across those callbacks, checkpoint JSON bytes summed to **152,798,807,832 bytes** (about 152.8 GB of checkpoint JSON serialized cumulatively); measured checkpoint serialization time summed to **2,388,615.286 ms** (about 39.8 minutes); SQLite transaction time summed to **4,667,786.666 ms** (about 77.8 minutes); total persistence-callback time summed to **8,001,574.155 ms** (about 133.4 minutes). The final observed events/v1/closed=true page was 6,158 with 615,800 cumulative unique records, 0 rejections, 49,695,109 checkpoint JSON bytes, 802.666 ms serialization, 1,527.636 ms SQLite transaction and 2,631.965 ms callback. The events/v1/closed=false partition had completed 41 pages and 4,061 unique records.
+
+These are measured log totals, not a claim that the full scan or catalogue completed. At the last available log event, only the events/v1 open and closed partitions had page telemetry; the other six partitions were not evidenced as complete. At the current run check, run #52732513057 and job #163282959654 remain in_progress, scan step 7 is active, downstream snapshot/progress/cache/primary-artifact steps are pending, and the run artifact inventory is empty. Continue following this exact run; do not dispatch, rerun, cancel, merge scanner-path changes or change workflow controls while it is active.
+
+The observed cumulative checkpoint serialization volume is consistent with a serious write-amplification risk because the current gamma_store.save_page serializes the full GammaCheckpoint before each page transaction. Confirm the complexity with code and scale tests; do not infer that the 152.8 GB was physical disk I/O. Required follow-through:
+- establish the checkpoint JSON growth curve by page number and partition, and quantify cumulative serialization cost versus page count;
+- separate checkpoint serialization, SQLite transaction and total callback costs;
+- design a compact checkpoint head while retaining page hashes, cursors, receipts, rejections and typed identities in normalized append-only tables within the same atomic page transaction;
+- prove exact reconstruction, restore, adaptive limit persistence, conflict detection and rollback across legacy and compact checkpoint formats;
+- add deterministic multi-thousand-page scale tests showing bounded checkpoint bytes per page and approximately linear cumulative checkpoint serialization volume, with no provenance loss;
+- report measured versus estimated values explicitly.
+
+Do not change the active scanner or workflow while run #52732513057 remains active. Work may proceed on an isolated branch for tests/design that cannot affect the active run. Any eventual scanner-path merge/push must wait until the run is terminal and all snapshot/cache/artifact outcomes have been reconciled. Preserve the existing 50 MB response ceiling, 350/355-minute caps, exact-cursor semantics and eight-partition acceptance gate.
+
 ### 5. Eight-partition completion and independent verification
 
 Run/resume and independently account for the full eight-partition Cartesian set (`collection ∈ {events, markets}` × `protocol_version ∈ {v1, v2}` × `closed ∈ {false, true}`):
