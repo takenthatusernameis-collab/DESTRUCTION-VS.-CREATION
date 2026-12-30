@@ -31,9 +31,13 @@ class PrimaryArtifact:
             raise ValueError("run_id must be a positive integer")
         if type(self.run_attempt) is not int or self.run_attempt <= 0:
             raise ValueError("run_attempt must be a positive integer")
-        if not self.name or not self.name.strip():
+        if not isinstance(self.name, str) or not self.name.strip():
             raise ValueError("artifact name must be non-empty")
-        if len(self.sha256) != 64 or any(c not in "0123456789abcdef" for c in self.sha256):
+        if (
+            not isinstance(self.sha256, str)
+            or len(self.sha256) != 64
+            or any(c not in "0123456789abcdef" for c in self.sha256)
+        ):
             raise ValueError("sha256 must be 64 lowercase hexadecimal characters")
         if type(self.size_bytes) is not int or self.size_bytes < 0:
             raise ValueError("size_bytes must be a nonnegative integer")
@@ -92,6 +96,8 @@ def execute_gamma_audit_job(
     primary_preserved = primary_artifact is not None
     try:
         report = audit(primary_artifact)
+        if not isinstance(report, AuditReport):
+            raise TypeError("audit callback must return AuditReport")
     except AuditJobCancelled as exc:
         return AuditJobResult(
             scan_conclusion=scan_conclusion,
@@ -110,7 +116,7 @@ def execute_gamma_audit_job(
         )
 
     report_digest = hashlib.sha256(report.content).hexdigest()
-    audit_status = "success" if report.accepted else "failure"
+    audit_status = "accepted" if report.accepted else "rejected"
     try:
         upload_report(report.content)
     except Exception as exc:
