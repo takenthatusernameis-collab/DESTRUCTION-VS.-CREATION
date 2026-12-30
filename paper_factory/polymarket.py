@@ -92,7 +92,7 @@ class EventIdentity:
     raw_sha256: str
 
     @classmethod
-    def from_payload(cls, payload: Any, *, requested_version: str) -> "EventIdentity":
+    def from_payload(cls, payload: Any) -> "EventIdentity":
         if not isinstance(payload, Mapping):
             raise GammaDiscoveryError("Gamma event must be an object")
         event_id = _identifier(payload.get("id"), "event.id")
@@ -109,11 +109,6 @@ class EventIdentity:
             raise GammaDiscoveryError("event.markets entries must be objects")
         if len(set(market_ids)) != len(market_ids):
             raise GammaDiscoveryError("event.markets contains duplicate market IDs")
-        # Event pages embed full market objects. Validate their protocol and
-        # outcome identities with the same typed parser used by market pages;
-        # the event query filter is not a substitute for per-market evidence.
-        for market in markets:
-            MarketIdentity.from_payload(market, requested_version=requested_version)
         return cls(
             event_id, _optional_text(payload.get("slug"), "event.slug"),
             _optional_text(payload.get("title"), "event.title"),
@@ -130,11 +125,6 @@ def _outcome_tokens(payload: Mapping[str, Any], protocol_version: str) -> tuple[
     outcomes = payload.get("outcomes")
     ids_value = payload.get(array_field)
     if isinstance(outcomes, Mapping):
-        normalized_labels = [str(label).casefold() for label in outcomes]
-        if set(normalized_labels) != {"yes", "no"} or len(normalized_labels) != 2:
-            raise GammaDiscoveryError(
-                "named market outcomes must contain exactly one YES and one NO member"
-            )
         result = []
         for label, details in outcomes.items():
             _identifier(label, "market.outcomes key")
@@ -250,12 +240,17 @@ class GammaCheckpoint:
     # The last successful request limit is durable and may be lower than the
     # stable scan page_size after an oversized-response retry.
     effective_page_size: int | None = None
+    # Compact heads store scalar progress only. The normalized page and
+    # identity ledgers are authoritative for reconstructing these arrays.
+    compact_storage: bool = False
 
     def validate(self) -> None:
         if self.collection not in {"events", "markets"} or self.protocol_version not in {"v1", "v2"}:
             raise GammaDiscoveryError("checkpoint collection or protocol version is invalid")
         if type(self.closed) is not bool or type(self.complete) is not bool:
             raise GammaDiscoveryError("checkpoint boolean fields are malformed")
+        if type(self.compact_storage) is not bool:
+            raise GammaDiscoveryError("checkpoint compact_storage must be a boolean")
         if isinstance(self.page_size, bool) or not isinstance(self.page_size, int) or self.page_size <= 0:
             raise GammaDiscoveryError("checkpoint page_size must be a positive integer")
         effective_page_size = self.page_size if self.effective_page_size is None else self.effective_page_size
@@ -265,37 +260,51 @@ class GammaCheckpoint:
             raise GammaDiscoveryError("checkpoint effective_page_size must be between 1 and page_size")
         for value, name in ((self.pages_completed, "pages_completed"),
                             (self.records_seen, "records_seen"),
-                            (self.duplicate_records, "duplicate_records")):
+                            (self.duplicate_records, "duplicate_records"),
+                            (self.rejected_records, "rejected_records")):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise GammaDiscoveryError(f"checkpoint {name} must be a nonnegative integer")
         if self.after_cursor is not None:
             _identifier(self.after_cursor, "checkpoint.after_cursor")
-        ids = set()
-        for pair in self.seen_fingerprints:
-            if not isinstance(pair, tuple) or len(pair) != 2:
-                raise GammaDiscoveryError("checkpoint fingerprints must be pairs")
-            record_id, digest = pair
-            _identifier(record_id, "checkpoint record ID")
-            if not isinstance(digest, str) or len(digest) != 64:
-                raise GammaDiscoveryError("checkpoint record hash must be SHA-256")
-            if record_id in ids:
-                raise GammaDiscoveryError("checkpoint contains duplicate record IDs")
-            ids.add(record_id)
-        if any(not isinstance(digest, str) or len(digest) != 64 for digest in self.page_hashes):
-            raise GammaDiscoveryError("checkpoint page hash must be SHA-256")
-        for item in self.cursor_history:
-            _identifier(item, "checkpoint cursor history item")
-        if len(set(self.cursor_history)) != len(self.cursor_history):
-            raise GammaDiscoveryError("checkpoint cursor history contains duplicates")
-        if isinstance(self.rejected_records, bool) or not isinstance(self.rejected_records, int) or self.rejected_records < 0:
-            raise GammaDiscoveryError("checkpoint rejected_records must be a nonnegative integer")
-        if self.records_seen != len(self.seen_fingerprints) or self.pages_completed != len(self.page_hashes):
-            raise GammaDiscoveryError("checkpoint counters do not match stored hashes")
+        if self.compact_storage:
+            if self.seen_fingerprints or self.page_hashes or self.cursor_history:
+                raise GammaDiscoveryError("compact checkpoint must omit normalized history arrays")
+        else:
+            ids = set()
+            for pair in self.seen_fingerprints:
+                if not isinstance(pair, tuple) or len(pair) != 2:
+                    raise GammaDiscoveryError("checkpoint fingerprints must be pairs")
+                record_id, digest = pair
+                _identifier(record_id, "checkpoint record ID")
+                if not isinstance(digest, str) or len(digest) != 64:
+                    raise GammaDiscoveryError("checkpoint record hash must be SHA-256")
+                if record_id in ids:
+                    raise GammaDiscoveryError("checkpoint contains duplicate record IDs")
+                ids.add(record_id)
+            if any(not isinstance(digest, str) or len(digest) != 64 for digest in self.page_hashes):
+                raise GammaDiscoveryError("checkpoint page hash must be SHA-256")
+            for item in self.cursor_history:
+                _identifier(item, "checkpoint cursor history item")
+            if len(set(self.cursor_history)) != len(self.cursor_history):
+                raise GammaDiscoveryError("checkpoint cursor history contains duplicates")
+            if self.records_seen != len(self.seen_fingerprints) or self.pages_completed != len(self.page_hashes):
+                raise GammaDiscoveryError("checkpoint counters do not match stored hashes")
         if self.complete and self.after_cursor is not None:
             raise GammaDiscoveryError("completed checkpoint cannot contain an after_cursor")
 
     def to_json(self) -> str:
         self.validate()
+        if self.compact_storage:
+            return _canonical_json({
+                "schema_version": 4, "storage_format": "normalized",
+                "collection": self.collection,
+                "protocol_version": self.protocol_version, "closed": self.closed,
+                "page_size": self.page_size, "after_cursor": self.after_cursor,
+                "pages_completed": self.pages_completed, "records_seen": self.records_seen,
+                "duplicate_records": self.duplicate_records,
+                "complete": self.complete, "rejected_records": self.rejected_records,
+                "effective_page_size": self.page_size if self.effective_page_size is None else self.effective_page_size,
+            })
         return _canonical_json({
             "schema_version": 3, "collection": self.collection,
             "protocol_version": self.protocol_version, "closed": self.closed,
@@ -321,13 +330,35 @@ class GammaCheckpoint:
         }
         expected_v2 = expected | {"rejected_records"}
         expected_v3 = expected_v2 | {"effective_page_size"}
-        if (not isinstance(raw, dict)
-                or set(raw) not in (expected, expected_v2, expected_v3)
-                or type(raw.get("schema_version")) is not int
-                or raw["schema_version"] not in (1, 2, 3)
-                or (raw["schema_version"] == 1 and set(raw) != expected)
-                or (raw["schema_version"] == 2 and set(raw) != expected_v2)
-                or (raw["schema_version"] == 3 and set(raw) != expected_v3)):
+        expected_v4 = {
+            "schema_version", "storage_format", "collection", "protocol_version",
+            "closed", "page_size", "after_cursor", "pages_completed", "records_seen",
+            "duplicate_records", "complete", "rejected_records", "effective_page_size",
+        }
+        if not isinstance(raw, dict) or type(raw.get("schema_version")) is not int:
+            raise GammaDiscoveryError("checkpoint schema is invalid or unsupported")
+        version = raw["schema_version"]
+        if version == 4:
+            if set(raw) != expected_v4 or raw.get("storage_format") != "normalized":
+                raise GammaDiscoveryError("compact checkpoint schema is invalid or unsupported")
+            try:
+                result = cls(
+                    collection=raw["collection"], protocol_version=raw["protocol_version"],
+                    closed=raw["closed"], page_size=raw["page_size"],
+                    after_cursor=raw["after_cursor"], pages_completed=raw["pages_completed"],
+                    records_seen=raw["records_seen"], duplicate_records=raw["duplicate_records"],
+                    complete=raw["complete"], rejected_records=raw["rejected_records"],
+                    effective_page_size=raw["effective_page_size"], compact_storage=True,
+                )
+            except (TypeError, ValueError) as exc:
+                raise GammaDiscoveryError("compact checkpoint values are malformed") from exc
+            result.validate()
+            return result
+        if (set(raw) not in (expected, expected_v2, expected_v3)
+                or version not in (1, 2, 3)
+                or (version == 1 and set(raw) != expected)
+                or (version == 2 and set(raw) != expected_v2)
+                or (version == 3 and set(raw) != expected_v3)):
             raise GammaDiscoveryError("checkpoint schema is invalid or unsupported")
         try:
             result = cls(
@@ -433,6 +464,10 @@ class GammaDiscoveryAdapter:
             raise ValueError("closed must be explicitly true or false")
         state = checkpoint or GammaCheckpoint(collection, protocol_version, closed, self.page_size)
         state.validate()
+        if state.compact_storage:
+            raise GammaDiscoveryError(
+                "compact checkpoint heads must be restored through GammaDiscoveryStore.load_checkpoint"
+            )
         if (state.collection, state.protocol_version, state.closed, state.page_size) != (
             collection, protocol_version, closed, self.page_size
         ):
@@ -444,7 +479,7 @@ class GammaDiscoveryAdapter:
                 "protocol_version": protocol_version,
                 "closed": closed,
                 "pages": state.pages_completed,
-                "page_hash_count": len(state.page_hashes),
+                "page_hash_count": state.pages_completed,
                 "records": state.records_seen,
                 "duplicates": state.duplicate_records,
                 "rejected": state.rejected_records,
@@ -490,7 +525,7 @@ class GammaDiscoveryAdapter:
             "page_size": self.page_size,
             "effective_page_size": state.effective_page_size or self.page_size,
             "starting_pages": state.pages_completed,
-            "starting_page_hash_count": len(state.page_hashes),
+            "starting_page_hash_count": state.pages_completed,
             "starting_records": state.records_seen,
             "starting_duplicates": state.duplicate_records,
             "starting_rejected": state.rejected_records,
@@ -613,8 +648,7 @@ class GammaDiscoveryAdapter:
             records, rejected, duplicate_count = [], [], 0
             for item_index, item in enumerate(items):
                 try:
-                    record = (EventIdentity.from_payload(item, requested_version=protocol_version)
-                              if collection == "events"
+                    record = (EventIdentity.from_payload(item) if collection == "events"
                               else MarketIdentity.from_payload(item, requested_version=protocol_version))
                 except (GammaDiscoveryError, TypeError, ValueError) as exc:
                     rejected.append(GammaRejectedRecord(
@@ -649,12 +683,14 @@ class GammaDiscoveryAdapter:
             if next_cursor is not None:
                 cursor_history.add(next_cursor)
             new_state = GammaCheckpoint(
-                collection, protocol_version, closed, self.page_size, next_cursor,
-                state.pages_completed + 1, len(seen), state.duplicate_records + duplicate_count,
-                tuple(seen.items()), state.page_hashes + (page_hash,),
-                tuple(sorted(cursor_history)), complete,
+                collection=collection, protocol_version=protocol_version,
+                closed=closed, page_size=self.page_size, after_cursor=next_cursor,
+                pages_completed=state.pages_completed + 1, records_seen=len(seen),
+                duplicate_records=state.duplicate_records + duplicate_count,
+                complete=complete,
                 rejected_records=state.rejected_records + len(rejected),
                 effective_page_size=effective_page_size,
+                compact_storage=True,
             )
             receipt = GammaPageReceipt(
                 source_host="gamma-api.polymarket.com",
@@ -740,7 +776,7 @@ class GammaDiscoveryAdapter:
                     "protocol_version": protocol_version,
                     "closed": closed,
                     "pages": new_state.pages_completed,
-                    "page_hash_count": len(new_state.page_hashes),
+                    "page_hash_count": new_state.pages_completed,
                     "records": new_state.records_seen,
                     "duplicates": new_state.duplicate_records,
                     "rejected": new_state.rejected_records,
