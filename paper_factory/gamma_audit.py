@@ -195,7 +195,7 @@ def _audit_partition(
         for item_index, item in enumerate(items):
             try:
                 record = (
-                    EventIdentity.from_payload(item)
+                    EventIdentity.from_payload(item, requested_version=version)
                     if collection == "events"
                     else MarketIdentity.from_payload(item, requested_version=version)
                 )
