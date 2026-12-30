@@ -98,6 +98,40 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, "unseen OOS"):
             chronological_split([obs(1), obs(2), obs(3)], manifest())
 
+    def test_chronological_split_revalidates_mutated_manifest(self):
+        rows = [obs(1), obs(2), obs(3), obs(5), obs(6)]
+        corruptions = (
+            ("fee_rate", 0.01),
+            ("hypothesis", None),
+            ("oos_start", dt(2)),
+            ("embargo", -timedelta(days=1)),
+        )
+        for field, value in corruptions:
+            with self.subTest(field=field):
+                corrupted = manifest()
+                object.__setattr__(corrupted, field, value)
+                with self.assertRaises(ResearchValidationError):
+                    chronological_split(rows, corrupted)
+
+    def test_chronological_split_rejects_wrong_manifest_type(self):
+        with self.assertRaisesRegex(ResearchValidationError, "ExperimentManifest"):
+            chronological_split([obs(1), obs(5)], object())
+
+    def test_validate_observations_reconstructs_every_record(self):
+        corruptions = (
+            ("price", 0.5),
+            ("resolved", 1),
+            ("market_id", ""),
+            ("observed_at", "2026-01-01T00:00:00Z"),
+            ("source_hash", None),
+        )
+        for field, value in corruptions:
+            with self.subTest(field=field):
+                corrupted = obs(1)
+                object.__setattr__(corrupted, field, value)
+                with self.assertRaises(ResearchValidationError):
+                    validate_observations([corrupted], dataset_as_of=dt(8))
+
     def test_oos_promotion_requires_every_gate(self):
         evidence = PromotionEvidence(
             manifest_id="exp-001", training_complete=True, oos_complete=True,
