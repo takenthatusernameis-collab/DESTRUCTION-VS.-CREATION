@@ -191,12 +191,21 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
         result = run_backtest(
             manifest=manifest(),
-            observations=[observation(1, "0.5"), observation(3, "0.6", token="no")],
+            observations=[
+                observation(1, "0.5"),
+                observation(3, "0.9"),
+                observation(3, "0.6", token="no"),
+            ],
             strategy=strategy, config=config(),
             resolutions=[resolution(2, available_day=4)],
         )
         day_three = next(c for c in strategy.contexts if c.decision_at == dt(3))
+        # The resolution event occurred on day 2, but its record is not
+        # available until day 4. Hiding this day-3 mark would leak future
+        # resolution knowledge through missing strategy-visible data.
         self.assertIn("yes", day_three.latest_by_token)
+        self.assertEqual(day_three.latest_by_token["yes"].price, D("0.9"))
+        self.assertIn(observation(3, "0.9"), day_three.observations)
         self.assertEqual(day_three.positions, {"yes": D("1")})
         self.assertEqual(result.fills[0].side, "buy")
         self.assertEqual(result.unfilled_orders[0]["reason"], "market_resolved")
