@@ -161,6 +161,25 @@ class MultipleTestingTests(unittest.TestCase):
                 adjust_p_values(HostileItemsMapping(), method="holm")
         self.assertEqual(consumed, [0, 1, 2, 3])
 
+    def test_mapping_lookup_failures_do_not_retain_private_exception_context(self):
+        class BrokenLookupMapping(Mapping):
+            def __iter__(self):
+                yield "candidate"
+
+            def __getitem__(self, key):
+                raise RuntimeError("private mapping lookup detail")
+
+            def __len__(self):
+                return 1
+
+        with self.assertRaisesRegex(
+            ResearchStatisticsError, "p-value mapping lookup failed"
+        ) as caught:
+            adjust_p_values(BrokenLookupMapping(), method="holm")
+        self.assertNotIn("private mapping lookup detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
     def test_hypothesis_iterator_failures_are_normalized(self):
         def broken():
             yield ("candidate", D("0.1"))
@@ -169,6 +188,8 @@ class MultipleTestingTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchStatisticsError, "p-value input iteration failed") as caught:
             adjust_p_values(broken(), method="holm")
         self.assertNotIn("private iterator detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
 
     def test_hypothesis_iterator_construction_failures_are_normalized(self):
         class BrokenIterable:
@@ -178,6 +199,8 @@ class MultipleTestingTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchStatisticsError, "p-value input must be iterable") as caught:
             adjust_p_values(BrokenIterable(), method="holm")
         self.assertNotIn("private iterator-construction detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
 
     def test_nested_pair_iterator_construction_failures_are_normalized(self):
         class BrokenPair:
@@ -187,6 +210,8 @@ class MultipleTestingTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair") as caught:
             adjust_p_values([BrokenPair()], method="holm")
         self.assertNotIn("private pair-construction detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
 
     def test_nested_hypothesis_pair_iterator_failures_are_normalized(self):
         def broken_pair():
@@ -197,6 +222,8 @@ class MultipleTestingTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair") as caught:
             adjust_p_values([broken_pair()], method="holm")
         self.assertNotIn("private pair detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
 
     def test_unbounded_hypothesis_iterable_is_stopped_at_observation_budget(self):
         consumed = []
@@ -376,6 +403,8 @@ class OOSRobustnessTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchStatisticsError, "OOS fold input must be iterable") as caught:
             summarize_oos_robustness(BrokenIterable())
         self.assertNotIn("private fold-construction detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
 
     def test_fold_iterator_failures_are_normalized(self):
         def broken():
@@ -385,6 +414,8 @@ class OOSRobustnessTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchStatisticsError, "OOS fold input iteration failed") as caught:
             summarize_oos_robustness(broken())
         self.assertNotIn("private fold detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
 
     def test_unbounded_fold_iterable_is_stopped_at_observation_budget(self):
         consumed = []
