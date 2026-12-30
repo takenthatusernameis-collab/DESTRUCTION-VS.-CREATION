@@ -544,6 +544,23 @@ class ImmutableExperimentStore:
         if digest != result.protocol_sha256:
             raise WalkForwardError("result does not match the frozen protocol")
         _validate_result_for_protocol(protocol, result)
+        # Saving is a trust boundary just like loading. The outer walk-forward
+        # summary reconciles fold returns and identities, but it does not prove
+        # the nested fill, inventory, settlement and equity-ledger invariants.
+        # Reconstruct each nested result through the same strict decoder used
+        # on load before allowing any bytes into the immutable experiment store.
+        for evaluation in result.folds:
+            try:
+                nested_payload = json.loads(evaluation.result_json)
+                self._decode_backtest(nested_payload)
+            except WalkForwardError as exc:
+                raise WalkForwardError(
+                    f"fold {evaluation.fold_id}: nested backtest violates its validated contract: {exc}"
+                ) from exc
+            except (TypeError, ValueError) as exc:
+                raise WalkForwardError(
+                    f"fold {evaluation.fold_id}: nested backtest is not valid JSON"
+                ) from exc
         with self._connect() as db:
             # Serialize the read/compare/write sequence. Without an immediate
             # writer reservation, concurrent identical retries can both observe

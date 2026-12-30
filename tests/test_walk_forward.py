@@ -591,6 +591,32 @@ class WalkForwardTests(unittest.TestCase):
                 store.load(p.experiment_id)
             self.assertFalse(store.integrity_check())
 
+    def test_store_save_rejects_tampered_nested_backtest_before_persisting(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        original_fold = result.folds[0]
+        payload = json.loads(original_fold.result_json)
+        # Keep the outer return/accounting summary intact while corrupting a
+        # fill. The former save-time summary-only check accepted this record,
+        # although load-time BacktestResult reconstruction rejected it.
+        payload["fills"][0]["quantity"] = "999"
+        forged_fold = replace(
+            original_fold,
+            result_json=json.dumps(payload, sort_keys=True, separators=(",", ":")),
+        )
+        forged_result = replace(result, folds=(forged_fold,))
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "nested backtest"):
+                store.save(p, forged_result)
+            self.assertIsNone(store.load(p.experiment_id))
+            self.assertTrue(store.integrity_check())
+
+
     def test_store_load_rejects_tampered_persisted_backtest_result(self):
         p = protocol()
         result = run_walk_forward(
