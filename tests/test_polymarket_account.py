@@ -277,6 +277,12 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             account.apply(event)
 
 
+    def test_replay_chain_cursor_cannot_be_injected_at_construction(self):
+        with self.assertRaises(TypeError):
+            PolymarketPaperAccountProjection(
+                "pm-paper", "USDC", _last_sequence=1, _last_event_hash="f" * 64
+            )
+
     def test_from_events_rejects_rehashed_broken_predecessor_link(self):
         self.initialize()
         self.fill("buy", "1", "0.50")
