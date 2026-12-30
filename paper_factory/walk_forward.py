@@ -296,10 +296,17 @@ def run_walk_forward(
     except (AttributeError, TypeError, ValueError, OverflowError) as exc:
         raise WalkForwardError("execution inputs violate their validated contracts") from exc
 
+    token_identity: dict[str, str] = {}
+    for row in rows:
+        previous_market = token_identity.setdefault(row.token_id, row.market_id)
+        if previous_market != row.market_id:
+            raise WalkForwardError("token_id is reused across different markets")
     resolution_by_token: dict[str, Resolution] = {}
     for item in resolution_rows:
         if item.token_id in resolution_by_token:
             raise WalkForwardError("duplicate resolution token in walk-forward inputs")
+        if token_identity.get(item.token_id) != item.market_id:
+            raise WalkForwardError("resolution has an unknown or conflicting token identity")
         resolution_by_token[item.token_id] = item
 
     def is_pre_resolution(token_id: str, observed_at) -> bool:
