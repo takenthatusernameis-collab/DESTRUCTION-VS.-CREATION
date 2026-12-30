@@ -217,7 +217,8 @@ class BacktestResult:
 
         decimal_fields = (
             "initial_cash", "ending_cash", "ending_equity", "net_return",
-            "realized_pnl", "unrealized_pnl", "max_drawdown", "turnover",
+            "realized_pnl", "unrealized_pnl", "settlement_cash",
+            "settlement_realized_pnl", "max_drawdown", "turnover",
             "total_fees", "total_slippage_cost", "maximum_exposure",
             "average_exposure",
         )
@@ -226,7 +227,7 @@ class BacktestResult:
         if self.initial_cash <= _ZERO:
             raise BacktestError("result initial_cash must be greater than zero")
         for name in (
-            "ending_cash", "ending_equity", "turnover", "total_fees",
+            "ending_cash", "ending_equity", "settlement_cash", "turnover", "total_fees",
             "total_slippage_cost", "maximum_exposure", "average_exposure",
         ):
             if getattr(self, name) < _ZERO:
@@ -337,6 +338,19 @@ class BacktestResult:
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
             ))
         object.__setattr__(self, "fills", tuple(fill_snapshots))
+        if self.ending_cash != (
+            self.initial_cash
+            + sum((fill.notional if fill.side == "sell" else -fill.notional
+                   for fill in self.fills), _ZERO)
+            - self.total_fees
+            + self.settlement_cash
+        ):
+            raise BacktestError("result ending_cash does not reconcile to fills and settlements")
+        if self.realized_pnl != (
+            sum((fill.realized_pnl for fill in self.fills), _ZERO)
+            + self.settlement_realized_pnl
+        ):
+            raise BacktestError("result realized_pnl does not reconcile to fills and settlements")
         curve_timestamps = {point[0] for point in curve}
         if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
             raise BacktestError("fill timestamps must be represented in equity_curve")
@@ -382,6 +396,8 @@ class BacktestResult:
     equity_curve: tuple[tuple[datetime, Decimal], ...]
     unresolved_inventory: Mapping[str, Decimal]
     settled_inventory: Mapping[str, Decimal]
+    settlement_cash: Decimal
+    settlement_realized_pnl: Decimal
     unfilled_orders: tuple[Mapping[str, str], ...]
     execution_classification: str
     provenance: tuple[Mapping[str, str], ...]
@@ -413,6 +429,8 @@ class BacktestResult:
             ],
             "unresolved_inventory": {k: str(v) for k, v in sorted(self.unresolved_inventory.items())},
             "settled_inventory": {k: str(v) for k, v in sorted(self.settled_inventory.items())},
+            "settlement_cash": str(self.settlement_cash),
+            "settlement_realized_pnl": str(self.settlement_realized_pnl),
             "unfilled_orders": [dict(item) for item in self.unfilled_orders],
             "execution_classification": self.execution_classification,
             "provenance": [dict(item) for item in self.provenance],
@@ -581,6 +599,8 @@ def run_backtest(
     curve: list[tuple[datetime, Decimal]] = []
     unfilled: list[Mapping[str, str]] = []
     settled: dict[str, Decimal] = {}
+    settlement_cash_total = _ZERO
+    settlement_realized_total = _ZERO
     resolution_known: set[str] = set()
     trading_locked: set[str] = set()
     exposure_values: list[Decimal] = []
@@ -697,12 +717,16 @@ def run_backtest(
             resolution_known.add(item.token_id)
             quantity = positions.get(item.token_id, _ZERO)
             if quantity > _ZERO:
-                cash += quantity * item.payout_per_token
-                realized_total += sum(
+                settlement_cash = quantity * item.payout_per_token
+                cash += settlement_cash
+                settlement_cash_total += settlement_cash
+                settlement_pnl = sum(
                     (lot_quantity * (item.payout_per_token - lot_price)
                      for lot_quantity, lot_price in lots.get(item.token_id, [])),
                     _ZERO,
                 )
+                realized_total += settlement_pnl
+                settlement_realized_total += settlement_pnl
                 lots[item.token_id] = []
                 settled[item.token_id] = settled.get(item.token_id, _ZERO) + quantity
                 positions[item.token_id] = _ZERO
@@ -843,6 +867,8 @@ def run_backtest(
         equity_curve=tuple(curve),
         unresolved_inventory=unresolved,
         settled_inventory=dict(sorted(settled.items())),
+        settlement_cash=settlement_cash_total,
+        settlement_realized_pnl=settlement_realized_total,
         unfilled_orders=tuple(unfilled),
         execution_classification=classification,
         provenance=tuple(
