@@ -759,7 +759,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             sum((fill.realized_pnl for fill in settled_result.fills), D("0"))
             + settled_result.settlement_realized_pnl,
         )
-        with self.assertRaisesRegex(BacktestError, "ending_cash does not reconcile"):
+        with self.assertRaisesRegex(BacktestError, "settlement_cash does not match settlement evidence"):
             replace(
                 settled_result,
                 settlement_cash=settled_result.settlement_cash + D("1"),
