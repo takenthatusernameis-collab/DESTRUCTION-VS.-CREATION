@@ -86,7 +86,8 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("needs: ingest", audit)
         self.assertIn("always()", audit)
         self.assertIn("needs.ingest.outputs.primary_artifact_id", audit)
-        self.assertNotIn("timeout-minutes:", audit)
+        self.assertEqual(audit.count("timeout-minutes:"), 1)
+        self.assertIn("timeout-minutes: 60", audit)
         self.assertIn("actions/download-artifact@v6", audit)
         download = audit.split("name: Download preserved primary snapshot artifact", 1)[1].split("name: Independently audit preserved Gamma snapshot", 1)[0]
         self.assertIn("if: always()", download)
