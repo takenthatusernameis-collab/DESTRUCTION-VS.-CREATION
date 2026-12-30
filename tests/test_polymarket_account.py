@@ -65,7 +65,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
     def projection(self):
         self.assertTrue(self.ledger.verify_integrity())
         return PolymarketPaperAccountProjection.from_events(
-            "pm-paper", "USDC", self.ledger.events("pm-paper")
+            "pm-paper", "USDC", self.ledger.events()
         )
 
     def test_buy_mark_and_equity_use_cash_plus_token_market_value(self):
@@ -276,6 +276,52 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         with self.assertRaises(PolymarketAccountIntegrityError):
             account.apply(event)
 
+
+    def test_replay_chain_cursor_cannot_be_injected_at_construction(self):
+        with self.assertRaises(TypeError):
+            PolymarketPaperAccountProjection(
+                "pm-paper", "USDC", _last_sequence=1, _last_event_hash="f" * 64
+            )
+
+    def test_from_events_rejects_rehashed_broken_predecessor_link(self):
+        self.initialize()
+        self.fill("buy", "1", "0.50")
+        events = self.ledger.events()
+        tampered = events[1]
+        object.__setattr__(tampered, "previous_hash", "f" * 64)
+        payload_json = AppendOnlyLedger._canonical_payload(tampered.payload)
+        object.__setattr__(
+            tampered,
+            "event_hash",
+            AppendOnlyLedger._hash_event(
+                tampered.sequence, tampered.event_id, tampered.account_id,
+                tampered.event_type, tampered.occurred_at, payload_json,
+                tampered.previous_hash,
+            ),
+        )
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "previous hash mismatch"
+        ):
+            PolymarketPaperAccountProjection.from_events("pm-paper", "USDC", events)
+
+    def test_from_events_requires_full_stream_across_other_accounts(self):
+        self.initialize()
+        self.ledger.append(
+            event_id="other-account-event", account_id="another-account",
+            event_type="unrelated_event", payload={"evidence": "separate account"},
+        )
+        self.fill("buy", "1", "0.50")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "sequence discontinuity"
+        ):
+            PolymarketPaperAccountProjection.from_events(
+                "pm-paper", "USDC", self.ledger.events("pm-paper")
+            )
+        account = PolymarketPaperAccountProjection.from_ledger(
+            "pm-paper", "USDC", self.ledger
+        )
+        self.assertEqual(account.cash, Decimal("999.50"))
+        self.assertEqual(account.processed_sequences, [1, 3])
 
     def test_from_events_rejects_mutated_ledger_payload(self):
         event = self.add(
