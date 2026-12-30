@@ -234,6 +234,30 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(strategy.contexts[0].decision_at, dt(3))
         self.assertEqual(strategy.contexts[0].observations, (late,))
 
+    def test_strategy_cannot_mutate_internal_point_in_time_observations(self):
+        contexts = []
+
+        def mutate_context(context):
+            contexts.append(context)
+            if context.decision_at == dt(1):
+                object.__setattr__(context.observations[0], "price", D("0.99"))
+                object.__setattr__(context.latest_by_token["yes"], "price", D("0.98"))
+            else:
+                self.assertEqual(context.observations[0].price, D("0.5"))
+            return {"yes": D("1")}
+
+        strategy = FixedTarget(mutate_context)
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1, "0.5"), observation(2, "0.6")],
+            strategy=strategy,
+            config=config(fee_rate=D("0"), slippage_rate=D("0")),
+        )
+
+        self.assertEqual(result.fills[0].price, D("0.5"))
+        self.assertEqual(contexts[1].observations[0].price, D("0.5"))
+        self.assertEqual(result.equity_curve[-1][1], D("100.1"))
+
     def test_delayed_resolution_locks_token_but_withholds_payout_until_available(self):
         strategy = FixedTarget(
             lambda c: {"yes": D("1")} if c.decision_at == dt(1) else {}

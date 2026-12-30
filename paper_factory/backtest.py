@@ -542,10 +542,31 @@ def run_backtest(
                 token_id: row for token_id, row in latest.items()
                 if token_id not in resolution_known
             }
+            # Strategy callbacks are untrusted extension code. Frozen observation
+            # dataclasses can still be altered with object.__setattr__, so never
+            # expose the internal rows used for later decisions, execution or marks.
+            callback_history = tuple(
+                HistoricalObservation(
+                    market_id=row.market_id, token_id=row.token_id,
+                    observed_at=row.observed_at, available_at=row.available_at,
+                    price=row.price, source=row.source, source_hash=row.source_hash,
+                    resolved=row.resolved,
+                )
+                for row in visible_history
+            )
+            callback_latest = {
+                token_id: HistoricalObservation(
+                    market_id=row.market_id, token_id=row.token_id,
+                    observed_at=row.observed_at, available_at=row.available_at,
+                    price=row.price, source=row.source, source_hash=row.source_hash,
+                    resolved=row.resolved,
+                )
+                for token_id, row in visible_latest.items()
+            }
             context = StrategyContext(
                 decision_at=timestamp,
-                observations=visible_history,
-                latest_by_token=dict(sorted(visible_latest.items())),
+                observations=callback_history,
+                latest_by_token=dict(sorted(callback_latest.items())),
                 positions=dict(sorted((k, v) for k, v in positions.items() if v > _ZERO)),
                 cash=cash,
             )
