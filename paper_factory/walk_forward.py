@@ -646,7 +646,8 @@ class ImmutableExperimentStore:
         expected = {
             "schema_version", "experiment_id", "strategy_version", "dataset_id",
             "initial_cash", "ending_cash", "ending_equity", "net_return",
-            "realized_pnl", "unrealized_pnl", "accounting_reconciled",
+            "realized_pnl", "unrealized_pnl", "settlement_cash", "settlement_realized_pnl",
+            "accounting_reconciled",
             "max_drawdown", "turnover", "total_fees", "total_slippage_cost",
             "maximum_exposure", "average_exposure", "fills", "equity_curve",
             "unresolved_inventory", "settled_inventory", "unfilled_orders",
@@ -728,6 +729,8 @@ class ImmutableExperimentStore:
                 net_return=decimal_field(payload["net_return"], "net_return"),
                 realized_pnl=decimal_field(payload["realized_pnl"], "realized_pnl"),
                 unrealized_pnl=decimal_field(payload["unrealized_pnl"], "unrealized_pnl"),
+                settlement_cash=decimal_field(payload["settlement_cash"], "settlement_cash"),
+                settlement_realized_pnl=decimal_field(payload["settlement_realized_pnl"], "settlement_realized_pnl"),
                 accounting_reconciled=payload["accounting_reconciled"],
                 max_drawdown=decimal_field(payload["max_drawdown"], "max_drawdown"),
                 turnover=decimal_field(payload["turnover"], "turnover"),
