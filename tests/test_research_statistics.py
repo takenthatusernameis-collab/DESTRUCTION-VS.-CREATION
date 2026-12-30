@@ -104,6 +104,14 @@ class MultipleTestingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
                     adjust_p_values({"a": D("0.1")}, method=method)
 
+    def test_extreme_decimal_scale_is_rejected_before_fraction_expansion(self):
+        with self.assertRaisesRegex(ResearchStatisticsError, "supported exact-decimal scale"):
+            adjust_p_values({"a": D("1E-100001")}, method="holm")
+        with self.assertRaisesRegex(ResearchStatisticsError, "supported exact-decimal scale"):
+            adjust_p_values(
+                {"a": D("0.1")}, method="holm", alpha=D("1E-100001")
+            )
+
 
 class OOSRobustnessTests(unittest.TestCase):
     def test_fold_consistency_and_leave_one_out_sensitivity(self):
@@ -197,6 +205,14 @@ class OOSRobustnessTests(unittest.TestCase):
             summarize_oos_robustness([0.05])
         with self.assertRaisesRegex(ResearchStatisticsError, "below -100%"):
             summarize_oos_robustness([D("-1.01")])
+
+    def test_extreme_fold_scale_is_rejected_before_context_allocation(self):
+        with self.assertRaisesRegex(ResearchStatisticsError, "supported exact-decimal scale"):
+            summarize_oos_robustness([D("1E+100001")])
+
+    def test_derived_oos_precision_budget_is_bounded(self):
+        with self.assertRaisesRegex(ResearchStatisticsError, "supported precision budget"):
+            summarize_oos_robustness([D("9.999999999")] * 10_000)
 
     def test_compounded_oos_returns_preserve_full_decimal_precision(self):
         fold_return = D("0.12345678901234567890123456789")
