@@ -92,14 +92,21 @@ def validate_observations(
     observations: Iterable[HistoricalObservation], *, dataset_as_of: datetime
 ) -> tuple[HistoricalObservation, ...]:
     """Validate chronology, identity uniqueness and point-in-time availability."""
-    if dataset_as_of.tzinfo is None or dataset_as_of.utcoffset() is None:
-        raise ResearchValidationError("dataset_as_of must be timezone-aware")
+    if (not isinstance(dataset_as_of, datetime)
+            or dataset_as_of.tzinfo is None or dataset_as_of.utcoffset() is None):
+        raise ResearchValidationError("dataset_as_of must be a timezone-aware datetime")
     rows = tuple(observations)
     if not rows:
         raise ResearchValidationError("dataset is empty")
     keys: set[tuple[str, str, datetime]] = set()
     previous: datetime | None = None
     for row in rows:
+        if not isinstance(row, HistoricalObservation):
+            raise ResearchValidationError("every row must be a HistoricalObservation")
+        # Re-run the complete constructor contract at this trust boundary.
+        # Frozen dataclasses can still be reconstructed from untrusted storage
+        # without __init__/__post_init__; checking chronology alone is insufficient.
+        row.__post_init__()
         key = (row.market_id, row.token_id, row.observed_at)
         if key in keys:
             raise ResearchValidationError("duplicate market/token observation timestamp")
