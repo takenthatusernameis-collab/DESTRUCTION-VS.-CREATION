@@ -280,7 +280,11 @@ class PriceHistoryCheckpointStore:
                     or type(point.page_index) is not int or point.page_index < 0
                     or point.token_id != query.token_id
                     or point.page_index != page_index
-                    or point.response_sha256 != response_sha256):
+                    or point.response_sha256 != response_sha256
+                    or point.timestamp > int(retrieved_at.timestamp())
+                    or (query.start is not None and point.timestamp < query.start)
+                    or (query.end is not None and point.timestamp >= query.end)
+                    or (query.as_of is not None and point.timestamp > query.as_of)):
                 raise PriceHistoryCheckpointError(
                     "page observations violate identity/provenance/schema"
                 )
