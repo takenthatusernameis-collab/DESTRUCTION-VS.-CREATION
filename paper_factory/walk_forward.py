@@ -213,6 +213,16 @@ class WalkForwardResult:
     execution_classification: str
     promotion_eligible: bool = False
 
+    def __post_init__(self) -> None:
+        """Snapshot caller-owned fold sequences at the immutable result boundary."""
+        try:
+            folds = tuple(self.folds)
+        except TypeError as exc:
+            raise WalkForwardError("result folds must be an iterable of FoldEvaluation values") from exc
+        if any(type(fold) is not FoldEvaluation for fold in folds):
+            raise WalkForwardError("result folds must contain only FoldEvaluation values")
+        object.__setattr__(self, "folds", folds)
+
     def as_dict(self) -> dict:
         return {
             "schema_version": 1, "experiment_id": self.experiment_id,
