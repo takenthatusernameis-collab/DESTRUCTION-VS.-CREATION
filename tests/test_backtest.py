@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 from paper_factory.backtest import (
-    BacktestConfig, BacktestError, BacktestExecutionError, ExecutionQuote,
+    BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, ExecutionQuote,
     Resolution, run_backtest,
 )
 from paper_factory.research import ExperimentManifest, HistoricalObservation
@@ -614,6 +614,52 @@ class DeterministicBacktestTests(unittest.TestCase):
         object.__setattr__(caller_owned_fill, "price", D("0.99"))
         self.assertEqual(detached.to_json(), original_json)
         self.assertNotEqual(result.to_json(), original_json)
+
+    def test_backtest_fill_rejects_invalid_domain_values(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)],
+        )
+        valid = result.fills[0]
+        invalid = (
+            {"side": "short"}, {"side": []}, {"quantity": D("-1")},
+            {"quantity": D("0")}, {"price": D("1.01")},
+            {"fee": D("-0.01")}, {"slippage_cost": D("-0.01")},
+            {"notional": D("9")}, {"realized_pnl": D("0.01")},
+            {"execution_basis": "bid_depth"}, {"execution_basis": []},
+            {"execution_basis": "unknown"},
+        )
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                with self.assertRaises(BacktestError):
+                    replace(valid, **changes)
+
+    def test_sell_fill_realized_pnl_cannot_exceed_binary_payoff_bounds(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)],
+        )
+        valid_sell = replace(
+            result.fills[0], side="sell", execution_basis="bid_depth",
+            realized_pnl=D("0"),
+        )
+        for impossible_pnl in (D("10.0001"), D("-10.0001")):
+            with self.subTest(realized_pnl=impossible_pnl):
+                with self.assertRaisesRegex(BacktestError, "binary per-token payoff bounds"):
+                    replace(valid_sell, realized_pnl=impossible_pnl)
+
+    def test_backtest_result_revalidates_mutated_fill_semantics(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)],
+        )
+        corrupted = result.fills[0]
+        object.__setattr__(corrupted, "price", D("1.01"))
+        with self.assertRaisesRegex(BacktestError, "fill price"):
+            replace(result, fills=[corrupted])
 
     def test_backtest_result_rejects_non_fill_entries(self):
         result = run_backtest(
