@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -167,9 +168,8 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
                 "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
                 (dataset_id,),
             ).fetchone()
-            manifest = __import__("json").loads(row["manifest_json"])
+            manifest = json.loads(row["manifest_json"])
             manifest["last_timestamp"] = 201
-            import json
             db.execute(
                 "UPDATE price_datasets SET manifest_json=? WHERE dataset_id=?",
                 (json.dumps(manifest, sort_keys=True, separators=(",", ":")), dataset_id),
