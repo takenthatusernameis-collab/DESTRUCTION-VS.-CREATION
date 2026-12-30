@@ -139,8 +139,8 @@ class PolymarketPaperAccountProjection:
     account_initialized: bool = False
     positions: dict[str, OutcomeTokenPosition] = field(default_factory=dict)
     processed_sequences: list[int] = field(default_factory=list)
-    _last_sequence: int = 0
-    _last_event_hash: str = "0" * 64
+    _last_sequence: int = field(default=0, init=False, repr=False)
+    _last_event_hash: str = field(default="0" * 64, init=False, repr=False)
     _token_identity: dict[str, tuple[str, str]] = field(default_factory=dict)
     _outcome_token: dict[tuple[str, str], str] = field(default_factory=dict)
     _resolved_tokens: set[str] = field(default_factory=set)
