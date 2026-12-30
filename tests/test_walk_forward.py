@@ -109,6 +109,38 @@ class WalkForwardTests(unittest.TestCase):
             )
         self.assertNotIn("private iterator failure", str(raised.exception))
 
+    def test_all_walk_forward_input_iterators_suppress_private_failures(self):
+        class BrokenConstruction:
+            def __iter__(self):
+                raise RuntimeError("private iterator construction detail")
+
+        class BrokenAdvance:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise RuntimeError("private iterator advancement detail")
+
+        for field in ("observations", "quotes", "resolutions"):
+            for failure in (BrokenConstruction(), BrokenAdvance()):
+                kwargs = {"observations": [obs(1), obs(2)]}
+                if field == "observations":
+                    kwargs["observations"] = failure
+                elif field == "quotes":
+                    kwargs["quotes"] = failure
+                else:
+                    kwargs["resolutions"] = failure
+                with self.subTest(field=field, failure=type(failure).__name__):
+                    with self.assertRaises(WalkForwardError) as caught:
+                        run_walk_forward(
+                            protocol=protocol(),
+                            strategy_factory=lambda rows, fold: FixedStrategy(),
+                            **kwargs,
+                        )
+                    self.assertIsNone(caught.exception.__cause__)
+                    self.assertTrue(caught.exception.__suppress_context__)
+                    self.assertNotIn("private iterator", str(caught.exception))
+
     def test_resolved_observations_are_excluded_from_training_and_oos(self):
         fold = WalkForwardFold("fold-1", dt(2), dt(3), dt(4), timedelta(0))
         fitted_rows = []
