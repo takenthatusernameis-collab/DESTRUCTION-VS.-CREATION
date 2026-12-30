@@ -301,6 +301,39 @@ class WalkForwardTests(unittest.TestCase):
                 ),
             )
 
+    def test_backtest_configuration_cannot_override_liquidity_policy(self):
+        fitted = []
+        with self.assertRaisesRegex(WalkForwardError, "assumptions must match"):
+            run_walk_forward(
+                protocol=protocol(),
+                observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, fold: fitted.append(fold) or FixedStrategy(),
+                backtest_config=BacktestConfig(
+                    D("100"), D("0.01"), D("0.02"),
+                    insufficient_liquidity_policy="partial",
+                ),
+            )
+        self.assertEqual(fitted, [])
+
+    def test_liquidity_policy_is_explicitly_frozen_and_hashed(self):
+        default = protocol()
+        partial = protocol(insufficient_liquidity_policy="partial")
+        result = run_walk_forward(
+            protocol=partial, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        self.assertNotEqual(
+            run_walk_forward(
+                protocol=default, observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+            ).protocol_sha256,
+            result.protocol_sha256,
+        )
+
+    def test_protocol_rejects_unknown_liquidity_policy(self):
+        with self.assertRaisesRegex(WalkForwardError, "liquidity_policy must be reject or partial"):
+            protocol(insufficient_liquidity_policy="ignore")
+
     def test_identical_replay_is_byte_identical_and_store_is_idempotent(self):
         p = protocol()
         kwargs = dict(protocol=p, observations=[obs(1), obs(2)],
