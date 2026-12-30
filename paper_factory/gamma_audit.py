@@ -310,7 +310,7 @@ def _audit_partition(
             has_attempts = "request_attempts" in receipt
             has_failures = "size_limit_failures" in receipt
             if has_attempts != has_failures:
-                errors.append(f"page {page_number} request-attempt telemetry fields must appear together")
+                errors.append(f"page {page_number} request-attempt telemetry fields must be supplied together")
             if request_attempt_history_started and not (has_attempts and has_failures):
                 errors.append(f"page {page_number} request-attempt telemetry is missing after telemetry began")
             if has_attempts and has_failures:
