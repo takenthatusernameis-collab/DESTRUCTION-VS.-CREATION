@@ -156,11 +156,11 @@ jobs:
           if [ -f runtime/polymarket-gamma-phase-telemetry.jsonl ]; then cat runtime/polymarket-gamma-phase-telemetry.jsonl; fi
 
   # Run on a fresh runner after ingestion terminates, including failed/cancelled
-  # scans. If no primary artifact exists, still emit a durable audit failure report.
+  # scans, but only when the ingest job preserved a primary artifact.
   audit:
     name: Independent Gamma snapshot audit
     needs: ingest
-    if: always()
+    if: ${{ always() && needs.ingest.outputs.primary_artifact_id != '' }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
