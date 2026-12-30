@@ -659,6 +659,7 @@ class ImmutableExperimentStore:
         has_settlement_fields = payload_fields == (legacy_expected | settlement_fields)
         if (
             not isinstance(payload, dict)
+            or type(schema_version) is not int
             or schema_version not in {1, 2}
             or (schema_version == 1 and not (has_legacy_fields or has_settlement_fields))
             or (schema_version == 2 and not has_settlement_fields)
