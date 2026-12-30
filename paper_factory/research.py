@@ -17,6 +17,31 @@ class ResearchValidationError(ValueError):
     """Raised when a research dataset or experiment violates its contract."""
 
 
+MAX_RESEARCH_OBSERVATIONS = 100_000
+
+
+def _bounded_observation_snapshot(
+    observations: Iterable[HistoricalObservation], name: str
+) -> tuple[HistoricalObservation, ...]:
+    """Consume at most the configured observation budget plus one sentinel row."""
+    try:
+        iterator = iter(observations)
+    except TypeError as exc:
+        raise ResearchValidationError(f"{name} must be iterable") from exc
+    rows: list[HistoricalObservation] = []
+    try:
+        while len(rows) <= MAX_RESEARCH_OBSERVATIONS:
+            try:
+                rows.append(next(iterator))
+            except StopIteration:
+                return tuple(rows)
+    except TypeError as exc:
+        raise ResearchValidationError(f"{name} must be iterable") from exc
+    raise ResearchValidationError(
+        f"{name} exceeds supported observation budget ({MAX_RESEARCH_OBSERVATIONS})"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class HistoricalObservation:
     market_id: str
@@ -95,7 +120,9 @@ class ResearchSplit:
     def __post_init__(self) -> None:
         for field_name in ("training", "out_of_sample"):
             try:
-                supplied = tuple(getattr(self, field_name))
+                supplied = _bounded_observation_snapshot(
+                    getattr(self, field_name), field_name
+                )
             except TypeError as exc:
                 raise ResearchValidationError(
                     f"{field_name} must be an iterable of historical observations"
@@ -199,7 +226,7 @@ def validate_observations(
             or dataset_as_of.utcoffset() is None):
         raise ResearchValidationError("dataset_as_of must be a timezone-aware datetime")
     try:
-        supplied = tuple(observations)
+        supplied = _bounded_observation_snapshot(observations, "observations")
     except TypeError as exc:
         raise ResearchValidationError("observations must be iterable") from exc
     if not supplied:
