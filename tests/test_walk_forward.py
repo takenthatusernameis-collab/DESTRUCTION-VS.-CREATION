@@ -200,6 +200,18 @@ class WalkForwardTests(unittest.TestCase):
                 strategy_factory=lambda rows, fold: FixedStrategy(),
             )
 
+    def test_protocol_freezes_caller_owned_fold_list(self):
+        original = WalkForwardFold("fold-1", dt(1), dt(2), dt(3))
+        supplied = [original]
+        frozen = protocol(folds=supplied)
+        supplied.append(WalkForwardFold("fold-2", dt(3), dt(4), dt(5)))
+        self.assertIsInstance(frozen.folds, tuple)
+        self.assertEqual(frozen.folds, (original,))
+
+    def test_protocol_rejects_non_fold_entries(self):
+        with self.assertRaisesRegex(WalkForwardError, "only WalkForwardFold"):
+            protocol(folds=[object()])
+
     def test_oos_folds_must_not_overlap(self):
         folds = (
             WalkForwardFold("a", dt(1), dt(2), dt(4)),
