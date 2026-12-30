@@ -8,6 +8,7 @@ from paper_factory.research import (
     HistoricalObservation,
     PromotionEvidence,
     ResearchValidationError,
+    ResearchSplit,
     chronological_split,
     validate_observations,
 )
@@ -52,6 +53,27 @@ def manifest(**overrides):
 
 
 class HistoricalResearchContractTests(unittest.TestCase):
+    def test_research_split_detaches_input_lists_and_mutated_observations(self):
+        training_row = obs(1)
+        oos_row = obs(5)
+        training = [training_row]
+        oos = [oos_row]
+        split = ResearchSplit(training=training, out_of_sample=oos)
+
+        training.clear()
+        oos.clear()
+        object.__setattr__(training_row, "price", Decimal("0.9"))
+        object.__setattr__(oos_row, "source_hash", "tampered")
+
+        self.assertIsInstance(split.training, tuple)
+        self.assertIsInstance(split.out_of_sample, tuple)
+        self.assertEqual(split.training[0].price, Decimal("0.5"))
+        self.assertEqual(split.out_of_sample[0].source_hash, "sha256:5:yes")
+
+    def test_research_split_rejects_non_observation_entries(self):
+        with self.assertRaisesRegex(ResearchValidationError, "HistoricalObservation"):
+            ResearchSplit(training=[object()], out_of_sample=[])
+
     def test_chronological_split_is_disjoint_and_point_in_time(self):
         rows = [obs(1), obs(2), obs(3), obs(5), obs(6), obs(8)]
         split = chronological_split(rows, manifest())
