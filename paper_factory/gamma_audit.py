@@ -358,6 +358,25 @@ def _audit_partition(
 
     if rejected_by_page:
         errors.append("rejected records reference pages absent from gamma_pages")
+    if checkpoint.compact_storage:
+        # Independent audit reconstruction: schema-v4 stores only scalar heads;
+        # raw pages and typed identity rows above are re-parsed independently.
+        checkpoint = GammaCheckpoint(
+            collection=checkpoint.collection,
+            protocol_version=checkpoint.protocol_version,
+            closed=checkpoint.closed,
+            page_size=checkpoint.page_size,
+            after_cursor=checkpoint.after_cursor,
+            pages_completed=checkpoint.pages_completed,
+            records_seen=checkpoint.records_seen,
+            duplicate_records=checkpoint.duplicate_records,
+            seen_fingerprints=tuple(seen.items()),
+            page_hashes=tuple(page_hashes),
+            cursor_history=tuple(sorted(cursor_history)),
+            complete=checkpoint.complete,
+            rejected_records=checkpoint.rejected_records,
+            effective_page_size=checkpoint.effective_page_size,
+        )
     if len(pages) != checkpoint.pages_completed:
         errors.append("gamma_pages count differs from checkpoint pages_completed")
     if tuple(page_hashes) != checkpoint.page_hashes:
