@@ -108,7 +108,7 @@ class OOSRobustnessTests(unittest.TestCase):
         result = summarize_oos_robustness([D("0.10"), D("-0.05"), D("0.20")])
         self.assertEqual(result.fold_count, 3)
         self.assertEqual(result.positive_fold_count, 2)
-        self.assertEqual(result.positive_fold_fraction, D("0." + "6" * 50))
+        self.assertEqual(result.positive_fold_fraction, D("0." + "6" * 49 + "7"))
         self.assertEqual(result.median_fold_return, D("0.10"))
         self.assertEqual(result.worst_fold_return, D("-0.05"))
         self.assertEqual(result.best_fold_return, D("0.20"))
