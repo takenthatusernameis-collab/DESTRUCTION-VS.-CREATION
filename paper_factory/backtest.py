@@ -338,6 +338,17 @@ class BacktestResult:
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
             ))
         object.__setattr__(self, "fills", tuple(fill_snapshots))
+        curve_timestamps = {point[0] for point in curve}
+        if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
+            raise BacktestError("fill timestamps must be represented in equity_curve")
+        if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
+            raise BacktestError("fills must be chronologically ordered")
+        if sum((fill.fee for fill in fill_snapshots), _ZERO) != self.total_fees:
+            raise BacktestError("result total_fees does not match fills")
+        if sum((fill.slippage_cost for fill in fill_snapshots), _ZERO) != self.total_slippage_cost:
+            raise BacktestError("result total_slippage_cost does not match fills")
+        if sum((fill.notional for fill in fill_snapshots), _ZERO) != self.turnover:
+            raise BacktestError("result turnover does not match fills")
         if self.ending_cash != (
             self.initial_cash
             + sum((fill.notional if fill.side == "sell" else -fill.notional
@@ -351,17 +362,6 @@ class BacktestResult:
             + self.settlement_realized_pnl
         ):
             raise BacktestError("result realized_pnl does not reconcile to fills and settlements")
-        curve_timestamps = {point[0] for point in curve}
-        if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
-            raise BacktestError("fill timestamps must be represented in equity_curve")
-        if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
-            raise BacktestError("fills must be chronologically ordered")
-        if sum((fill.fee for fill in fill_snapshots), _ZERO) != self.total_fees:
-            raise BacktestError("result total_fees does not match fills")
-        if sum((fill.slippage_cost for fill in fill_snapshots), _ZERO) != self.total_slippage_cost:
-            raise BacktestError("result total_slippage_cost does not match fills")
-        if sum((fill.notional for fill in fill_snapshots), _ZERO) != self.turnover:
-            raise BacktestError("result turnover does not match fills")
         object.__setattr__(self, "equity_curve", curve)
         object.__setattr__(self, "unresolved_inventory",
                            freeze_decimal_mapping(self.unresolved_inventory, "unresolved_inventory"))
