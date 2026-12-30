@@ -166,6 +166,25 @@ class ResumableHistoryTests(unittest.TestCase):
         with self.assertRaisesRegex(PriceHistoryCheckpointError, "semantic integrity"):
             self.checkpoints.snapshot(self.query)
 
+    def test_snapshot_rejects_mutated_frozen_query_before_creating_checkpoint(self):
+        query = PriceHistoryQuery("token-123", interval="1d")
+        object.__setattr__(query, "token_id", "")
+        with self.assertRaisesRegex(PriceHistoryCheckpointError, "query failed trust-boundary"):
+            self.checkpoints.snapshot(query)
+        self.assertFalse(self.checkpoints.database_path.exists())
+
+    def test_append_page_rejects_mutated_frozen_query_before_persistence(self):
+        query = PriceHistoryQuery("token-123", interval="1d")
+        object.__setattr__(query, "bucket_seconds", True)
+        with self.assertRaisesRegex(PriceHistoryCheckpointError, "query failed trust-boundary"):
+            self.checkpoints.append_page(
+                query, page_index=0, cursor_in=None, cursor_out=None,
+                response_sha256="a" * 64,
+                retrieved_at=datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc),
+                points=(),
+            )
+        self.assertFalse(self.checkpoints.database_path.exists())
+
     def test_query_identity_is_separate_and_immutable_per_run(self):
         one = self.checkpoints.snapshot(self.query)
         other_query = PriceHistoryQuery("different-token",interval="1d")
