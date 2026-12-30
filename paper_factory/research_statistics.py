@@ -207,11 +207,20 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
     # working precision from the complete input coefficients so products and
     # sums remain exact; use a fixed rounding rule only for non-terminating
     # divisions such as means and fractions.
-    precision = max(
-        50,
-        sum(len(value.as_tuple().digits) for value in values)
-        + len(str(count)) + 32,
+    nonzero = [value for value in values if value]
+    # The coefficient-digit sum bounds exact products, while the global
+    # adjusted-exponent/exponent span bounds exact sums when folds have very
+    # different scales (for example 1E+100 and 1E-100).
+    product_precision = sum(
+        max(0, value.adjusted()) - min(0, value.as_tuple().exponent) + 1
+        for value in nonzero
+    ) + 2
+    sum_precision = (
+        max([0, *(value.adjusted() for value in nonzero)])
+        - min([0, *(value.as_tuple().exponent for value in nonzero)])
+        + len(str(count)) + 2
     )
+    precision = max(50, product_precision, sum_precision) + 32
     with localcontext(Context(prec=precision, rounding=ROUND_HALF_EVEN)):
         middle = count // 2
         median = ordered[middle] if count % 2 else (
