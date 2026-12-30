@@ -707,12 +707,14 @@ class ImmutableExperimentStore:
             not isinstance(payload, dict)
             or type(schema_version) is not int
             or schema_version not in {1, 2, 3}
-            or (schema_version == 1 and payload_fields not in {
-                legacy_expected, transitional_fields, current_fields
-            })
-            or (schema_version == 2 and payload_fields not in {
-                transitional_fields, current_fields
-            })
+            or (schema_version == 1 and not any(
+                payload_fields == allowed
+                for allowed in (legacy_expected, transitional_fields, current_fields)
+            ))
+            or (schema_version == 2 and not any(
+                payload_fields == allowed
+                for allowed in (transitional_fields, current_fields)
+            ))
             or (schema_version == 3 and payload_fields != current_fields)
         ):
             raise WalkForwardError("stored nested backtest schema is malformed")
