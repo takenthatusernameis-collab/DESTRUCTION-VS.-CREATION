@@ -80,7 +80,10 @@ class HistoricalResearchContractTests(unittest.TestCase):
 
     def test_direct_research_split_rejects_overlapping_partitions(self):
         with self.assertRaisesRegex(ResearchValidationError, "periods overlap"):
-            ResearchSplit(training=[obs(5)], out_of_sample=[obs(5)])
+            ResearchSplit(
+                training=[obs(5), obs(6)],
+                out_of_sample=[obs(5, token="no")],
+            )
 
     def test_direct_research_split_rejects_empty_partition(self):
         with self.assertRaisesRegex(ResearchValidationError, "must not be empty"):
