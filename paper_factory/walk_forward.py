@@ -246,10 +246,14 @@ def run_walk_forward(
         slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
         require_executable=protocol.require_executable,
     )
-    if (config.initial_cash, config.fee_rate, config.slippage_rate) != (
-        protocol.initial_cash, protocol.fee_rate, protocol.slippage_rate
+    if (
+        config.initial_cash, config.fee_rate, config.slippage_rate,
+        config.max_quote_age, config.require_executable,
+    ) != (
+        protocol.initial_cash, protocol.fee_rate, protocol.slippage_rate,
+        protocol.max_quote_age, protocol.require_executable,
     ):
-        raise WalkForwardError("backtest config costs/capital must match frozen protocol")
+        raise WalkForwardError("backtest config assumptions must match frozen protocol")
     resolution_by_token: dict[str, Resolution] = {}
     for item in resolutions:
         if item.token_id in resolution_by_token:
