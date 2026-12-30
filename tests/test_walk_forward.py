@@ -371,6 +371,65 @@ class WalkForwardTests(unittest.TestCase):
                 strategy_factory=lambda rows, fold: FixedStrategy(),
             )
 
+    def test_protocol_fold_generator_is_bounded_before_materialization(self):
+        consumed = []
+        fold = WalkForwardFold("fold-1", dt(1), dt(2), dt(3))
+
+        def unbounded():
+            while True:
+                consumed.append(len(consumed))
+                yield fold
+
+        with patch("paper_factory.walk_forward.MAX_RESEARCH_OBSERVATIONS", 2):
+            with self.assertRaisesRegex(
+                WalkForwardError, "folds exceeds supported input budget"
+            ):
+                protocol(folds=unbounded())
+        self.assertEqual(len(consumed), 3)
+
+    def test_protocol_fold_iterator_failures_are_normalized_without_context(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private fold construction failure")
+
+        class BrokenIterator:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise RuntimeError("private fold advancement failure")
+
+        for supplied, message in (
+            (BrokenIterable(), "folds must be iterable"),
+            (BrokenIterator(), "folds iteration failed"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(WalkForwardError, message) as caught:
+                    protocol(folds=supplied)
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_mutated_protocol_fold_generator_is_bounded_before_revalidation(self):
+        frozen = protocol()
+        consumed = []
+        fold = frozen.folds[0]
+
+        def unbounded():
+            while True:
+                consumed.append(len(consumed))
+                yield fold
+
+        object.__setattr__(frozen, "folds", unbounded())
+        with patch("paper_factory.walk_forward.MAX_RESEARCH_OBSERVATIONS", 2):
+            with self.assertRaisesRegex(
+                WalkForwardError, "protocol folds exceeds supported input budget"
+            ):
+                run_walk_forward(
+                    protocol=frozen, observations=[obs(1), obs(2)],
+                    strategy_factory=lambda rows, spec: FixedStrategy(),
+                )
+        self.assertEqual(len(consumed), 3)
+
     def test_protocol_freezes_caller_owned_fold_list(self):
         original = WalkForwardFold("fold-1", dt(1), dt(2), dt(3))
         supplied = [original]
