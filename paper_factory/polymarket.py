@@ -92,7 +92,7 @@ class EventIdentity:
     raw_sha256: str
 
     @classmethod
-    def from_payload(cls, payload: Any) -> "EventIdentity":
+    def from_payload(cls, payload: Any, *, requested_version: str) -> "EventIdentity":
         if not isinstance(payload, Mapping):
             raise GammaDiscoveryError("Gamma event must be an object")
         event_id = _identifier(payload.get("id"), "event.id")
@@ -109,6 +109,11 @@ class EventIdentity:
             raise GammaDiscoveryError("event.markets entries must be objects")
         if len(set(market_ids)) != len(market_ids):
             raise GammaDiscoveryError("event.markets contains duplicate market IDs")
+        # Event pages embed full market objects. Validate their protocol and
+        # outcome identities with the same typed parser used by market pages;
+        # the event query filter is not a substitute for per-market evidence.
+        for market in markets:
+            MarketIdentity.from_payload(market, requested_version=requested_version)
         return cls(
             event_id, _optional_text(payload.get("slug"), "event.slug"),
             _optional_text(payload.get("title"), "event.title"),
@@ -125,6 +130,11 @@ def _outcome_tokens(payload: Mapping[str, Any], protocol_version: str) -> tuple[
     outcomes = payload.get("outcomes")
     ids_value = payload.get(array_field)
     if isinstance(outcomes, Mapping):
+        normalized_labels = [str(label).casefold() for label in outcomes]
+        if set(normalized_labels) != {"yes", "no"} or len(normalized_labels) != 2:
+            raise GammaDiscoveryError(
+                "named market outcomes must contain exactly one YES and one NO member"
+            )
         result = []
         for label, details in outcomes.items():
             _identifier(label, "market.outcomes key")
@@ -687,10 +697,12 @@ class GammaDiscoveryAdapter:
                 closed=closed, page_size=self.page_size, after_cursor=next_cursor,
                 pages_completed=state.pages_completed + 1, records_seen=len(seen),
                 duplicate_records=state.duplicate_records + duplicate_count,
+                seen_fingerprints=tuple(seen.items()),
+                page_hashes=state.page_hashes + (page_hash,),
+                cursor_history=tuple(sorted(cursor_history)),
                 complete=complete,
                 rejected_records=state.rejected_records + len(rejected),
                 effective_page_size=effective_page_size,
-                compact_storage=True,
             )
             receipt = GammaPageReceipt(
                 source_host="gamma-api.polymarket.com",
