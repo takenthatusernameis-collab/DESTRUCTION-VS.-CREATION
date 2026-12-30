@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -209,6 +211,29 @@ class WalkForwardTests(unittest.TestCase):
             self.assertFalse(store.save(p, second))
             loaded = store.load(p.experiment_id)
             self.assertEqual(loaded["result"], first.as_dict())
+            self.assertTrue(store.integrity_check())
+
+    def test_concurrent_identical_retries_are_serialized_and_idempotent(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            barrier = Barrier(8)
+
+            def save_after_barrier(_):
+                barrier.wait(timeout=10)
+                return store.save(p, result)
+
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                outcomes = list(pool.map(save_after_barrier, range(8)))
+
+            self.assertEqual(outcomes.count(True), 1)
+            self.assertEqual(outcomes.count(False), 7)
+            loaded = store.load(p.experiment_id)
+            self.assertEqual(loaded["result"], result.as_dict())
             self.assertTrue(store.integrity_check())
 
     def test_conflicting_retry_cannot_overwrite_prior_experiment(self):

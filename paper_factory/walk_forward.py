@@ -311,6 +311,11 @@ class ImmutableExperimentStore:
         if digest != result.protocol_sha256:
             raise WalkForwardError("result does not match the frozen protocol")
         with self._connect() as db:
+            # Serialize the read/compare/write sequence. Without an immediate
+            # writer reservation, concurrent identical retries can both observe
+            # an absent row and race at INSERT, turning an idempotent retry into
+            # a uniqueness/lock error.
+            db.execute("BEGIN IMMEDIATE")
             existing = db.execute(
                 "SELECT protocol_sha256, protocol_json, result_json FROM experiments WHERE experiment_id=?",
                 (protocol.experiment_id,),
