@@ -564,6 +564,59 @@ class GammaStoreTests(unittest.TestCase):
             self.assertTrue(final.complete)
             self.assertEqual(final.effective_page_size, 1)
 
+    def test_legacy_receipts_without_attempt_history_remain_compact_resumable(self):
+        first = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market("m1")], "next_cursor": "cursor-1",
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(first)
+            db = sqlite3.connect(database)
+            try:
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE page_number=1"
+                ).fetchone()[0])
+                receipt.pop("request_attempts", None)
+                receipt.pop("size_limit_failures", None)
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=? WHERE page_number=1",
+                    (json.dumps(receipt, sort_keys=True, separators=(",", ":")),),
+                )
+                # Simulate the legacy full JSON checkpoint accompanying those pages.
+                db.execute(
+                    "UPDATE gamma_scans SET checkpoint_json=?",
+                    (first.checkpoint.to_json(),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            legacy = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            self.assertFalse(legacy.compact_storage)
+            second_adapter = GammaDiscoveryAdapter(
+                FakeGammaClient({
+                    ("markets", "v1", False, "cursor-1"): {
+                        "markets": [sample_market("m2")], "next_cursor": None,
+                    },
+                }),
+                page_size=2,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            second = next(second_adapter.iter_keyset(
+                "markets", "v1", closed=False, checkpoint=legacy
+            ))
+            store.save_page(second)
+            restored = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            self.assertTrue(restored.complete)
+            self.assertEqual(restored.pages_completed, 2)
+            self.assertEqual(len(restored.page_hashes), 2)
+
     def test_legacy_full_checkpoint_resumes_then_compacts_on_next_page(self):
         first = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {
