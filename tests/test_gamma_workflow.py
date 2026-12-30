@@ -61,6 +61,20 @@ class GammaWorkflowOutcomeTests(unittest.TestCase):
         self.assertTrue(result["primary_artifact_preserved"])
         self.assertEqual(result["catalogue_acceptance"], "VERIFIED")
 
+    def test_audit_job_cancellation_does_not_erase_primary_artifact_evidence(self):
+        result = summarize_gamma_workflow_outcome(
+            ingest_result="failure",
+            primary_artifact_id="artifact-123",
+            audit_job_result="cancelled",
+            audit_report=None,
+            audit_report_exists=False,
+            audit_report_upload_result="not_run",
+        )
+        self.assertTrue(result["primary_artifact_preserved"])
+        self.assertEqual(result["audit_job_result"], "cancelled")
+        self.assertFalse(result["audit_report_persisted"])
+        self.assertEqual(result["catalogue_acceptance"], "NOT_ESTABLISHED")
+
     def test_missing_primary_artifact_prevents_audit_and_acceptance(self):
         self.assertFalse(audit_job_should_run(None, "failure"))
         result = summarize_gamma_workflow_outcome(
