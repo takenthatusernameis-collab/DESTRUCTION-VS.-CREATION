@@ -191,7 +191,10 @@ class MarketIdentity:
             raise GammaDiscoveryError("requested_version must be v1 or v2")
         market_id = _identifier(payload.get("id"), "market.id")
         actual_version = payload.get("version")
-        version = requested_version if actual_version is None else _identifier(actual_version, "market.version")
+        # A query filter cannot stand in for per-record identity evidence.
+        # Missing or null version must fail closed rather than inherit the
+        # requested partition and silently type an ambiguous record.
+        version = _identifier(actual_version, "market.version")
         if version != requested_version or version not in {"v1", "v2"}:
             raise GammaDiscoveryError("market protocol version does not match the keyset query")
         events = payload.get("events", [])
