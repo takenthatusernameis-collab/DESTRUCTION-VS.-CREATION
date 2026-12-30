@@ -370,6 +370,14 @@ class BacktestResult:
         settled_inventory = freeze_decimal_mapping(
             self.settled_inventory, "settled_inventory"
         )
+        token_markets: dict[str, str] = {}
+        for fill in fill_snapshots:
+            previous_market = token_markets.setdefault(fill.token_id, fill.market_id)
+            if previous_market != fill.market_id:
+                raise BacktestError(
+                    "fill token_id is reused across different markets"
+                )
+
         fill_net_quantity: dict[str, Decimal] = {}
         for fill in fill_snapshots:
             signed_quantity = fill.quantity if fill.side == "buy" else -fill.quantity
