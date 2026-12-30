@@ -477,6 +477,29 @@ class WalkForwardTests(unittest.TestCase):
             with self.assertRaisesRegex(WalkForwardError, "immutable experiment conflict"):
                 store.save(p, changed)
 
+    def test_store_round_trips_settlement_accounting_fields(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+            resolutions=[Resolution(
+                "m1", "yes", dt(3), dt(3), D("1"), "settlement-r1",
+                "fixture", "settlement-hash",
+            )],
+        )
+        expected_backtest = result.folds[0].as_dict()["backtest"]
+        self.assertEqual(expected_backtest["settlement_cash"], "1")
+        self.assertEqual(expected_backtest["settlement_realized_pnl"], "0.5")
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            self.assertTrue(store.save(p, result))
+            loaded = store.load(p.experiment_id)
+            actual_backtest = loaded["result"]["folds"][0]["backtest"]
+            self.assertEqual(actual_backtest["settlement_cash"], "1")
+            self.assertEqual(actual_backtest["settlement_realized_pnl"], "0.5")
+            self.assertEqual(actual_backtest, expected_backtest)
+            self.assertTrue(store.integrity_check())
+
     def test_store_load_rejects_tampered_persisted_backtest_result(self):
         p = protocol()
         result = run_walk_forward(
