@@ -232,6 +232,44 @@ class DeterministicBacktestTests(unittest.TestCase):
                 config=config(),
             )
 
+    def test_post_resolution_price_is_not_exposed_before_resolution_record_arrives(self):
+        strategy = FixedTarget(
+            lambda context: {"yes": D("1")} if context.decision_at == dt(1)
+            else ({"yes": D("0")} if context.decision_at == dt(3) else {})
+        )
+        post_resolution = observation(3, "0.9")
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[
+                observation(1, "0.5"),
+                post_resolution,
+                observation(3, "0.4", token="no"),
+            ],
+            strategy=strategy,
+            config=config(slippage_rate=D("0")),
+            resolutions=[resolution(2, available_day=4)],
+        )
+        day_three = next(c for c in strategy.contexts if c.decision_at == dt(3))
+        self.assertEqual(day_three.latest_by_token["yes"].price, D("0.5"))
+        self.assertNotIn(post_resolution, day_three.observations)
+        self.assertEqual(result.unfilled_orders[0]["reason"], "market_resolved")
+        self.assertIn((dt(3), D("99.995")), result.equity_curve)
+        self.assertEqual(result.ending_cash, D("100.495"))
+        self.assertTrue(result.accounting_reconciled)
+
+    def test_post_resolution_observation_alone_does_not_trigger_strategy_decision(self):
+        strategy = FixedTarget({"yes": D("1")})
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1, "0.5"), observation(3, "0.9")],
+            strategy=strategy,
+            config=config(slippage_rate=D("0")),
+            resolutions=[resolution(2, available_day=4)],
+        )
+        self.assertEqual([c.decision_at for c in strategy.contexts], [dt(1)])
+        self.assertEqual(result.settled_inventory, {"yes": D("1")})
+        self.assertTrue(result.accounting_reconciled)
+
     def test_resolution_information_cannot_precede_actual_resolution(self):
         with self.assertRaisesRegex(BacktestError, "cannot precede resolved_at"):
             resolution(3, available_day=2)
