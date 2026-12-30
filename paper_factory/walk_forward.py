@@ -63,6 +63,15 @@ class WalkForwardProtocol:
     hypotheses_tested: int = 1
 
     def __post_init__(self):
+        # Freeze caller-owned iterables before validating or hashing the protocol.
+        # A frozen dataclass does not make a supplied list immutable.
+        try:
+            frozen_folds = tuple(self.folds)
+        except TypeError as exc:
+            raise WalkForwardError("folds must be an iterable of WalkForwardFold values") from exc
+        if any(not isinstance(fold, WalkForwardFold) for fold in frozen_folds):
+            raise WalkForwardError("folds must contain only WalkForwardFold values")
+        object.__setattr__(self, "folds", frozen_folds)
         for name in ("experiment_id", "hypothesis", "dataset_id", "strategy_family"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
