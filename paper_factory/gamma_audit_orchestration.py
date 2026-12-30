@@ -1,9 +1,9 @@
 """Deterministic orchestration boundary for the separate Gamma audit job.
 
 This module models the job-level contract independently of GitHub Actions:
-the primary artifact is already durable before this job starts; the audit
-consumes it read-only; and report-upload failure or audit-runner cancellation
-must not rewrite the primary-artifact outcome.
+the primary artifact must be preserved before the downstream audit starts;
+the audit consumes its immutable receipt; and audit/report failures or
+cancellation must not rewrite the primary-artifact outcome.
 
 It is a local, injectable orchestration boundary. Tests using it are not claims
 that a real GitHub-hosted runner cancellation or artifact-service failure was
@@ -76,26 +76,36 @@ def execute_gamma_audit_job(
     *,
     scan_conclusion: str,
     primary_artifact: PrimaryArtifact | None,
-    audit: Callable[[PrimaryArtifact | None], AuditReport],
+    audit: Callable[[PrimaryArtifact], AuditReport],
     upload_report: Callable[[bytes], None],
 ) -> AuditJobResult:
-    """Run the downstream audit regardless of scan outcome.
+    """Audit only when the ingest job preserved the primary artifact.
 
-    The upstream ingest job has already attempted primary-artifact upload.
-    Its outcome is represented solely by primary_artifact and is never
-    changed by downstream audit or report-upload failures. The audit callback
-    receives an immutable receipt (or None when the artifact is unavailable).
+    The real workflow gates its downstream audit job on the primary artifact
+    ID output. A missing artifact therefore skips both audit and report upload;
+    scan failure/cancellation does not suppress the audit when that artifact
+    was successfully preserved.
     """
     if not isinstance(scan_conclusion, str) or not scan_conclusion.strip():
         raise ValueError("scan_conclusion must be non-empty")
 
     primary_preserved = primary_artifact is not None
+    if not primary_preserved:
+        return AuditJobResult(
+            scan_conclusion=scan_conclusion,
+            primary_artifact_preserved=False,
+            audit_status="skipped",
+            report_upload_status="not_attempted",
+        )
+
     try:
         report = audit(primary_artifact)
+        if not isinstance(report, AuditReport):
+            raise TypeError("audit callback must return AuditReport")
     except AuditJobCancelled as exc:
         return AuditJobResult(
             scan_conclusion=scan_conclusion,
-            primary_artifact_preserved=primary_preserved,
+            primary_artifact_preserved=True,
             audit_status="cancelled",
             report_upload_status="not_attempted",
             audit_error=f"{type(exc).__name__}: {exc}",
@@ -103,7 +113,7 @@ def execute_gamma_audit_job(
     except Exception as exc:
         return AuditJobResult(
             scan_conclusion=scan_conclusion,
-            primary_artifact_preserved=primary_preserved,
+            primary_artifact_preserved=True,
             audit_status="failure",
             report_upload_status="not_attempted",
             audit_error=f"{type(exc).__name__}: {exc}",
@@ -116,7 +126,7 @@ def execute_gamma_audit_job(
     except Exception as exc:
         return AuditJobResult(
             scan_conclusion=scan_conclusion,
-            primary_artifact_preserved=primary_preserved,
+            primary_artifact_preserved=True,
             audit_status=audit_status,
             report_upload_status="failure",
             report_sha256=report_digest,
@@ -125,7 +135,7 @@ def execute_gamma_audit_job(
 
     return AuditJobResult(
         scan_conclusion=scan_conclusion,
-        primary_artifact_preserved=primary_preserved,
+        primary_artifact_preserved=True,
         audit_status=audit_status,
         report_upload_status="success",
         report_sha256=report_digest,
