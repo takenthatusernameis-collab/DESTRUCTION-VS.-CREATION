@@ -139,6 +139,8 @@ class PolymarketPaperAccountProjection:
     account_initialized: bool = False
     positions: dict[str, OutcomeTokenPosition] = field(default_factory=dict)
     processed_sequences: list[int] = field(default_factory=list)
+    _last_sequence: int = 0
+    _last_event_hash: str = "0" * 64
     _token_identity: dict[str, tuple[str, str]] = field(default_factory=dict)
     _outcome_token: dict[tuple[str, str], str] = field(default_factory=dict)
     _resolved_tokens: set[str] = field(default_factory=set)
@@ -160,6 +162,12 @@ class PolymarketPaperAccountProjection:
         account_currency: str,
         events: Iterable[LedgerEvent],
     ) -> "PolymarketPaperAccountProjection":
+        """Replay the complete global ledger stream from its genesis event.
+
+        Account-filtered event lists are insufficient: their sequence numbers
+        and predecessor hashes may contain gaps caused by other accounts.
+        Filter only after validating every event in the global hash chain.
+        """
         projection = cls(account_id=account_id, account_currency=account_currency)
         for event in events:
             projection.apply(event)
@@ -174,9 +182,7 @@ class PolymarketPaperAccountProjection:
     ) -> "PolymarketPaperAccountProjection":
         """Verify the entire hash chain before replaying this account."""
         ledger.verify_integrity()
-        return cls.from_events(
-            account_id, account_currency, ledger.events(account_id)
-        )
+        return cls.from_events(account_id, account_currency, ledger.events())
 
     def _require_initialized(self) -> None:
         if not self.account_initialized:
@@ -240,12 +246,20 @@ class PolymarketPaperAccountProjection:
 
     def apply(self, event: LedgerEvent) -> None:
         self._verify_event_digest(event)
-        if event.account_id != self.account_id:
-            return
-        if self.processed_sequences and event.sequence <= self.processed_sequences[-1]:
+        expected_sequence = self._last_sequence + 1
+        if event.sequence != expected_sequence:
             raise PolymarketAccountIntegrityError(
-                "ledger events must be replayed once in strictly increasing sequence order"
+                f"ledger sequence discontinuity: expected {expected_sequence}, "
+                f"found {event.sequence}"
             )
+        if event.previous_hash != self._last_event_hash:
+            raise PolymarketAccountIntegrityError(
+                f"ledger previous hash mismatch at sequence {event.sequence}"
+            )
+        if event.account_id != self.account_id:
+            self._last_sequence = event.sequence
+            self._last_event_hash = event.event_hash
+            return
         payload = event.payload
         if not isinstance(payload, dict):
             raise PolymarketAccountIntegrityError(
@@ -430,6 +444,8 @@ class PolymarketPaperAccountProjection:
             )
 
         self.processed_sequences.append(event.sequence)
+        self._last_sequence = event.sequence
+        self._last_event_hash = event.event_hash
 
     @property
     def unmarked_tokens(self) -> tuple[str, ...]:
