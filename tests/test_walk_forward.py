@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from paper_factory.backtest import BacktestConfig, BacktestError, Resolution
+from paper_factory.backtest import BacktestConfig, BacktestError, ExecutionQuote, Resolution
 from paper_factory.research import HistoricalObservation
 from paper_factory.walk_forward import (
     ImmutableExperimentStore, WalkForwardError, WalkForwardFold,
@@ -120,6 +120,63 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(actual.folds[0].fold_id, "fold-1")
         self.assertEqual(frozen.folds[0].fold_id, "fold-1")
 
+    def test_strategy_factory_cannot_mutate_caller_owned_execution_inputs(self):
+        quote = ExecutionQuote(
+            "m1", "yes", dt(2), dt(2), D("0.4"), D("0.5"),
+            D("10"), D("10"), "fixture", "quote-1",
+        )
+        resolution = Resolution(
+            "m1", "yes", dt(10), dt(10), D("1"), "r1", "fixture", "resolution-1",
+        )
+        config = BacktestConfig(D("100"), D("0.01"), D("0.02"))
+        quotes = [quote]
+        resolutions = [resolution]
+
+        def mutate_caller_inputs(_training, _fold):
+            object.__setattr__(quote, "ask", D("0.99"))
+            object.__setattr__(resolution, "resolved_at", dt(1))
+            object.__setattr__(config, "fee_rate", D("0.5"))
+            quotes.clear()
+            resolutions.clear()
+            return FixedStrategy()
+
+        result = run_walk_forward(
+            protocol=protocol(),
+            observations=[obs(1), obs(2)],
+            strategy_factory=mutate_caller_inputs,
+            backtest_config=config,
+            quotes=quotes,
+            resolutions=resolutions,
+        )
+        backtest = result.folds[0].as_dict()["backtest"]
+        self.assertEqual(backtest["fills"][0]["price"], "0.5")
+        self.assertEqual(backtest["assumptions"]["fee_rate"], "0.01")
+
+    def test_strategy_factory_cannot_mutate_rows_reused_by_later_folds(self):
+        folds = (
+            WalkForwardFold("fold-1", dt(1), dt(2), dt(3)),
+            WalkForwardFold("fold-2", dt(3), dt(4), dt(5)),
+        )
+        later_training = []
+
+        def mutate_first_fold(training, fold):
+            if fold.fold_id == "fold-1":
+                self.assertEqual(training[0].price, D("0.5"))
+                # Frozen dataclasses are not an isolation boundary.
+                object.__setattr__(training[0], "price", D("0.99"))
+            else:
+                later_training.extend(training)
+            return FixedStrategy()
+
+        run_walk_forward(
+            protocol=protocol(folds=folds),
+            observations=[obs(1), obs(2), obs(3), obs(4)],
+            strategy_factory=mutate_first_fold,
+        )
+
+        first_row_in_later_fold = next(row for row in later_training if row.observed_at == dt(1))
+        self.assertEqual(first_row_in_later_fold.price, D("0.5"))
+
     def test_late_arriving_training_row_is_excluded_and_minimum_gate_fails(self):
         with self.assertRaisesRegex(WalkForwardError, "insufficient training"):
             run_walk_forward(
@@ -164,6 +221,24 @@ class WalkForwardTests(unittest.TestCase):
         )
         self.assertEqual(decision_times, [dt(3)])
         self.assertEqual(result.folds[0].oos_late_arrivals, 1)
+
+    def test_resolution_identity_is_validated_before_strategy_fitting(self):
+        fold = WalkForwardFold("fold-1", dt(3), dt(4), dt(5))
+        seen = []
+        mismatched_resolution = Resolution(
+            "different-market", "yes", dt(2), dt(3), D("1"),
+            "wrong-market-resolution", "fixture", "wrong-market-hash",
+        )
+        with self.assertRaisesRegex(WalkForwardError, "unknown or conflicting token identity"):
+            run_walk_forward(
+                protocol=protocol(folds=(fold,)),
+                observations=[obs(1), obs(2), obs(4)],
+                strategy_factory=lambda rows, spec: seen.append(rows) or FixedStrategy(),
+                resolutions=[mismatched_resolution],
+            )
+        # The invalid resolution must not be allowed to change the training
+        # sample before the backtest engine eventually rejects it.
+        self.assertEqual(seen, [])
 
     def test_resolution_before_oos_window_excludes_post_resolution_oos_observations(self):
         training_row = replace(
