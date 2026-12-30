@@ -339,6 +339,7 @@ class WalkForwardTests(unittest.TestCase):
             with self.assertRaisesRegex(WalkForwardError, "availability precedes observations"):
                 store.save(p, impossible)
             self.assertIsNone(store.load(p.experiment_id))
+            self.assertTrue(store.integrity_check())
 
     def test_store_rejects_result_from_different_protocol(self):
         p = protocol()
