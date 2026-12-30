@@ -301,6 +301,31 @@ class WalkForwardTests(unittest.TestCase):
                 ),
             )
 
+    def test_liquidity_policy_is_part_of_frozen_protocol_identity(self):
+        from paper_factory.walk_forward import protocol_dict
+        reject = protocol()
+        partial = protocol(insufficient_liquidity_policy="partial")
+        self.assertNotEqual(protocol_dict(reject), protocol_dict(partial))
+        self.assertEqual(protocol_dict(reject)["schema_version"], 2)
+
+    def test_backtest_configuration_cannot_override_liquidity_policy(self):
+        with self.assertRaisesRegex(WalkForwardError, "assumptions must match"):
+            run_walk_forward(
+                protocol=protocol(),
+                observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+                backtest_config=BacktestConfig(
+                    D("100"), D("0.01"), D("0.02"),
+                    insufficient_liquidity_policy="partial",
+                ),
+            )
+
+    def test_protocol_rejects_invalid_liquidity_policy(self):
+        for invalid in (None, [], "silently-fill"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(WalkForwardError, "insufficient_liquidity_policy"):
+                    protocol(insufficient_liquidity_policy=invalid)
+
     def test_identical_replay_is_byte_identical_and_store_is_idempotent(self):
         p = protocol()
         kwargs = dict(protocol=p, observations=[obs(1), obs(2)],
