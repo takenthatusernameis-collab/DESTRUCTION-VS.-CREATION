@@ -364,11 +364,35 @@ class BacktestResult:
         )
         if reconciliation_difference != _ZERO:
             raise BacktestError("result summary accounting does not reconcile")
+        unresolved_inventory = freeze_decimal_mapping(
+            self.unresolved_inventory, "unresolved_inventory"
+        )
+        settled_inventory = freeze_decimal_mapping(
+            self.settled_inventory, "settled_inventory"
+        )
+        fill_net_quantity: dict[str, Decimal] = {}
+        for fill in fill_snapshots:
+            signed_quantity = fill.quantity if fill.side == "buy" else -fill.quantity
+            fill_net_quantity[fill.token_id] = (
+                fill_net_quantity.get(fill.token_id, _ZERO) + signed_quantity
+            )
+        inventory_tokens = (
+            set(fill_net_quantity) | set(unresolved_inventory) | set(settled_inventory)
+        )
+        for token_id in inventory_tokens:
+            ledger_quantity = fill_net_quantity.get(token_id, _ZERO)
+            reported_quantity = (
+                unresolved_inventory.get(token_id, _ZERO)
+                + settled_inventory.get(token_id, _ZERO)
+            )
+            if ledger_quantity != reported_quantity:
+                raise BacktestError(
+                    "result unresolved and settled inventory do not reconcile to fill quantities"
+                )
+
         object.__setattr__(self, "equity_curve", curve)
-        object.__setattr__(self, "unresolved_inventory",
-                           freeze_decimal_mapping(self.unresolved_inventory, "unresolved_inventory"))
-        object.__setattr__(self, "settled_inventory",
-                           freeze_decimal_mapping(self.settled_inventory, "settled_inventory"))
+        object.__setattr__(self, "unresolved_inventory", unresolved_inventory)
+        object.__setattr__(self, "settled_inventory", settled_inventory)
         object.__setattr__(self, "unfilled_orders", tuple(
             freeze_string_mapping(item, "unfilled_orders") for item in self.unfilled_orders
         ))
