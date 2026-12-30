@@ -3391,3 +3391,12 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Scope/safety:** `paper_factory/research.py`, `tests/test_research.py`, and this append-only handoff. The walk-forward persistence-summary guard is already present on main. No Gamma scanner/store paths, workflow controls, venue integration, paper positions or external accounts changed.
 - **Verification:** exact PR-head Foundation CI required; no local test result is claimed.
 - **Next action:** inspect exact diff and CI; merge only through ordinary PR review after successful checks. Continue non-invasive observation of Gamma run #52821019403.
+
+
+## 2026-12-30 22:24 EET — correct availability-validator regression isolation
+
+- **Red-team correction:** the first regression used dataclasses.replace() to create an impossible HistoricalObservation. Its constructor already rejects available_at < observed_at, so the test raised before calling validate_observations() and did not test the claimed input-validation boundary.
+- **Repair:** construct a valid immutable observation, deliberately corrupt only its available_at via object.__setattr__, then pass it alongside a later valid row. This specifically exercises the validator's defense-in-depth check and the aggregate-maxima masking case.
+- **Changed path:** tests/test_research.py only for this correction. The production guard remains in paper_factory/research.py; the persistence-summary guard is already on main.
+- **Verification:** no local execution environment or exact-head Foundation run is available through the current GitHub interface; the corrected test requires exact-head CI before merge. No pass is claimed.
+- **Safety:** no Gamma scanner/store paths, workflow controls, ingestion runs, venue access, paper positions or external accounts changed. Continue observing the existing Gamma run #52821019403 without intervention.
