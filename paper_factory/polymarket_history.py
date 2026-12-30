@@ -106,7 +106,16 @@ class PriceHistoryCoverage:
 
 
 def _canonical_hash(payload: Any) -> str:
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    def encode_exact_decimal(value: Any) -> str:
+        if isinstance(value, Decimal):
+            # Keep every source digit in the canonical provenance representation.
+            return str(value)
+        raise TypeError(f"unsupported value in price-history response: {type(value).__name__}")
+
+    encoded = json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        default=encode_exact_decimal,
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
