@@ -447,7 +447,7 @@ def run_backtest(
             ):
                 latest[row.token_id] = row
 
-        if any(row.token_id not in resolved for row in newly_available):
+        if any(row.token_id not in resolution_known for row in newly_available):
             visible_history = tuple(sorted(
                 (row for row in rows
                  if row.available_at <= timestamp and row.observed_at <= timestamp
