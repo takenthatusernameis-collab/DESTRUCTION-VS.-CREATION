@@ -193,10 +193,10 @@ def adjust_p_values(
         raise ResearchStatisticsError("family_size must be an integer >= supplied p-value count")
     try:
         family_size_digits = len(str(m))
-    except ValueError as exc:
+    except ValueError:
         raise ResearchStatisticsError(
             "family_size exceeds supported exact-arithmetic scale"
-        ) from exc
+        ) from None
 
     # Keep correction arithmetic rational until the final display conversion.
     # Decimal's process-wide default precision (28) can otherwise round a value
