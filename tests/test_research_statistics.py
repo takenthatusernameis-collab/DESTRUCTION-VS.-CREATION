@@ -1,4 +1,6 @@
 import unittest
+from itertools import count
+from unittest.mock import patch
 from decimal import Decimal, localcontext, ROUND_DOWN
 
 from paper_factory.research_statistics import (
@@ -104,6 +106,25 @@ class MultipleTestingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
                     adjust_p_values({"a": D("0.1")}, method=method)
 
+    def test_unbounded_hypothesis_iterable_is_stopped_at_observation_budget(self):
+        consumed = []
+        def endless():
+            for index in count():
+                consumed.append(index)
+                yield (f"h{index}", D("0.1"))
+
+        with patch("paper_factory.research_statistics.MAX_STATISTICAL_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchStatisticsError, "observation budget"):
+                adjust_p_values(endless(), method="holm")
+        self.assertEqual(len(consumed), 4)
+
+    def test_aggregate_decimal_budget_is_checked_before_fraction_expansion(self):
+        with patch("paper_factory.research_statistics.MAX_TOTAL_EXACT_DECIMAL_DIGITS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "aggregate decimal budget"):
+                adjust_p_values(
+                    [("a", D("0.0001")), ("b", D("0.01"))], method="holm"
+                )
+
     def test_extreme_decimal_scale_is_rejected_before_fraction_expansion(self):
         with self.assertRaisesRegex(ResearchStatisticsError, "supported exact-decimal scale"):
             adjust_p_values({"a": D("1E-100001")}, method="holm")
@@ -205,6 +226,23 @@ class OOSRobustnessTests(unittest.TestCase):
             summarize_oos_robustness([0.05])
         with self.assertRaisesRegex(ResearchStatisticsError, "below -100%"):
             summarize_oos_robustness([D("-1.01")])
+
+    def test_unbounded_fold_iterable_is_stopped_at_observation_budget(self):
+        consumed = []
+        def endless():
+            for index in count():
+                consumed.append(index)
+                yield D("0")
+
+        with patch("paper_factory.research_statistics.MAX_STATISTICAL_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchStatisticsError, "observation budget"):
+                summarize_oos_robustness(endless())
+        self.assertEqual(len(consumed), 4)
+
+    def test_aggregate_fold_decimal_budget_is_enforced_during_collection(self):
+        with patch("paper_factory.research_statistics.MAX_TOTAL_EXACT_DECIMAL_DIGITS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "aggregate decimal budget"):
+                summarize_oos_robustness([D("0.0001"), D("0.01")])
 
     def test_extreme_fold_scale_is_rejected_before_context_allocation(self):
         with self.assertRaisesRegex(ResearchStatisticsError, "supported exact-decimal scale"):
