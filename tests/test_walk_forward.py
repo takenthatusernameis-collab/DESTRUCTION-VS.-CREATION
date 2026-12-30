@@ -208,6 +208,45 @@ class WalkForwardTests(unittest.TestCase):
         self.assertIsInstance(frozen.folds, tuple)
         self.assertEqual(frozen.folds, (original,))
 
+    def test_mutated_nested_fold_is_revalidated_before_strategy_fitting(self):
+        fold = WalkForwardFold("fold-1", dt(1), dt(2), dt(3))
+        frozen = protocol(folds=(fold,))
+        # Frozen dataclasses are not a security boundary against reconstructed
+        # or deliberately altered persisted objects.
+        object.__setattr__(fold, "oos_start", dt(1))
+        fitted = []
+        with self.assertRaisesRegex(WalkForwardError, "chronological"):
+            run_walk_forward(
+                protocol=frozen, observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, spec: fitted.append(spec) or FixedStrategy(),
+            )
+        self.assertEqual(fitted, [])
+
+    def test_mutated_protocol_scalar_is_revalidated_before_fitting(self):
+        frozen = protocol()
+        object.__setattr__(frozen, "initial_cash", D("0"))
+        fitted = []
+        with self.assertRaisesRegex(WalkForwardError, "initial_cash"):
+            run_walk_forward(
+                protocol=frozen, observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, spec: fitted.append(spec) or FixedStrategy(),
+            )
+        self.assertEqual(fitted, [])
+
+    def test_store_revalidates_mutated_nested_fold_before_persistence(self):
+        fold = WalkForwardFold("fold-1", dt(1), dt(2), dt(3))
+        frozen = protocol(folds=(fold,))
+        result = run_walk_forward(
+            protocol=frozen, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, spec: FixedStrategy(),
+        )
+        object.__setattr__(fold, "oos_end", dt(1))
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "chronological"):
+                store.save(frozen, result)
+            self.assertIsNone(store.load(frozen.experiment_id))
+
     def test_protocol_rejects_non_fold_entries(self):
         with self.assertRaisesRegex(WalkForwardError, "only WalkForwardFold"):
             protocol(folds=[object()])
