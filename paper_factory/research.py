@@ -106,6 +106,8 @@ def validate_observations(
         keys.add(key)
         if row.available_at > dataset_as_of:
             raise ResearchValidationError("observation was not available at dataset_as_of")
+        if row.available_at < row.observed_at:
+            raise ResearchValidationError("observation availability precedes observation")
         if previous is not None and row.observed_at < previous:
             raise ResearchValidationError("observations must be chronologically ordered")
         previous = row.observed_at
