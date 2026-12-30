@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
@@ -85,6 +86,22 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             ProjectRegistryStore(database, snapshot_alias)
         self.assertEqual(database.read_bytes(), sentinel)
         self.assertTrue(snapshot_alias.is_symlink())
+
+    def test_database_and_snapshot_reject_hardlink_alias_without_overwriting_database(self):
+        root = self.database.parent / "hardlink-alias"
+        root.mkdir()
+        database = root / "registry.sqlite3"
+        sentinel = b"existing database bytes must remain untouched"
+        database.write_bytes(sentinel)
+        snapshot_alias = root / "snapshot.json"
+        try:
+            os.link(database, snapshot_alias)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"hard links are unavailable on this filesystem: {exc}")
+        with self.assertRaisesRegex(ValueError, "must refer to different files"):
+            ProjectRegistryStore(database, snapshot_alias)
+        self.assertEqual(database.read_bytes(), sentinel)
+        self.assertTrue(os.path.samefile(database, snapshot_alias))
 
     def test_timeout_seconds_rejects_invalid_values_before_creating_paths(self):
         invalid_values = (
