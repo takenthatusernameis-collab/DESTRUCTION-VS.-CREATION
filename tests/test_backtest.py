@@ -276,8 +276,11 @@ class DeterministicBacktestTests(unittest.TestCase):
 
     def test_resolution_at_decision_timestamp_prevents_trade(self):
         strategy = FixedTarget(lambda c: {"yes": D("1")} if c.decision_at == dt(2) else {})
+        late_pre_resolution = observation(
+            1, available_day=2, source_hash="late-pre-resolution"
+        )
         result = run_backtest(
-            manifest=manifest(), observations=[observation(1), observation(2)],
+            manifest=manifest(), observations=[observation(1), late_pre_resolution],
             strategy=strategy, config=config(), resolutions=[resolution(2)],
         )
         self.assertEqual(len(strategy.contexts), 1)
