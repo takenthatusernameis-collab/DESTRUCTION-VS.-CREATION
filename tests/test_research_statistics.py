@@ -108,12 +108,11 @@ class OOSRobustnessTests(unittest.TestCase):
         result = summarize_oos_robustness([D("0.10"), D("-0.05"), D("0.20")])
         self.assertEqual(result.fold_count, 3)
         self.assertEqual(result.positive_fold_count, 2)
-        with localcontext() as context:
-            context.prec = 100
-            expected_positive_fraction = D(2) / D(3)
-        self.assertLess(
-            abs(result.positive_fold_fraction - expected_positive_fraction),
-            D("1e-80"),
+        # Repeating divisions retain the established 50-significant-digit
+        # HALF_EVEN contract; terminating divisions may use expanded precision.
+        self.assertEqual(
+            result.positive_fold_fraction,
+            D("0." + "6" * 49 + "7"),
         )
         self.assertEqual(result.median_fold_return, D("0.10"))
         self.assertEqual(result.worst_fold_return, D("-0.05"))
