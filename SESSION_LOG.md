@@ -3724,3 +3724,13 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Repair:** added fail-closed `BacktestFill.__post_init__` domain validation. The `BacktestResult` reconstruction boundary now inherits those checks when detaching fill records. Added regressions for invalid constructed fills and for `object.__setattr__` corruption at the result boundary.
 - **Scope/safety:** only backtest result validation, its tests, README capability precision and this append-only handoff changed. No Gamma scanner/store path, workflow control, ingestion run, Polymarket endpoint, paper position or external account changed. Gamma run #52821019403 remains single-flight.
 - **Acceptance:** compile and full unit suite required on the resulting exact main SHA. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
+
+
+## 2026-12-30 21:18 UTC — bound realized sale P&L to binary payoff
+
+- **Starting main SHA:** `cd716bfee2a3a965656bc6d4a47d01030d4968bc84208faaf7f8a30cb2a3a965656bc6d4a47d01030d4968bc84208faaf7f8a30de1592b9b`.
+- **Destruction finding:** `BacktestFill` validation still accepted arbitrary sell-side realized P&L. For a long outcome-token sale, each sold token's realized gain/loss is the sale price minus its FIFO acquisition price; both prices are bounded by [0,1]. Therefore absolute realized P&L cannot exceed the sold quantity.
+- **Repair:** enforce `abs(realized_pnl) <= quantity` after exact finite-Decimal validation; add positive and negative out-of-bound sell-fill regressions. README now records the binary realized-P&L bound and the updated backtest regression count.
+- **Verification:** source and regression are on PR #139 branch. Foundation CI is required on the final PR head; no local test run is claimed.
+- **Safety:** no Gamma scanner/store paths, workflow controls, ingestion runs, venue access, paper positions or external accounts changed. Gamma run #52821019403 remains untouched. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
+- **Next action:** inspect exact-head Foundation CI for PR #139, red-team the full diff, then integrate only if the final checks pass. Continue non-invasive observation of the existing Gamma run; do not dispatch, rerun or cancel it.
