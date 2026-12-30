@@ -87,11 +87,15 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
         )
         for fields in malformed:
             with self.subTest(fields=fields):
-                points = list(self.points)
+                malformed_point = PriceHistoryPoint(
+                    "token-1", 100, Decimal("0.4"), 60,
+                    self.retrieved, self.hashes[0], 0,
+                )
+                points = (malformed_point, self.points[1])
                 for name, value in fields.items():
-                    object.__setattr__(points[0], name, value)
+                    object.__setattr__(malformed_point, name, value)
                 with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
-                    self.store.save(tuple(points), self.coverage)
+                    self.store.save(points, self.coverage)
                 self.assertEqual(self.store.integrity_check(), "ok")
                 self.assertEqual(self.store.load_points("missing"), ())
 

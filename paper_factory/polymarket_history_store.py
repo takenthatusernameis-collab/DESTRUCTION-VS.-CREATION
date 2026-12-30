@@ -101,6 +101,7 @@ class PriceHistoryDatasetStore:
         for point in points:
             if (not isinstance(point, PriceHistoryPoint)
                     or not isinstance(point.token_id, str) or not point.token_id.strip()
+                    or point.token_id != coverage.token_id
                     or type(point.timestamp) is not int or point.timestamp <= 0
                     or point.timestamp in timestamps
                     or not isinstance(point.price, Decimal)
