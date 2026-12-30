@@ -282,30 +282,13 @@ def run_backtest(
     ))
 
     resolution_rows = tuple(resolutions)
-    resolutions_by_token: dict[str, Resolution] = {}
+    resolved_ids: set[str] = set()
     for item in resolution_rows:
         if item.token_id not in token_identity or token_identity[item.token_id] != item.market_id:
             raise BacktestError("resolution has an unknown or conflicting token identity")
-        if item.token_id in resolutions_by_token:
+        if item.token_id in resolved_ids:
             raise BacktestError("duplicate token resolution")
-        resolutions_by_token[item.token_id] = item
-
-    # A pre-resolution observation/quote may arrive late, but its event-time
-    # timestamp must still precede resolution. Reject post-resolution market
-    # data rather than silently dropping it from the strategy's visible history.
-    for row in rows:
-        resolution = resolutions_by_token.get(row.token_id)
-        if resolution is not None and row.observed_at >= resolution.resolved_at:
-            raise BacktestError(
-                "observation observed_at cannot be at or after token resolved_at"
-            )
-    for quote in quote_rows:
-        resolution = resolutions_by_token.get(quote.token_id)
-        if resolution is not None and quote.observed_at >= resolution.resolved_at:
-            raise BacktestError(
-                "execution quote observed_at cannot be at or after token resolved_at"
-            )
-
+        resolved_ids.add(item.token_id)
     resolution_rows = tuple(sorted(
         resolution_rows, key=lambda r: (r.available_at, r.resolved_at, r.token_id)
     ))
@@ -328,7 +311,8 @@ def run_backtest(
     curve: list[tuple[datetime, Decimal]] = []
     unfilled: list[Mapping[str, str]] = []
     settled: dict[str, Decimal] = {}
-    resolved: set[str] = set()
+    resolution_known: set[str] = set()
+    trading_locked: set[str] = set()
     exposure_values: list[Decimal] = []
     all_quote_fills = True
     any_fill = False
@@ -349,6 +333,11 @@ def run_backtest(
         current = positions.get(token_id, _ZERO)
         delta = target - current
         if delta == _ZERO:
+            return
+        if token_id in trading_locked:
+            unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
+                             "side": "buy" if delta > _ZERO else "sell",
+                             "reason": "market_resolved"})
             return
         side = "buy" if delta > _ZERO else "sell"
         requested = abs(delta)
@@ -428,13 +417,14 @@ def run_backtest(
         ))
 
     for timestamp in timeline:
-        # Lock trading at the actual resolution time, but do not expose
-        # settlement proceeds until the resolution record becomes available.
-        resolved.update(
+        # Enforce the actual terminal time for execution, but do not reveal
+        # resolution status to the strategy until the record is available.
+        trading_locked.update(
             item.token_id for item in resolution_rows
             if item.resolved_at == timestamp
         )
         for item in (r for r in resolution_rows if r.available_at == timestamp):
+            resolution_known.add(item.token_id)
             quantity = positions.get(item.token_id, _ZERO)
             if quantity > _ZERO:
                 cash += quantity * item.payout_per_token
@@ -449,7 +439,7 @@ def run_backtest(
 
         newly_available = [row for row in rows if row.available_at == timestamp]
         for row in newly_available:
-            if row.token_id in resolved:
+            if row.token_id in resolution_known:
                 continue
             previous = latest.get(row.token_id)
             if previous is None or (row.observed_at, row.available_at, row.source_hash) > (
@@ -457,16 +447,16 @@ def run_backtest(
             ):
                 latest[row.token_id] = row
 
-        if any(row.token_id not in resolved for row in newly_available):
+        if any(row.token_id not in resolution_known for row in newly_available):
             visible_history = tuple(sorted(
                 (row for row in rows
                  if row.available_at <= timestamp and row.observed_at <= timestamp
-                 and row.token_id not in resolved),
+                 and row.token_id not in resolution_known),
                 key=lambda row: (row.observed_at, row.market_id, row.token_id, row.source_hash),
             ))
             visible_latest = {
                 token_id: row for token_id, row in latest.items()
-                if token_id not in resolved
+                if token_id not in resolution_known
             }
             context = StrategyContext(
                 decision_at=timestamp,
