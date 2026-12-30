@@ -2,7 +2,7 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from paper_factory.ledger import AppendOnlyLedger, LedgerIntegrityError
@@ -39,6 +39,36 @@ class LedgerTests(unittest.TestCase):
         )
         first = self.ledger.append(**args)
         retry = self.ledger.append(**args)
+        self.assertEqual(first, retry)
+        self.assertEqual(len(self.ledger.events()), 1)
+
+    def test_same_event_retry_with_different_timestamp_is_rejected(self):
+        args = dict(
+            event_id="evt-time-conflict", account_id="paper-1", event_type="paper_fill",
+            payload={"quantity": "2", "price": "10.00"},
+            occurred_at=datetime(2026, 12, 23, 12, tzinfo=timezone.utc),
+        )
+        first = self.ledger.append(**args)
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "different account, type, payload or timestamp"
+        ):
+            self.ledger.append(
+                **{**args, "occurred_at": datetime(2026, 12, 23, 12, 1, tzinfo=timezone.utc)}
+            )
+        self.assertEqual(self.ledger.events(), [first])
+        self.assertTrue(self.ledger.verify_integrity())
+
+    def test_same_event_retry_normalizes_equivalent_timestamp_offsets(self):
+        first = self.ledger.append(
+            event_id="evt-time-offset", account_id="paper-1", event_type="observation",
+            payload={"price": "1.00"},
+            occurred_at=datetime(2026, 12, 23, 12, tzinfo=timezone.utc),
+        )
+        retry = self.ledger.append(
+            event_id="evt-time-offset", account_id="paper-1", event_type="observation",
+            payload={"price": "1.00"},
+            occurred_at=datetime(2026, 12, 23, 14, tzinfo=timezone(timedelta(hours=2))),
+        )
         self.assertEqual(first, retry)
         self.assertEqual(len(self.ledger.events()), 1)
 
