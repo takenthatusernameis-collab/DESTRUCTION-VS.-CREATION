@@ -123,7 +123,33 @@ class ResearchSplit:
                     raise ResearchValidationError(
                         f"{field_name} contains an invalid historical observation"
                     ) from exc
+            if not detached:
+                raise ResearchValidationError(f"{field_name} must not be empty")
+            previous: datetime | None = None
+            for row in detached:
+                if previous is not None and row.observed_at < previous:
+                    raise ResearchValidationError(
+                        f"{field_name} observations must be chronologically ordered"
+                    )
+                previous = row.observed_at
             object.__setattr__(self, field_name, tuple(detached))
+
+        training = self.training
+        out_of_sample = self.out_of_sample
+        training_keys = {
+            (row.market_id, row.token_id, row.observed_at) for row in training
+        }
+        oos_keys = {
+            (row.market_id, row.token_id, row.observed_at) for row in out_of_sample
+        }
+        if training_keys.intersection(oos_keys):
+            raise ResearchValidationError(
+                "training and OOS partitions contain duplicate observations"
+            )
+        if max(row.observed_at for row in training) >= min(
+            row.observed_at for row in out_of_sample
+        ):
+            raise ResearchValidationError("training and OOS periods overlap")
 
 
 def validate_manifest(manifest: ExperimentManifest) -> ExperimentManifest:
