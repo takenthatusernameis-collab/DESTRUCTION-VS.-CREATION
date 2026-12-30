@@ -64,8 +64,14 @@ class PolymarketPaperAccountTests(unittest.TestCase):
 
     def projection(self):
         self.assertTrue(self.ledger.verify_integrity())
+        events = self.ledger.events()
+        final_event = events[-1] if events else None
         return PolymarketPaperAccountProjection.from_events(
-            "pm-paper", "USDC", self.ledger.events()
+            "pm-paper",
+            "USDC",
+            events,
+            expected_final_sequence=final_event.sequence if final_event else 0,
+            expected_final_hash=final_event.event_hash if final_event else "0" * 64,
         )
 
     def test_buy_mark_and_equity_use_cash_plus_token_market_value(self):
@@ -302,7 +308,13 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         with self.assertRaisesRegex(
             PolymarketAccountIntegrityError, "previous hash mismatch"
         ):
-            PolymarketPaperAccountProjection.from_events("pm-paper", "USDC", events)
+            PolymarketPaperAccountProjection.from_events(
+                "pm-paper",
+                "USDC",
+                events,
+                expected_final_sequence=events[-1].sequence,
+                expected_final_hash=events[-1].event_hash,
+            )
 
     def test_from_events_requires_full_stream_across_other_accounts(self):
         self.initialize()
@@ -315,7 +327,11 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             PolymarketAccountIntegrityError, "sequence discontinuity"
         ):
             PolymarketPaperAccountProjection.from_events(
-                "pm-paper", "USDC", self.ledger.events("pm-paper")
+                "pm-paper",
+                "USDC",
+                self.ledger.events("pm-paper"),
+                expected_final_sequence=self.ledger.events()[-1].sequence,
+                expected_final_hash=self.ledger.events()[-1].event_hash,
             )
         account = PolymarketPaperAccountProjection.from_ledger(
             "pm-paper", "USDC", self.ledger
@@ -334,7 +350,13 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         with self.assertRaisesRegex(
             PolymarketAccountIntegrityError, "ledger event digest mismatch"
         ):
-            PolymarketPaperAccountProjection.from_events("pm-paper", "USDC", [event])
+            PolymarketPaperAccountProjection.from_events(
+                "pm-paper",
+                "USDC",
+                [event],
+                expected_final_sequence=event.sequence,
+                expected_final_hash=event.event_hash,
+            )
 
     def test_apply_checks_event_identity_before_account_filtering(self):
         event = self.add(
