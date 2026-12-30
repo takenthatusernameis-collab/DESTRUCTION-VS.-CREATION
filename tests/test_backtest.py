@@ -597,5 +597,35 @@ class DeterministicBacktestTests(unittest.TestCase):
                     replace(result, **{field: value})
 
 
+    def test_backtest_result_detaches_caller_owned_fill_records(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        self.assertEqual(len(result.fills), 1)
+        original_json = result.to_json()
+        caller_owned_fill = result.fills[0]
+        detached = replace(result, fills=[caller_owned_fill])
+
+        self.assertIsNot(detached.fills[0], caller_owned_fill)
+        object.__setattr__(caller_owned_fill, "price", D("0.99"))
+        self.assertEqual(detached.to_json(), original_json)
+        self.assertNotEqual(result.to_json(), original_json)
+
+    def test_backtest_result_rejects_non_fill_entries(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        with self.assertRaisesRegex(BacktestError, "only BacktestFill"):
+            replace(result, fills=[object()])
+
+
 if __name__ == "__main__":
     unittest.main()
