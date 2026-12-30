@@ -293,6 +293,8 @@ def run_backtest(
     for quote in quote_rows:
         if quote.observed_at < manifest.oos_start:
             raise BacktestError("execution quote observed_at precedes manifest.oos_start")
+        if quote.observed_at < embargo_end:
+            raise BacktestError("execution quote observed_at precedes manifest embargo end")
         if quote.available_at > manifest.oos_end:
             raise BacktestError("execution quote available_at exceeds manifest.oos_end")
     quote_snapshots: dict[tuple[str, datetime], tuple[Decimal, Decimal, Decimal, Decimal]] = {}
