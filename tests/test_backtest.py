@@ -637,6 +637,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         valid = result.fills[0]
         invalid = (
             {"side": "short"},
+            {"side": []},
             {"quantity": D("-1")},
             {"quantity": D("0")},
             {"price": D("1.01")},
@@ -646,6 +647,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             {"realized_pnl": D("0.01")},
             {"execution_basis": "bid_depth"},
             {"execution_basis": "unknown"},
+            {"execution_basis": []},
         )
         for changes in invalid:
             with self.subTest(changes=changes):

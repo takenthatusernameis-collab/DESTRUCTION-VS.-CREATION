@@ -165,7 +165,7 @@ class BacktestFill:
             value = getattr(self, name)
             if type(value) is not str or not value.strip():
                 raise BacktestError(f"{name} must be a non-empty string")
-        if self.side not in {"buy", "sell"}:
+        if type(self.side) is not str or self.side not in {"buy", "sell"}:
             raise BacktestError("fill side must be buy or sell")
         _decimal(self.quantity, "fill quantity", minimum=_ZERO)
         if self.quantity == _ZERO:
@@ -179,7 +179,8 @@ class BacktestFill:
         _decimal(self.realized_pnl, "fill realized_pnl")
         if self.side == "buy" and self.realized_pnl != _ZERO:
             raise BacktestError("buy fills cannot realize P&L")
-        if self.execution_basis not in {"ask_depth", "bid_depth", "chart_mark_with_slippage"}:
+        if (type(self.execution_basis) is not str
+                or self.execution_basis not in {"ask_depth", "bid_depth", "chart_mark_with_slippage"}):
             raise BacktestError("unsupported fill execution_basis")
         if ((self.execution_basis == "ask_depth" and self.side != "buy")
                 or (self.execution_basis == "bid_depth" and self.side != "sell")):
