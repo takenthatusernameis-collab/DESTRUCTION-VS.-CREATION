@@ -27,6 +27,19 @@ Both orientations act on the same persistent paper-simulation account. The proba
 
 The permitted venue integration is public and read-only. No wallet, authenticated trading, order submission, signing, deposits, withdrawals or external account mutation is permitted.
 
+### Gamma payload identity hardening (2026-12-30)
+
+Merged in [PR #67](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/67), main commit `bc3276c8afcad7e923f60d5525813ed58d5085e5a33cd3d01758ebb6c8803e54`:
+
+- Every Gamma market record, including markets embedded in event pages, must carry an explicit supported `market.version` matching the requested partition. The query filter is not a substitute for record-level identity evidence.
+- Embedded event-page market objects are validated through the same typed market parser as market-page records.
+- Named event-shaped binary outcome maps must contain exactly one case-insensitive YES and one NO member. Partial, extra and case-colliding labels fail closed; array-shaped multi-outcome market mappings remain supported.
+- The independent snapshot auditor receives the partition protocol explicitly, and its synthetic fixtures use valid embedded event-market identities.
+- Exact-main Foundation run [52821019544](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019544) passed compilation and **434 unit tests** on the merge commit. This verifies parser/audit mechanics only; it does not establish a complete live catalogue.
+
+Catalogue acceptance remains **NOT_ESTABLISHED** until a standalone primary SQLite snapshot, manifest, all eight complete partitions and independent conflict/orphan reconciliation are verified. Public-read-only and paper-only boundaries remain unchanged.
+
+
 
 
 ## First-class quantitative research lifecycle
