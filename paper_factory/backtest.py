@@ -244,13 +244,8 @@ class BacktestResult:
         }:
             raise BacktestError("result execution_classification is unsupported")
 
-        reconciliation_difference = (
-            self.ending_equity - self.initial_cash
-            - (self.realized_pnl + self.unrealized_pnl - self.total_fees)
-        )
-        if reconciliation_difference != _ZERO:
-            raise BacktestError("result summary accounting does not reconcile")
-
+        # Prefer the more specific ledger reconciliations below before the
+        # aggregate equity identity, so tampering is reported at its source.
         expected_return = self.ending_equity / self.initial_cash - _ONE
         if self.net_return != expected_return:
             raise BacktestError("result net_return does not match ending_equity and initial_cash")
@@ -362,6 +357,13 @@ class BacktestResult:
             + self.settlement_realized_pnl
         ):
             raise BacktestError("result realized_pnl does not reconcile to fills and settlements")
+
+        reconciliation_difference = (
+            self.ending_equity - self.initial_cash
+            - (self.realized_pnl + self.unrealized_pnl - self.total_fees)
+        )
+        if reconciliation_difference != _ZERO:
+            raise BacktestError("result summary accounting does not reconcile")
         object.__setattr__(self, "equity_curve", curve)
         object.__setattr__(self, "unresolved_inventory",
                            freeze_decimal_mapping(self.unresolved_inventory, "unresolved_inventory"))
