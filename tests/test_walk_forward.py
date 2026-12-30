@@ -101,8 +101,8 @@ class WalkForwardTests(unittest.TestCase):
 
     def test_strategy_factory_cannot_mutate_private_training_rows_across_folds(self):
         folds = (
-            WalkForwardFold("fold-1", dt(1), dt(2), dt(2), timedelta(0)),
-            WalkForwardFold("fold-2", dt(3), dt(4), dt(4), timedelta(0)),
+            WalkForwardFold("fold-1", dt(1), dt(2), dt(3), timedelta(0)),
+            WalkForwardFold("fold-2", dt(4), dt(5), dt(6), timedelta(0)),
         )
         seen_training = []
 
@@ -120,14 +120,14 @@ class WalkForwardTests(unittest.TestCase):
 
         result = run_walk_forward(
             protocol=protocol(folds=folds),
-            observations=[obs(1, "0.5"), obs(2, "0.6"), obs(3, "0.7"), obs(4, "0.8")],
+            observations=[obs(1, "0.5"), obs(2, "0.6"), obs(4, "0.7"), obs(5, "0.8")],
             strategy_factory=fit,
         )
 
         self.assertEqual(len(result.folds), 2)
         self.assertEqual(seen_training[0], ((dt(1), D("0.5")),))
         self.assertEqual(seen_training[1], (
-            (dt(1), D("0.5")), (dt(2), D("0.6")), (dt(3), D("0.7")),
+            (dt(1), D("0.5")), (dt(2), D("0.6")), (dt(4), D("0.7")),
         ))
 
     def test_strategy_factory_cannot_mutate_validated_protocol_fold(self):
