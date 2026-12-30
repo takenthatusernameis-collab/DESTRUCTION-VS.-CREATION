@@ -438,7 +438,8 @@ class GammaDiscoveryAdapter:
                 "effective_page_size": state.effective_page_size or self.page_size,
                 "current_cursor_sha256": self._cursor_fingerprint(state.after_cursor),
                 "checkpoint_complete": state.complete,
-                "complete": True,
+                "complete_with_rejections": state.complete and state.rejected_records > 0,
+                "complete": state.complete and state.rejected_records == 0,
             })
             return
 
@@ -713,7 +714,9 @@ class GammaDiscoveryAdapter:
                 ),
                 "elapsed_seconds": round(elapsed_seconds, 3),
                 "page_callback_completed": on_page is not None,
-                "complete": complete,
+                "checkpoint_complete": new_state.complete,
+                "complete_with_rejections": new_state.complete and new_state.rejected_records > 0,
+                "complete": new_state.complete and new_state.rejected_records == 0,
             })
             yield scanned
             if complete:
@@ -730,6 +733,7 @@ class GammaDiscoveryAdapter:
                     "effective_page_size": new_state.effective_page_size or self.page_size,
                     "current_cursor_sha256": self._cursor_fingerprint(new_state.after_cursor),
                     "checkpoint_complete": new_state.complete,
+                    "complete_with_rejections": new_state.complete and new_state.rejected_records > 0,
                     "elapsed_seconds": round(time.perf_counter() - partition_started, 3),
                     "pages_processed_this_run": new_state.pages_completed - starting_pages,
                     "records_processed_this_run": new_state.records_seen - starting_records,
