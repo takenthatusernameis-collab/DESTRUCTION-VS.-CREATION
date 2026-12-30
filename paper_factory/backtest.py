@@ -174,7 +174,7 @@ class BacktestFill:
         _decimal(self.fee, "fill fee", minimum=_ZERO)
         _decimal(self.slippage_cost, "fill slippage_cost", minimum=_ZERO)
         _decimal(self.notional, "fill notional", minimum=_ZERO)
-        if self.notional == _ZERO or self.notional != self.quantity * self.price:
+        if self.notional != self.quantity * self.price:
             raise BacktestError("fill notional must equal quantity multiplied by price")
         _decimal(self.realized_pnl, "fill realized_pnl")
         if abs(self.realized_pnl) > self.quantity:
