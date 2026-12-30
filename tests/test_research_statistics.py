@@ -125,6 +125,27 @@ class MultipleTestingTests(unittest.TestCase):
                     [("a", D("0.0001")), ("b", D("0.01"))], method="holm"
                 )
 
+    def test_hypothesis_id_character_budget_is_checked_before_hashing(self):
+        class OversizedId(str):
+            def __hash__(self):
+                raise AssertionError("oversized identifier was hashed before budget check")
+
+        with patch("paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID character budget"):
+                adjust_p_values([(OversizedId("x" * 6), D("0.1"))], method="holm")
+
+    def test_hypothesis_id_character_budget_is_aggregate(self):
+        consumed = []
+        def identifiers():
+            for value in ("ab", "cd", "ef", "gh"):
+                consumed.append(value)
+                yield (value, D("0.1"))
+
+        with patch("paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID character budget"):
+                adjust_p_values(identifiers(), method="holm")
+        self.assertEqual(consumed, ["ab", "cd", "ef"])
+
     def test_extreme_decimal_scale_is_rejected_before_fraction_expansion(self):
         with self.assertRaisesRegex(ResearchStatisticsError, "supported exact-decimal scale"):
             adjust_p_values({"a": D("1E-100001")}, method="holm")
