@@ -39,11 +39,15 @@ def _record_phase_event_best_effort(
         # Telemetry is intentionally non-authoritative. Report degraded
         # observability, but never abort or roll back a valid snapshot because
         # a diagnostic append failed.
-        print(
-            "Gamma phase telemetry degraded: "
-            f"phase={phase} event={event} error={type(exc).__name__}",
-            file=sys.stderr,
-        )
+        try:
+            print(
+                "Gamma phase telemetry degraded: "
+                f"phase={phase} event={event} error={type(exc).__name__}",
+                file=sys.stderr,
+            )
+        except Exception:
+            # Even a broken diagnostic stream must not replace the primary result.
+            pass
 
 
 def _sha256(path: Path) -> str:
