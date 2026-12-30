@@ -26,6 +26,23 @@ class GammaSnapshotError(RuntimeError):
     """Raised when a stable, independently inspectable snapshot cannot be made."""
 
 
+def _record_phase_event_best_effort(
+    telemetry_path: str | Path,
+    phase: str,
+    event: str,
+    **kwargs: Any,
+) -> None:
+    """Record diagnostics without allowing telemetry failure to change export outcome."""
+    try:
+        record_phase_event(telemetry_path, phase, event, **kwargs)
+    except Exception as exc:
+        print(
+            f"Gamma phase telemetry degraded: phase={phase} event={event} "
+            f"error={type(exc).__name__}",
+            file=sys.stderr,
+        )
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -100,7 +117,7 @@ def create_verified_snapshot(
     manifest = Path(manifest_path).resolve()
     preflight_started_ns = time.monotonic_ns()
     if telemetry_path is not None:
-        record_phase_event(telemetry_path, "snapshot_preflight", "start")
+        _record_phase_event_best_effort(telemetry_path, "snapshot_preflight", "start")
     try:
         if not source_path.is_file() or source_path.stat().st_size == 0:
             raise GammaSnapshotError("source database is missing or empty")
@@ -119,7 +136,7 @@ def create_verified_snapshot(
     except Exception as exc:
         if telemetry_path is not None:
             try:
-                record_phase_event(
+                _record_phase_event_best_effort(
                     telemetry_path, "snapshot_preflight", "failure",
                     started_at_ns=preflight_started_ns,
                     outcome=type(exc).__name__, detail=str(exc),
@@ -130,7 +147,7 @@ def create_verified_snapshot(
     else:
         if telemetry_path is not None:
             try:
-                record_phase_event(
+                _record_phase_event_best_effort(
                     telemetry_path, "snapshot_preflight", "complete",
                     started_at_ns=preflight_started_ns, outcome="success",
                 )
@@ -149,12 +166,12 @@ def create_verified_snapshot(
         active_phase = name
         active_phase_started_ns = time.monotonic_ns()
         if telemetry_path is not None:
-            record_phase_event(telemetry_path, name, "start")
+            _record_phase_event_best_effort(telemetry_path, name, "start")
 
     def finish_phase() -> None:
         nonlocal active_phase, active_phase_started_ns
         if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
-            record_phase_event(telemetry_path, active_phase, "complete", started_at_ns=active_phase_started_ns, outcome="success")
+            _record_phase_event_best_effort(telemetry_path, active_phase, "complete", started_at_ns=active_phase_started_ns, outcome="success")
         active_phase = None
         active_phase_started_ns = None
 
@@ -361,7 +378,7 @@ def create_verified_snapshot(
     except (sqlite3.Error, OSError) as exc:
         if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
             try:
-                record_phase_event(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
+                _record_phase_event_best_effort(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
             except Exception as telemetry_exc:
                 print(f"Gamma phase telemetry write failed while preserving {type(exc).__name__}: {type(telemetry_exc).__name__}", file=sys.stderr)
         if published:
@@ -371,7 +388,7 @@ def create_verified_snapshot(
     except Exception as exc:
         if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
             try:
-                record_phase_event(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
+                _record_phase_event_best_effort(telemetry_path, active_phase, "failure", started_at_ns=active_phase_started_ns, outcome=type(exc).__name__, detail=str(exc))
             except Exception as telemetry_exc:
                 print(f"Gamma phase telemetry write failed while preserving {type(exc).__name__}: {type(telemetry_exc).__name__}", file=sys.stderr)
         if published:
