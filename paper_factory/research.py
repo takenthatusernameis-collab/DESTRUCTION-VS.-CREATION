@@ -214,7 +214,8 @@ def chronological_split(
 
     Training rows must be observed no later than decision_cutoff and already
     available at that cutoff. OOS rows must be observed inside [oos_start,
-    oos_end] and available no later than their own observation timestamp.
+    oos_end] and available by the OOS horizon. Consumers must use available_at
+    as the decision time rather than backdating delayed observations.
     """
     manifest = validate_manifest(manifest)
     rows = validate_observations(observations, dataset_as_of=manifest.oos_end)
@@ -229,7 +230,6 @@ def chronological_split(
         if row.observed_at >= manifest.oos_start
         and row.observed_at <= manifest.oos_end
         and row.observed_at >= embargo_start
-        and row.available_at <= row.observed_at
     )
     if not training:
         raise ResearchValidationError("no point-in-time eligible training observations")
