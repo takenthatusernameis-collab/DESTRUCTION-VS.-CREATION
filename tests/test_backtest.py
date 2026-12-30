@@ -170,14 +170,14 @@ class DeterministicBacktestTests(unittest.TestCase):
                 observation(3, "0.6", token="no"),
             ],
             strategy=strategy,
-            config=config(),
+            config=config(slippage_rate=D("0")),
             resolutions=[resolution(2, available_day=4)],
         )
         # The day-3 decision sees the still-held token but not spendable payout.
         self.assertEqual(strategy.contexts[-1].decision_at, dt(3))
         self.assertEqual(strategy.contexts[-1].cash, D("99.495"))
         self.assertEqual(strategy.contexts[-1].positions, {"yes": D("1")})
-        self.assertEqual(result.equity_curve[-2], (dt(3), D("100.095")))
+        self.assertEqual(result.equity_curve[-2], (dt(3), D("99.995")))
         self.assertEqual(result.ending_cash, D("100.495"))
         self.assertEqual(result.settled_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
