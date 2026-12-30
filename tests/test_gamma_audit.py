@@ -452,6 +452,47 @@ class GammaAuditTests(unittest.TestCase):
 
 
 
+    def test_receipt_adaptive_attempt_history_must_follow_safe_halving(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["request_attempts"] = [100, 40, 25]
+            payload["size_limit_failures"] = 2
+            payload["request_limit"] = 25
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("do not follow safe halving" in error
+                                for error in result["partitions"][0]["errors"]))
+
+    def test_receipt_attempt_history_fields_must_be_paired(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["request_attempts"] = [100]
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("fields must be supplied together" in error
+                                for error in result["partitions"][0]["errors"]))
+
+
 if __name__ == "__main__":
     unittest.main()
 

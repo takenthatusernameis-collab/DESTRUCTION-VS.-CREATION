@@ -2459,3 +2459,11 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 3. Continue following Gamma run #52647393918 without dispatch, rerun, cancellation or duplicate scan. After terminal, reconcile snapshot, cache, primary artifact, downstream audit and audit-report outcomes independently.
 4. Materialize new artifacts only through the authorized GitHub artifact action, verify digest, and independently audit SQLite integrity/FKs, all eight partitions, page/cursor/filter provenance, typed identity, rejection accounting, relationships, conflicts/orphans and both completion flags.
 5. Keep issue #11 open and catalogue acceptance NOT_ESTABLISHED until every acceptance criterion passes.
+
+
+## 2026-12-30 02:56 UTC — exact-head telemetry CI failure and red-team correction
+
+- PR #58 initial exact-head Foundation run [#52666328898](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52666328898) compiled successfully but failed one of 403 tests. The exact failure was `KeyError: 'database_available'` in `test_summary_existing_database_uses_read_only_connection`; the progress-summary implementation omitted a field its regression expected. Added the explicit `database_available=true` field, which is valid because the method returns only after opening the existing database read-only.
+- Independent red-team review found a separate evidence gap introduced by the new persisted adaptive-request-attempt history: the independent Gamma audit validated final `request_limit` but ignored `request_attempts` and `size_limit_failures`. Added audit validation for paired fields, positive bounded integer attempts, final-attempt/request-limit agreement, safe halving, continuity with the prior page's effective limit, and reconciled failure counts. Legacy receipts with both fields absent remain compatible; a missing field after telemetry history begins fails closed.
+- Added deterministic audit regressions for invalid halving and incomplete attempt-history fields. Exact-head CI for this correction is pending; do not claim the fix validated until the new PR head passes the full suite.
+- Existing Gamma run #52647393918 remains active with no published artifact; no scanner-path merge, main push, dispatch, rerun or cancellation. Catalogue acceptance remains NOT_ESTABLISHED.

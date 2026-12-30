@@ -136,6 +136,8 @@ def _audit_partition(
     sum_rejected = 0
     sum_items = 0
     request_limits: list[int] = []
+    attempt_history_seen = False
+    previous_request_limit: int | None = None
 
     expected_event_rows: dict[str, tuple[str, str]] = {}
     expected_market_rows: dict[str, tuple[str, str, str | None, str]] = {}
@@ -301,6 +303,50 @@ def _audit_partition(
                 request_limits.append(request_limit)
                 if page_items > request_limit:
                     errors.append(f"page {page_number} item_count exceeds request_limit")
+
+                attempts = receipt.get("request_attempts")
+                size_failures = receipt.get("size_limit_failures")
+                if attempts is None and size_failures is None:
+                    # Legacy receipts predate attempt-history telemetry. Preserve
+                    # compatibility, but do not permit gaps after telemetry starts.
+                    if attempt_history_seen:
+                        errors.append(
+                            f"page {page_number} request attempt history is missing after telemetry began"
+                        )
+                elif attempts is None or size_failures is None:
+                    attempt_history_seen = True
+                    errors.append(
+                        f"page {page_number} request attempt history fields must be supplied together"
+                    )
+                else:
+                    attempt_history_seen = True
+                    if (not isinstance(attempts, list) or not attempts
+                            or any(not _is_int(value, minimum=1) or value > page_size
+                                   for value in attempts)):
+                        errors.append(
+                            f"page {page_number} request_attempts must be a nonempty array of bounded positive JSON integers"
+                        )
+                    else:
+                        if attempts[-1] != request_limit:
+                            errors.append(
+                                f"page {page_number} final request attempt differs from request_limit"
+                            )
+                        if previous_request_limit is not None and attempts[0] != previous_request_limit:
+                            errors.append(
+                                f"page {page_number} first request attempt does not continue the prior effective limit"
+                            )
+                        if any(current != max(1, previous // 2)
+                               for previous, current in zip(attempts, attempts[1:])):
+                            errors.append(
+                                f"page {page_number} adaptive request attempts do not follow safe halving"
+                            )
+                    if (not _is_int(size_failures, minimum=0)
+                            or (isinstance(attempts, list)
+                                and size_failures != len(attempts) - 1)):
+                        errors.append(
+                            f"page {page_number} size_limit_failures does not reconcile with request_attempts"
+                        )
+                previous_request_limit = request_limit
             if page_items != page_unique + page_duplicates + page_rejected:
                 errors.append(f"page {page_number} receipt counters do not reconcile")
         except (TypeError, ValueError, AttributeError, json.JSONDecodeError) as exc:
