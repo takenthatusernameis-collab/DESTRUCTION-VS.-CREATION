@@ -138,6 +138,23 @@ class MultipleTestingTests(unittest.TestCase):
                 {"a": D("0.1")}, method="holm", family_size=IntegerSubclass(2)
             )
 
+    def test_oversized_family_size_does_not_retain_integer_conversion_context(self):
+        # Build the integer arithmetically so the test itself does not hit
+        # Python's decimal-string conversion limit.
+        family_size = 0
+        for _ in range(5_000):
+            family_size = family_size * 10 + 9
+
+        with self.assertRaisesRegex(
+            ResearchStatisticsError,
+            "family_size exceeds supported exact-arithmetic scale",
+        ) as caught:
+            adjust_p_values(
+                {"candidate": D("0.1")}, method="holm", family_size=family_size
+            )
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
     def test_mapping_items_override_cannot_bypass_observation_budget(self):
         consumed = []
 
