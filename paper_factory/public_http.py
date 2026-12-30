@@ -120,6 +120,7 @@ class PublicJsonClient:
         max_response_bytes: int = 2_000_000,
         opener: Callable | None = None,
         observer: Callable[[dict[str, Any]], None] | None = None,
+        json_parse_float: Callable[[str], Any] = float,
     ):
         parsed = urlsplit(base_url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -154,6 +155,9 @@ class PublicJsonClient:
         self.max_response_bytes = max_response_bytes
         self.opener = opener or _default_opener
         self.observer = observer
+        if not callable(json_parse_float):
+            raise ValueError("json_parse_float must be callable")
+        self.json_parse_float = json_parse_float
 
     def _emit_request_metrics(
         self, *, route_key: str, params: dict[str, Any] | None,
@@ -296,7 +300,9 @@ class PublicJsonClient:
 
             parse_started = time.perf_counter_ns()
             try:
-                result = json.loads(body.decode("utf-8"))
+                result = json.loads(
+                    body.decode("utf-8"), parse_float=self.json_parse_float
+                )
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                 raise PublicDataTransportError("market-data response is not valid UTF-8 JSON") from exc
             json_parse_ms = round((time.perf_counter_ns() - parse_started) / 1_000_000, 3)
