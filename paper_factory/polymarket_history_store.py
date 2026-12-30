@@ -100,14 +100,22 @@ class PriceHistoryDatasetStore:
         timestamps = set()
         for point in points:
             if (not isinstance(point, PriceHistoryPoint)
-                    or point.token_id != coverage.token_id
+                    or not isinstance(point.token_id, str) or not point.token_id.strip()
+                    or type(point.timestamp) is not int or point.timestamp <= 0
                     or point.timestamp in timestamps
                     or not isinstance(point.price, Decimal)
                     or not point.price.is_finite()
                     or not Decimal("0") <= point.price <= Decimal("1")
-                    or point.page_index < 0 or point.page_index >= coverage.pages
-                    or point.response_sha256 not in coverage.response_hashes
-                    or point.retrieved_at.tzinfo is None):
+                    or type(point.resolution_seconds) is not int or point.resolution_seconds <= 0
+                    or not isinstance(point.retrieved_at, datetime)
+                    or point.retrieved_at.tzinfo is None
+                    or point.retrieved_at.utcoffset() is None
+                    or not isinstance(point.response_sha256, str)
+                    or len(point.response_sha256) != 64
+                    or any(ch not in "0123456789abcdef" for ch in point.response_sha256)
+                    or type(point.page_index) is not int
+                    or not 0 <= point.page_index < coverage.pages
+                    or point.response_sha256 not in coverage.response_hashes):
                 raise PriceHistoryStoreError("observation identity or provenance is invalid")
             timestamps.add(point.timestamp)
         if (points[0].timestamp != coverage.first_timestamp

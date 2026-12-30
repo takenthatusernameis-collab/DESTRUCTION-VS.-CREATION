@@ -73,6 +73,28 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
             self.store.save(bad_hash, self.coverage)
 
+    def test_save_rejects_mutated_observation_scalars_at_trust_boundary(self):
+        malformed = (
+            {"timestamp": True},
+            {"timestamp": 100.0},
+            {"timestamp": 0},
+            {"resolution_seconds": True},
+            {"resolution_seconds": 0},
+            {"resolution_seconds": -1},
+            {"page_index": True},
+            {"response_sha256": "A" * 64},
+            {"retrieved_at": datetime(2026, 12, 26)},
+        )
+        for fields in malformed:
+            with self.subTest(fields=fields):
+                points = list(self.points)
+                for name, value in fields.items():
+                    object.__setattr__(points[0], name, value)
+                with self.assertRaisesRegex(PriceHistoryStoreError, "identity or provenance"):
+                    self.store.save(tuple(points), self.coverage)
+                self.assertEqual(self.store.integrity_check(), "ok")
+                self.assertEqual(self.store.load_points("missing"), ())
+
     def test_rejects_out_of_order_observations(self):
         with self.assertRaisesRegex(PriceHistoryStoreError, "chronological"):
             self.store.save(tuple(reversed(self.points)), self.coverage)
