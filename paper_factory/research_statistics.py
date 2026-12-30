@@ -8,7 +8,7 @@ as p=1 for multiplicity adjustments.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_CEILING, localcontext
+from decimal import Decimal, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
 from fractions import Fraction
 from typing import Iterable, Mapping
 
@@ -201,25 +201,31 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
         raise ResearchStatisticsError("a fold return cannot be below -100%")
     ordered = sorted(values)
     count = len(values)
-    middle = count // 2
-    median = ordered[middle] if count % 2 else (
-        ordered[middle - 1] + ordered[middle]
-    ) / Decimal(2)
-    # Decimal arithmetic normally uses the process-wide 28-digit context.
-    # OOS compounding is a deterministic product of finite decimal inputs, so
-    # choose enough precision to retain every input digit through the product
-    # rather than silently rounding a reported robustness metric.
-    product_precision = max(
+    # Decimal operations inherit the caller's process-wide context unless
+    # isolated. Derive a precision budget that preserves exact alignment for
+    # each finite input plus every (1 + return) factor, then use a fixed rounding
+    # rule only for non-terminating diagnostic divisions.
+    precision = max(
         50,
         sum(
-            max(0, value.adjusted())
-            - min(0, value.as_tuple().exponent)
-            + 1
-            for value in values if value
-        ) + 2,
+            (
+                max(value.adjusted(), 0)
+                - min(value.as_tuple().exponent, 0)
+                + 1
+            ) if value else 1
+            for value in values
+        ) + len(str(count)) + 2,
     )
     with localcontext() as context:
-        context.prec = product_precision
+        context.prec = precision
+        context.rounding = ROUND_HALF_EVEN
+        middle = count // 2
+        median = ordered[middle] if count % 2 else (
+            ordered[middle - 1] + ordered[middle]
+        ) / Decimal(2)
+        positive = sum(value > 0 for value in values)
+        mean = sum(values, Decimal(0)) / Decimal(count)
+        positive_fraction = Decimal(positive) / Decimal(count)
         compounded_factor = Decimal(1)
         for value in values:
             compounded_factor *= Decimal(1) + value
@@ -232,16 +238,17 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
                     if index != omitted:
                         factor *= Decimal(1) + value
                 loo.append(factor - Decimal(1))
-    positive = sum(value > 0 for value in values)
+        loo_min = min(loo) if loo else None
+        loo_max = max(loo) if loo else None
     return OOSRobustnessSummary(
         fold_count=count,
         positive_fold_count=positive,
-        positive_fold_fraction=Decimal(positive) / Decimal(count),
-        mean_fold_return=sum(values, Decimal(0)) / Decimal(count),
+        positive_fold_fraction=positive_fraction,
+        mean_fold_return=mean,
         median_fold_return=median,
         worst_fold_return=min(values),
         best_fold_return=max(values),
         compounded_return=compounded_return,
-        leave_one_fold_out_min_compounded_return=min(loo) if loo else None,
-        leave_one_fold_out_max_compounded_return=max(loo) if loo else None,
+        leave_one_fold_out_min_compounded_return=loo_min,
+        leave_one_fold_out_max_compounded_return=loo_max,
     )
