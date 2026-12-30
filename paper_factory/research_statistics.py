@@ -224,8 +224,12 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
             ordered[middle - 1] + ordered[middle]
         ) / Decimal(2)
         positive = sum(value > 0 for value in values)
-        mean = sum(values, Decimal(0)) / Decimal(count)
-        positive_fraction = Decimal(positive) / Decimal(count)
+        total_return = sum(values, Decimal(0))
+        with localcontext() as division_context:
+            division_context.prec = 50
+            division_context.rounding = ROUND_HALF_EVEN
+            mean = total_return / Decimal(count)
+            positive_fraction = Decimal(positive) / Decimal(count)
         compounded_factor = Decimal(1)
         for value in values:
             compounded_factor *= Decimal(1) + value
