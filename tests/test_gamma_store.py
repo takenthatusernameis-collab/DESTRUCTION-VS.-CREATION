@@ -448,7 +448,7 @@ class GammaStoreTests(unittest.TestCase):
                 db.commit()
             finally:
                 db.close()
-            with self.assertRaisesRegex(GammaStoreError, "request-limit history is invalid"):
+            with self.assertRaisesRegex(GammaStoreError, "do not continue prior effective limit"):
                 store.load_checkpoint("markets", "v1", closed=False, page_size=100)
 
 
