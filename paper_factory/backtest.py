@@ -260,11 +260,16 @@ def run_backtest(
     rows = tuple(observations)
     if not rows:
         raise BacktestError("observations are empty")
+    _aware(manifest.oos_start, "manifest oos_start")
     _aware(manifest.oos_end, "manifest oos_end")
+    if manifest.oos_start >= manifest.oos_end:
+        raise BacktestError("manifest.oos_start must precede manifest.oos_end")
     try:
         rows = validate_observations(rows, dataset_as_of=manifest.oos_end)
     except ResearchValidationError as exc:
         raise BacktestError(str(exc)) from exc
+    if any(row.observed_at < manifest.oos_start for row in rows):
+        raise BacktestError("observation observed_at precedes manifest.oos_start")
 
     token_identity: dict[str, str] = {}
     for row in rows:

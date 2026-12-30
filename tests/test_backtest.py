@@ -33,7 +33,7 @@ def manifest():
     return ExperimentManifest(
         experiment_id="exp-1", hypothesis="test hypothesis",
         strategy_version="strategy-v1", dataset_id="dataset-1",
-        decision_cutoff=dt(1), oos_start=dt(2), oos_end=dt(5),
+        decision_cutoff=dt(1) - timedelta(microseconds=1), oos_start=dt(1), oos_end=dt(5),
         fee_rate=D("0.01"), slippage_rate=D("0.02"),
     )
 
@@ -108,6 +108,17 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual([f.price for f in result.fills], [D("0.52"), D("0.47")])
         self.assertEqual(result.execution_classification, "executable_quote_backed")
         self.assertEqual(result.unresolved_inventory, {})
+
+    def test_identical_quotes_at_same_event_timestamp_remain_valid(self):
+        first = quote(1)
+        duplicate = replace(first, source_hash="identical-second-source")
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+            quotes=[first, duplicate],
+        )
+        self.assertEqual(result.fills[0].price, D("0.52"))
+        self.assertEqual(result.execution_classification, "executable_quote_backed")
 
     def test_conflicting_quotes_at_same_event_timestamp_fail_closed(self):
         first = quote(1)
@@ -250,6 +261,17 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.settled_inventory, {})
         self.assertEqual(result.unresolved_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
+
+    def test_observations_before_oos_start_are_rejected(self):
+        before_start = dt(1) - timedelta(seconds=1)
+        pre_oos = replace(
+            observation(1), observed_at=before_start, available_at=before_start,
+        )
+        with self.assertRaisesRegex(BacktestError, "precedes manifest.oos_start"):
+            run_backtest(
+                manifest=manifest(), observations=[pre_oos],
+                strategy=FixedTarget({"yes": D("1")}), config=config(),
+            )
 
     def test_observations_unavailable_after_oos_end_are_rejected(self):
         with self.assertRaisesRegex(BacktestError, "not available at dataset_as_of"):
