@@ -66,9 +66,10 @@ def quote(day, *, bid="0.48", ask="0.52", bid_size="100", ask_size="100",
     )
 
 
-def resolution(day, payout="1", token="yes"):
+def resolution(day, payout="1", token="yes", available_day=None):
     return Resolution(
         market_id="m1", token_id=token, resolved_at=dt(day),
+        available_at=dt(available_day if available_day is not None else day),
         payout_per_token=D(payout), resolution_id=f"resolution-{day}-{token}",
         source="fixture-resolution", source_hash=f"resolution-hash-{day}-{token}",
     )
@@ -157,6 +158,33 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(len(strategy.contexts), 1)
         self.assertEqual(strategy.contexts[0].decision_at, dt(3))
         self.assertEqual(strategy.contexts[0].observations, (late,))
+
+    def test_delayed_resolution_locks_token_but_withholds_payout_until_available(self):
+        strategy = FixedTarget(
+            lambda c: {"yes": D("1")} if c.decision_at == dt(1) else {}
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[
+                observation(1, "0.5"),
+                observation(3, "0.6", token="no"),
+            ],
+            strategy=strategy,
+            config=config(),
+            resolutions=[resolution(2, available_day=4)],
+        )
+        # The day-3 decision sees the still-held token but not spendable payout.
+        self.assertEqual(strategy.contexts[-1].decision_at, dt(3))
+        self.assertEqual(strategy.contexts[-1].cash, D("99.495"))
+        self.assertEqual(strategy.contexts[-1].positions, {"yes": D("1")})
+        self.assertEqual(result.equity_curve[-2], (dt(3), D("100.095")))
+        self.assertEqual(result.ending_cash, D("100.495"))
+        self.assertEqual(result.settled_inventory, {"yes": D("1")})
+        self.assertTrue(result.accounting_reconciled)
+
+    def test_resolution_information_cannot_precede_actual_resolution(self):
+        with self.assertRaisesRegex(BacktestError, "cannot precede resolved_at"):
+            resolution(3, available_day=2)
 
     def test_resolution_at_decision_timestamp_prevents_trade(self):
         strategy = FixedTarget(lambda c: {"yes": D("1")} if c.decision_at == dt(2) else {})
