@@ -15,7 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-from .backtest import BacktestConfig, ExecutionQuote, Resolution, run_backtest
+from .backtest import BacktestConfig, BacktestError, BacktestFill, BacktestResult, ExecutionQuote, Resolution, run_backtest
 from .research import ExperimentManifest, HistoricalObservation, ResearchValidationError, validate_observations
 
 
@@ -641,6 +641,117 @@ class ImmutableExperimentStore:
         return protocol
 
     @classmethod
+    def _decode_backtest(cls, payload: object) -> BacktestResult:
+        """Reconstruct and fully revalidate a persisted nested backtest result."""
+        expected = {
+            "schema_version", "experiment_id", "strategy_version", "dataset_id",
+            "initial_cash", "ending_cash", "ending_equity", "net_return",
+            "realized_pnl", "unrealized_pnl", "accounting_reconciled",
+            "max_drawdown", "turnover", "total_fees", "total_slippage_cost",
+            "maximum_exposure", "average_exposure", "fills", "equity_curve",
+            "unresolved_inventory", "settled_inventory", "unfilled_orders",
+            "execution_classification", "provenance", "assumptions",
+        }
+        if not isinstance(payload, dict) or set(payload) != expected or payload.get("schema_version") != 1:
+            raise WalkForwardError("stored nested backtest schema is malformed")
+
+        def decimal_field(value: object, field: str) -> Decimal:
+            if not isinstance(value, str):
+                raise WalkForwardError(f"stored backtest {field} must be a Decimal string")
+            try:
+                parsed = Decimal(value)
+            except (ArithmeticError, ValueError) as exc:
+                raise WalkForwardError(f"stored backtest {field} is invalid") from exc
+            if not parsed.is_finite():
+                raise WalkForwardError(f"stored backtest {field} must be finite")
+            return parsed
+
+        def decimal_mapping(value: object, field: str) -> dict[str, Decimal]:
+            if not isinstance(value, dict) or any(type(key) is not str for key in value):
+                raise WalkForwardError(f"stored backtest {field} must be a string-keyed object")
+            return {key: decimal_field(item, f"{field}.{key}") for key, item in value.items()}
+
+        def string_mappings(value: object, field: str) -> tuple[dict[str, str], ...]:
+            if not isinstance(value, list):
+                raise WalkForwardError(f"stored backtest {field} must be a list")
+            if any(not isinstance(item, dict)
+                   or any(type(key) is not str or type(entry) is not str
+                          for key, entry in item.items())
+                   for item in value):
+                raise WalkForwardError(f"stored backtest {field} entries must be string mappings")
+            return tuple(dict(item) for item in value)
+
+        raw_fills = payload["fills"]
+        if not isinstance(raw_fills, list):
+            raise WalkForwardError("stored backtest fills must be a list")
+        fills = []
+        fill_fields = {
+            "timestamp", "market_id", "token_id", "side", "quantity", "price",
+            "fee", "slippage_cost", "notional", "realized_pnl", "execution_basis",
+        }
+        for raw in raw_fills:
+            if not isinstance(raw, dict) or set(raw) != fill_fields:
+                raise WalkForwardError("stored backtest fill schema is malformed")
+            fills.append(BacktestFill(
+                timestamp=cls._parse_timestamp(raw["timestamp"], "fill timestamp"),
+                market_id=raw["market_id"], token_id=raw["token_id"],
+                side=raw["side"],
+                quantity=decimal_field(raw["quantity"], "fill quantity"),
+                price=decimal_field(raw["price"], "fill price"),
+                fee=decimal_field(raw["fee"], "fill fee"),
+                slippage_cost=decimal_field(raw["slippage_cost"], "fill slippage_cost"),
+                notional=decimal_field(raw["notional"], "fill notional"),
+                realized_pnl=decimal_field(raw["realized_pnl"], "fill realized_pnl"),
+                execution_basis=raw["execution_basis"],
+            ))
+
+        raw_curve = payload["equity_curve"]
+        if not isinstance(raw_curve, list):
+            raise WalkForwardError("stored backtest equity_curve must be a list")
+        curve = []
+        for point in raw_curve:
+            if not isinstance(point, dict) or set(point) != {"timestamp", "equity"}:
+                raise WalkForwardError("stored backtest equity-curve point schema is malformed")
+            curve.append((
+                cls._parse_timestamp(point["timestamp"], "equity-curve timestamp"),
+                decimal_field(point["equity"], "equity-curve equity"),
+            ))
+
+        try:
+            result = BacktestResult(
+                experiment_id=payload["experiment_id"],
+                strategy_version=payload["strategy_version"],
+                dataset_id=payload["dataset_id"],
+                initial_cash=decimal_field(payload["initial_cash"], "initial_cash"),
+                ending_cash=decimal_field(payload["ending_cash"], "ending_cash"),
+                ending_equity=decimal_field(payload["ending_equity"], "ending_equity"),
+                net_return=decimal_field(payload["net_return"], "net_return"),
+                realized_pnl=decimal_field(payload["realized_pnl"], "realized_pnl"),
+                unrealized_pnl=decimal_field(payload["unrealized_pnl"], "unrealized_pnl"),
+                accounting_reconciled=payload["accounting_reconciled"],
+                max_drawdown=decimal_field(payload["max_drawdown"], "max_drawdown"),
+                turnover=decimal_field(payload["turnover"], "turnover"),
+                total_fees=decimal_field(payload["total_fees"], "total_fees"),
+                total_slippage_cost=decimal_field(payload["total_slippage_cost"], "total_slippage_cost"),
+                maximum_exposure=decimal_field(payload["maximum_exposure"], "maximum_exposure"),
+                average_exposure=decimal_field(payload["average_exposure"], "average_exposure"),
+                fills=tuple(fills), equity_curve=tuple(curve),
+                unresolved_inventory=decimal_mapping(payload["unresolved_inventory"], "unresolved_inventory"),
+                settled_inventory=decimal_mapping(payload["settled_inventory"], "settled_inventory"),
+                unfilled_orders=string_mappings(payload["unfilled_orders"], "unfilled_orders"),
+                execution_classification=payload["execution_classification"],
+                provenance=string_mappings(payload["provenance"], "provenance"),
+                assumptions=payload["assumptions"],
+            )
+        except BacktestError as exc:
+            raise WalkForwardError(f"stored nested backtest violates accounting invariants: {exc}") from exc
+        except (TypeError, ValueError, ArithmeticError, OverflowError) as exc:
+            raise WalkForwardError("stored nested backtest fields are malformed") from exc
+        if result.to_json() != cls._canonical_json(payload, ensure_ascii=False):
+            raise WalkForwardError("stored nested backtest is not in canonical schema form")
+        return result
+
+    @classmethod
     def _decode_result(cls, payload: object, protocol: WalkForwardProtocol) -> WalkForwardResult:
         expected = {
             "schema_version", "experiment_id", "protocol_sha256", "hypotheses_tested",
@@ -666,6 +777,7 @@ class ImmutableExperimentStore:
             }
             if not isinstance(raw, dict) or set(raw) != fields or not isinstance(raw["backtest"], dict):
                 raise WalkForwardError("stored fold result schema is malformed")
+            backtest = cls._decode_backtest(raw["backtest"])
             evaluations.append(FoldEvaluation(
                 fold_id=raw["fold_id"],
                 training_observations=raw["training_observations"],
@@ -675,7 +787,7 @@ class ImmutableExperimentStore:
                 oos_min_observed_at=cls._parse_timestamp(raw["oos_min_observed_at"], "oos_min_observed_at"),
                 oos_max_observed_at=cls._parse_timestamp(raw["oos_max_observed_at"], "oos_max_observed_at"),
                 oos_late_arrivals=raw["oos_late_arrivals"],
-                result_json=cls._canonical_json(raw["backtest"], ensure_ascii=False),
+                result_json=backtest.to_json(),
             ))
         try:
             result = WalkForwardResult(
