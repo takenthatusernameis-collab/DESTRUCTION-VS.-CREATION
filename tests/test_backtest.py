@@ -685,5 +685,29 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result, fills=[corrupted])
 
 
+    def test_backtest_fill_rejects_remaining_timestamp_identity_and_execution_corruption(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        valid = result.fills[0]
+        invalid = (
+            {"timestamp": datetime(2026, 1, 1)},
+            {"market_id": ""},
+            {"token_id": "   "},
+            {"execution_basis": "ask_depth", "side": "sell"},
+            {"slippage_cost": D("0.01")},
+            {"fee": 1},
+            {"quantity": D("NaN")},
+        )
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                with self.assertRaises(BacktestError):
+                    replace(valid, **changes)
+
+
 if __name__ == "__main__":
     unittest.main()
