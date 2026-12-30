@@ -716,3 +716,45 @@ The latest observed Gamma run [#52611515281](https://github.com/takenthatusernam
 ### Additional exact log evidence — 2026-12-30 02:20 UTC
 
 The scan failure was a public Gamma HTTP 500 Internal Server Error (CloudFront response), not the previously observed connection reset. The standalone snapshot log reports `integrity_check=["ok"]`, zero foreign-key violations, snapshot size **13,367,242,752 bytes**, SHA-256 `d7b603366a1733b9407c98cfae1f7453a162a65f5847bd660ad6c7bc90e9725d`, and `catalogue_acceptance="not_assessed"`. The job then completed cache save and primary artifact upload. The independent audit step was cancelled after the runner shutdown signal at 23:07:22 UTC. These exact facts supersede any generic characterization of the scan failure; they still do not establish all-eight-partition acceptance or artifact materialization.
+
+## Separate Gamma audit job — canonical PR #57
+
+Canonical integration PR [#57](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/57) is based on main SHA `c53eb570915559491aba64330d309332689a18d3935045eae496ab3efb72af44`. It moves the independent snapshot audit to a separate downstream job, after primary snapshot/cache/artifact preservation. The audit job uses `needs: ingest` and job-level `if: always()`; the primary artifact download, audit CLI and separate audit-report upload also use `if: always()`. A missing/failed download therefore still reaches the CLI, which writes a machine-readable failure report. The audit consumes only the immutable snapshot and manifest, and its report is a separate optional artifact.
+
+The workflow keeps the existing 350-minute scan and 355-minute ingest-job caps, schedule, concurrency, permissions, runner, cache controls and response ceiling unchanged. No custom timeout was added to the audit job. The deterministic orchestration contract has six tests covering scan failure after primary preservation, audit exception, report-upload failure, cancellation, missing primary artifact and malformed receipts; CLI regressions cover missing-artifact report creation and immutable primary inputs.
+
+**Exact-head verification:** Foundation CI run [#52646717586](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52646717586) passed on exact PR #57 head `8708f2a9bdf04bbaf34e98671d16be102c460e789d59d1da7bc3b2b469f09bb9`: compilation succeeded and all **392 tests** passed in 2.763 seconds. This validates the tested code and workflow contract, not actual GitHub-hosted runner cancellation or artifact-service failure injection. PR #57 is open and unmerged. Source PRs #55 and #56 have been closed as superseded after their useful work was integrated or explicitly rejected with evidence.
+
+Catalogue acceptance remains **NOT_ESTABLISHED**. The previously uploaded primary artifact has not been materialized and independently audited; a green Foundation run does not establish all-eight-partition completeness or reconciliation.
+
+### Deterministic Gamma audit-job orchestration boundary
+
+`paper_factory/gamma_audit_orchestration.py` defines an injectable, deterministic boundary for the downstream audit job. It keeps the upstream scan conclusion, primary-artifact preservation, audit outcome and audit-report upload outcome separate. The audit is still attempted when ingestion failed or the primary artifact is unavailable; a report-upload exception cannot overwrite the primary-artifact status; and an injected cancellation after primary preservation leaves that preservation result intact. Seven unit tests cover these behaviors, malformed artifact receipts and invalid audit callback results.
+
+These are local orchestration-contract tests, not GitHub-hosted runner failure-injection evidence. In particular, they do not prove how GitHub behaves when an entire workflow is cancelled or a hosted runner is forcibly terminated. PR #57 remains unmerged pending final no-overlap inventory and review; live catalogue acceptance remains NOT_ESTABLISHED.
+
+
+### Canonical Gamma audit PR — exact-head verification update — 2026-12-30 00:33 UTC
+
+- Canonical PR [#57](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/57) exact head `8708f2a9bdf04bbaf34e98671d16be102c460e789d59d1da7bc3b2b469f09bb9` passed Foundation CI run [#52646717586](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52646717586): compilation succeeded and all **392 tests** passed.
+- The complete PR diff is 12 commits ahead of, and zero behind, main SHA `c53eb570915559491aba64330d309332689a18d3935045eae496ab3efb72af44`, with eight changed files. The audit remains a separate `needs: ingest` job with `if: always()`; artifact download, audit CLI and report upload also run with `if: always()`.
+- The existing schedule, trigger set, concurrency, permissions, runner, cache controls, response ceiling, 350-minute scan cap and 355-minute ingest cap remain unchanged. No new audit timeout was added because the governing prompt does not authorize changing timeout caps.
+- Source PRs #55 and #56 are now closed as superseded; PR #57 is the only canonical implementation lane for this change.
+- This CI result validates code and deterministic orchestration/workflow tests only. No actual hosted-runner cancellation or artifact-service failure was simulated. The earlier primary artifact remains unmaterialized; catalogue acceptance is still **NOT_ESTABLISHED**.
+- Next: reconcile a fresh complete Actions inventory, merge only if no Gamma run is active/queued, then follow the naturally triggered main-head Gamma and Foundation runs. Keep issue #11 open until a materialized snapshot independently passes all eight acceptance gates.
+
+
+### Final canonical PR #57 head verification — 2026-12-30 00:35 UTC
+
+- After the README and session-log consolidation commits, the current canonical PR #57 head is `4e3b2bce0c2681c3cc08d5df88c8d457d86d5cdde9fad1d2142cac2abd8b36fb`, based on main `c53eb570915559491aba64330d309332689a18d3935045eae496ab3efb72af44`.
+- Exact-head Foundation CI [#52646941448](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52646941448) passed: compilation succeeded and all **392 tests** passed in 5.180 seconds.
+- PR #57 remains the single canonical integration. PR #55 and PR #56 are closed unmerged as superseded. No main merge/push has occurred.
+- The full verification remains code and deterministic orchestration/workflow coverage only. No actual hosted-runner cancellation or artifact-service failure was simulated. The prior primary artifact remains unmaterialized; live catalogue acceptance is **NOT_ESTABLISHED**.
+- Next: complete two consecutive stable Actions inventories, verify no active/queued Gamma ingestion run, re-fetch exact PR head/mergeability, then merge and follow only the naturally triggered main-head Gamma and Foundation runs. Keep issue #11 open until all eight live catalogue acceptance gates pass.
+
+
+### Latest canonical PR #57 verification — 2026-12-30 00:36 UTC
+
+- Exact current canonical head: `0d3d98fb7053d12a009f44de0707d5f236f3312f55c4bc8ac8cc5fe3b6c3507d`; exact-head Foundation CI [#52647099157](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52647099157) passed compilation and **393 tests**.
+- The latest regression addition distinguishes a completed-but-rejected audit report from an audit execution exception. All tests passed on this exact PR head.
+- PR #57 is the sole canonical open implementation; source PRs #55 and #56 are closed unmerged. Catalogue acceptance remains **NOT_ESTABLISHED** pending materialization and independent verification of the primary artifact.
