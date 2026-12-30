@@ -223,6 +223,7 @@ class GammaDiscoveryStore:
         expected_cursor = None
         last_complete = False
         last_request_limit = head.page_size
+        previous_request_limit = head.page_size
         for expected_page, page in enumerate(pages, start=1):
             if page["page_number"] != expected_page:
                 raise GammaStoreError("compact checkpoint page sequence is not contiguous")
@@ -259,6 +260,7 @@ class GammaDiscoveryStore:
                 or not isinstance(attempts, list) or not attempts
                 or any(isinstance(value, bool) or not isinstance(value, int)
                        or not 1 <= value <= head.page_size for value in attempts)
+                or attempts[0] != previous_request_limit
                 or attempts[-1] != request_limit
                 or isinstance(failures, bool) or not isinstance(failures, int)
                 or failures != len(attempts) - 1
@@ -296,6 +298,7 @@ class GammaDiscoveryStore:
                 raise GammaStoreError(f"compact checkpoint page {expected_page} receipt counters do not reconcile")
             page_hashes.append(digest)
             last_request_limit = request_limit
+            previous_request_limit = request_limit
             duplicate_total += receipt["duplicate_count"]
             rejected_total += receipt["rejected_count"]
             expected_cursor = next_cursor
