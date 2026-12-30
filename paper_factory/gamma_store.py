@@ -651,6 +651,7 @@ class GammaDiscoveryStore:
                             json_extract(
                                 checkpoint_json,
                                 '$.schema_version',
+                                '$.storage_format',
                                 '$.collection',
                                 '$.protocol_version',
                                 '$.closed',
@@ -666,7 +667,25 @@ class GammaDiscoveryStore:
                         END AS checkpoint_fields_json,
                         CASE WHEN json_valid(checkpoint_json)
                              THEN json_array_length(checkpoint_json, '$.page_hashes') END
-                             AS page_hash_count
+                             AS page_hash_count,
+                        (SELECT COUNT(*) FROM gamma_pages p
+                         WHERE p.scan_id = gamma_scans.scan_id) AS persisted_page_count,
+                        CASE WHEN collection = 'events' THEN
+                            (SELECT COUNT(*) FROM gamma_events e
+                             WHERE e.scan_id = gamma_scans.scan_id)
+                        ELSE
+                            (SELECT COUNT(*) FROM gamma_markets m
+                             WHERE m.scan_id = gamma_scans.scan_id)
+                        END AS persisted_record_count,
+                        (SELECT COALESCE(SUM(
+                            CASE WHEN json_valid(p.receipt_json)
+                                      AND json_type(p.receipt_json, '$.duplicate_count') = 'integer'
+                                 THEN json_extract(p.receipt_json, '$.duplicate_count')
+                                 ELSE -1 END
+                        ), 0) FROM gamma_pages p
+                         WHERE p.scan_id = gamma_scans.scan_id) AS persisted_duplicate_count,
+                        (SELECT COUNT(*) FROM gamma_rejected_records r
+                         WHERE r.scan_id = gamma_scans.scan_id) AS persisted_rejected_count
                     FROM gamma_scans
                     """
                 ).fetchall()
@@ -706,14 +725,27 @@ class GammaDiscoveryStore:
                         else:
                             fields = json.loads(row["checkpoint_fields_json"])
                             (
-                                schema_version, stored_collection, stored_version,
+                                schema_version, storage_format, stored_collection, stored_version,
                                 stored_closed, stored_page_size, effective_page_size,
                                 cursor, pages_completed, records_seen, duplicates,
                                 rejected, complete_value,
                             ) = fields
                             item["checkpoint_json_valid"] = True
+                            persisted_page_count = int(row["persisted_page_count"])
+                            page_hash_count = (
+                                persisted_page_count if schema_version == 4
+                                else row["page_hash_count"]
+                            )
+                            storage_format_valid = (
+                                storage_format == "normalized" if schema_version == 4
+                                else storage_format is None
+                            )
+                            persisted_record_count = int(row["persisted_record_count"])
+                            persisted_duplicate_count = int(row["persisted_duplicate_count"])
+                            persisted_rejected_count = int(row["persisted_rejected_count"])
                             scalar_fields_valid = (
-                                is_nonnegative_int(schema_version) and schema_version > 0
+                                storage_format_valid
+                                and is_nonnegative_int(schema_version) and schema_version > 0
                                 and isinstance(stored_collection, str)
                                 and isinstance(stored_version, str)
                                 and isinstance(stored_closed, (int, bool))
@@ -728,11 +760,15 @@ class GammaDiscoveryStore:
                                 )
                                 and (cursor is None or isinstance(cursor, str))
                                 and is_nonnegative_int(pages_completed)
-                                and is_nonnegative_int(row["page_hash_count"])
-                                and row["page_hash_count"] == pages_completed
+                                and is_nonnegative_int(page_hash_count)
+                                and page_hash_count == pages_completed
+                                and persisted_page_count == pages_completed
                                 and is_nonnegative_int(records_seen)
+                                and persisted_record_count == records_seen
                                 and is_nonnegative_int(duplicates)
+                                and persisted_duplicate_count == duplicates
                                 and is_nonnegative_int(rejected)
+                                and persisted_rejected_count == rejected
                                 and isinstance(complete_value, (int, bool))
                                 and complete_value in (0, 1)
                             )
@@ -763,7 +799,7 @@ class GammaDiscoveryStore:
                                         effective_page_size or stored_page_size
                                     ),
                                     "pages_completed": int(pages_completed or 0),
-                                    "page_hash_count": int(row["page_hash_count"] or 0),
+                                    "page_hash_count": int(page_hash_count or 0),
                                     "records_seen": int(records_seen or 0),
                                     "duplicate_records": int(duplicates or 0),
                                     "rejected_records": rejected,
@@ -794,9 +830,8 @@ class GammaDiscoveryStore:
             "database_available": True,
             "progress_only": True,
             "checkpoint_validation_scope": (
-                "JSON syntax, scalar fields and partition identity only; not full checkpoint, "
-                "page-hash/cursor-chain or persisted rejection-ledger reconciliation, "
-                "or cross-partition identity audit"
+                "JSON syntax, scalar fields, partition identity and normalized ledger counts; "
+                "not full page-hash/cursor-chain or cross-partition identity audit"
             ),
             "partition_count": len(partitions),
             "present_partition_count": present_count,
