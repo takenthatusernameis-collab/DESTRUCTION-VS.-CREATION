@@ -132,6 +132,28 @@ class MultipleTestingTests(unittest.TestCase):
             adjust_p_values([endless_pair()], method="holm")
         self.assertEqual(consumed, [0])
 
+    def test_oversized_hypothesis_identifier_is_rejected_before_hashing(self):
+        class OversizedId(str):
+            def __hash__(self):
+                raise AssertionError("oversized identifier was hashed before budget check")
+
+        with patch("paper_factory.research_statistics.MAX_HYPOTHESIS_ID_LENGTH", 8):
+            with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID.*length budget"):
+                adjust_p_values([(OversizedId("x" * 9), D("0.1"))], method="holm")
+
+    def test_aggregate_hypothesis_identifier_budget_is_enforced_incrementally(self):
+        consumed = []
+
+        def identifiers():
+            for value in ("ab", "cd", "ef", "gh"):
+                consumed.append(value)
+                yield (value, D("0.1"))
+
+        with patch("paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARACTERS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "aggregate hypothesis ID budget"):
+                adjust_p_values(identifiers(), method="holm")
+        self.assertEqual(consumed, ["ab", "cd", "ef"])
+
     def test_aggregate_decimal_budget_is_checked_before_fraction_expansion(self):
         with patch("paper_factory.research_statistics.MAX_TOTAL_EXACT_DECIMAL_DIGITS", 5):
             with self.assertRaisesRegex(ResearchStatisticsError, "aggregate decimal budget"):
