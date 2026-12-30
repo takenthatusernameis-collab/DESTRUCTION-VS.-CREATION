@@ -108,7 +108,12 @@ class OOSRobustnessTests(unittest.TestCase):
         result = summarize_oos_robustness([D("0.10"), D("-0.05"), D("0.20")])
         self.assertEqual(result.fold_count, 3)
         self.assertEqual(result.positive_fold_count, 2)
-        self.assertEqual(result.positive_fold_fraction, D("0." + "6" * 49 + "7"))
+        # Repeating divisions retain the established 50-significant-digit
+        # HALF_EVEN contract; terminating divisions may use expanded precision.
+        self.assertEqual(
+            result.positive_fold_fraction,
+            D("0." + "6" * 49 + "7"),
+        )
         self.assertEqual(result.median_fold_return, D("0.10"))
         self.assertEqual(result.worst_fold_return, D("-0.05"))
         self.assertEqual(result.best_fold_return, D("0.20"))
@@ -151,10 +156,13 @@ class OOSRobustnessTests(unittest.TestCase):
 
         with localcontext() as context:
             context.prec = 3
+            context.rounding = ROUND_DOWN
             actual = summarize_oos_robustness(returns)
 
         self.assertEqual(actual.mean_fold_return, expected_mean)
         self.assertEqual(actual.compounded_return, expected_compounded)
+        self.assertEqual(actual.leave_one_fold_out_min_compounded_return, D("1E-100"))
+        self.assertEqual(actual.leave_one_fold_out_max_compounded_return, D("1E+100"))
 
     def test_single_fold_has_no_leave_one_out_diagnostic(self):
         result = summarize_oos_robustness([D("0.05")])

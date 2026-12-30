@@ -206,15 +206,20 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
     # scale, not just coefficient length (for example, 1E+100 needs 101
     # significant places when added to one). This also preserves finite
     # products and sums; non-terminating divisions use a fixed rounding rule.
-    precision = max(
-        50,
-        sum(
-            max(0, value.adjusted())
-            - min(0, value.as_tuple().exponent)
-            + 1
-            for value in values if value
-        ) + len(str(count)) + 32,
+    nonzero = [value for value in values if value]
+    # The coefficient-digit sum bounds exact products. The global
+    # adjusted-exponent/exponent span separately bounds exact sums when folds
+    # have very different scales (for example 1E+100 and 1E-100).
+    product_precision = sum(
+        max(0, value.adjusted()) - min(0, value.as_tuple().exponent) + 1
+        for value in nonzero
+    ) + 2
+    sum_precision = (
+        max([0, *(value.adjusted() for value in nonzero)])
+        - min([0, *(value.as_tuple().exponent for value in nonzero)])
+        + len(str(count)) + 2
     )
+    precision = max(50, product_precision, sum_precision) + 32
     with localcontext(Context(prec=precision, rounding=ROUND_HALF_EVEN)):
         middle = count // 2
         median = ordered[middle] if count % 2 else (
@@ -233,8 +238,21 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
                         factor *= Decimal(1) + value
                 loo.append(factor - Decimal(1))
         positive = sum(value > 0 for value in values)
-        positive_fraction = Decimal(positive) / Decimal(count)
-        mean = sum(values, Decimal(0)) / Decimal(count)
+        total_return = sum(values, Decimal(0))
+        # Preserve the established 50-digit HALF_EVEN contract for repeating
+        # divisions, while allowing terminating divisions (notably halves)
+        # to retain the expanded precision needed by extreme exponent spans.
+        denominator = count
+        while denominator % 2 == 0:
+            denominator //= 2
+        while denominator % 5 == 0:
+            denominator //= 5
+        division_precision = precision if denominator == 1 else 50
+        with localcontext() as division_context:
+            division_context.prec = division_precision
+            division_context.rounding = ROUND_HALF_EVEN
+            positive_fraction = Decimal(positive) / Decimal(count)
+            mean = total_return / Decimal(count)
         loo_min = min(loo) if loo else None
         loo_max = max(loo) if loo else None
     return OOSRobustnessSummary(
