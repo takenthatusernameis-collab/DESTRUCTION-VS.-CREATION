@@ -186,6 +186,9 @@ class AppendOnlyLedger:
                 raise ValueError(f"{field_name} must be a non-empty string")
 
         payload_json = self._canonical_payload(payload)
+        # An explicitly supplied event time is part of the idempotency identity.
+        # An omitted time on retry means "replay the original event", not "now".
+        requested_timestamp = self._timestamp(occurred_at) if occurred_at is not None else None
         with closing(self._connect()) as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
@@ -196,11 +199,15 @@ class AppendOnlyLedger:
                     existing["account_id"] == account_id
                     and existing["event_type"] == event_type
                     and existing["payload_json"] == payload_json
+                    and (
+                        requested_timestamp is None
+                        or existing["occurred_at"] == requested_timestamp
+                    )
                 )
                 connection.execute("COMMIT")
                 if not same_content:
                     raise LedgerIntegrityError(
-                        "event_id was already used with different account, type or payload"
+                        "event_id was already used with different account, type, payload or timestamp"
                     )
                 return self._to_event(existing)
 
@@ -209,7 +216,7 @@ class AppendOnlyLedger:
             ).fetchone()
             sequence = int(last["sequence"]) + 1 if last is not None else 1
             previous_hash = last["event_hash"] if last is not None else _GENESIS
-            timestamp = self._timestamp(occurred_at)
+            timestamp = requested_timestamp or self._timestamp(None)
             event_hash = self._hash_event(
                 sequence, event_id, account_id, event_type, timestamp, payload_json, previous_hash
             )
