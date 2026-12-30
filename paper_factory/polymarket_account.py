@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
-from .ledger import LedgerEvent
+from .ledger import AppendOnlyLedger, LedgerEvent
 
 
 class PolymarketAccountIntegrityError(RuntimeError):
@@ -205,7 +205,41 @@ class PolymarketPaperAccountProjection:
         self._token_identity[token_id] = (market_id, outcome)
         self._outcome_token[(market_id, outcome)] = token_id
 
+    @staticmethod
+    def _verify_event_digest(event: LedgerEvent) -> None:
+        """Reject caller-mutated or malformed event snapshots before projection."""
+        if not isinstance(event, LedgerEvent):
+            raise PolymarketAccountIntegrityError(
+                "Polymarket account projection requires LedgerEvent records"
+            )
+        if (
+            isinstance(event.sequence, bool)
+            or not isinstance(event.sequence, int)
+            or event.sequence < 1
+        ):
+            raise PolymarketAccountIntegrityError(
+                "ledger event sequence must be a positive integer"
+            )
+        try:
+            payload_json = AppendOnlyLedger._canonical_payload(event.payload)
+            expected_hash = AppendOnlyLedger._hash_event(
+                event.sequence,
+                event.event_id,
+                event.account_id,
+                event.event_type,
+                event.occurred_at,
+                payload_json,
+                event.previous_hash,
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise PolymarketAccountIntegrityError(
+                "ledger event cannot be integrity-validated"
+            ) from exc
+        if expected_hash != event.event_hash:
+            raise PolymarketAccountIntegrityError("ledger event digest mismatch")
+
     def apply(self, event: LedgerEvent) -> None:
+        self._verify_event_digest(event)
         if event.account_id != self.account_id:
             return
         if self.processed_sequences and event.sequence <= self.processed_sequences[-1]:
