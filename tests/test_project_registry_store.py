@@ -182,6 +182,89 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             connection.close()
         self.assertFalse(snapshot.exists())
 
+    def test_unversioned_incompatible_registry_table_is_rejected_without_mutation(self):
+        database = self.database.parent / "unversioned-incompatible.sqlite3"
+        snapshot = self.snapshot.parent / "unversioned-incompatible.json"
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute("CREATE TABLE registry_state (wrong_column TEXT NOT NULL)")
+            connection.execute("CREATE TABLE sentinel (value TEXT NOT NULL)")
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(RegistryStoreError, "schema mismatch"):
+            ProjectRegistryStore(database, snapshot)
+
+        connection = sqlite3.connect(database)
+        try:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"registry_state", "sentinel"})
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 0)
+            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+        finally:
+            connection.close()
+        self.assertFalse(snapshot.exists())
+
+    def test_versioned_incomplete_registry_schema_is_rejected_without_mutation(self):
+        database = self.database.parent / "versioned-incomplete.sqlite3"
+        snapshot = self.snapshot.parent / "versioned-incomplete.json"
+        initialized = ProjectRegistryStore(database, snapshot)
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute("DROP TABLE registry_operations")
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(RegistryStoreError, "schema is incomplete"):
+            ProjectRegistryStore(database, snapshot)
+
+        connection = sqlite3.connect(database)
+        try:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"registry_state"})
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], initialized.SCHEMA_VERSION)
+            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+        finally:
+            connection.close()
+        self.assertFalse(snapshot.exists())
+
+    def test_unversioned_valid_partial_initialization_is_recovered_transactionally(self):
+        database = self.database.parent / "partial-initialization.sqlite3"
+        snapshot = self.snapshot.parent / "partial-initialization.json"
+        initialized = ProjectRegistryStore(database, snapshot)
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute("DROP TABLE registry_operations")
+            connection.execute("PRAGMA user_version = 0")
+            connection.commit()
+        finally:
+            connection.close()
+
+        recovered = ProjectRegistryStore(database, snapshot)
+        loaded = recovered.load(SEED)
+        self.assertEqual(loaded.registry, SEED)
+        connection = sqlite3.connect(database)
+        try:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], initialized.SCHEMA_VERSION)
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"registry_state", "registry_operations"})
+        finally:
+            connection.close()
+
     def test_seed_initializes_once_and_snapshot_is_written(self):
         loaded = self.store.load(SEED)
         self.assertEqual(loaded.version, self.initial.version)
