@@ -270,6 +270,11 @@ class GammaDiscoveryStore:
                 raise GammaStoreError(
                     f"compact checkpoint page {expected_page} request-limit history is invalid"
                 )
+            if expected_page > 1 and attempts[0] != previous_request_limit:
+                raise GammaStoreError(
+                    f"compact checkpoint page {expected_page} request attempts do not continue prior effective limit"
+                )
+            previous_request_limit = request_limit
             if receipt.get("item_count", -1) > request_limit:
                 raise GammaStoreError(
                     f"compact checkpoint page {expected_page} item count exceeds request limit"
@@ -499,15 +504,15 @@ class GammaDiscoveryStore:
         checkpoint = page.checkpoint
         if not isinstance(checkpoint, GammaCheckpoint):
             raise GammaStoreError("page checkpoint has the wrong type")
+        if checkpoint.compact_storage:
+            raise GammaStoreError(
+                "page checkpoint must retain full in-memory history; compact only at persistence"
+            )
         try:
-            checkpoint.validate()
             digest = self._canonical_hash(page.raw_json)
-        except (GammaDiscoveryError, GammaStoreError) as exc:
+        except GammaStoreError as exc:
             raise GammaStoreError(str(exc)) from exc
-        if receipt.page_sha256 != digest or (
-            not checkpoint.compact_storage
-            and (not checkpoint.page_hashes or checkpoint.page_hashes[-1] != digest)
-        ):
+        if receipt.page_sha256 != digest or not checkpoint.page_hashes or checkpoint.page_hashes[-1] != digest:
             raise GammaStoreError("page, receipt and checkpoint hashes do not agree")
         if (receipt.next_cursor != checkpoint.after_cursor
                 or checkpoint.pages_completed < 1
