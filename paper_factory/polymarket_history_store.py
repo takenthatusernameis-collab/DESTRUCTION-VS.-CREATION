@@ -321,8 +321,8 @@ class PriceHistoryDatasetStore:
                     or restored[0]["timestamp"] != first_timestamp
                     or restored[-1]["timestamp"] != last_timestamp):
                 raise ValueError("persisted observation count or boundary mismatch")
-            expected_digest = manifest.get("observations_sha256")
-            if expected_digest is not None:
+            if "observations_sha256" in manifest:
+                expected_digest = manifest["observations_sha256"]
                 if (not isinstance(expected_digest, str) or len(expected_digest) != 64
                         or any(ch not in "0123456789abcdef" for ch in expected_digest)
                         or self._observations_digest(restored) != expected_digest):
