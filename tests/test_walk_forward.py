@@ -523,6 +523,43 @@ class WalkForwardTests(unittest.TestCase):
                 store.load(p.experiment_id)
             self.assertFalse(store.integrity_check())
 
+    def test_store_load_rejects_tampered_persisted_settlement_evidence(self):
+        for field in ("settlement_cash", "settlement_realized_pnl"):
+            with self.subTest(field=field):
+                p = protocol()
+                result = run_walk_forward(
+                    protocol=p,
+                    observations=[obs(1), obs(2)],
+                    strategy_factory=lambda rows, fold: FixedStrategy(),
+                    resolutions=[
+                        Resolution(
+                            "m1", "yes", dt(3), dt(3), D("1"),
+                            "r1", "fixture", "resolution-1",
+                        )
+                    ],
+                )
+                backtest = result.folds[0].as_dict()["backtest"]
+                self.assertGreater(D(backtest["settlement_cash"]), D("0"))
+                self.assertGreater(D(backtest["settlement_realized_pnl"]), D("0"))
+
+                with tempfile.TemporaryDirectory() as directory:
+                    store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+                    store.save(p, result)
+                    with store._connect() as db:
+                        payload = json.loads(db.execute(
+                            "SELECT result_json FROM experiments WHERE experiment_id=?",
+                            (p.experiment_id,),
+                        ).fetchone()[0])
+                        nested = payload["folds"][0]["backtest"]
+                        nested[field] = str(D(nested[field]) + D("0.1"))
+                        db.execute(
+                            "UPDATE experiments SET result_json=? WHERE experiment_id=?",
+                            (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                        )
+                    with self.assertRaisesRegex(WalkForwardError, "accounting invariants"):
+                        store.load(p.experiment_id)
+                    self.assertFalse(store.integrity_check())
+
     def test_store_load_rejects_protocol_tampering_even_with_result_intact(self):
         p = protocol()
         result = run_walk_forward(
