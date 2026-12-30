@@ -27,15 +27,15 @@ class PrimaryArtifact:
     size_bytes: int
 
     def __post_init__(self) -> None:
-        if isinstance(self.run_id, bool) or self.run_id <= 0:
+        if type(self.run_id) is not int or self.run_id <= 0:
             raise ValueError("run_id must be a positive integer")
-        if isinstance(self.run_attempt, bool) or self.run_attempt <= 0:
+        if type(self.run_attempt) is not int or self.run_attempt <= 0:
             raise ValueError("run_attempt must be a positive integer")
         if not self.name or not self.name.strip():
             raise ValueError("artifact name must be non-empty")
         if len(self.sha256) != 64 or any(c not in "0123456789abcdef" for c in self.sha256):
             raise ValueError("sha256 must be 64 lowercase hexadecimal characters")
-        if isinstance(self.size_bytes, bool) or self.size_bytes < 0:
+        if type(self.size_bytes) is not int or self.size_bytes < 0:
             raise ValueError("size_bytes must be a nonnegative integer")
 
 
@@ -47,6 +47,8 @@ class AuditReport:
     accepted: bool
 
     def __post_init__(self) -> None:
+        if type(self.accepted) is not bool:
+            raise TypeError("accepted must be a boolean")
         if not isinstance(self.content, bytes):
             raise TypeError("report content must be bytes")
         if not self.content:
