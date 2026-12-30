@@ -100,8 +100,20 @@ class ProjectRegistryStore:
             raise ValueError(
                 "timeout_seconds must be at least 0.001 seconds and fit SQLite's busy_timeout range"
             )
-        self.database_path = Path(database_path)
-        self.snapshot_path = Path(snapshot_path)
+        database_file = Path(database_path)
+        snapshot_file = Path(snapshot_path)
+        try:
+            same_file = database_file.resolve(strict=False) == snapshot_file.resolve(strict=False)
+            if not same_file and database_file.exists() and snapshot_file.exists():
+                same_file = os.path.samefile(database_file, snapshot_file)
+        except OSError as exc:
+            raise ValueError(
+                "database_path and snapshot_path could not be safely distinguished"
+            ) from exc
+        if same_file:
+            raise ValueError("database_path and snapshot_path must refer to different files")
+        self.database_path = database_file
+        self.snapshot_path = snapshot_file
         self._busy_timeout_milliseconds = int(round(timeout_milliseconds))
         if self._busy_timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS:
             raise ValueError("timeout_seconds exceeds SQLite's busy_timeout range")
