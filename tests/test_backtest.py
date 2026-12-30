@@ -842,7 +842,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
         self.assertEqual(settled_result.settled_inventory, {"yes": D("10")})
         with self.assertRaisesRegex(
-            BacktestError, "settled inventory does not reconcile to settlement evidence"
+            BacktestError, "unresolved and settled inventory do not reconcile to fill quantities or settlement evidence"
         ):
             replace(
                 settled_result,
