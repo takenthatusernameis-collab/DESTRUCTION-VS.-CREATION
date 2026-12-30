@@ -19,7 +19,7 @@ Move audit execution to a separately bounded GitHub Actions job on a fresh runne
 
 - Expose `steps.artifact_upload.outputs.artifact-id` as `jobs.ingest.outputs.primary_artifact_id`.
 - Add a separate `audit` job with `needs: ingest` and `if: always() && needs.ingest.outputs.primary_artifact_id != ''`. The gate must not depend on scan success: a failed/cancelled scan can still have a valid primary snapshot artifact.
-- Give the follow-on job a separate explicit 60-minute timeout. Keep the existing ingest 355-minute and scan 350-minute caps unchanged.
+- Do not introduce a custom timeout override without explicit authorization; the separate job remains bounded by the platform's default job limit. Keep the existing ingest 355-minute and scan 350-minute caps unchanged.
 - Download the exact primary artifact by the artifact ID emitted from the ingest job, into a separate path. The download action defaults to the current repository and current workflow run; do not resolve a different artifact by name. Run `paper_factory.gamma_audit` against only the downloaded standalone SQLite snapshot and matching manifest. Do not use the mutable scan database or cache as audit input.
 - Upload the independent audit report under a distinct artifact name with `if: always()` and a missing-file warning policy. Preserve the primary artifact regardless of audit or report-upload failure.
 - Keep the existing cron, triggers, concurrency group, cancel-in-progress setting, permissions, runner, cache keys, response ceiling and primary artifact contents unchanged.
@@ -33,13 +33,13 @@ A deterministic Python policy module and tests cover:
 4. Cancellation after primary artifact preservation: audit remains eligible from the primary artifact output.
 5. Missing primary artifact: audit is not eligible and acceptance remains NOT_ESTABLISHED.
 
-These tests exercise deterministic policy decisions. They do not emulate the GitHub-hosted runner, Actions job scheduler, artifact service, actual artifact download or platform cancellation. Keep that evidence boundary explicit; add real failure-injection evidence only if an authorized test harness becomes available.
+The injectable audit orchestration tests execute audit and report-upload callbacks under deterministic injected failure/cancellation, preserving the primary artifact receipt and separate outcomes. They do not emulate the GitHub-hosted runner, Actions job scheduler, artifact service, actual artifact download or platform cancellation. Keep that evidence boundary explicit; add real service-level failure-injection evidence only if an authorized test harness becomes available.
 
 ## Verification and merge gates
 
 - Focused and complete Foundation tests pass on the exact PR head.
 - Inspect exact-head CI jobs and logs; no older green run substitutes for the current head.
-- Review the complete workflow diff and tests. Confirm the audit job's `always()`/artifact-ID gate works when ingest concludes failure or cancellation, and that artifact output is unavailable when primary preservation failed.
+- Review the complete workflow diff and tests. Confirm the audit job's `always()`/artifact-ID gate works when ingest concludes failure or cancellation, that the audit downloads the exact artifact ID from the current workflow run, and that artifact output is unavailable when primary preservation failed.
 - Confirm the audit job reads only the immutable primary artifact and that audit/report failures cannot mask the scan, snapshot, cache or primary-upload outcomes.
 - Verify unchanged schedule, trigger set, concurrency, permissions, existing 350/355-minute caps, cache keys, runner and response ceiling.
 - Do not merge while any Gamma run is active. Before any scanner-path merge, reconcile the complete paginated Actions inventory again.
