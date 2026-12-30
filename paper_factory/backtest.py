@@ -264,12 +264,22 @@ def run_backtest(
     _aware(manifest.oos_end, "manifest oos_end")
     if manifest.oos_start >= manifest.oos_end:
         raise BacktestError("manifest.oos_start must precede manifest.oos_end")
+    decision_cutoff = getattr(manifest, "decision_cutoff", None)
+    _aware(decision_cutoff, "manifest decision_cutoff")
+    embargo = getattr(manifest, "embargo", None)
+    if not isinstance(embargo, timedelta) or embargo < timedelta(0):
+        raise BacktestError("manifest.embargo must be a nonnegative timedelta")
+    if decision_cutoff >= manifest.oos_start:
+        raise BacktestError("manifest decision_cutoff must precede manifest.oos_start")
+    embargo_end = decision_cutoff + embargo
     try:
         rows = validate_observations(rows, dataset_as_of=manifest.oos_end)
     except ResearchValidationError as exc:
         raise BacktestError(str(exc)) from exc
     if any(row.observed_at < manifest.oos_start for row in rows):
         raise BacktestError("observation observed_at precedes manifest.oos_start")
+    if any(row.observed_at < embargo_end for row in rows):
+        raise BacktestError("observation observed_at precedes manifest embargo end")
 
     token_identity: dict[str, str] = {}
     for row in rows:

@@ -273,6 +273,23 @@ class DeterministicBacktestTests(unittest.TestCase):
                 strategy=FixedTarget({"yes": D("1")}), config=config(),
             )
 
+    def test_observations_inside_manifest_embargo_are_rejected(self):
+        embargoed = replace(manifest(), embargo=timedelta(days=1))
+        with self.assertRaisesRegex(BacktestError, "precedes manifest embargo end"):
+            run_backtest(
+                manifest=embargoed, observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(),
+            )
+
+    def test_observations_at_manifest_embargo_end_are_allowed(self):
+        embargoed = replace(manifest(), embargo=timedelta(days=1))
+        result = run_backtest(
+            manifest=embargoed, observations=[observation(2)],
+            strategy=FixedTarget({}), config=config(),
+        )
+        self.assertEqual(result.equity_curve[0][0], dt(2))
+        self.assertTrue(result.accounting_reconciled)
+
     def test_observations_unavailable_after_oos_end_are_rejected(self):
         with self.assertRaisesRegex(BacktestError, "not available at dataset_as_of"):
             run_backtest(
