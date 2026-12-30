@@ -99,6 +99,37 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(result.mean_fold_return, D("0.00484900"))
         self.assertTrue(fold.as_dict()["backtest"]["accounting_reconciled"])
 
+    def test_strategy_factory_cannot_mutate_private_training_rows_across_folds(self):
+        folds = (
+            WalkForwardFold("fold-1", dt(1), dt(2), dt(2), timedelta(0)),
+            WalkForwardFold("fold-2", dt(3), dt(4), dt(4), timedelta(0)),
+        )
+        seen_training = []
+
+        class NoOpStrategy:
+            def decide(self, context):
+                return {}
+
+        def fit(training, fold):
+            seen_training.append(tuple((row.observed_at, row.price) for row in training))
+            if fold.fold_id == "fold-1":
+                # Frozen dataclasses are not an isolation boundary against a
+                # hostile or buggy strategy factory.
+                object.__setattr__(training[0], "price", D("0.99"))
+            return NoOpStrategy()
+
+        result = run_walk_forward(
+            protocol=protocol(folds=folds),
+            observations=[obs(1, "0.5"), obs(2, "0.6"), obs(3, "0.7"), obs(4, "0.8")],
+            strategy_factory=fit,
+        )
+
+        self.assertEqual(len(result.folds), 2)
+        self.assertEqual(seen_training[0], ((dt(1), D("0.5")),))
+        self.assertEqual(seen_training[1], (
+            (dt(1), D("0.5")), (dt(2), D("0.6")), (dt(3), D("0.7")),
+        ))
+
     def test_strategy_factory_cannot_mutate_validated_protocol_fold(self):
         frozen = protocol()
         expected = run_walk_forward(
