@@ -80,6 +80,15 @@ jobs:
           --manifest runtime/polymarket-gamma-snapshot-manifest.json
           --telemetry runtime/polymarket-gamma-phase-telemetry.jsonl
 
+      - name: Write durable checkpoint progress summary
+        if: always()
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_cli
+          --database runtime/polymarket-gamma.sqlite
+          --progress-report runtime/polymarket-gamma-progress.json
+          --page-size 100
+          --summary-only
+
       - name: Start cache-save telemetry
         id: cache_save_timer
         if: always()
@@ -133,6 +142,7 @@ jobs:
             runtime/polymarket-gamma-snapshot.sqlite
             runtime/polymarket-gamma-snapshot-manifest.json
             runtime/polymarket-gamma-report.json
+            runtime/polymarket-gamma-progress.json
             runtime/polymarket-gamma-phase-telemetry.jsonl
           if-no-files-found: warn
           retention-days: 30
