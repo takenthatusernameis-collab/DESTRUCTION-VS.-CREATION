@@ -722,3 +722,10 @@ The scan failure was a public Gamma HTTP 500 Internal Server Error (CloudFront r
 PR [#55](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/55) proposes moving the independent SQLite snapshot audit to a separate GitHub Actions job. The audit job waits for ingestion to terminate, downloads only the immutable primary snapshot/manifest artifact, and publishes its own report artifact with `if: always()`. This isolates the audit from the ingestion runner's shutdown and five-minute export reserve. The existing 350-minute scan and 355-minute ingest-job caps, schedule, concurrency, permissions, response ceiling and eight-partition acceptance gate are unchanged. The audit job has its own explicit **60-minute timeout**, separate from the unchanged 350-minute scan and 355-minute ingest-job caps.
 
 **Pending verification:** PR #55 is unmerged. Its latest exact-head Foundation CI must pass, and the complete repository-wide Actions inventory must be available before any merge that changes the Gamma workflow. Catalogue acceptance remains **NOT_ESTABLISHED**; the prior primary artifact has not been materialized and independently audited.
+
+
+### Deterministic Gamma audit-job orchestration boundary
+
+`paper_factory/gamma_audit_orchestration.py` defines an injectable, deterministic boundary for the downstream audit job. It keeps the upstream scan conclusion, primary-artifact preservation, audit outcome and audit-report upload outcome separate. The audit is still attempted when ingestion failed or the primary artifact is unavailable; a report-upload exception cannot overwrite the primary-artifact status; and an injected cancellation after primary preservation leaves that preservation result intact. Five unit tests cover these behaviors and malformed artifact receipts.
+
+These are local orchestration-contract tests, not GitHub-hosted runner failure-injection evidence. In particular, they do not prove how GitHub behaves when an entire workflow is cancelled or a hosted runner is forcibly terminated. The separate audit job remains unmerged pending exact-head CI and review; live catalogue acceptance remains NOT_ESTABLISHED.
