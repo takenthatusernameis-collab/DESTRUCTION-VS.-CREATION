@@ -109,6 +109,21 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.execution_classification, "executable_quote_backed")
         self.assertEqual(result.unresolved_inventory, {})
 
+    def test_conflicting_quotes_at_same_event_timestamp_fail_closed(self):
+        first = quote(1)
+        conflicting = replace(
+            first, ask=D("0.54"), source_hash="conflicting-quote-snapshot",
+        )
+        with self.assertRaisesRegex(
+            BacktestError,
+            "conflicting execution quotes share token_id and observed_at",
+        ):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({"yes": D("1")}), config=config(),
+                quotes=[first, conflicting],
+            )
+
     def test_insufficient_depth_rejects_order_by_default(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
