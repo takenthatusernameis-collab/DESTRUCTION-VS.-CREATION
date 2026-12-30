@@ -89,10 +89,7 @@ class WalkForwardProtocol:
         # A frozen dataclass does not freeze a caller-owned list. Snapshot the
         # iterable before validation and hashing so later mutation cannot
         # silently change the experiment protocol.
-        try:
-            frozen_folds = tuple(self.folds)
-        except TypeError as exc:
-            raise WalkForwardError("folds must be an iterable of WalkForwardFold values") from exc
+        frozen_folds = _bounded_input_snapshot(self.folds, "folds")
         if any(not isinstance(fold, WalkForwardFold) for fold in frozen_folds):
             raise WalkForwardError("folds must contain only WalkForwardFold values")
         object.__setattr__(self, "folds", frozen_folds)
@@ -139,6 +136,9 @@ def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
     if type(protocol) is not WalkForwardProtocol:
         raise WalkForwardError("protocol must be a WalkForwardProtocol instance")
     try:
+        raw_folds = _bounded_input_snapshot(protocol.folds, "protocol folds")
+        if any(type(fold) is not WalkForwardFold for fold in raw_folds):
+            raise WalkForwardError("protocol folds must contain only WalkForwardFold instances")
         folds = tuple(
             WalkForwardFold(
                 fold_id=fold.fold_id,
@@ -147,11 +147,8 @@ def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
                 oos_end=fold.oos_end,
                 embargo=fold.embargo,
             )
-            for fold in protocol.folds
-            if type(fold) is WalkForwardFold
+            for fold in raw_folds
         )
-        if len(folds) != len(protocol.folds):
-            raise WalkForwardError("protocol folds must contain only WalkForwardFold instances")
         return WalkForwardProtocol(
             experiment_id=protocol.experiment_id,
             hypothesis=protocol.hypothesis,
