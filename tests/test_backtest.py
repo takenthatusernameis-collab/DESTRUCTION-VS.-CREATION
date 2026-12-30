@@ -189,15 +189,16 @@ class DeterministicBacktestTests(unittest.TestCase):
             lambda c: {"yes": D("1")} if c.decision_at == dt(1)
             else ({"yes": D("0")} if c.decision_at == dt(3) else {})
         )
+        late_observation = replace(
+            observation(1, "0.9"),
+            observed_at=dt(1, 12),
+            available_at=dt(3),
+        )
         result = run_backtest(
             manifest=manifest(),
             observations=[
                 observation(1, "0.5"),
-                replace(
-                    observation(1, "0.9"),
-                    observed_at=dt(1, 12),
-                    available_at=dt(3),
-                ),
+                late_observation,
                 observation(3, "0.6", token="no"),
             ],
             strategy=strategy, config=config(),
@@ -208,7 +209,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         # event time remains valid, and availability time remains point-in-time.
         self.assertIn("yes", day_three.latest_by_token)
         self.assertEqual(day_three.latest_by_token["yes"].price, D("0.9"))
-        self.assertIn(observation(3, "0.9"), day_three.observations)
+        self.assertIn(late_observation, day_three.observations)
         self.assertEqual(day_three.positions, {"yes": D("1")})
         self.assertEqual(result.fills[0].side, "buy")
         self.assertEqual(result.unfilled_orders[0]["reason"], "market_resolved")
