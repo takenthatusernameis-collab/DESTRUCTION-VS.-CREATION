@@ -204,7 +204,7 @@ class MultipleTestingTests(unittest.TestCase):
             yield ("candidate", D("0.1"))
             raise RuntimeError("private iterator detail")
 
-        with self.assertRaisesRegex(ResearchStatisticsError, "p-value input iteration failed") as caught:
+        with self.assertRaisesRegex(ResearchStatisticsError, "p-value mapping lookup failed") as caught:
             adjust_p_values(broken(), method="holm")
         self.assertNotIn("private iterator detail", str(caught.exception))
         self.assertIsNone(caught.exception.__cause__)
