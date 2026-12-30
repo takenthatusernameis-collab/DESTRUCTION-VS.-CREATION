@@ -772,6 +772,50 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_result_reconciles_immutable_settlement_evidence(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2, "0.5")],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            resolutions=[resolution(3)],
+        )
+        self.assertEqual(len(result.settlements), 1)
+        evidence = result.settlements[0]
+        self.assertEqual(evidence.quantity, D("10"))
+        self.assertEqual(evidence.cost_basis, result.fills[0].notional)
+        self.assertEqual(evidence.settlement_cash, result.settlement_cash)
+        self.assertEqual(evidence.realized_pnl, result.settlement_realized_pnl)
+
+        with self.assertRaisesRegex(BacktestError, "settlement_cash does not match settlement evidence"):
+            replace(result, settlements=())
+
+        with self.assertRaisesRegex(BacktestError, "settlement cost_basis does not match FIFO inventory"):
+            replace(
+                result,
+                settlements=(replace(evidence, cost_basis=evidence.cost_basis + D("0.1")),),
+            )
+
+        forged_cash = result.ending_cash + D("1")
+        forged_equity = result.ending_equity + D("1")
+        forged_curve = result.equity_curve[:-1] + (
+            (result.equity_curve[-1][0], forged_equity),
+        )
+        # Coordinated changes to every aggregate summary still cannot override
+        # the independently reconstructed resolution and FIFO-cost evidence.
+        with self.assertRaisesRegex(BacktestError, "settlement_cash does not match settlement evidence"):
+            replace(
+                result,
+                settlement_cash=result.settlement_cash + D("1"),
+                settlement_realized_pnl=result.settlement_realized_pnl + D("1"),
+                ending_cash=forged_cash,
+                ending_equity=forged_equity,
+                net_return=forged_equity / result.initial_cash - D("1"),
+                realized_pnl=result.realized_pnl + D("1"),
+                equity_curve=forged_curve,
+            )
+
+
     def test_backtest_result_reconciles_inventory_quantities_to_fill_ledger(self):
         unresolved_result = run_backtest(
             manifest=manifest(),
