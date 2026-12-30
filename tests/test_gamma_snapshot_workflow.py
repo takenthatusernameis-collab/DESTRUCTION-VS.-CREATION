@@ -75,9 +75,9 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
 
     def test_primary_artifact_id_is_exposed_as_ingest_job_output(self):
         _, ingest, _ = self._workflow_sections()
-        self.assertIn("primary_artifact_id: \${{ steps.artifact_upload.outputs.artifact-id }}", ingest)
+        self.assertIn("primary_artifact_id: ${{ steps.artifact_upload.outputs.artifact-id }}", ingest)
         self.assertIn("id: artifact_upload", ingest)
-        self.assertIn("name: polymarket-gamma-catalogue-\${{ github.run_id }}-\${{ github.run_attempt }}", ingest)
+        self.assertIn("name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}", ingest)
         self.assertNotIn("Independently audit standalone Gamma snapshot", ingest)
 
     def test_independent_audit_job_always_runs_and_uses_only_exact_primary_artifact(self):
@@ -89,7 +89,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("actions/download-artifact@v6", audit)
         download = audit.split("name: Download preserved primary snapshot artifact", 1)[1].split("name: Independently audit preserved Gamma snapshot", 1)[0]
         self.assertIn("if: always()", download)
-        self.assertIn("artifact-ids: \${{ needs.ingest.outputs.primary_artifact_id }}", download)
+        self.assertIn("artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}", download)
         self.assertIn("path: runtime/artifacts", download)
         audit_cli = audit.split("name: Independently audit preserved Gamma snapshot", 1)[1].split("name: Preserve independent Gamma audit report", 1)[0]
         self.assertIn("if: always()", audit_cli)
@@ -97,7 +97,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("--manifest runtime/artifacts/polymarket-gamma-snapshot-manifest.json", audit_cli)
         self.assertIn("--report runtime/polymarket-gamma-audit-report.json", audit_cli)
         self.assertIn("actions/upload-artifact@v6", audit)
-        self.assertIn("name: polymarket-gamma-audit-\${{ github.run_id }}-\${{ github.run_attempt }}", audit)
+        self.assertIn("name: polymarket-gamma-audit-${{ github.run_id }}-${{ github.run_attempt }}", audit)
         self.assertNotIn("gamma_cli", audit)
         self.assertNotIn("gamma-ingestion.yml", audit)
         self.assertNotIn("Independently audit standalone Gamma snapshot", ingest)
@@ -119,7 +119,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("Workflow failure-preservation and audit independence", master)
         self.assertIn("NOT_ESTABLISHED", readme)
         self.assertIn("all eight", task.lower())
-        self.assertIn("no dispatch", task.lower())
+        self.assertIn("workflow dispatch/rerun/cancellation", task.lower())
 
 
 if __name__ == "__main__":
