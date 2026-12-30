@@ -539,7 +539,7 @@ class BacktestResult:
             if sum((quantity for quantity, _ in token_lots), _ZERO) > _ZERO
         }
         if positive_entries(unresolved_inventory) != expected_unresolved:
-            raise BacktestError("result unresolved inventory does not reconcile to FIFO fills")
+            raise BacktestError("result unresolved and settled inventory do not reconcile to fill quantities or FIFO lots")
         if positive_entries(settled_inventory) != evidenced_settled_inventory:
             raise BacktestError("result settled inventory does not reconcile to settlement evidence")
 
