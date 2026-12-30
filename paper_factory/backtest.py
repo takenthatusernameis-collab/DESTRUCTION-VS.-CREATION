@@ -541,7 +541,7 @@ class BacktestResult:
         if positive_entries(unresolved_inventory) != expected_unresolved:
             raise BacktestError("result unresolved and settled inventory do not reconcile to fill quantities or FIFO lots")
         if positive_entries(settled_inventory) != evidenced_settled_inventory:
-            raise BacktestError("result settled inventory does not reconcile to settlement evidence")
+            raise BacktestError("result unresolved and settled inventory do not reconcile to fill quantities or settlement evidence")
 
         if sum((fill.fee for fill in fill_snapshots), _ZERO) != self.total_fees:
             raise BacktestError("result total_fees does not match fills")
