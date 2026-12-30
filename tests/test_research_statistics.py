@@ -1,5 +1,5 @@
 import unittest
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 from paper_factory.research_statistics import (
     ResearchStatisticsError,
@@ -115,6 +115,34 @@ class OOSRobustnessTests(unittest.TestCase):
         self.assertEqual(result.compounded_return, D("0.25400"))
         self.assertEqual(result.leave_one_fold_out_min_compounded_return, D("0.045"))
         self.assertEqual(result.leave_one_fold_out_max_compounded_return, D("0.32"))
+
+    def test_diagnostics_are_independent_of_process_decimal_context(self):
+        returns = [
+            D("0.12345678901234567890123456789"),
+            D("0.00000000000000000000000000001"),
+        ]
+        expected = summarize_oos_robustness(returns)
+        with localcontext() as context:
+            context.prec = 3
+            actual = summarize_oos_robustness(returns)
+
+        self.assertEqual(actual, expected)
+        self.assertEqual(
+            actual.mean_fold_return,
+            D("0.06172839450617283945061728395"),
+        )
+        self.assertEqual(
+            actual.compounded_return,
+            D("0.1234567890123456789012345679012345678901234567890123456789"),
+        )
+        self.assertEqual(
+            actual.leave_one_fold_out_min_compounded_return,
+            D("0.00000000000000000000000000001"),
+        )
+        self.assertEqual(
+            actual.leave_one_fold_out_max_compounded_return,
+            D("0.12345678901234567890123456789"),
+        )
 
     def test_single_fold_has_no_leave_one_out_diagnostic(self):
         result = summarize_oos_robustness([D("0.05")])
