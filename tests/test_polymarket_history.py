@@ -8,6 +8,7 @@ from paper_factory.polymarket_history import (
     PriceHistoryError,
     PriceHistoryQuery,
     PolymarketPriceHistoryClient,
+    _canonical_hash,
     _parse_point,
 )
 
@@ -76,6 +77,14 @@ class PriceHistoryQueryTests(unittest.TestCase):
 
 
 class PriceHistoryClientTests(unittest.TestCase):
+    def test_provenance_hash_distinguishes_json_numbers_from_strings(self):
+        numeric = {"data": [{"price": Decimal("0.1")}]}
+        textual = {"data": [{"price": "0.1"}]}
+        integer = {"data": [{"price": 1}]}
+        decimal_integer = {"data": [{"price": Decimal("1")}]}
+        self.assertNotEqual(_canonical_hash(numeric), _canonical_hash(textual))
+        self.assertNotEqual(_canonical_hash(integer), _canonical_hash(decimal_integer))
+
     def test_float_price_is_rejected_at_parser_trust_boundary(self):
         with self.assertRaisesRegex(PriceHistoryError, "exact JSON decimal precision"):
             _parse_point(
