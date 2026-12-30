@@ -45,6 +45,24 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
         self.assertEqual(result.report_upload_status, "success")
         self.assertEqual(result.report_sha256, hashlib.sha256(uploaded[0]).hexdigest())
 
+    def test_audit_failure_does_not_change_primary_artifact_outcome(self):
+        artifact = primary_artifact()
+
+        def fail_audit(_receipt):
+            raise OSError("injected audit failure")
+
+        result = execute_gamma_audit_job(
+            scan_conclusion="failure",
+            primary_artifact=artifact,
+            audit=fail_audit,
+            upload_report=lambda _content: self.fail("report upload must not run"),
+        )
+
+        self.assertTrue(result.primary_artifact_preserved)
+        self.assertEqual(result.audit_status, "failure")
+        self.assertEqual(result.report_upload_status, "not_attempted")
+        self.assertIn("injected audit failure", result.audit_error)
+
     def test_report_upload_failure_does_not_change_primary_artifact_or_audit_outcome(self):
         artifact = primary_artifact()
         report = AuditReport(b'{"accepted":false}', accepted=False)
@@ -83,26 +101,32 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
         self.assertEqual(result.report_upload_status, "not_attempted")
         self.assertIn("injected runner cancellation", result.audit_error)
 
-    def test_missing_primary_artifact_produces_auditable_failure_report(self):
-        uploaded = []
-        observed = []
-
-        def audit(receipt):
-            observed.append(receipt)
-            return AuditReport(b'{"accepted":false,"error":"missing artifact"}', accepted=False)
-
+    def test_missing_primary_artifact_skips_audit_and_report_upload(self):
         result = execute_gamma_audit_job(
             scan_conclusion="cancelled",
             primary_artifact=None,
-            audit=audit,
-            upload_report=uploaded.append,
+            audit=lambda _receipt: self.fail("audit must be skipped without a primary artifact"),
+            upload_report=lambda _content: self.fail("report upload must be skipped without an artifact"),
         )
 
-        self.assertEqual(observed, [None])
-        self.assertEqual(len(uploaded), 1)
         self.assertFalse(result.primary_artifact_preserved)
+        self.assertEqual(result.audit_status, "skipped")
+        self.assertEqual(result.report_upload_status, "not_attempted")
+        self.assertIsNone(result.report_sha256)
+
+    def test_audit_callback_must_return_a_valid_report(self):
+        artifact = primary_artifact()
+        result = execute_gamma_audit_job(
+            scan_conclusion="success",
+            primary_artifact=artifact,
+            audit=lambda _receipt: {"accepted": True},
+            upload_report=lambda _content: self.fail("report upload must not run"),
+        )
+
+        self.assertTrue(result.primary_artifact_preserved)
         self.assertEqual(result.audit_status, "failure")
-        self.assertEqual(result.report_upload_status, "success")
+        self.assertEqual(result.report_upload_status, "not_attempted")
+        self.assertIn("must return AuditReport", result.audit_error)
 
     def test_primary_artifact_receipt_rejects_malformed_digest(self):
         with self.assertRaises(ValueError):
