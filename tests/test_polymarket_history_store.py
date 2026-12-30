@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -147,6 +148,34 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
     def test_rejects_out_of_order_observations(self):
         with self.assertRaisesRegex(PriceHistoryStoreError, "chronological"):
             self.store.save(tuple(reversed(self.points)), self.coverage)
+
+    def test_load_points_rejects_in_range_price_tampering(self):
+        dataset_id = self.store.save(self.points, self.coverage)
+        with self.store._connect() as db:
+            db.execute(
+                "UPDATE price_observations SET price=? WHERE dataset_id=? AND timestamp=?",
+                ("0.9", dataset_id, 100),
+            )
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.load_points(dataset_id)
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.integrity_check()
+
+    def test_load_manifest_rejects_manifest_tampering(self):
+        dataset_id = self.store.save(self.points, self.coverage)
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
+                (dataset_id,),
+            ).fetchone()
+            manifest = json.loads(row["manifest_json"])
+            manifest["last_timestamp"] = 201
+            db.execute(
+                "UPDATE price_datasets SET manifest_json=? WHERE dataset_id=?",
+                (json.dumps(manifest, sort_keys=True, separators=(",", ":")), dataset_id),
+            )
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.load_manifest(dataset_id)
 
     def test_restart_reopens_durable_database(self):
         dataset_id = self.store.save(self.points, self.coverage)

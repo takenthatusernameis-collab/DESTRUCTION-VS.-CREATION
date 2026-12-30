@@ -11,7 +11,7 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from .polymarket_history import PriceHistoryCoverage, PriceHistoryPoint
@@ -148,6 +148,7 @@ class PriceHistoryDatasetStore:
                 or len({point.page_index for point in points}) > coverage.pages):
             raise PriceHistoryStoreError("observation boundaries do not match coverage")
 
+        manifest["observations_sha256"] = self._observations_digest(points)
         manifest_json = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
         dataset_id = hashlib.sha256(manifest_json.encode("utf-8")).hexdigest()
         created_at = datetime.now(timezone.utc).isoformat()
@@ -198,28 +199,145 @@ class PriceHistoryDatasetStore:
                     db.execute("ROLLBACK")
                 raise
 
-    def load_manifest(self, dataset_id: str) -> dict | None:
+    @staticmethod
+    def _observations_digest(records) -> str:
+        payload = []
+        for record in records:
+            if isinstance(record, PriceHistoryPoint):
+                values = {
+                    "timestamp": record.timestamp,
+                    "price": str(record.price),
+                    "resolution_seconds": record.resolution_seconds,
+                    "retrieved_at": record.retrieved_at.isoformat(),
+                    "response_sha256": record.response_sha256,
+                    "page_index": record.page_index,
+                }
+            else:
+                values = {key: record[key] for key in (
+                    "timestamp", "price", "resolution_seconds", "retrieved_at",
+                    "response_sha256", "page_index",
+                )}
+            payload.append(values)
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def _load_validated_dataset(self, dataset_id: str):
+        if not isinstance(dataset_id, str) or not dataset_id:
+            raise PriceHistoryStoreError("dataset_id must be a non-empty string")
         with closing(self._connect()) as db:
-            row = db.execute(
-                "SELECT manifest_json FROM price_datasets WHERE dataset_id = ?",
+            dataset = db.execute(
+                "SELECT token_id, manifest_json FROM price_datasets WHERE dataset_id = ?",
                 (dataset_id,),
             ).fetchone()
-        return json.loads(row["manifest_json"]) if row else None
-
-    def load_points(self, dataset_id: str) -> tuple[dict, ...]:
-        with closing(self._connect()) as db:
+            if dataset is None:
+                return None, ()
             rows = db.execute(
                 "SELECT timestamp, price, resolution_seconds, retrieved_at, "
                 "response_sha256, page_index FROM price_observations "
                 "WHERE dataset_id = ? ORDER BY timestamp",
                 (dataset_id,),
             ).fetchall()
-        return tuple(dict(row) for row in rows)
+
+        try:
+            manifest = json.loads(dataset["manifest_json"])
+            if (not isinstance(manifest, dict)
+                    or json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+                    != dataset["manifest_json"]
+                    or hashlib.sha256(dataset["manifest_json"].encode("utf-8")).hexdigest()
+                    != dataset_id):
+                raise ValueError("manifest encoding or dataset identity mismatch")
+            token_id = manifest["token_id"]
+            pages = manifest["pages"]
+            point_count = manifest["point_count"]
+            first_timestamp = manifest["first_timestamp"]
+            last_timestamp = manifest["last_timestamp"]
+            hashes = manifest["response_hashes"]
+            cursors = manifest["cursor_chain"]
+            parameters = manifest["request_parameters"]
+            if (not isinstance(token_id, str) or not token_id.strip()
+                    or token_id != dataset["token_id"]
+                    or type(pages) is not int or pages < 1
+                    or type(point_count) is not int or point_count < 1
+                    or type(first_timestamp) is not int or first_timestamp <= 0
+                    or type(last_timestamp) is not int or last_timestamp < first_timestamp
+                    or manifest.get("terminal_cursor_reached") is not True
+                    or not isinstance(hashes, list) or len(hashes) != pages
+                    or any(not isinstance(value, str) or len(value) != 64
+                           or any(ch not in "0123456789abcdef" for ch in value)
+                           for value in hashes)
+                    or not isinstance(cursors, list) or len(cursors) != pages - 1
+                    or any(not isinstance(value, str) or not value for value in cursors)
+                    or len(set(cursors)) != len(cursors)
+                    or not isinstance(parameters, list)):
+                raise ValueError("manifest schema or coverage mismatch")
+            parameter_keys = set()
+            for item in parameters:
+                if (not isinstance(item, list) or len(item) != 2
+                        or any(not isinstance(value, str) or not value for value in item)
+                        or item[0] in parameter_keys):
+                    raise ValueError("invalid manifest request parameters")
+                parameter_keys.add(item[0])
+            if dict((item[0], item[1]) for item in parameters).get("token_id") != token_id:
+                raise ValueError("manifest request token mismatch")
+
+            restored = []
+            previous_timestamp = None
+            for row in rows:
+                timestamp = row["timestamp"]
+                price_raw = row["price"]
+                resolution = row["resolution_seconds"]
+                retrieved_raw = row["retrieved_at"]
+                digest = row["response_sha256"]
+                page_index = row["page_index"]
+                if (type(timestamp) is not int or timestamp <= 0
+                        or type(resolution) is not int or resolution <= 0
+                        or not isinstance(price_raw, str)
+                        or type(page_index) is not int or not 0 <= page_index < pages
+                        or not isinstance(digest, str) or digest != hashes[page_index]
+                        or (previous_timestamp is not None and timestamp <= previous_timestamp)):
+                    raise ValueError("invalid persisted observation identity or order")
+                price = Decimal(price_raw)
+                retrieved = datetime.fromisoformat(retrieved_raw)
+                if (not price.is_finite() or not Decimal("0") <= price <= Decimal("1")
+                        or retrieved.tzinfo is None or retrieved.utcoffset() is None
+                        or timestamp > int(retrieved.timestamp())):
+                    raise ValueError("invalid persisted observation value or retrieval time")
+                restored.append(dict(row))
+                previous_timestamp = timestamp
+            if (len(restored) != point_count
+                    or not restored
+                    or restored[0]["timestamp"] != first_timestamp
+                    or restored[-1]["timestamp"] != last_timestamp):
+                raise ValueError("persisted observation count or boundary mismatch")
+            expected_digest = manifest.get("observations_sha256")
+            if expected_digest is not None:
+                if (not isinstance(expected_digest, str) or len(expected_digest) != 64
+                        or any(ch not in "0123456789abcdef" for ch in expected_digest)
+                        or self._observations_digest(restored) != expected_digest):
+                    raise ValueError("persisted observation digest mismatch")
+        except (ValueError, TypeError, KeyError, InvalidOperation, OverflowError) as exc:
+            raise PriceHistoryStoreError(
+                "persisted price-history dataset failed semantic integrity validation"
+            ) from exc
+        return manifest, tuple(restored)
+
+    def load_manifest(self, dataset_id: str) -> dict | None:
+        manifest, _ = self._load_validated_dataset(dataset_id)
+        return manifest
+
+    def load_points(self, dataset_id: str) -> tuple[dict, ...]:
+        _, points = self._load_validated_dataset(dataset_id)
+        return points
 
     def integrity_check(self) -> str:
         with closing(self._connect()) as db:
             result = db.execute("PRAGMA integrity_check").fetchone()[0]
             foreign_key_errors = db.execute("PRAGMA foreign_key_check").fetchall()
+            dataset_ids = [row[0] for row in db.execute(
+                "SELECT dataset_id FROM price_datasets ORDER BY dataset_id"
+            ).fetchall()]
         if result != "ok" or foreign_key_errors:
             raise PriceHistoryStoreError("SQLite integrity or foreign-key check failed")
+        for dataset_id in dataset_ids:
+            self._load_validated_dataset(dataset_id)
         return result
