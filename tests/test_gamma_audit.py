@@ -13,12 +13,26 @@ from paper_factory.gamma_store import GammaDiscoveryStore
 from paper_factory.polymarket import GammaDiscoveryAdapter
 
 
-def event_record():
+def embedded_event_market_record(version="v1"):
+    identifier_field = "tokenId" if version == "v1" else "positionId"
+    identifiers = ("token-yes", "token-no") if version == "v1" else ("position-yes", "position-no")
+    return {
+        "id": "market-1",
+        "version": version,
+        "conditionId": "condition-1",
+        "outcomes": {
+            "YES": {identifier_field: identifiers[0]},
+            "NO": {identifier_field: identifiers[1]},
+        },
+    }
+
+
+def event_record(version="v1"):
     return {
         "id": "event-1",
         "slug": "event-1",
         "title": "Synthetic audit event",
-        "markets": [{"id": "market-1"}],
+        "markets": [embedded_event_market_record(version)],
     }
 
 
@@ -67,7 +81,7 @@ def make_snapshot(root: Path, mutation=None):
             for closed in (False, True):
                 records = []
                 if not closed and version == "v1" and collection == "events":
-                    records = [event_record()]
+                    records = [event_record(version)]
                 if not closed and version == "v1" and collection == "markets":
                     records = [market_record("v1")]
                 responses[(collection, version, closed)] = {
