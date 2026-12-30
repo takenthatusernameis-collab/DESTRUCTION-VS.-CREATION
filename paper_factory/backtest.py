@@ -209,7 +209,77 @@ class BacktestFill:
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
     def __post_init__(self) -> None:
-        """Freeze owned containers and reject values outside the immutable result schema."""
+        """Validate summary accounting and freeze every caller-owned result container."""
+        for name in ("experiment_id", "strategy_version", "dataset_id"):
+            value = getattr(self, name)
+            if type(value) is not str or not value.strip():
+                raise BacktestError(f"{name} must be a non-empty string")
+
+        decimal_fields = (
+            "initial_cash", "ending_cash", "ending_equity", "net_return",
+            "realized_pnl", "unrealized_pnl", "max_drawdown", "turnover",
+            "total_fees", "total_slippage_cost", "maximum_exposure",
+            "average_exposure",
+        )
+        for name in decimal_fields:
+            _decimal(getattr(self, name), f"result {name}")
+        if self.initial_cash <= _ZERO:
+            raise BacktestError("result initial_cash must be greater than zero")
+        for name in (
+            "ending_cash", "ending_equity", "turnover", "total_fees",
+            "total_slippage_cost", "maximum_exposure", "average_exposure",
+        ):
+            if getattr(self, name) < _ZERO:
+                raise BacktestError(f"result {name} cannot be negative")
+        if not _ZERO <= self.max_drawdown <= _ONE:
+            raise BacktestError("result max_drawdown must be between zero and one")
+        if self.average_exposure > self.maximum_exposure:
+            raise BacktestError("result average_exposure cannot exceed maximum_exposure")
+        if type(self.accounting_reconciled) is not bool or not self.accounting_reconciled:
+            raise BacktestError("result accounting_reconciled must be true")
+        if type(self.execution_classification) is not str or self.execution_classification not in {
+            "mark_based_exploratory", "executable_quote_backed",
+            "executable_quote_backed_with_unfilled_orders",
+        }:
+            raise BacktestError("result execution_classification is unsupported")
+
+        reconciliation_difference = (
+            self.ending_equity - self.initial_cash
+            - (self.realized_pnl + self.unrealized_pnl - self.total_fees)
+        )
+        if reconciliation_difference != _ZERO:
+            raise BacktestError("result summary accounting does not reconcile")
+
+        expected_return = self.ending_equity / self.initial_cash - _ONE
+        if self.net_return != expected_return:
+            raise BacktestError("result net_return does not match ending_equity and initial_cash")
+
+        try:
+            curve = tuple(tuple(point) for point in self.equity_curve)
+        except (TypeError, ValueError) as exc:
+            raise BacktestError("equity_curve must contain timestamp/equity pairs") from exc
+        if not curve:
+            raise BacktestError("equity_curve must not be empty")
+        previous_timestamp = None
+        peak = self.initial_cash
+        expected_drawdown = _ZERO
+        for point in curve:
+            if len(point) != 2:
+                raise BacktestError("equity_curve entries must be timestamp/equity pairs")
+            timestamp, equity = point
+            _aware(timestamp, "equity_curve timestamp")
+            _decimal(equity, "equity_curve equity", minimum=_ZERO)
+            if previous_timestamp is not None and timestamp <= previous_timestamp:
+                raise BacktestError("equity_curve timestamps must be strictly increasing")
+            previous_timestamp = timestamp
+            peak = max(peak, equity)
+            if peak > _ZERO:
+                expected_drawdown = max(expected_drawdown, (peak - equity) / peak)
+        if curve[-1][1] != self.ending_equity:
+            raise BacktestError("equity_curve final value must equal ending_equity")
+        if self.max_drawdown != expected_drawdown:
+            raise BacktestError("result max_drawdown does not match equity_curve")
+
         def freeze_string_mapping(value: Mapping[str, str], field: str):
             if not isinstance(value, Mapping):
                 raise BacktestError(f"{field} must be a mapping")
@@ -223,9 +293,10 @@ class BacktestResult:
             if not isinstance(value, Mapping):
                 raise BacktestError(f"{field} must be a mapping")
             snapshot = dict(value)
-            if any(type(key) is not str or not isinstance(item, Decimal) or not item.is_finite()
+            if any(type(key) is not str or not isinstance(item, Decimal)
+                   or not item.is_finite() or item < _ZERO
                    for key, item in snapshot.items()):
-                raise BacktestError(f"{field} must contain string keys and finite Decimal values")
+                raise BacktestError(f"{field} must contain string keys and nonnegative finite Decimal values")
             return MappingProxyType(snapshot)
 
         try:
@@ -266,7 +337,18 @@ class BacktestResult:
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
             ))
         object.__setattr__(self, "fills", tuple(fill_snapshots))
-        object.__setattr__(self, "equity_curve", tuple(tuple(point) for point in self.equity_curve))
+        curve_timestamps = {point[0] for point in curve}
+        if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
+            raise BacktestError("fill timestamps must be represented in equity_curve")
+        if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
+            raise BacktestError("fills must be chronologically ordered")
+        if sum((fill.fee for fill in fill_snapshots), _ZERO) != self.total_fees:
+            raise BacktestError("result total_fees does not match fills")
+        if sum((fill.slippage_cost for fill in fill_snapshots), _ZERO) != self.total_slippage_cost:
+            raise BacktestError("result total_slippage_cost does not match fills")
+        if sum((fill.notional for fill in fill_snapshots), _ZERO) != self.turnover:
+            raise BacktestError("result turnover does not match fills")
+        object.__setattr__(self, "equity_curve", curve)
         object.__setattr__(self, "unresolved_inventory",
                            freeze_decimal_mapping(self.unresolved_inventory, "unresolved_inventory"))
         object.__setattr__(self, "settled_inventory",
