@@ -120,8 +120,11 @@ class LedgerTests(unittest.TestCase):
                 "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
                 ('{"price":"999.00"}', "evt-tamper"),
             )
-        with self.assertRaises(LedgerIntegrityError):
-            self.ledger.verify_integrity()
+        # Reopening restores the guard; the hash-chain check must still catch
+        # the privileged edit rather than relying only on the missing-trigger check.
+        reopened = AppendOnlyLedger(self.db)
+        with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
+            reopened.verify_integrity()
 
     def test_rejects_non_json_and_binary_float_values(self):
         with self.assertRaises(ValueError):
