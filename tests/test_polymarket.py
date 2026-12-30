@@ -118,6 +118,27 @@ class IdentityTests(unittest.TestCase):
                         requested_version="v1",
                     )
 
+    def test_named_event_outcomes_accept_case_insensitive_yes_no_labels(self):
+        item = MarketIdentity.from_payload({
+            "id": "case-insensitive-outcomes", "version": "v1",
+            "outcomes": {"yes": {"tokenId": "101"}, "No": {"tokenId": "102"}},
+        }, requested_version="v1")
+        self.assertEqual(
+            tuple((token.outcome, token.identifier_value) for token in item.outcome_tokens),
+            (("yes", "101"), ("No", "102")),
+        )
+
+    def test_named_event_outcomes_reject_case_colliding_yes_labels(self):
+        with self.assertRaisesRegex(GammaDiscoveryError, "exactly one YES and one NO"):
+            MarketIdentity.from_payload({
+                "id": "case-collision", "version": "v1",
+                "outcomes": {
+                    "YES": {"tokenId": "101"},
+                    "yes": {"tokenId": "102"},
+                    "NO": {"tokenId": "103"},
+                },
+            }, requested_version="v1")
+
     def test_malformed_mapping_lengths_duplicates_and_flags_fail_closed(self):
         with self.assertRaisesRegex(GammaDiscoveryError, "different lengths"):
             MarketIdentity.from_payload(
