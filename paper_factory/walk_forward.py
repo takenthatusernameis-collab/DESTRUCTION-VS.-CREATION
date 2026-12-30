@@ -654,15 +654,14 @@ class ImmutableExperimentStore:
         }
         settlement_fields = {"settlement_cash", "settlement_realized_pnl"}
         schema_version = payload.get("schema_version") if isinstance(payload, dict) else None
+        payload_fields = set(payload) if isinstance(payload, dict) else set()
+        has_legacy_fields = payload_fields == legacy_expected
+        has_settlement_fields = payload_fields == (legacy_expected | settlement_fields)
         if (
             not isinstance(payload, dict)
-            or (
-                schema_version == 1 and set(payload) != legacy_expected
-            )
-            or (
-                schema_version == 2 and set(payload) != legacy_expected | settlement_fields
-            )
             or schema_version not in {1, 2}
+            or (schema_version == 1 and not (has_legacy_fields or has_settlement_fields))
+            or (schema_version == 2 and not has_settlement_fields)
         ):
             raise WalkForwardError("stored nested backtest schema is malformed")
 
@@ -732,18 +731,18 @@ class ImmutableExperimentStore:
         ending_cash = decimal_field(payload["ending_cash"], "ending_cash")
         realized_pnl = decimal_field(payload["realized_pnl"], "realized_pnl")
         total_fees = decimal_field(payload["total_fees"], "total_fees")
-        if schema_version == 1:
-            # Legacy schema v1 did not retain settlement aggregates. Reconstruct
-            # them from its historical cash and realized-P&L summaries so old
-            # immutable experiments remain readable under the stronger v2 model.
-            fill_cash_delta = sum(
-                (fill.notional if fill.side == "sell" else -fill.notional for fill in fills),
-                Decimal("0"),
-            )
-            settlement_cash = ending_cash - initial_cash - fill_cash_delta + total_fees
-            settlement_realized_pnl = realized_pnl - sum(
-                (fill.realized_pnl for fill in fills), Decimal("0")
-            )
+        settled_inventory = decimal_mapping(payload["settled_inventory"], "settled_inventory")
+        if not has_settlement_fields:
+            # A legacy v1 result without settlement fields can be safely
+            # normalized only when it contains no settled inventory. Inferring
+            # settlement proceeds or P&L from summary totals would turn
+            # unverified aggregates into apparently authoritative evidence.
+            if any(quantity > Decimal("0") for quantity in settled_inventory.values()):
+                raise WalkForwardError(
+                    "legacy nested backtest with settled inventory lacks settlement evidence"
+                )
+            settlement_cash = Decimal("0")
+            settlement_realized_pnl = Decimal("0")
         else:
             settlement_cash = decimal_field(payload["settlement_cash"], "settlement_cash")
             settlement_realized_pnl = decimal_field(
@@ -760,6 +759,8 @@ class ImmutableExperimentStore:
                 net_return=decimal_field(payload["net_return"], "net_return"),
                 realized_pnl=realized_pnl,
                 unrealized_pnl=decimal_field(payload["unrealized_pnl"], "unrealized_pnl"),
+                settlement_cash=settlement_cash,
+                settlement_realized_pnl=settlement_realized_pnl,
                 accounting_reconciled=payload["accounting_reconciled"],
                 max_drawdown=decimal_field(payload["max_drawdown"], "max_drawdown"),
                 turnover=decimal_field(payload["turnover"], "turnover"),
@@ -769,9 +770,7 @@ class ImmutableExperimentStore:
                 average_exposure=decimal_field(payload["average_exposure"], "average_exposure"),
                 fills=tuple(fills), equity_curve=tuple(curve),
                 unresolved_inventory=decimal_mapping(payload["unresolved_inventory"], "unresolved_inventory"),
-                settled_inventory=decimal_mapping(payload["settled_inventory"], "settled_inventory"),
-                settlement_cash=settlement_cash,
-                settlement_realized_pnl=settlement_realized_pnl,
+                settled_inventory=settled_inventory,
                 unfilled_orders=string_mappings(payload["unfilled_orders"], "unfilled_orders"),
                 execution_classification=payload["execution_classification"],
                 provenance=string_mappings(payload["provenance"], "provenance"),
@@ -781,11 +780,8 @@ class ImmutableExperimentStore:
             raise WalkForwardError(f"stored nested backtest violates accounting invariants: {exc}") from exc
         except (TypeError, ValueError, ArithmeticError, OverflowError) as exc:
             raise WalkForwardError("stored nested backtest fields are malformed") from exc
-        if schema_version == 1:
-            normalized_payload = dict(payload)
-            normalized_payload.update(result.as_dict())
-        else:
-            normalized_payload = payload
+        normalized_payload = dict(payload)
+        normalized_payload.update(result.as_dict())
         if result.to_json() != cls._canonical_json(normalized_payload, ensure_ascii=False):
             raise WalkForwardError("stored nested backtest is not in canonical schema form")
         return result
