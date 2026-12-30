@@ -338,6 +338,35 @@ class BacktestResult:
             raise BacktestError("fill timestamps must be represented in equity_curve")
         if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
             raise BacktestError("fills must be chronologically ordered")
+
+        # Reconstruct the engine's FIFO lot accounting at the immutable result
+        # boundary. Aggregate cash/inventory identities alone can accept a
+        # fabricated sell before acquisition or a forged realized-P&L value.
+        fifo_lots: dict[str, list[list[Decimal]]] = {}
+        for fill in fill_snapshots:
+            token_lots = fifo_lots.setdefault(fill.token_id, [])
+            if fill.side == "buy":
+                token_lots.append([fill.quantity, fill.price])
+                continue
+            remaining = fill.quantity
+            realized_from_lots = _ZERO
+            remaining_lots: list[list[Decimal]] = []
+            for lot_quantity, lot_price in token_lots:
+                consumed = min(lot_quantity, remaining)
+                if consumed > _ZERO:
+                    realized_from_lots += consumed * (fill.price - lot_price)
+                    remaining -= consumed
+                if lot_quantity > consumed:
+                    remaining_lots.append([lot_quantity - consumed, lot_price])
+            if remaining != _ZERO:
+                raise BacktestError(
+                    "sell fill exceeds prior FIFO inventory"
+                )
+            if fill.realized_pnl != realized_from_lots:
+                raise BacktestError(
+                    "fill realized_pnl does not match FIFO lot accounting"
+                )
+            fifo_lots[fill.token_id] = remaining_lots
         if sum((fill.fee for fill in fill_snapshots), _ZERO) != self.total_fees:
             raise BacktestError("result total_fees does not match fills")
         if sum((fill.slippage_cost for fill in fill_snapshots), _ZERO) != self.total_slippage_cost:
