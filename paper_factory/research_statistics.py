@@ -8,7 +8,8 @@ as p=1 for multiplicity adjustments.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING, localcontext
+from fractions import Fraction
 from typing import Iterable, Mapping
 
 
@@ -103,27 +104,47 @@ def adjust_p_values(
     if isinstance(m, bool) or not isinstance(m, int) or m < n:
         raise ResearchStatisticsError("family_size must be an integer >= supplied p-value count")
 
-    adjusted: dict[str, Decimal] = {}
+    # Keep correction arithmetic rational until the final display conversion.
+    # Decimal's process-wide default precision (28) can otherwise round a value
+    # just above alpha down to alpha and create a false-positive rejection.
+    adjusted: dict[str, Fraction] = {}
     if method == "bonferroni":
         for key, p in rows:
-            adjusted[key] = min(Decimal(1), p * Decimal(m))
+            adjusted[key] = min(Fraction(1), Fraction(p) * m)
     elif method == "holm":
-        running = Decimal(0)
+        running = Fraction(0)
         for index, (key, p) in enumerate(rows):
-            candidate = min(Decimal(1), p * Decimal(m - index))
+            candidate = min(Fraction(1), Fraction(p) * (m - index))
             running = max(running, candidate)
             adjusted[key] = running
     else:
-        running = Decimal(1)
+        running = Fraction(1)
         for index in range(n - 1, -1, -1):
             key, p = rows[index]
             rank = index + 1
-            candidate = min(Decimal(1), p * Decimal(m) / Decimal(rank))
+            candidate = min(Fraction(1), Fraction(p) * m / rank)
             running = min(running, candidate)
             adjusted[key] = running
 
+    # Decimal output is rounded upward for conservative display. The reject
+    # decision below uses the exact rational value, not this rounded display.
+    precision = max(
+        50,
+        max(len(p.as_tuple().digits) for _, p in rows)
+        + len(str(m)) + len(alpha.as_tuple().digits) + 32,
+    )
+
+    def display_upper_bound(value: Fraction) -> Decimal:
+        with localcontext() as context:
+            context.prec = precision
+            context.rounding = ROUND_CEILING
+            return Decimal(value.numerator) / Decimal(value.denominator)
+
+    alpha_exact = Fraction(alpha)
     output = tuple(
-        AdjustedPValue(key, p, adjusted[key], adjusted[key] <= alpha)
+        AdjustedPValue(
+            key, p, display_upper_bound(adjusted[key]), adjusted[key] <= alpha_exact
+        )
         for key, p in sorted(rows, key=lambda item: item[0])
     )
     return MultipleTestingResult(
