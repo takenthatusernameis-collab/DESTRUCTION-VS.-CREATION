@@ -37,12 +37,12 @@ The injectable audit orchestration tests execute audit and report-upload callbac
 
 ## Verification and merge gates
 
-- Focused and complete Foundation tests pass on the exact PR head.
+- Focused and complete Foundation tests pass on the exact PR head. Exact latest PR #56 head `dbad021711b013f5b5badc43deac82e20fe4b053ae1d71a015a8c8c6eaded25b` passed Foundation run [52646648340](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52646648340): compile passed, 395 unit tests passed.
 - Inspect exact-head CI jobs and logs; no older green run substitutes for the current head.
 - Review the complete workflow diff and tests. Confirm the audit job's `always()`/artifact-ID gate works when ingest concludes failure or cancellation, that the audit downloads the exact artifact ID from the current workflow run, and that artifact output is unavailable when primary preservation failed.
 - Confirm the audit job reads only the immutable primary artifact and that audit/report failures cannot mask the scan, snapshot, cache or primary-upload outcomes.
 - Verify unchanged schedule, trigger set, concurrency, permissions, existing 350/355-minute caps, cache keys, runner and response ceiling.
-- Do not merge while any Gamma run is active. Before any scanner-path merge, reconcile the complete paginated Actions inventory again.
+- Do not merge while any Gamma run is active. Before any scanner-path merge, reconcile two consecutive complete paginated Actions inventories with stable totals, page vectors and unique run-ID counts.
 - Live catalogue acceptance remains NOT_ESTABLISHED until a materialized snapshot independently passes all eight partitions, page/cursor/receipt/rejection provenance, typed identity, event-market relationships, zero conflicts/orphans, SQLite integrity and foreign-key checks, and both completion flags.
 
 ## Safety boundary
