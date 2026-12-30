@@ -486,7 +486,7 @@ if __name__ == "__main__":
         mutations = (
             ("fee_rate", D("-0.01"), "fee_rate must be at least"),
             ("require_executable", 1, "require_executable must be a boolean"),
-            ("insufficient_liquidity_policy", [], "insufficient_liquidity_policy"),
+            ("insufficient_liquidity_policy", [], "insufficient_liquidity_policy must be"),
             ("max_quote_age", timedelta(seconds=-1), "max_quote_age must be"),
         )
         for field, invalid_value, message in mutations:
