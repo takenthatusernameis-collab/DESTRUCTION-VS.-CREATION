@@ -106,6 +106,37 @@ class MultipleTestingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
                     adjust_p_values({"a": D("0.1")}, method=method)
 
+    def test_subclassed_method_is_rejected_before_hashing(self):
+        class UnhashableMethod(str):
+            __hash__ = None
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
+            adjust_p_values({"a": D("0.1")}, method=UnhashableMethod("holm"))
+
+    def test_subclassed_hypothesis_id_is_rejected_before_hashing(self):
+        class HostileId(str):
+            def __hash__(self):
+                raise AssertionError("subclassed ID reached duplicate tracking")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis IDs"):
+            adjust_p_values([(HostileId("candidate"), D("0.1"))], method="holm")
+
+    def test_decimal_subclass_is_rejected_at_exact_value_boundary(self):
+        class DecimalSubclass(Decimal):
+            pass
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "exact finite Decimal"):
+            adjust_p_values({"a": DecimalSubclass("0.1")}, method="holm")
+
+    def test_integer_subclass_is_rejected_for_family_size(self):
+        class IntegerSubclass(int):
+            pass
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "family_size"):
+            adjust_p_values(
+                {"a": D("0.1")}, method="holm", family_size=IntegerSubclass(2)
+            )
+
     def test_unbounded_hypothesis_iterable_is_stopped_at_observation_budget(self):
         consumed = []
         def endless():
@@ -139,14 +170,15 @@ class MultipleTestingTests(unittest.TestCase):
                     [("a", D("0.0001")), ("b", D("0.01"))], method="holm"
                 )
 
-    def test_hypothesis_id_character_budget_is_checked_before_hashing(self):
-        class OversizedId(str):
-            def __hash__(self):
-                raise AssertionError("oversized identifier was hashed before budget check")
-
+    def test_hypothesis_id_character_budget_is_checked_before_retention(self):
         with patch("paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARS", 5):
             with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID character budget"):
-                adjust_p_values([(OversizedId("x" * 6), D("0.1"))], method="holm")
+                adjust_p_values([("x" * 6, D("0.1"))], method="holm")
+
+    def test_individual_hypothesis_id_budget_is_enforced(self):
+        with patch("paper_factory.research_statistics.MAX_HYPOTHESIS_ID_LENGTH", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID exceeds supported length budget"):
+                adjust_p_values([("x" * 6, D("0.1"))], method="holm")
 
     def test_hypothesis_id_character_budget_is_aggregate(self):
         consumed = []
