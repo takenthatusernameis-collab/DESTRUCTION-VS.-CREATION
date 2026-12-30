@@ -246,6 +246,18 @@ class PriceHistoryDatasetStore:
                     or hashlib.sha256(dataset["manifest_json"].encode("utf-8")).hexdigest()
                     != dataset_id):
                 raise ValueError("manifest encoding or dataset identity mismatch")
+            required_manifest_keys = {
+                "token_id", "requested_window", "pages", "point_count",
+                "first_timestamp", "last_timestamp", "terminal_cursor_reached",
+                "response_hashes", "cursor_chain", "request_parameters",
+            }
+            allowed_manifest_keys = required_manifest_keys | {"observations_sha256"}
+            if (not required_manifest_keys.issubset(manifest)
+                    or not set(manifest).issubset(allowed_manifest_keys)):
+                raise ValueError("manifest fields do not match the persisted dataset schema")
+            requested_window = manifest["requested_window"]
+            if not isinstance(requested_window, str) or not requested_window.strip():
+                raise ValueError("invalid requested price-history window")
             token_id = manifest["token_id"]
             pages = manifest["pages"]
             point_count = manifest["point_count"]
