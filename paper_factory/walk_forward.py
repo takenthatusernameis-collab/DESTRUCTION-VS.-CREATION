@@ -16,7 +16,10 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 from .backtest import BacktestConfig, BacktestError, BacktestFill, BacktestResult, ExecutionQuote, Resolution, run_backtest
-from .research import ExperimentManifest, HistoricalObservation, ResearchValidationError, validate_observations
+from .research import (
+    ExperimentManifest, HistoricalObservation, ResearchValidationError,
+    _bounded_observation_snapshot, validate_observations,
+)
 
 
 class WalkForwardError(ValueError):
@@ -250,10 +253,13 @@ def run_walk_forward(
 ) -> WalkForwardResult:
     """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
     protocol = _validated_protocol(protocol)
-    rows = tuple(observations)
-    if not rows:
-        raise WalkForwardError("dataset is empty")
     try:
+        # Apply the research dataset budget before materializing caller input.
+        # Converting to tuple first would let an unbounded iterable exhaust
+        # memory before validate_observations could enforce its own limit.
+        rows = _bounded_observation_snapshot(observations, "observations")
+        if not rows:
+            raise WalkForwardError("dataset is empty")
         rows = validate_observations(rows, dataset_as_of=max(r.available_at for r in rows))
     except ResearchValidationError as exc:
         raise WalkForwardError(str(exc)) from exc

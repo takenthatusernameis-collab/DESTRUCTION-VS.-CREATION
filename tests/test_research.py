@@ -55,6 +55,28 @@ def manifest(**overrides):
 
 
 class HistoricalResearchContractTests(unittest.TestCase):
+    def test_validate_observations_normalizes_iterator_advance_failures(self):
+        def broken():
+            yield obs(1)
+            raise RuntimeError("private iterator detail")
+
+        with self.assertRaisesRegex(
+            ResearchValidationError, "observations iteration failed"
+        ) as caught:
+            validate_observations(broken(), dataset_as_of=dt(8))
+        self.assertNotIn("private iterator detail", str(caught.exception))
+
+    def test_validate_observations_normalizes_iterator_construction_failures(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private iterator construction detail")
+
+        with self.assertRaisesRegex(
+            ResearchValidationError, "observations must be iterable"
+        ) as caught:
+            validate_observations(BrokenIterable(), dataset_as_of=dt(8))
+        self.assertNotIn("private iterator construction detail", str(caught.exception))
+
     def test_validate_observations_bounds_unbounded_iterables_during_consumption(self):
         consumed = []
 

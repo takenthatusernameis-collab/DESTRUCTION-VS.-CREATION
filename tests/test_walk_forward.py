@@ -1,6 +1,8 @@
 import json
+from itertools import count
 import tempfile
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from dataclasses import replace
@@ -50,6 +52,23 @@ class FixedStrategy:
 
 
 class WalkForwardTests(unittest.TestCase):
+    def test_walk_forward_bounds_observations_before_materializing_input(self):
+        consumed = []
+
+        def endless():
+            for index in count():
+                consumed.append(index)
+                yield obs(1, token=f"token-{index}")
+
+        with patch("paper_factory.research.MAX_RESEARCH_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(WalkForwardError, "observation budget"):
+                run_walk_forward(
+                    protocol=protocol(),
+                    observations=endless(),
+                    strategy_factory=lambda rows, fold: FixedStrategy(),
+                )
+        self.assertEqual(consumed, [0, 1, 2, 3])
+
 
     def test_resolved_observations_are_excluded_from_training_and_oos(self):
         fold = WalkForwardFold("fold-1", dt(2), dt(3), dt(4), timedelta(0))
