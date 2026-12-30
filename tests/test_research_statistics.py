@@ -98,9 +98,11 @@ class MultipleTestingTests(unittest.TestCase):
                 self.assertEqual(row.adjusted_p_value, D("0.10"))
                 self.assertTrue(row.reject_null)
 
-    def test_unknown_method_rejected(self):
-        with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
-            adjust_p_values({"a": D("0.1")}, method="sidak")
+    def test_unknown_or_unhashable_method_rejected(self):
+        for method in ("sidak", [], {}):
+            with self.subTest(method=method):
+                with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
+                    adjust_p_values({"a": D("0.1")}, method=method)
 
 
 class OOSRobustnessTests(unittest.TestCase):
