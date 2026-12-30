@@ -41,7 +41,9 @@ class PriceHistoryQuery:
             raise PriceHistoryError("token_id must be a non-empty outcome-token identifier")
         if sum(value is not None for value in (self.interval, self.start, self.as_of)) != 1:
             raise PriceHistoryError("provide exactly one of interval, start, or as_of")
-        if self.interval is not None and self.interval not in ALLOWED_INTERVALS:
+        if self.interval is not None and (
+            not isinstance(self.interval, str) or self.interval not in ALLOWED_INTERVALS
+        ):
             raise PriceHistoryError("unsupported price-history interval")
         if self.end is not None and self.start is None:
             raise PriceHistoryError("end requires start")
