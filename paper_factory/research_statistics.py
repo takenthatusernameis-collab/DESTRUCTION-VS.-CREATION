@@ -22,6 +22,8 @@ class ResearchStatisticsError(ValueError):
 # while preventing untrusted exponents from allocating enormous integers or contexts.
 MAX_EXACT_DECIMAL_SCALE = 100_000
 # Bound aggregate caller input before allocating exact Fractions or OOS arrays.
+MAX_HYPOTHESIS_ID_LENGTH = 4_096
+MAX_TOTAL_HYPOTHESIS_ID_CHARACTERS = 1_000_000
 MAX_STATISTICAL_OBSERVATIONS = 100_000
 MAX_TOTAL_EXACT_DECIMAL_DIGITS = 1_000_000
 
@@ -110,6 +112,7 @@ def adjust_p_values(
     seen: set[str] = set()
     rows: list[tuple[str, Decimal]] = []
     total_decimal_cost = _decimal_resource_cost(alpha)
+    total_hypothesis_id_characters = 0
     for pair in pairs:
         if len(rows) >= MAX_STATISTICAL_OBSERVATIONS:
             raise ResearchStatisticsError(
@@ -121,6 +124,11 @@ def adjust_p_values(
             raise ResearchStatisticsError("each p-value entry must be an ID/value pair") from exc
         if not isinstance(hypothesis_id, str) or not hypothesis_id.strip():
             raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
+        if len(hypothesis_id) > MAX_HYPOTHESIS_ID_LENGTH:
+            raise ResearchStatisticsError("hypothesis ID exceeds supported length budget")
+        total_hypothesis_id_characters += len(hypothesis_id)
+        if total_hypothesis_id_characters > MAX_TOTAL_HYPOTHESIS_ID_CHARACTERS:
+            raise ResearchStatisticsError("multiple-testing input exceeds aggregate hypothesis ID budget")
         if hypothesis_id in seen:
             raise ResearchStatisticsError("hypothesis IDs must be unique")
         seen.add(hypothesis_id)
