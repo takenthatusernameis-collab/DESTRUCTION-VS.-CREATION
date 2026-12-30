@@ -238,8 +238,20 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
                         factor *= Decimal(1) + value
                 loo.append(factor - Decimal(1))
         positive = sum(value > 0 for value in values)
-        positive_fraction = Decimal(positive) / Decimal(count)
-        mean = sum(values, Decimal(0)) / Decimal(count)
+        # Preserve the established 50-digit HALF_EVEN contract for repeating
+        # divisions, while allowing terminating divisions (notably halves)
+        # to retain the expanded precision needed by extreme exponent spans.
+        denominator = count
+        while denominator % 2 == 0:
+            denominator //= 2
+        while denominator % 5 == 0:
+            denominator //= 5
+        division_precision = precision if denominator == 1 else 50
+        with localcontext() as division_context:
+            division_context.prec = division_precision
+            division_context.rounding = ROUND_HALF_EVEN
+            positive_fraction = Decimal(positive) / Decimal(count)
+            mean = sum(values, Decimal(0)) / Decimal(count)
         loo_min = min(loo) if loo else None
         loo_max = max(loo) if loo else None
     return OOSRobustnessSummary(
