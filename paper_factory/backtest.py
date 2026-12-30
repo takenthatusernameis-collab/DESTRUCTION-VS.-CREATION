@@ -575,9 +575,21 @@ class BacktestResult:
         object.__setattr__(self, "unfilled_orders", tuple(
             freeze_string_mapping(item, "unfilled_orders") for item in self.unfilled_orders
         ))
-        object.__setattr__(self, "provenance", tuple(
+        provenance_snapshots = tuple(
             freeze_string_mapping(item, "provenance") for item in self.provenance
-        ))
+        )
+        provenance_pairs = {
+            (item.get("source"), item.get("source_hash"))
+            for item in provenance_snapshots
+        }
+        if any(
+            (settlement.source, settlement.source_hash) not in provenance_pairs
+            for settlement in settlement_snapshots
+        ):
+            raise BacktestError(
+                "settlement provenance does not match result provenance ledger"
+            )
+        object.__setattr__(self, "provenance", provenance_snapshots)
         object.__setattr__(self, "assumptions",
                            freeze_string_mapping(self.assumptions, "assumptions"))
         object.__setattr__(self, "settlements", tuple(settlement_snapshots))
