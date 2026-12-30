@@ -79,7 +79,10 @@ class DeterministicBacktestTests(unittest.TestCase):
     def test_run_backtest_revalidates_mutated_configuration(self):
         invalid_fields = (
             ("initial_cash", D("0")),
+            ("initial_cash", D("-1")),
             ("fee_rate", D("-0.01")),
+            ("fee_rate", D("1")),
+            ("slippage_rate", D("-0.01")),
             ("slippage_rate", D("1")),
             ("max_quote_age", timedelta(seconds=-1)),
             ("insufficient_liquidity_policy", "unbounded"),
@@ -90,13 +93,15 @@ class DeterministicBacktestTests(unittest.TestCase):
             with self.subTest(field=field, invalid_value=invalid_value):
                 corrupted = config()
                 object.__setattr__(corrupted, field, invalid_value)
+                strategy = FixedTarget({"yes": D("1")})
                 with self.assertRaises(BacktestError):
                     run_backtest(
                         manifest=manifest(),
                         observations=[observation(1)],
-                        strategy=FixedTarget({"yes": D("1")}),
+                        strategy=strategy,
                         config=corrupted,
                     )
+                self.assertEqual(strategy.contexts, [])
 
     def test_run_backtest_rejects_wrong_configuration_type(self):
         with self.assertRaisesRegex(BacktestError, "config must be a BacktestConfig"):
