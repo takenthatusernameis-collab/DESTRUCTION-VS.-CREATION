@@ -119,7 +119,8 @@ class BacktestConfig:
             raise BacktestError("fee_rate and slippage_rate must be below one")
         if not isinstance(self.max_quote_age, timedelta) or self.max_quote_age < timedelta(0):
             raise BacktestError("max_quote_age must be a nonnegative timedelta")
-        if self.insufficient_liquidity_policy not in {"reject", "partial"}:
+        if (not isinstance(self.insufficient_liquidity_policy, str)
+                or self.insufficient_liquidity_policy not in {"reject", "partial"}):
             raise BacktestError("insufficient_liquidity_policy must be reject or partial")
         if type(self.require_executable) is not bool:
             raise BacktestError("require_executable must be a boolean")
