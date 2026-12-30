@@ -2353,3 +2353,11 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - Exact Foundation run [#52645862245](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52645862245) on head `a70cdadca0c3ad5466890befb52baa27f0c162a56fa2b8c79f2e6eef04a13494` compiled successfully but failed two workflow assertions because the workflow contained the unauthorized 60-minute timeout while tests correctly expected no additional custom timeout. **391 tests ran; 2 failed.** The deterministic orchestration module's tests and audit CLI tests completed successfully in that run.
 - Corrective workflow change is now aligned with the existing no-new-timeout assertions. Exact-head Foundation CI must be rerun before claiming the branch is green.
 - Do not merge until the current PR head is independently verified, exact-head CI passes, and a complete authorized repository-wide Actions inventory proves no Gamma ingestion run is active/queued. Catalogue acceptance remains NOT_ESTABLISHED.
+
+
+## 2026-12-30 02:50 UTC — final timeout-policy reconciliation
+
+- The separate audit job must not introduce a custom timeout: `MASTER_PROMPT.md` explicitly protects timeout caps from change without authorization. The user has not authorized a new 60-minute cap. The audit job therefore relies on the hosted-runner platform limit; existing scan/job caps remain exactly 350/355 minutes.
+- A parallel branch update reintroduced `timeout-minutes: 60` after the previous correction, while the workflow tests expected no new cap. The latest Foundation run [#52645967154](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52645967154) compiled but failed two assertions because of this mismatch (391 tests, 2 failures). The current correction removes the extra timeout and keeps the existing tests aligned.
+- This is a policy correction, not a change to the audit design. The audit remains a separate job with `needs: ingest`, job-level `if: always()`, immutable primary artifact download, independent report upload and no added custom timeout.
+- Exact-head Foundation CI is required after this correction. Do not merge until the full repository-wide Actions inventory is available and proves no Gamma ingestion run is active/queued. Catalogue acceptance remains NOT_ESTABLISHED.
