@@ -257,7 +257,7 @@ def run_backtest(
     # Revalidate caller-supplied configuration at the simulation boundary.
     # Frozen dataclasses can be reconstructed from persistence or deliberately
     # mutated with object.__setattr__, bypassing __post_init__.
-    if type(config) is not BacktestConfig:
+    if not isinstance(config, BacktestConfig):
         raise BacktestError("config must be a BacktestConfig instance")
     try:
         config = BacktestConfig(
@@ -270,7 +270,7 @@ def run_backtest(
         )
     except BacktestError:
         raise
-    except (AttributeError, TypeError, ValueError) as exc:
+    except Exception as exc:
         raise BacktestError("config fields must satisfy BacktestConfig validation") from exc
 
     for name in ("experiment_id", "strategy_version", "dataset_id"):
