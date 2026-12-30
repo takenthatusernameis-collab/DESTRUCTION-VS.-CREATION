@@ -132,6 +132,28 @@ class MultipleTestingTests(unittest.TestCase):
             adjust_p_values([endless_pair()], method="holm")
         self.assertEqual(consumed, [0])
 
+    def test_oversized_hypothesis_identifier_is_rejected_before_retention(self):
+        with patch("paper_factory.research_statistics.MAX_HYPOTHESIS_ID_LENGTH", 8):
+            with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID.*length budget"):
+                adjust_p_values([("x" * 9, D("0.1"))], method="holm")
+
+    def test_aggregate_hypothesis_identifier_budget_is_enforced(self):
+        with patch("paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARACTERS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "aggregate hypothesis ID budget"):
+                adjust_p_values([("ab", D("0.1")), ("cde", D("0.2")), ("f", D("0.3"))], method="holm")
+
+    def test_hypothesis_identifier_budget_is_checked_while_iterating(self):
+        consumed = []
+        def oversized():
+            for value in ("ok", "x" * 9):
+                consumed.append(value)
+                yield (value, D("0.1"))
+
+        with patch("paper_factory.research_statistics.MAX_HYPOTHESIS_ID_LENGTH", 8):
+            with self.assertRaisesRegex(ResearchStatisticsError, "length budget"):
+                adjust_p_values(oversized(), method="holm")
+        self.assertEqual(consumed, ["ok", "x" * 9])
+
     def test_aggregate_decimal_budget_is_checked_before_fraction_expansion(self):
         with patch("paper_factory.research_statistics.MAX_TOTAL_EXACT_DECIMAL_DIGITS", 5):
             with self.assertRaisesRegex(ResearchStatisticsError, "aggregate decimal budget"):
