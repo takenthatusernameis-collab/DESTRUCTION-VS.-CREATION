@@ -146,6 +146,24 @@ class MultipleTestingTests(unittest.TestCase):
             adjust_p_values(broken(), method="holm")
         self.assertNotIn("private iterator detail", str(caught.exception))
 
+    def test_hypothesis_iterator_construction_failures_are_normalized(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private iterator-construction detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "p-value input must be iterable") as caught:
+            adjust_p_values(BrokenIterable(), method="holm")
+        self.assertNotIn("private iterator-construction detail", str(caught.exception))
+
+    def test_nested_pair_iterator_construction_failures_are_normalized(self):
+        class BrokenPair:
+            def __iter__(self):
+                raise RuntimeError("private pair-construction detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair") as caught:
+            adjust_p_values([BrokenPair()], method="holm")
+        self.assertNotIn("private pair-construction detail", str(caught.exception))
+
     def test_nested_hypothesis_pair_iterator_failures_are_normalized(self):
         def broken_pair():
             yield "candidate"
@@ -325,6 +343,15 @@ class OOSRobustnessTests(unittest.TestCase):
             summarize_oos_robustness([0.05])
         with self.assertRaisesRegex(ResearchStatisticsError, "below -100%"):
             summarize_oos_robustness([D("-1.01")])
+
+    def test_fold_iterator_construction_failures_are_normalized(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private fold-construction detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "OOS fold input must be iterable") as caught:
+            summarize_oos_robustness(BrokenIterable())
+        self.assertNotIn("private fold-construction detail", str(caught.exception))
 
     def test_fold_iterator_failures_are_normalized(self):
         def broken():
