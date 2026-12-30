@@ -88,15 +88,72 @@ class ResearchSplit:
     out_of_sample: tuple[HistoricalObservation, ...]
 
 
+def validate_manifest(manifest: ExperimentManifest) -> ExperimentManifest:
+    """Reconstruct a manifest through its full constructor contract.
+
+    Frozen dataclasses can be deserialized or mutated after construction;
+    callers must not treat the original __post_init__ as a trust boundary.
+    """
+    if type(manifest) is not ExperimentManifest:
+        raise ResearchValidationError("manifest must be an ExperimentManifest instance")
+    try:
+        return ExperimentManifest(
+            experiment_id=manifest.experiment_id,
+            hypothesis=manifest.hypothesis,
+            strategy_version=manifest.strategy_version,
+            dataset_id=manifest.dataset_id,
+            decision_cutoff=manifest.decision_cutoff,
+            oos_start=manifest.oos_start,
+            oos_end=manifest.oos_end,
+            embargo=manifest.embargo,
+            fee_rate=manifest.fee_rate,
+            slippage_rate=manifest.slippage_rate,
+        )
+    except ResearchValidationError:
+        raise
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise ResearchValidationError("manifest fields violate the experiment contract") from exc
+
+
 def validate_observations(
     observations: Iterable[HistoricalObservation], *, dataset_as_of: datetime
 ) -> tuple[HistoricalObservation, ...]:
-    """Validate chronology, identity uniqueness and point-in-time availability."""
-    if dataset_as_of.tzinfo is None or dataset_as_of.utcoffset() is None:
-        raise ResearchValidationError("dataset_as_of must be timezone-aware")
-    rows = tuple(observations)
-    if not rows:
+    """Reconstruct and validate chronology, identity and point-in-time availability."""
+    if (not isinstance(dataset_as_of, datetime) or dataset_as_of.tzinfo is None
+            or dataset_as_of.utcoffset() is None):
+        raise ResearchValidationError("dataset_as_of must be a timezone-aware datetime")
+    try:
+        supplied = tuple(observations)
+    except TypeError as exc:
+        raise ResearchValidationError("observations must be iterable") from exc
+    if not supplied:
         raise ResearchValidationError("dataset is empty")
+
+    rows_list: list[HistoricalObservation] = []
+    for row in supplied:
+        if type(row) is not HistoricalObservation:
+            raise ResearchValidationError(
+                "observations must contain HistoricalObservation instances"
+            )
+        try:
+            rows_list.append(HistoricalObservation(
+                market_id=row.market_id,
+                token_id=row.token_id,
+                observed_at=row.observed_at,
+                available_at=row.available_at,
+                price=row.price,
+                source=row.source,
+                source_hash=row.source_hash,
+                resolved=row.resolved,
+            ))
+        except ResearchValidationError:
+            raise
+        except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+            raise ResearchValidationError(
+                "observation fields violate the historical observation contract"
+            ) from exc
+
+    rows = tuple(rows_list)
     keys: set[tuple[str, str, datetime]] = set()
     previous: datetime | None = None
     for row in rows:
@@ -106,10 +163,6 @@ def validate_observations(
         keys.add(key)
         if row.available_at > dataset_as_of:
             raise ResearchValidationError("observation was not available at dataset_as_of")
-        # Revalidate the invariant at this boundary: reconstructed instances may
-        # bypass HistoricalObservation.__post_init__ during deserialization.
-        if row.available_at < row.observed_at:
-            raise ResearchValidationError("observation availability precedes observation")
         if previous is not None and row.observed_at < previous:
             raise ResearchValidationError("observations must be chronologically ordered")
         previous = row.observed_at
@@ -125,6 +178,7 @@ def chronological_split(
     available at that cutoff. OOS rows must be observed inside [oos_start,
     oos_end] and available no later than their own observation timestamp.
     """
+    manifest = validate_manifest(manifest)
     rows = validate_observations(observations, dataset_as_of=manifest.oos_end)
     embargo_start = manifest.decision_cutoff + manifest.embargo
     training = tuple(
