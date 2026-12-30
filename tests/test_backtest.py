@@ -843,5 +843,48 @@ class DeterministicBacktestTests(unittest.TestCase):
                     replace(valid, **changes)
 
 
+
+    def test_backtest_result_reconstructs_fifo_sell_accounting(self):
+        strategy = FixedTarget(
+            lambda context: {"yes": D("2")} if context.decision_at == dt(1)
+            else {"yes": D("1")}
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1, "0.5"), observation(2, "0.6")],
+            strategy=strategy,
+            config=config(fee_rate=D("0"), slippage_rate=D("0")),
+        )
+        self.assertEqual([fill.side for fill in result.fills], ["buy", "sell"])
+        self.assertEqual(result.fills[1].realized_pnl, D("0.1"))
+
+        forged_sell = replace(result.fills[1], realized_pnl=D("0.2"))
+        with self.assertRaisesRegex(
+            BacktestError, "fill realized_pnl does not match FIFO lot accounting"
+        ):
+            replace(
+                result,
+                fills=(result.fills[0], forged_sell),
+                realized_pnl=D("0.2"),
+                unrealized_pnl=D("0"),
+            )
+
+        # A later buy cannot retroactively fund an earlier sell, even when
+        # the final net inventory and aggregate cash still reconcile.
+        sell_first = replace(
+            result.fills[1], timestamp=dt(1), realized_pnl=D("0")
+        )
+        buy_later = replace(result.fills[0], timestamp=dt(2))
+        with self.assertRaisesRegex(
+            BacktestError, "sell fill exceeds prior FIFO inventory"
+        ):
+            replace(
+                result,
+                fills=(sell_first, buy_later),
+                realized_pnl=D("0"),
+                unrealized_pnl=D("0.2"),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
