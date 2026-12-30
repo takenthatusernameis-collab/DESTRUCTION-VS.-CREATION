@@ -135,6 +135,72 @@ class GammaAuditTests(unittest.TestCase):
             self.assertTrue(any("next cursor" in error or "receipt field next_cursor" in error
                                 for error in result["errors"]))
 
+    def test_adaptive_request_attempt_history_is_independently_validated(self):
+        mutations = [
+            (
+                "invalid safe-halving sequence",
+                lambda payload: payload.update({
+                    "request_attempts": [100, 40, 25],
+                    "size_limit_failures": 2,
+                }),
+                ("safe-halving", "final request attempt"),
+            ),
+            (
+                "failure count mismatch",
+                lambda payload: payload.update({
+                    "request_attempts": [100],
+                    "size_limit_failures": 1,
+                }),
+                ("size_limit_failures does not reconcile",),
+            ),
+            (
+                "unpaired telemetry fields",
+                lambda payload: payload.pop("request_attempts"),
+                ("fields must be supplied together",),
+            ),
+        ]
+        for label, change, expected_errors in mutations:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                def mutate(db):
+                    scan_id = "events:v1:closed=0:limit=100"
+                    row = db.execute(
+                        "SELECT receipt_json FROM gamma_pages WHERE scan_id=?",
+                        (scan_id,),
+                    ).fetchone()
+                    payload = json.loads(row[0])
+                    change(payload)
+                    db.execute(
+                        "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                        (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+                    )
+                snapshot, manifest = make_snapshot(Path(tmp), mutate)
+                result = audit_gamma_database(snapshot, manifest_path=manifest)
+                self.assertFalse(result["accepted"])
+                self.assertTrue(
+                    any(any(expected in error for expected in expected_errors)
+                        for error in result["errors"]),
+                    result["errors"],
+                )
+
+    def test_legacy_receipts_without_attempt_history_remain_auditable(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?",
+                (scan_id,),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload.pop("request_attempts", None)
+            payload.pop("size_limit_failures", None)
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertTrue(result["accepted"], result["errors"])
+
     def test_incomplete_partition_is_rejected(self):
         def mutate(db):
             row = db.execute(
@@ -450,6 +516,77 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(snapshot.read_bytes(), snapshot_before)
             self.assertEqual(manifest.read_bytes(), corrupted_manifest)
 
+
+
+    def test_valid_adaptive_attempt_history_is_accepted(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            receipt = json.loads(row[0])
+            receipt["request_limit"] = 25
+            receipt["request_attempts"] = [100, 50, 25]
+            receipt["size_limit_failures"] = 2
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(receipt, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+
+            row = db.execute(
+                "SELECT checkpoint_json FROM gamma_scans WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            checkpoint = json.loads(row[0])
+            checkpoint["effective_page_size"] = 25
+            db.execute(
+                "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
+                (json.dumps(checkpoint, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertTrue(result["accepted"], result["errors"])
+
+    def test_receipt_adaptive_attempt_history_must_follow_safe_halving(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["request_attempts"] = [100, 40, 25]
+            payload["size_limit_failures"] = 2
+            payload["request_limit"] = 25
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("do not follow safe halving" in error
+                                for error in result["partitions"][0]["errors"]))
+
+    def test_receipt_attempt_history_fields_must_be_paired(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload.pop("size_limit_failures", None)
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("fields must be supplied together" in error
+                                for error in result["partitions"][0]["errors"]))
 
 
 if __name__ == "__main__":
