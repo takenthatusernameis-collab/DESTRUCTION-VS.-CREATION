@@ -119,7 +119,7 @@ class OOSRobustnessTests(unittest.TestCase):
     def test_all_diagnostics_are_independent_of_process_decimal_context(self):
         returns = [
             D("0.12345678901234567890123456789"),
-            D("0.00000000000000000000000000001"),
+            D("-0.00000000000000000000000000001"),
         ]
         expected = summarize_oos_robustness(returns)
         with localcontext() as context:
@@ -130,7 +130,7 @@ class OOSRobustnessTests(unittest.TestCase):
         self.assertEqual(actual, expected)
         self.assertEqual(
             actual.mean_fold_return,
-            D("0.06172839450617283945061728395"),
+            D("0.06172839450617283945061728394"),
         )
         self.assertEqual(
             actual.median_fold_return,
@@ -139,7 +139,7 @@ class OOSRobustnessTests(unittest.TestCase):
         self.assertEqual(actual.positive_fold_fraction, D("0.5"))
         self.assertEqual(
             actual.compounded_return,
-            D("0.1234567890123456789012345679012345678901234567890123456789"),
+            D("0.1234567890123456789012345678787654321098765432109876543211"),
         )
 
     def test_single_fold_has_no_leave_one_out_diagnostic(self):
