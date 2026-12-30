@@ -489,7 +489,7 @@ class GammaDiscoveryAdapter:
                 "protocol_version": protocol_version,
                 "closed": closed,
                 "pages": state.pages_completed,
-                "page_hash_count": state.pages_completed,
+                "page_hash_count": len(state.page_hashes),
                 "records": state.records_seen,
                 "duplicates": state.duplicate_records,
                 "rejected": state.rejected_records,
@@ -535,7 +535,7 @@ class GammaDiscoveryAdapter:
             "page_size": self.page_size,
             "effective_page_size": state.effective_page_size or self.page_size,
             "starting_pages": state.pages_completed,
-            "starting_page_hash_count": state.pages_completed,
+            "starting_page_hash_count": len(state.page_hashes),
             "starting_records": state.records_seen,
             "starting_duplicates": state.duplicate_records,
             "starting_rejected": state.rejected_records,
@@ -658,7 +658,8 @@ class GammaDiscoveryAdapter:
             records, rejected, duplicate_count = [], [], 0
             for item_index, item in enumerate(items):
                 try:
-                    record = (EventIdentity.from_payload(item) if collection == "events"
+                    record = (EventIdentity.from_payload(item, requested_version=protocol_version)
+                              if collection == "events"
                               else MarketIdentity.from_payload(item, requested_version=protocol_version))
                 except (GammaDiscoveryError, TypeError, ValueError) as exc:
                     rejected.append(GammaRejectedRecord(
@@ -693,14 +694,10 @@ class GammaDiscoveryAdapter:
             if next_cursor is not None:
                 cursor_history.add(next_cursor)
             new_state = GammaCheckpoint(
-                collection=collection, protocol_version=protocol_version,
-                closed=closed, page_size=self.page_size, after_cursor=next_cursor,
-                pages_completed=state.pages_completed + 1, records_seen=len(seen),
-                duplicate_records=state.duplicate_records + duplicate_count,
-                seen_fingerprints=tuple(seen.items()),
-                page_hashes=state.page_hashes + (page_hash,),
-                cursor_history=tuple(sorted(cursor_history)),
-                complete=complete,
+                collection, protocol_version, closed, self.page_size, next_cursor,
+                state.pages_completed + 1, len(seen), state.duplicate_records + duplicate_count,
+                tuple(seen.items()), state.page_hashes + (page_hash,),
+                tuple(sorted(cursor_history)), complete,
                 rejected_records=state.rejected_records + len(rejected),
                 effective_page_size=effective_page_size,
             )
@@ -788,7 +785,7 @@ class GammaDiscoveryAdapter:
                     "protocol_version": protocol_version,
                     "closed": closed,
                     "pages": new_state.pages_completed,
-                    "page_hash_count": new_state.pages_completed,
+                    "page_hash_count": len(new_state.page_hashes),
                     "records": new_state.records_seen,
                     "duplicates": new_state.duplicate_records,
                     "rejected": new_state.rejected_records,
