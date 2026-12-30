@@ -156,6 +156,23 @@ class OOSRobustnessTests(unittest.TestCase):
         self.assertEqual(actual.mean_fold_return, expected_mean)
         self.assertEqual(actual.compounded_return, expected_compounded)
 
+    def test_extreme_fold_exponent_spread_preserves_small_terms(self):
+        returns = [D("1E+100"), D("1E-100")]
+        with localcontext() as context:
+            context.prec = 300
+            expected_mean = sum(returns, D(0)) / D(2)
+            expected_compounded = (D(1) + returns[0]) * (D(1) + returns[1]) - D(1)
+
+        with localcontext() as context:
+            context.prec = 3
+            context.rounding = ROUND_DOWN
+            actual = summarize_oos_robustness(returns)
+
+        self.assertEqual(actual.mean_fold_return, expected_mean)
+        self.assertEqual(actual.compounded_return, expected_compounded)
+        self.assertEqual(actual.leave_one_fold_out_min_compounded_return, D("1E-100"))
+        self.assertEqual(actual.leave_one_fold_out_max_compounded_return, D("1E+100"))
+
     def test_single_fold_has_no_leave_one_out_diagnostic(self):
         result = summarize_oos_robustness([D("0.05")])
         self.assertIsNone(result.leave_one_fold_out_min_compounded_return)
