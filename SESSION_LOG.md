@@ -3128,3 +3128,13 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - The earlier stale PR #70 was closed as superseded by #73 after the independent delayed-resolution visibility fix advanced main. No scanner paths or workflow controls were changed.
 - Gamma run [#52732513057](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52732513057) remained `in_progress` on its original head at the latest check; it was not dispatched, rerun or cancelled. Issue #11 remains open; catalogue acceptance is NOT_ESTABLISHED; CLOB integration and paper exposure remain disabled.
 - **Next action:** continue the existing Gamma run to terminal and independently inspect its snapshot/artifacts/audit. Separately, retain PR #71's remaining post-resolution-observation regression work for reconciliation against current main; do not merge its stale branch wholesale.
+
+
+## 2026-12-30 18:49 UTC — fail closed on post-resolution market-data timestamps
+
+- **Starting main SHA:** `2cdf0cc2c821aedd64082d177f5be9f1ca9ae67a1b1ed8a7ff76b2bccda7337f`. **Selected acceptance gap:** the current backtest exposed observations whose event timestamp was at or after actual resolution whenever the resolution record itself arrived later. The previous PR #71 stated a rejection requirement but did not implement it; its branch failed CI and was closed. A subsequent regression clarified that valid pre-resolution observations arriving late must remain visible, because hiding them before resolution information is available would leak the future.
+- **Correction:** reject observation and quote event timestamps at or after the token's actual `resolved_at`; do not reject a valid pre-resolution observation solely because its `available_at` is later than resolution.
+- **Regression coverage:** post-resolution observations and quotes are rejected at the exact resolution boundary and after it; a valid pre-resolution observation with delayed availability remains accepted and visible at its actual availability time.
+- **Scope:** backtest input validation, focused tests, README and append-only handoff. No Gamma scanner/parser paths, workflow schedules, ingestion runs, venue access, CLOB integration or paper exposure changed.
+- **Verification:** current-main Foundation CI passed compilation and **426 tests** on `2cdf0cc2c821aedd64082d177f5be9f1ca9ae67a1b1ed8a7ff76b2bccda7337f`. This new source/test change requires a fresh exact-head Foundation run.
+- **Next action:** inspect exact-head CI and test count. Continue observing Gamma run [#52732513057](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52732513057); do not edit scanner paths or alter its run.

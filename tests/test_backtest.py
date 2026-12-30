@@ -193,16 +193,19 @@ class DeterministicBacktestTests(unittest.TestCase):
             manifest=manifest(),
             observations=[
                 observation(1, "0.5"),
-                observation(3, "0.9"),
+                replace(
+                    observation(1, "0.9"),
+                    observed_at=dt(1, 12),
+                    available_at=dt(3),
+                ),
                 observation(3, "0.6", token="no"),
             ],
             strategy=strategy, config=config(),
             resolutions=[resolution(2, available_day=4)],
         )
         day_three = next(c for c in strategy.contexts if c.decision_at == dt(3))
-        # The resolution event occurred on day 2, but its record is not
-        # available until day 4. Hiding this day-3 mark would leak future
-        # resolution knowledge through missing strategy-visible data.
+        # This mark was observed before resolution but arrived late. Its
+        # event time remains valid, and availability time remains point-in-time.
         self.assertIn("yes", day_three.latest_by_token)
         self.assertEqual(day_three.latest_by_token["yes"].price, D("0.9"))
         self.assertIn(observation(3, "0.9"), day_three.observations)
@@ -240,6 +243,31 @@ class DeterministicBacktestTests(unittest.TestCase):
                 strategy=FixedTarget({"yes": D("1")}),
                 config=config(),
             )
+
+    def test_post_resolution_observations_are_rejected(self):
+        for observed_day in (2, 3):
+            with self.subTest(observed_day=observed_day):
+                with self.assertRaisesRegex(BacktestError, "observation observed_at must precede resolved_at"):
+                    run_backtest(
+                        manifest=manifest(),
+                        observations=[observation(1), observation(observed_day)],
+                        strategy=FixedTarget({}),
+                        config=config(),
+                        resolutions=[resolution(2, available_day=4)],
+                    )
+
+    def test_post_resolution_execution_quotes_are_rejected(self):
+        for observed_day in (2, 3):
+            with self.subTest(observed_day=observed_day):
+                with self.assertRaisesRegex(BacktestError, "execution quote observed_at must precede resolved_at"):
+                    run_backtest(
+                        manifest=manifest(),
+                        observations=[observation(1)],
+                        strategy=FixedTarget({}),
+                        config=config(),
+                        quotes=[quote(observed_day)],
+                        resolutions=[resolution(2, available_day=4)],
+                    )
 
     def test_resolution_information_cannot_precede_actual_resolution(self):
         with self.assertRaisesRegex(BacktestError, "cannot precede resolved_at"):

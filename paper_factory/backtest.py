@@ -294,6 +294,15 @@ def run_backtest(
     resolution_rows = tuple(sorted(
         resolution_rows, key=lambda r: (r.available_at, r.resolved_at, r.token_id)
     ))
+    resolution_by_token = {item.token_id: item for item in resolution_rows}
+    for row in rows:
+        resolution = resolution_by_token.get(row.token_id)
+        if resolution is not None and row.observed_at >= resolution.resolved_at:
+            raise BacktestError("observation observed_at must precede resolved_at")
+    for quote in quote_rows:
+        resolution = resolution_by_token.get(quote.token_id)
+        if resolution is not None and quote.observed_at >= resolution.resolved_at:
+            raise BacktestError("execution quote observed_at must precede resolved_at")
 
     decision_times = {row.available_at for row in rows}
     timeline = sorted(
