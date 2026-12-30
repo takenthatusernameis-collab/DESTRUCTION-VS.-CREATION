@@ -120,6 +120,33 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(actual.folds[0].fold_id, "fold-1")
         self.assertEqual(frozen.folds[0].fold_id, "fold-1")
 
+    def test_strategy_factory_cannot_mutate_caller_owned_execution_inputs(self):
+        quote = __import__("paper_factory.backtest", fromlist=["ExecutionQuote"]).ExecutionQuote(
+            "m1", "yes", dt(2), dt(2), D("0.4"), D("0.5"),
+            D("10"), D("10"), "fixture", "quote-1",
+        )
+        resolution = Resolution(
+            "m1", "yes", dt(10), dt(10), D("1"), "r1", "fixture", "resolution-1",
+        )
+        config = BacktestConfig(D("100"), D("0.01"), D("0.02"))
+        def mutate_caller_inputs(_training, _fold):
+            object.__setattr__(quote, "ask", D("0.99"))
+            object.__setattr__(resolution, "resolved_at", dt(1))
+            object.__setattr__(config, "fee_rate", D("0.5"))
+            return FixedStrategy()
+
+        result = run_walk_forward(
+            protocol=protocol(),
+            observations=[obs(1), obs(2)],
+            strategy_factory=mutate_caller_inputs,
+            backtest_config=config,
+            quotes=[quote],
+            resolutions=[resolution],
+        )
+        backtest = result.folds[0].as_dict()["backtest"]
+        self.assertEqual(backtest["fills"][0]["price"], "0.5")
+        self.assertEqual(backtest["assumptions"]["fee_rate"], "0.01")
+
     def test_strategy_factory_cannot_mutate_rows_reused_by_later_folds(self):
         folds = (
             WalkForwardFold("fold-1", dt(1), dt(2), dt(3)),
