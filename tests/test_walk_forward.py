@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -76,6 +77,30 @@ class WalkForwardTests(unittest.TestCase):
                 strategy_factory=lambda rows, fold: FixedStrategy(),
             )
 
+    def test_post_resolution_training_rows_are_excluded_from_fit(self):
+        fold = WalkForwardFold("fold-1", dt(2), dt(3), dt(4), timedelta(0))
+        seen = []
+        class NoOpStrategy:
+            def decide(self, context):
+                return {}
+        def fit(training, fold):
+            seen.extend(training)
+            return NoOpStrategy()
+        result = run_walk_forward(
+            protocol=protocol(folds=(fold,), min_training_observations=2),
+            observations=[
+                obs(1), obs(2, "0.9"), obs(2, "0.4", token="no"), obs(3, "0.3", token="no"),
+            ],
+            strategy_factory=fit,
+            resolutions=[Resolution(
+                "m1", "yes", dt(2), dt(5), D("1"), "training-resolution",
+                "fixture", "resolution-training",
+            )],
+        )
+        self.assertEqual([(row.token_id, row.observed_at) for row in seen],
+                         [("yes", dt(1)), ("no", dt(2))])
+        self.assertEqual(result.folds[0].training_observations, 2)
+
     def test_late_arriving_oos_row_is_not_visible_until_available(self):
         decision_times = []
         class ObserveStrategy:
@@ -89,30 +114,43 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(decision_times, [dt(3)])
         self.assertEqual(result.folds[0].oos_late_arrivals, 1)
 
-    def test_resolution_before_oos_window_rejects_post_resolution_oos_observation(self):
-        class CountStrategy:
-            def __init__(self):
-                self.calls = 0
-            def decide(self, context):
-                self.calls += 1
-                return {"yes": D("1")}
+    def test_resolution_before_oos_window_excludes_post_resolution_oos_observations(self):
+        training_row = replace(
+            obs(1), observed_at=dt(1) - timedelta(hours=1),
+            available_at=dt(1) - timedelta(hours=1),
+        )
         strategies = []
         def fit(rows, fold):
-            strategy = CountStrategy()
-            strategies.append(strategy)
-            return strategy
-        with self.assertRaisesRegex(BacktestError, "observation observed_at must precede resolved_at"):
+            strategies.append(rows)
+            return FixedStrategy()
+        with self.assertRaisesRegex(
+            WalkForwardError, "insufficient OOS observations after excluding post-resolution rows"
+        ):
             run_walk_forward(
-                protocol=protocol(), observations=[obs(1), obs(2)],
+                protocol=protocol(), observations=[training_row, obs(2)],
                 strategy_factory=fit,
-                resolutions=[Resolution("m1", "yes", dt(1), dt(1), D("0"), "resolved-before-oos", "fixture", "resolution-pre")],
+                resolutions=[Resolution(
+                    "m1", "yes", dt(1), dt(1), D("0"),
+                    "resolved-before-oos", "fixture", "resolution-pre",
+                )],
             )
-        self.assertEqual(strategies[0].calls, 0)
+        self.assertEqual(strategies, [])
 
-    def test_resolution_unavailable_after_oos_cutoff_cannot_extend_or_settle_fold(self):
+    def test_resolution_unavailable_after_oos_cutoff_still_locks_execution_without_settling(self):
+        class SellOnLastDecision:
+            def decide(self, context):
+                if context.decision_at == dt(2):
+                    return {"yes": D("1")}
+                if context.decision_at == dt(3):
+                    return {"yes": D("0")}
+                return {}
         result = run_walk_forward(
-            protocol=protocol(), observations=[obs(1), obs(2), obs(3)],
-            strategy_factory=lambda rows, fold: FixedStrategy(),
+            protocol=protocol(),
+            observations=[
+                obs(1), obs(2), obs(3, "0.9"),
+                obs(3, "0.4", token="no"),
+            ],
+            strategy_factory=lambda rows, fold: SellOnLastDecision(),
             resolutions=[Resolution(
                 "m1", "yes", dt(3), dt(4), D("1"), "late-resolution",
                 "fixture", "resolution-late",
@@ -122,6 +160,8 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(backtest["equity_curve"][-1]["timestamp"], dt(3).isoformat())
         self.assertEqual(backtest["settled_inventory"], {})
         self.assertEqual(backtest["unresolved_inventory"], {"yes": "1"})
+        self.assertEqual(backtest["unfilled_orders"][0]["reason"], "market_resolved")
+        self.assertEqual(backtest["fills"][0]["side"], "buy")
 
     def test_insufficient_oos_history_fails_closed(self):
         with self.assertRaisesRegex(WalkForwardError, "insufficient OOS"):
