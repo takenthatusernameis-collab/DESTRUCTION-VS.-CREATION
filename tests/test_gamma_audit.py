@@ -276,7 +276,9 @@ class GammaAuditTests(unittest.TestCase):
                 "SELECT checkpoint_json FROM gamma_scans WHERE scan_id=?", (scan_id,)
             ).fetchone()
             payload = json.loads(row[0])
-            payload["seen_fingerprints"][0][1] = "0" * 64
+            # Schema-v4 compact heads contain scalar counters only. Tampering
+            # with records_seen must disagree with independently parsed pages.
+            payload["records_seen"] += 1
             db.execute(
                 "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
                 (json.dumps(payload, sort_keys=True, separators=(",", ":")), scan_id),
@@ -285,7 +287,7 @@ class GammaAuditTests(unittest.TestCase):
             snapshot, manifest = make_snapshot(Path(tmp), mutate)
             result = audit_gamma_database(snapshot, manifest_path=manifest)
             self.assertFalse(result["accepted"])
-            self.assertTrue(any("fingerprints differ from checkpoint" in error
+            self.assertTrue(any("records_seen" in error
                                 for error in result["errors"]))
 
     def test_partition_primary_key_tampering_is_rejected(self):
@@ -459,14 +461,15 @@ class GammaAuditTests(unittest.TestCase):
                 (scan_id,),
             ).fetchone()
             checkpoint = json.loads(row[0])
+            # Preserve the exact schema-v4 compact-head field set; the
+            # absence of page rows must be diagnosed as missing source evidence.
+            for field in ("seen_fingerprints", "page_hashes", "cursor_history"):
+                checkpoint.pop(field, None)
             checkpoint.update({
                 "after_cursor": None,
                 "pages_completed": 0,
                 "records_seen": 0,
                 "duplicate_records": 0,
-                "seen_fingerprints": [],
-                "page_hashes": [],
-                "cursor_history": [],
                 "complete": True,
                 "rejected_records": 0,
                 "effective_page_size": 100,
