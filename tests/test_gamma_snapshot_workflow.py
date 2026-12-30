@@ -84,7 +84,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("if: ${{ always() && needs.ingest.outputs.primary_artifact_id != '' }}", audit)
         self.assertIn("timeout-minutes: 60", audit)
         self.assertIn("actions/download-artifact@v6", audit)
-        self.assertIn("polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}", audit)
+        self.assertIn("artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}", audit)
         self.assertIn("path: runtime/artifacts", audit)
         self.assertIn("--database runtime/artifacts/polymarket-gamma-snapshot.sqlite", audit)
         self.assertIn("--manifest runtime/artifacts/polymarket-gamma-snapshot-manifest.json", audit)
