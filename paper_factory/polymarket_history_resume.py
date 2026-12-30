@@ -149,13 +149,41 @@ class PriceHistoryCheckpointStore:
 
         Returns False only for an exact retry of an already committed page.
         """
-        run_id = self._ensure_run(query)
+        if not isinstance(query, PriceHistoryQuery):
+            raise PriceHistoryCheckpointError("query must be a validated PriceHistoryQuery")
         if (type(page_index) is not int or page_index < 0
+                or not isinstance(response_sha256, str)
                 or len(response_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in response_sha256)
-                or retrieved_at.tzinfo is None
+                or not isinstance(retrieved_at, datetime)
+                or retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None
+                or (cursor_in is not None and (not isinstance(cursor_in, str) or not cursor_in))
                 or (cursor_out is not None and (not isinstance(cursor_out, str) or not cursor_out))):
             raise PriceHistoryCheckpointError("invalid page provenance")
+        if not isinstance(points, (tuple, list)):
+            raise PriceHistoryCheckpointError("page observations must be a tuple or list")
+        page_points = tuple(points)
+        for point in page_points:
+            if (not isinstance(point, PriceHistoryPoint)
+                    or not isinstance(point.token_id, str) or not point.token_id.strip()
+                    or type(point.timestamp) is not int or point.timestamp <= 0
+                    or not isinstance(point.price, Decimal) or not point.price.is_finite()
+                    or not Decimal("0") <= point.price <= Decimal("1")
+                    or type(point.resolution_seconds) is not int or point.resolution_seconds <= 0
+                    or not isinstance(point.retrieved_at, datetime)
+                    or point.retrieved_at.tzinfo is None or point.retrieved_at.utcoffset() is None
+                    or point.retrieved_at.isoformat() != retrieved_at.isoformat()
+                    or not isinstance(point.response_sha256, str)
+                    or len(point.response_sha256) != 64
+                    or any(c not in "0123456789abcdef" for c in point.response_sha256)
+                    or type(point.page_index) is not int or point.page_index < 0
+                    or point.token_id != query.token_id
+                    or point.page_index != page_index
+                    or point.response_sha256 != response_sha256):
+                raise PriceHistoryCheckpointError(
+                    "page observations violate identity/provenance/schema"
+                )
+        run_id = self._ensure_run(query)
         with closing(self._connect()) as db:
             try:
                 db.execute("BEGIN IMMEDIATE")
@@ -171,7 +199,7 @@ class PriceHistoryCheckpointStore:
                         (run_id, page_index),
                     ).fetchall()
                     expected = [(p.timestamp,str(p.price),p.resolution_seconds,p.retrieved_at.isoformat(),
-                                 p.response_sha256,p.page_index) for p in points]
+                                 p.response_sha256,p.page_index) for p in page_points]
                     actual = [tuple(row) for row in stored]
                     same = (
                         existing["cursor_in"] == cursor_in
@@ -193,16 +221,9 @@ class PriceHistoryCheckpointStore:
                     raise PriceHistoryCheckpointError("cursor loop detected across restart")
                 previous = run["last_timestamp"]
                 seen = set()
-                for point in points:
-                    if (not isinstance(point, PriceHistoryPoint)
-                            or point.token_id != query.token_id
-                            or point.page_index != page_index
-                            or point.response_sha256 != response_sha256
-                            or point.retrieved_at != retrieved_at
-                            or point.timestamp in seen
-                            or (previous is not None and point.timestamp <= previous)
-                            or not point.price.is_finite()
-                            or not Decimal("0") <= point.price <= Decimal("1")):
+                for point in page_points:
+                    if (point.timestamp in seen
+                            or (previous is not None and point.timestamp <= previous)):
                         raise PriceHistoryCheckpointError("page observations violate identity/provenance/order")
                     seen.add(point.timestamp)
                     previous = point.timestamp
@@ -214,15 +235,15 @@ class PriceHistoryCheckpointStore:
                 db.executemany(
                     "INSERT INTO history_points VALUES(?,?,?,?,?,?,?)",
                     [(run_id,p.timestamp,str(p.price),p.resolution_seconds,p.retrieved_at.isoformat(),
-                      p.response_sha256,p.page_index) for p in points],
+                      p.response_sha256,p.page_index) for p in page_points],
                 )
                 if cursor_out is not None:
                     chain.append(cursor_out)
-                count = run["point_count"] + len(points)
+                count = run["point_count"] + len(page_points)
                 first = run["first_timestamp"]
-                if first is None and points:
-                    first = points[0].timestamp
-                last = points[-1].timestamp if points else run["last_timestamp"]
+                if first is None and page_points:
+                    first = page_points[0].timestamp
+                last = page_points[-1].timestamp if page_points else run["last_timestamp"]
                 db.execute(
                     "UPDATE history_runs SET status=?,next_cursor=?,cursor_chain_json=?,page_count=?,"
                     "point_count=?,first_timestamp=?,last_timestamp=?,updated_at=? WHERE run_id=?",

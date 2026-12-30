@@ -1,12 +1,15 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 
-from paper_factory.polymarket_history import PriceHistoryQuery
+from paper_factory.polymarket_history import PriceHistoryPoint, PriceHistoryQuery
 from paper_factory.polymarket_history_store import PriceHistoryDatasetStore
 from paper_factory.polymarket_history_resume import (
-    PriceHistoryCheckpointStore, ResumablePolymarketPriceHistoryClient,
+    PriceHistoryCheckpointError, PriceHistoryCheckpointStore,
+    ResumablePolymarketPriceHistoryClient,
 )
 
 
@@ -75,6 +78,55 @@ class ResumableHistoryTests(unittest.TestCase):
         self.assertEqual(result.coverage.cursor_chain,("opaque+/next==",))
         self.assertEqual(len(self.datasets.load_points(result.dataset_id)),2)
         self.assertEqual(self.checkpoints.integrity_check(),"ok")
+
+    def _checkpoint_point(self, **overrides):
+        values = {
+            "token_id": self.query.token_id,
+            "timestamp": 100,
+            "price": Decimal("0.4"),
+            "resolution_seconds": 60,
+            "retrieved_at": datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc),
+            "response_sha256": "a" * 64,
+            "page_index": 0,
+        }
+        values.update(overrides)
+        return PriceHistoryPoint(**values)
+
+    def test_append_page_rejects_malformed_point_scalars_at_trust_boundary(self):
+        malformed = (
+            {"timestamp": True},
+            {"timestamp": 100.0},
+            {"resolution_seconds": True},
+            {"resolution_seconds": 0},
+            {"resolution_seconds": -1},
+            {"price": 0.4},
+            {"price": "0.4"},
+        )
+        retrieved_at = datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc)
+        for index, fields in enumerate(malformed):
+            with self.subTest(fields=fields):
+                point = self._checkpoint_point()
+                for name, value in fields.items():
+                    object.__setattr__(point, name, value)
+                with self.assertRaises(PriceHistoryCheckpointError):
+                    self.checkpoints.append_page(
+                        self.query, page_index=0, cursor_in=None, cursor_out=None,
+                        response_sha256="a" * 64, retrieved_at=retrieved_at,
+                        points=(point,),
+                    )
+                self.assertEqual(self.checkpoints.snapshot(self.query)["page_count"], 0)
+
+    def test_append_page_rejects_mutated_point_provenance(self):
+        retrieved_at = datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc)
+        point = self._checkpoint_point()
+        object.__setattr__(point, "retrieved_at", datetime(2026, 12, 30, 21, 0))
+        with self.assertRaisesRegex(PriceHistoryCheckpointError, "identity/provenance/schema"):
+            self.checkpoints.append_page(
+                self.query, page_index=0, cursor_in=None, cursor_out=None,
+                response_sha256="a" * 64, retrieved_at=retrieved_at,
+                points=(point,),
+            )
+        self.assertEqual(self.checkpoints.snapshot(self.query)["page_count"], 0)
 
     def test_query_identity_is_separate_and_immutable_per_run(self):
         one = self.checkpoints.snapshot(self.query)
