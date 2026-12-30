@@ -269,9 +269,12 @@ class GammaDiscoveryStore:
                 raise GammaStoreError(
                     f"compact checkpoint page {expected_page} request-limit history is invalid"
                 )
-            if expected_page > 1 and attempts[0] != previous_request_limit:
+            expected_first_limit = previous_request_limit
+            while expected_first_limit > attempts[0] and expected_first_limit > 1:
+                expected_first_limit = max(1, expected_first_limit // 2)
+            if attempts[0] != expected_first_limit:
                 raise GammaStoreError(
-                    f"compact checkpoint page {expected_page} request attempts do not continue prior effective limit"
+                    f"compact checkpoint page {expected_page} request attempts do not follow safe halving from prior effective limit"
                 )
             previous_request_limit = request_limit
             if receipt.get("item_count", -1) > request_limit:
@@ -319,9 +322,12 @@ class GammaDiscoveryStore:
         expected_effective_limit = (
             head.page_size if head.effective_page_size is None else head.effective_page_size
         )
-        if pages and last_request_limit != expected_effective_limit:
+        expected_persisted_limit = last_request_limit
+        while expected_persisted_limit > expected_effective_limit and expected_persisted_limit > 1:
+            expected_persisted_limit = max(1, expected_persisted_limit // 2)
+        if expected_persisted_limit != expected_effective_limit:
             raise GammaStoreError(
-                "compact checkpoint effective page size differs from final page receipt"
+                "compact checkpoint effective page size is not a safe persisted reduction from final page receipt"
             )
 
         if head.collection == "events":
