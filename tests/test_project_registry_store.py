@@ -177,7 +177,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             }
             self.assertEqual(tables, {"sentinel"})
             self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 999)
-            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "wal")
         finally:
             connection.close()
         self.assertFalse(snapshot.exists())
