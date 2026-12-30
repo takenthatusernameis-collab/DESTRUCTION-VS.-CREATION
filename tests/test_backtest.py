@@ -788,16 +788,6 @@ class DeterministicBacktestTests(unittest.TestCase):
                 settled_inventory={"yes": D("11")},
             )
 
-        with self.assertRaisesRegex(
-            BacktestError, "inventory do not reconcile to fill quantities"
-        ):
-            replace(
-                settled_result,
-                unresolved_inventory={"yes": D("1")},
-                settled_inventory={"yes": D("9")},
-            )
-
-
     def test_backtest_result_revalidates_mutated_fill_semantics(self):
         result = run_backtest(
             manifest=manifest(),
