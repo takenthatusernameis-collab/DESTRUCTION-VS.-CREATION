@@ -67,6 +67,13 @@ class PriceHistoryQueryTests(unittest.TestCase):
         with self.assertRaisesRegex(PriceHistoryError, "15 days"):
             PriceHistoryQuery("123", start=1, end=1 + 15 * 86400 + 1)
 
+    def test_rejects_non_string_and_unhashable_interval_values(self):
+        for interval in (["1d"], {"interval": "1d"}, 1):
+            with self.subTest(interval=interval), self.assertRaisesRegex(
+                PriceHistoryError, "unsupported price-history interval"
+            ):
+                PriceHistoryQuery("123", interval=interval)
+
     def test_cursor_is_passed_unchanged_and_v1_offset_is_never_used(self):
         query = PriceHistoryQuery("123", interval="1d")
         params = query.params("opaque+/cursor==")
