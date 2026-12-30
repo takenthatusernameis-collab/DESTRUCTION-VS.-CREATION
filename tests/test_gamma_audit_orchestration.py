@@ -65,6 +65,24 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
         self.assertIn("injected report upload failure", result.report_upload_error)
         self.assertEqual(result.report_sha256, hashlib.sha256(report.content).hexdigest())
 
+    def test_audit_exception_preserves_primary_and_skips_report_upload(self):
+        artifact = primary_artifact()
+
+        def fail_audit(_receipt):
+            raise RuntimeError("injected audit failure")
+
+        result = execute_gamma_audit_job(
+            scan_conclusion="failure",
+            primary_artifact=artifact,
+            audit=fail_audit,
+            upload_report=lambda _content: self.fail("report upload must not run"),
+        )
+
+        self.assertTrue(result.primary_artifact_preserved)
+        self.assertEqual(result.audit_status, "failure")
+        self.assertEqual(result.report_upload_status, "not_attempted")
+        self.assertIn("injected audit failure", result.audit_error)
+
     def test_cancellation_after_primary_preservation_keeps_primary_outcome_separate(self):
         artifact = primary_artifact()
 
