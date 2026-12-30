@@ -755,6 +755,49 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_result_reconciles_inventory_quantities_to_fill_ledger(self):
+        unresolved_result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        self.assertEqual(unresolved_result.unresolved_inventory, {"yes": D("10")})
+        with self.assertRaisesRegex(
+            BacktestError, "inventory do not reconcile to fill quantities"
+        ):
+            replace(
+                unresolved_result,
+                unresolved_inventory={"yes": D("9")},
+            )
+
+        settled_result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            resolutions=[resolution(3)],
+        )
+        self.assertEqual(settled_result.settled_inventory, {"yes": D("10")})
+        with self.assertRaisesRegex(
+            BacktestError, "inventory do not reconcile to fill quantities"
+        ):
+            replace(
+                settled_result,
+                settled_inventory={"yes": D("11")},
+            )
+
+        with self.assertRaisesRegex(
+            BacktestError, "inventory do not reconcile to fill quantities"
+        ):
+            replace(
+                settled_result,
+                unresolved_inventory={"yes": D("1")},
+                settled_inventory={"yes": D("9")},
+            )
+
+
     def test_backtest_result_revalidates_mutated_fill_semantics(self):
         result = run_backtest(
             manifest=manifest(),
