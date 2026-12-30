@@ -339,6 +339,20 @@ class BacktestResult:
         if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
             raise BacktestError("fills must be chronologically ordered")
 
+        # A timestamp is the only persisted ordering key for fills. Two fills
+        # for one token at the same instant have no independently verifiable
+        # execution order, so FIFO reconstruction could depend on tuple order.
+        # The engine emits at most one aggregate fill per token per decision
+        # timestamp; reject ambiguous persisted or caller-constructed ledgers.
+        fill_events: set[tuple[str, datetime]] = set()
+        for fill in fill_snapshots:
+            event_key = (fill.token_id, fill.timestamp)
+            if event_key in fill_events:
+                raise BacktestError(
+                    "multiple fills for the same token at one timestamp are ambiguous"
+                )
+            fill_events.add(event_key)
+
         # Reconstruct the engine's FIFO lot accounting at the immutable result
         # boundary. Aggregate cash/inventory identities alone can accept a
         # fabricated sell before acquisition or a forged realized-P&L value.
