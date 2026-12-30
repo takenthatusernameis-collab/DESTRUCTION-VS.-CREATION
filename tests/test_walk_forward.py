@@ -546,7 +546,7 @@ class WalkForwardTests(unittest.TestCase):
             )],
         )
         expected_backtest = result.folds[0].as_dict()["backtest"]
-        self.assertEqual(expected_backtest["schema_version"], 2)
+        self.assertEqual(expected_backtest["schema_version"], 3)
         self.assertEqual(D(expected_backtest["settlement_cash"]), D("1"))
         self.assertEqual(D(expected_backtest["settlement_realized_pnl"]), D("0.49"))
         with tempfile.TemporaryDirectory() as directory:
@@ -558,6 +558,37 @@ class WalkForwardTests(unittest.TestCase):
             self.assertEqual(D(actual_backtest["settlement_cash"]), D("1"))
             self.assertEqual(D(actual_backtest["settlement_realized_pnl"]), D("0.49"))
             self.assertTrue(store.integrity_check())
+
+    def test_store_load_rejects_tampered_settlement_fifo_cost_basis(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+            resolutions=[Resolution(
+                "m1", "yes", dt(3), dt(3), D("1"), "settlement-cost-basis",
+                "fixture", "settlement-cost-basis-hash",
+            )],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            store.save(p, result)
+            with store._connect() as db:
+                payload = json.loads(db.execute(
+                    "SELECT result_json FROM experiments WHERE experiment_id=?",
+                    (p.experiment_id,),
+                ).fetchone()[0])
+                nested = payload["folds"][0]["backtest"]
+                nested["settlements"][0]["cost_basis"] = str(
+                    D(nested["settlements"][0]["cost_basis"]) + D("0.1")
+                )
+                db.execute(
+                    "UPDATE experiments SET result_json=? WHERE experiment_id=?",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                )
+            with self.assertRaisesRegex(WalkForwardError, "settlement cost_basis does not match FIFO inventory"):
+                store.load(p.experiment_id)
+            self.assertFalse(store.integrity_check())
+
 
     def test_store_load_normalizes_transitional_v1_settlement_schema(self):
         p = protocol()
@@ -585,7 +616,7 @@ class WalkForwardTests(unittest.TestCase):
                 )
             loaded = store.load(p.experiment_id)
             backtest = loaded["result"]["folds"][0]["backtest"]
-            self.assertEqual(backtest["schema_version"], 2)
+            self.assertEqual(backtest["schema_version"], 3)
             self.assertEqual(backtest["settlement_cash"], "1")
             self.assertEqual(D(backtest["settlement_realized_pnl"]), D("0.49"))
             self.assertTrue(store.integrity_check())
@@ -608,13 +639,14 @@ class WalkForwardTests(unittest.TestCase):
                 legacy["schema_version"] = 1
                 legacy.pop("settlement_cash")
                 legacy.pop("settlement_realized_pnl")
+                legacy.pop("settlements")
                 db.execute(
                     "UPDATE experiments SET result_json=? WHERE experiment_id=?",
                     (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
                 )
             loaded = store.load(p.experiment_id)
             backtest = loaded["result"]["folds"][0]["backtest"]
-            self.assertEqual(backtest["schema_version"], 2)
+            self.assertEqual(backtest["schema_version"], 3)
             self.assertEqual(backtest["settlement_cash"], "0")
             self.assertEqual(backtest["settlement_realized_pnl"], "0")
             self.assertTrue(store.integrity_check())
@@ -641,11 +673,12 @@ class WalkForwardTests(unittest.TestCase):
                 legacy["schema_version"] = 1
                 legacy.pop("settlement_cash")
                 legacy.pop("settlement_realized_pnl")
+                legacy.pop("settlements")
                 db.execute(
                     "UPDATE experiments SET result_json=? WHERE experiment_id=?",
                     (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
                 )
-            with self.assertRaisesRegex(WalkForwardError, "lacks settlement evidence"):
+            with self.assertRaisesRegex(WalkForwardError, "lacks settlement ledger evidence"):
                 store.load(p.experiment_id)
             self.assertFalse(store.integrity_check())
 
