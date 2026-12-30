@@ -282,13 +282,30 @@ def run_backtest(
     ))
 
     resolution_rows = tuple(resolutions)
-    resolved_ids: set[str] = set()
+    resolutions_by_token: dict[str, Resolution] = {}
     for item in resolution_rows:
         if item.token_id not in token_identity or token_identity[item.token_id] != item.market_id:
             raise BacktestError("resolution has an unknown or conflicting token identity")
-        if item.token_id in resolved_ids:
+        if item.token_id in resolutions_by_token:
             raise BacktestError("duplicate token resolution")
-        resolved_ids.add(item.token_id)
+        resolutions_by_token[item.token_id] = item
+
+    # A pre-resolution observation/quote may arrive late, but its event-time
+    # timestamp must still precede resolution. Reject post-resolution market
+    # data rather than silently dropping it from the strategy's visible history.
+    for row in rows:
+        resolution = resolutions_by_token.get(row.token_id)
+        if resolution is not None and row.observed_at >= resolution.resolved_at:
+            raise BacktestError(
+                "observation observed_at cannot be at or after token resolved_at"
+            )
+    for quote in quote_rows:
+        resolution = resolutions_by_token.get(quote.token_id)
+        if resolution is not None and quote.observed_at >= resolution.resolved_at:
+            raise BacktestError(
+                "execution quote observed_at cannot be at or after token resolved_at"
+            )
+
     resolution_rows = tuple(sorted(
         resolution_rows, key=lambda r: (r.available_at, r.resolved_at, r.token_id)
     ))
