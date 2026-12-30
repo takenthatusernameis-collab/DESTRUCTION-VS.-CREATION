@@ -4266,3 +4266,10 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Verification boundary:** this change has not been run locally in this connector session. Open a PR and require exact-PR-head Foundation CI (compile plus full unit suite) before merge. Main's existing Foundation run #52856240553 passed on exact main SHA `61a70cf2bb52bbc33caf31eb768599bd805f64c44ecb4d6362de6574aa2bc4e4`; that does not verify this branch.
 - **Concurrent Gamma boundary:** run #52821019403 remains in_progress on immutable head `bc3276c8afcad7e923f60d5525813ed58d5085e5a33cd3d01758ebb6c8803e54`; its latest retrieved log event was 2026-12-30 22:39:43 UTC at events/v1/closed page 8,630 (862,688 unique, 312 rejected, 0 duplicates). A second Gamma run #52855206386 is pending on head `d8bcf9bb5fd43ea99a0b8bd25621f51c2094fd484017389154a400d12301c3fc`, with no job yet. No duplicate workflow action was taken. Scanner-path work remains frozen until both are reconciled to terminal.
 - **Next action:** inspect exact-head Foundation CI for the OOS precision PR; independently continue observing the existing Gamma runs. Keep issue #11 open and catalogue acceptance/paper exposure disabled until the full eight-partition acceptance gate passes.
+
+
+### Red-team correction — 2026-12-30 22:55 UTC
+
+- First exact-PR-head Foundation run [#52856995002](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52856995002) compiled successfully but failed one new regression (553 other tests passed): the product itself used the enlarged local Decimal context, but the final `compounded_factor - 1` subtraction was outside that context and rounded back to 28 digits.
+- Corrected by computing the final subtraction inside the same precision context. Leave-one-fold-out subtraction was already inside it.
+- This is a genuine red-team-found defect in the first patch. The previous CI failure is retained as evidence; the updated PR head must pass a fresh exact-head Foundation run before merge.
