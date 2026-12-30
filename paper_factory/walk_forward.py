@@ -60,6 +60,7 @@ class WalkForwardProtocol:
     min_oos_observations: int = 1
     max_quote_age: timedelta = timedelta(minutes=5)
     require_executable: bool = False
+    insufficient_liquidity_policy: str = "reject"
     hypotheses_tested: int = 1
 
     def __post_init__(self):
@@ -101,6 +102,9 @@ class WalkForwardProtocol:
             raise WalkForwardError("max_quote_age must be nonnegative")
         if type(self.require_executable) is not bool:
             raise WalkForwardError("require_executable must be boolean")
+        if (not isinstance(self.insufficient_liquidity_policy, str)
+                or self.insufficient_liquidity_policy not in ("reject", "partial")):
+            raise WalkForwardError("insufficient_liquidity_policy must be reject or partial")
 
 
 def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
@@ -139,6 +143,7 @@ def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
             min_oos_observations=protocol.min_oos_observations,
             max_quote_age=protocol.max_quote_age,
             require_executable=protocol.require_executable,
+            insufficient_liquidity_policy=protocol.insufficient_liquidity_policy,
             hypotheses_tested=protocol.hypotheses_tested,
         )
     except WalkForwardError:
@@ -153,7 +158,7 @@ def _stamp(value: datetime) -> str:
 
 def protocol_dict(protocol: WalkForwardProtocol) -> dict:
     return {
-        "schema_version": 1, "experiment_id": protocol.experiment_id,
+        "schema_version": 2, "experiment_id": protocol.experiment_id,
         "hypothesis": protocol.hypothesis, "dataset_id": protocol.dataset_id,
         "strategy_family": protocol.strategy_family,
         "folds": [{
@@ -167,6 +172,7 @@ def protocol_dict(protocol: WalkForwardProtocol) -> dict:
         "min_oos_observations": protocol.min_oos_observations,
         "max_quote_age_seconds": str(Decimal(str(protocol.max_quote_age.total_seconds()))),
         "require_executable": protocol.require_executable,
+        "insufficient_liquidity_policy": protocol.insufficient_liquidity_policy,
         "hypotheses_tested": protocol.hypotheses_tested,
     }
 
@@ -245,13 +251,16 @@ def run_walk_forward(
         initial_cash=protocol.initial_cash, fee_rate=protocol.fee_rate,
         slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
         require_executable=protocol.require_executable,
+        insufficient_liquidity_policy=protocol.insufficient_liquidity_policy,
     )
     if (
         config.initial_cash, config.fee_rate, config.slippage_rate,
         config.max_quote_age, config.require_executable,
+        config.insufficient_liquidity_policy,
     ) != (
         protocol.initial_cash, protocol.fee_rate, protocol.slippage_rate,
         protocol.max_quote_age, protocol.require_executable,
+        protocol.insufficient_liquidity_policy,
     ):
         raise WalkForwardError("backtest config assumptions must match frozen protocol")
     resolution_by_token: dict[str, Resolution] = {}
