@@ -91,12 +91,16 @@ class HistoricalResearchContractTests(unittest.TestCase):
         ) as raised:
             validate_observations(BrokenIterable(), dataset_as_of=dt(8))
         self.assertNotIn("private iterator-construction failure", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
 
         with self.assertRaisesRegex(
             ResearchValidationError, "training must be iterable"
         ) as raised:
             ResearchSplit(training=BrokenIterable(), out_of_sample=[obs(5)])
         self.assertNotIn("private iterator-construction failure", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
 
     def test_observation_iterator_advancement_failures_are_normalized(self):
         class BrokenIterator:
@@ -111,12 +115,16 @@ class HistoricalResearchContractTests(unittest.TestCase):
         ) as raised:
             validate_observations(BrokenIterator(), dataset_as_of=dt(8))
         self.assertNotIn("private iterator-advancement failure", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
 
         with self.assertRaisesRegex(
             ResearchValidationError, "training iteration failed"
         ) as raised:
             ResearchSplit(training=BrokenIterator(), out_of_sample=[obs(5)])
         self.assertNotIn("private iterator-advancement failure", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
 
     def test_observation_budget_accepts_exact_limit(self):
         rows = [obs(1), obs(2), obs(3)]
