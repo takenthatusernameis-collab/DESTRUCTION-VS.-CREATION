@@ -49,6 +49,34 @@ class FixedStrategy:
 
 
 class WalkForwardTests(unittest.TestCase):
+
+    def test_resolved_observations_are_excluded_from_training_and_oos(self):
+        fold = WalkForwardFold("fold-1", dt(2), dt(3), dt(4), timedelta(0))
+        fitted_rows = []
+
+        def fit(training, _fold):
+            fitted_rows.extend(training)
+            return FixedStrategy()
+
+        result = run_walk_forward(
+            protocol=protocol(folds=(fold,)),
+            observations=[
+                obs(1),
+                replace(obs(2), resolved=True),
+                replace(obs(3), resolved=True),
+                obs(4),
+            ],
+            strategy_factory=fit,
+        )
+
+        self.assertEqual([(row.observed_at, row.resolved) for row in fitted_rows],
+                         [(dt(1), False)])
+        self.assertEqual(
+            (result.folds[0].training_observations, result.folds[0].oos_observations),
+            (1, 1),
+        )
+        self.assertEqual(result.folds[0].oos_min_observed_at, dt(4))
+
     def test_training_callback_never_receives_oos_and_fold_reconciles(self):
         seen = []
         def fit(training, fold):
@@ -251,6 +279,50 @@ class WalkForwardTests(unittest.TestCase):
             store.save(p, first)
             with self.assertRaisesRegex(WalkForwardError, "immutable experiment conflict"):
                 store.save(p, changed)
+
+    def test_store_rejects_incomplete_fold_set(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        incomplete = replace(result, folds=())
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "every protocol fold"):
+                store.save(p, incomplete)
+            self.assertIsNone(store.load(p.experiment_id))
+
+    def test_store_rejects_aggregate_metrics_not_reconciled_to_folds(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        forged = replace(result, compounded_oos_return=D("0.5"))
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "does not reconcile"):
+                store.save(p, forged)
+            self.assertIsNone(store.load(p.experiment_id))
+
+    def test_store_rejects_unreconciled_fold_accounting(self):
+        import json
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        backtest = json.loads(result.folds[0].result_json)
+        backtest["accounting_reconciled"] = False
+        corrupted = replace(result, folds=(replace(
+            result.folds[0], result_json=json.dumps(backtest),
+        ),))
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "accounting is not reconciled"):
+                store.save(p, corrupted)
+            self.assertIsNone(store.load(p.experiment_id))
 
     def test_store_rejects_result_from_different_protocol(self):
         p = protocol()

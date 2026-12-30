@@ -15,6 +15,7 @@ from paper_factory.execution_claims import (
     ExecutionClaimError,
     ExecutionLedger,
 )
+from paper_factory.project_registry import transition_project
 from paper_factory.project_registry_store import ProjectRegistryStore, registry_version
 
 
@@ -276,6 +277,53 @@ class ExecutionLedgerTests(unittest.TestCase):
                 old.execution_id, operation_id="early-recover", owner_role="recovery",
                 now_utc="2026-12-27T02:00:09Z", reason="Too early.",
             )
+
+    def test_recovery_rejects_project_that_became_blocked(self):
+        old = self.claim(lease_seconds=5)
+        blocked = transition_project(
+            REGISTRY, PROJECT_ID, "BLOCKED", at_utc="2026-12-27T02:00:06Z",
+            blocker="A required external dependency failed.",
+            independent_work="Preserve evidence and continue unrelated validation.",
+        )
+        self.registry_store.apply(
+            blocked, expected_version=self.version, operation_id="block-before-recovery",
+        )
+
+        with self.assertRaisesRegex(ClaimTransitionError, "no longer eligible"):
+            self.ledger.recover(
+                old.execution_id, operation_id="recover-blocked", owner_role="recovery",
+                now_utc="2026-12-27T02:00:10Z", reason="Lease expired; revalidate before retry.",
+            )
+
+        self.assertEqual(self.ledger.get(old.execution_id).status, "ACTIVE")
+        self.assertEqual(
+            [event["event_type"] for event in self.ledger.events(old.execution_id)],
+            ["CLAIMED"],
+        )
+
+    def test_recovery_rejects_project_with_uncompleted_dependency(self):
+        old = self.claim(lease_seconds=5)
+        changed = deepcopy(REGISTRY)
+        changed["generated_at_utc"] = "2026-12-27T02:00:06Z"
+        target = next(p for p in changed["projects"] if p["project_id"] == PROJECT_ID)
+        target["updated_at_utc"] = "2026-12-27T02:00:06Z"
+        blocked_dependency = next(
+            p for p in changed["projects"] if p["status"] == "BLOCKED"
+        )
+        target["dependencies"] = [blocked_dependency["project_id"]]
+        self.registry_store.apply(
+            changed, expected_version=self.version, operation_id="dependency-before-recovery",
+        )
+
+        with self.assertRaisesRegex(ClaimTransitionError, "dependencies are not all completed"):
+            self.ledger.recover(
+                old.execution_id, operation_id="recover-unready-dependency",
+                owner_role="recovery", now_utc="2026-12-27T02:00:10Z",
+                reason="Lease expired; dependency must be rechecked.",
+            )
+
+        self.assertEqual(self.ledger.get(old.execution_id).status, "ACTIVE")
+        self.assertEqual(len(self.ledger.events(old.execution_id)), 1)
 
     def test_failed_or_blocked_execution_requires_a_reason(self):
         execution = self.claim()

@@ -211,14 +211,16 @@ def run_walk_forward(
     for fold in protocol.folds:
         training = tuple(
             r for r in rows
-            if r.observed_at <= fold.training_cutoff
+            if not r.resolved
+            and r.observed_at <= fold.training_cutoff
             and r.available_at <= fold.training_cutoff
             and is_pre_resolution(r.token_id, r.observed_at)
         )
         embargo_end = fold.training_cutoff + fold.embargo
         oos = tuple(
             r for r in rows
-            if fold.oos_start <= r.observed_at <= fold.oos_end
+            if not r.resolved
+            and fold.oos_start <= r.observed_at <= fold.oos_end
             and r.observed_at >= embargo_end
             and r.available_at <= fold.oos_end
             and is_pre_resolution(r.token_id, r.observed_at)
@@ -288,6 +290,92 @@ def run_walk_forward(
     )
 
 
+def _validate_result_for_protocol(
+    protocol: WalkForwardProtocol, result: WalkForwardResult
+) -> None:
+    """Reject incomplete or internally inconsistent results before persistence."""
+    if result.hypotheses_tested != protocol.hypotheses_tested:
+        raise WalkForwardError("result hypothesis count does not match the frozen protocol")
+    if result.promotion_eligible is not False:
+        raise WalkForwardError("walk-forward results cannot assert promotion eligibility")
+    expected_ids = tuple(fold.fold_id for fold in protocol.folds)
+    actual_ids = tuple(fold.fold_id for fold in result.folds)
+    if actual_ids != expected_ids:
+        raise WalkForwardError("result must contain every protocol fold exactly once and in order")
+
+    returns: list[Decimal] = []
+    classifications: set[str] = set()
+    for spec, evaluation in zip(protocol.folds, result.folds):
+        for name in ("training_observations", "oos_observations", "oos_late_arrivals"):
+            value = getattr(evaluation, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise WalkForwardError(f"fold {spec.fold_id}: {name} must be a nonnegative integer")
+        if (evaluation.training_observations < protocol.min_training_observations
+                or evaluation.oos_observations < protocol.min_oos_observations):
+            raise WalkForwardError(f"fold {spec.fold_id}: result is below frozen observation minima")
+        if evaluation.oos_late_arrivals > evaluation.oos_observations:
+            raise WalkForwardError(f"fold {spec.fold_id}: late-arrival count exceeds OOS observations")
+        stamps = (
+            evaluation.training_max_observed_at, evaluation.training_max_available_at,
+            evaluation.oos_min_observed_at, evaluation.oos_max_observed_at,
+        )
+        for stamp in stamps:
+            if not isinstance(stamp, datetime) or stamp.tzinfo is None or stamp.utcoffset() is None:
+                raise WalkForwardError(f"fold {spec.fold_id}: result timestamps must be timezone-aware")
+        if (evaluation.training_max_observed_at > spec.training_cutoff
+                or evaluation.training_max_available_at > spec.training_cutoff):
+            raise WalkForwardError(f"fold {spec.fold_id}: training summary crosses its cutoff")
+        if (evaluation.training_max_observed_at >= evaluation.oos_min_observed_at
+                or evaluation.oos_min_observed_at < spec.oos_start
+                or evaluation.oos_min_observed_at < spec.training_cutoff + spec.embargo
+                or evaluation.oos_max_observed_at < evaluation.oos_min_observed_at
+                or evaluation.oos_max_observed_at > spec.oos_end):
+            raise WalkForwardError(f"fold {spec.fold_id}: OOS summary violates frozen fold boundaries")
+        try:
+            backtest = json.loads(evaluation.result_json)
+        except (TypeError, ValueError) as exc:
+            raise WalkForwardError(f"fold {spec.fold_id}: backtest result is not valid JSON") from exc
+        if not isinstance(backtest, dict):
+            raise WalkForwardError(f"fold {spec.fold_id}: backtest result must be a JSON object")
+        if (backtest.get("experiment_id") != f"{protocol.experiment_id}:{spec.fold_id}"
+                or backtest.get("dataset_id") != protocol.dataset_id
+                or backtest.get("strategy_version") != protocol.strategy_family):
+            raise WalkForwardError(f"fold {spec.fold_id}: backtest identity does not match the protocol")
+        if backtest.get("accounting_reconciled") is not True:
+            raise WalkForwardError(f"fold {spec.fold_id}: backtest accounting is not reconciled")
+        raw_return = backtest.get("net_return")
+        if not isinstance(raw_return, str):
+            raise WalkForwardError(f"fold {spec.fold_id}: backtest net_return must be a Decimal string")
+        try:
+            fold_return = Decimal(raw_return)
+        except (ArithmeticError, ValueError) as exc:
+            raise WalkForwardError(f"fold {spec.fold_id}: backtest net_return is invalid") from exc
+        if not fold_return.is_finite() or fold_return < Decimal(-1):
+            raise WalkForwardError(f"fold {spec.fold_id}: backtest net_return is outside valid bounds")
+        classification = backtest.get("execution_classification")
+        if not isinstance(classification, str) or not classification.strip():
+            raise WalkForwardError(f"fold {spec.fold_id}: execution classification is missing")
+        returns.append(fold_return)
+        classifications.add(classification)
+    compounded_factor = Decimal(1)
+    for value in returns:
+        compounded_factor *= Decimal(1) + value
+    expected_compounded = compounded_factor - Decimal(1)
+    expected_mean = sum(returns, Decimal(0)) / Decimal(len(returns))
+    for name, actual, expected in (
+        ("compounded_oos_return", result.compounded_oos_return, expected_compounded),
+        ("mean_fold_return", result.mean_fold_return, expected_mean),
+    ):
+        if not isinstance(actual, Decimal) or not actual.is_finite() or actual != expected:
+            raise WalkForwardError(f"result {name} does not reconcile to its fold backtests")
+    expected_classification = (
+        next(iter(classifications)) if len(classifications) == 1
+        else "mixed_execution_evidence"
+    )
+    if result.execution_classification != expected_classification:
+        raise WalkForwardError("result execution classification does not reconcile to its folds")
+
+
 class ImmutableExperimentStore:
     """SQLite registry: identical retries are no-ops; conflicting retries fail."""
     def __init__(self, path: str | Path):
@@ -310,6 +398,7 @@ class ImmutableExperimentStore:
         digest = hashlib.sha256(pjson.encode("utf-8")).hexdigest()
         if digest != result.protocol_sha256:
             raise WalkForwardError("result does not match the frozen protocol")
+        _validate_result_for_protocol(protocol, result)
         with self._connect() as db:
             # Serialize the read/compare/write sequence. Without an immediate
             # writer reservation, concurrent identical retries can both observe
