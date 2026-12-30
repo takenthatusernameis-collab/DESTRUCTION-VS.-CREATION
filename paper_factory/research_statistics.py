@@ -32,15 +32,15 @@ def _guarded_iter(values: Iterable[object], name: str):
     """Normalize hostile iterator construction and advancement failures."""
     try:
         iterator = iter(values)
-    except Exception as exc:
-        raise ResearchStatisticsError(f"{name} must be iterable") from exc
+    except Exception:
+        raise ResearchStatisticsError(f"{name} must be iterable") from None
     while True:
         try:
             item = next(iterator)
         except StopIteration:
             return
-        except Exception as exc:
-            raise ResearchStatisticsError(f"{name} iteration failed") from exc
+        except Exception:
+            raise ResearchStatisticsError(f"{name} iteration failed") from None
         yield item
 
 
@@ -127,10 +127,10 @@ def adjust_p_values(
             for hypothesis_id in _guarded_iter(p_values, "p-value mapping keys"):
                 try:
                     raw_value = p_values[hypothesis_id]
-                except Exception as exc:
+                except Exception:
                     raise ResearchStatisticsError(
                         "p-value mapping lookup failed"
-                    ) from exc
+                    ) from None
                 yield hypothesis_id, raw_value
 
         pairs = mapping_pairs()
@@ -157,8 +157,8 @@ def adjust_p_values(
             hypothesis_id = next(pair_iterator)
             raw = next(pair_iterator)
             extra = next(pair_iterator, sentinel)
-        except Exception as exc:
-            raise ResearchStatisticsError(pair_error) from exc
+        except Exception:
+            raise ResearchStatisticsError(pair_error) from None
         if extra is not sentinel:
             raise ResearchStatisticsError(pair_error)
         if type(hypothesis_id) is not str:
