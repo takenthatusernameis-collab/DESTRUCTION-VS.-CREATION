@@ -252,8 +252,18 @@ class GammaDiscoveryStore:
                     f"compact checkpoint page {expected_page} receipt partition identity mismatch"
                 )
             request_limit = receipt.get("request_limit")
-            attempts = receipt.get("request_attempts")
-            failures = receipt.get("size_limit_failures")
+            has_attempts = "request_attempts" in receipt
+            has_failures = "size_limit_failures" in receipt
+            if not has_attempts and not has_failures:
+                # Legacy full-checkpoint page receipts predate adaptive-attempt telemetry.
+                attempts, failures = [request_limit], 0
+            elif has_attempts and has_failures:
+                attempts = receipt.get("request_attempts")
+                failures = receipt.get("size_limit_failures")
+            else:
+                raise GammaStoreError(
+                    f"compact checkpoint page {expected_page} has unpaired request-attempt telemetry"
+                )
             if (
                 isinstance(request_limit, bool) or not isinstance(request_limit, int)
                 or not 1 <= request_limit <= head.page_size
