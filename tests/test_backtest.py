@@ -772,6 +772,48 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_result_replays_multi_lot_fifo_and_resolution_lock(self):
+        strategy = FixedTarget(
+            lambda context: (
+                {"yes": D("2")} if context.decision_at == dt(1)
+                else {"yes": D("5")} if context.decision_at == dt(2)
+                else {"yes": D("4")} if context.decision_at == dt(3)
+                else {}
+            )
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[
+                observation(1, "0.4"),
+                observation(2, "0.6"),
+                observation(3, "0.7"),
+            ],
+            strategy=strategy,
+            config=config(),
+            resolutions=[resolution(4, available_day=5)],
+        )
+
+        self.assertEqual([fill.side for fill in result.fills], ["buy", "buy", "sell"])
+        self.assertEqual([fill.quantity for fill in result.fills], [D("2"), D("3"), D("1")])
+        settlement = result.settlements[0]
+        self.assertEqual(settlement.quantity, D("4"))
+        # FIFO sells consume one unit from the first lot; the remaining basis
+        # is one unit at the first fill price plus all three units at the
+        # second fill price.
+        self.assertEqual(
+            settlement.cost_basis,
+            result.fills[0].price + D("3") * result.fills[1].price,
+        )
+
+        # The immutable-result boundary must independently reject a persisted
+        # fill moved onto the actual resolution timestamp, even though the
+        # payout is not disclosed until the following day.
+        post_resolution_fill = replace(result.fills[-1], timestamp=dt(4))
+        forged_fills = result.fills[:-1] + (post_resolution_fill,)
+        with self.assertRaisesRegex(BacktestError, "fill occurs at or after the token resolution time"):
+            replace(result, fills=forged_fills)
+
+
     def test_backtest_result_reconciles_immutable_settlement_evidence(self):
         result = run_backtest(
             manifest=manifest(),
