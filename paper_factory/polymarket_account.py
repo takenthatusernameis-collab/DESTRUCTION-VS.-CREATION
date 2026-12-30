@@ -168,8 +168,11 @@ class PolymarketPaperAccountProjection:
         """Replay and verify the complete global ledger stream.
 
         The terminal sequence/hash anchor is required because a valid prefix
-        is otherwise indistinguishable from a complete stream. Account-filtered
-        event lists are insufficient: their sequence numbers and predecessor
+        is otherwise indistinguishable from a complete stream. Callers must
+        obtain that anchor independently from trusted ledger metadata, not
+        derive it from the supplied iterable; this check proves consistency
+        with the anchor, not the anchor's authenticity. Account-filtered event
+        lists are insufficient because their sequence numbers and predecessor
         hashes may contain gaps caused by other accounts.
         """
         if (
