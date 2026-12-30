@@ -404,6 +404,53 @@ class GammaStoreTests(unittest.TestCase):
             with self.assertRaisesRegex(GammaStoreError, "effective page size"):
                 store.load_checkpoint("markets", "v1", closed=False, page_size=2)
 
+    def test_compact_restore_rejects_page_limit_discontinuity(self):
+        client = FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market("m1")], "next_cursor": "cursor-1",
+            },
+            ("markets", "v1", False, "cursor-1"): {
+                "markets": [sample_market("m2")], "next_cursor": None,
+            },
+        })
+        adapter = GammaDiscoveryAdapter(
+            client, page_size=100,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        pages = list(adapter.iter_keyset("markets", "v1", closed=False))
+        self.assertEqual(len(pages), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            for page in pages:
+                store.save_page(page)
+            db = sqlite3.connect(database)
+            try:
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE page_number=2"
+                ).fetchone()[0])
+                receipt["request_limit"] = 50
+                receipt["request_attempts"] = [50]
+                receipt["size_limit_failures"] = 0
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=? WHERE page_number=2",
+                    (json.dumps(receipt, sort_keys=True, separators=(",", ":")),),
+                )
+                head = json.loads(db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans"
+                ).fetchone()[0])
+                head["effective_page_size"] = 50
+                db.execute(
+                    "UPDATE gamma_scans SET checkpoint_json=?",
+                    (json.dumps(head, sort_keys=True, separators=(",", ":")),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(GammaStoreError, "request-limit history is invalid"):
+                store.load_checkpoint("markets", "v1", closed=False, page_size=100)
+
+
 
 class GammaTypedIdentityMigrationTests(unittest.TestCase):
     def test_legacy_token_rows_migrate_transactionally_to_ctf_kind(self):
