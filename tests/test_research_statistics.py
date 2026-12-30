@@ -118,6 +118,20 @@ class MultipleTestingTests(unittest.TestCase):
                 adjust_p_values(endless(), method="holm")
         self.assertEqual(len(consumed), 4)
 
+    def test_unbounded_nested_pair_iterable_is_stopped_after_third_item(self):
+        consumed = []
+
+        def endless_pair():
+            yield "candidate"
+            yield D("0.1")
+            for index in count():
+                consumed.append(index)
+                yield D("0.1")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair"):
+            adjust_p_values([endless_pair()], method="holm")
+        self.assertEqual(consumed, [0])
+
     def test_aggregate_decimal_budget_is_checked_before_fraction_expansion(self):
         with patch("paper_factory.research_statistics.MAX_TOTAL_EXACT_DECIMAL_DIGITS", 5):
             with self.assertRaisesRegex(ResearchStatisticsError, "aggregate decimal budget"):
