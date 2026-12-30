@@ -156,7 +156,8 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
                     point_count=2, first_timestamp=100, last_timestamp=200,
                     terminal_cursor_reached=True, response_hashes=self.hashes,
                     cursor_chain=("opaque-next",),
-                    request_parameters=(("interval", "1d"), ("token_id", "token-1")),
+                    request_parameters=(("interval", "1d"), ("limit", "10000"),
+                                        ("token_id", "token-1")),
                 )
                 for name, value in fields.items():
                     object.__setattr__(coverage, name, value)
@@ -250,7 +251,8 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
             point_count=2, first_timestamp=100, last_timestamp=200,
             terminal_cursor_reached=True, response_hashes=self.hashes,
             cursor_chain=("opaque-next",),
-            request_parameters=(("interval", "1d"), ("token_id", "token-1")),
+            request_parameters=(("interval", "1d"), ("limit", "10000"),
+                                ("token_id", "token-1")),
         )
         with self.assertRaises(PriceHistoryStoreError):
             self.store.save(self.points, mismatched_window)
