@@ -17,9 +17,24 @@ class ResearchStatisticsError(ValueError):
     """Raised when statistical evidence is malformed or incomplete."""
 
 
+# Bound exact arithmetic before Fraction or Decimal context construction.
+# 100,000 coefficient/scale digits is far beyond practical research precision,
+# while preventing untrusted exponents from allocating enormous integers or contexts.
+MAX_EXACT_DECIMAL_SCALE = 100_000
+
+
 def _decimal(value: object, name: str) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise ResearchStatisticsError(f"{name} must be an exact finite Decimal")
+    parts = value.as_tuple()
+    if (
+        len(parts.digits) > MAX_EXACT_DECIMAL_SCALE
+        or abs(parts.exponent) > MAX_EXACT_DECIMAL_SCALE
+        or abs(value.adjusted()) > MAX_EXACT_DECIMAL_SCALE
+    ):
+        raise ResearchStatisticsError(
+            f"{name} exceeds supported exact-decimal scale"
+        )
     return value
 
 
@@ -103,6 +118,12 @@ def adjust_p_values(
     m = n if family_size is None else family_size
     if isinstance(m, bool) or not isinstance(m, int) or m < n:
         raise ResearchStatisticsError("family_size must be an integer >= supplied p-value count")
+    try:
+        family_size_digits = len(str(m))
+    except ValueError as exc:
+        raise ResearchStatisticsError(
+            "family_size exceeds supported exact-arithmetic scale"
+        ) from exc
 
     # Keep correction arithmetic rational until the final display conversion.
     # Decimal's process-wide default precision (28) can otherwise round a value
@@ -131,8 +152,12 @@ def adjust_p_values(
     precision = max(
         50,
         max(len(p.as_tuple().digits) for _, p in rows)
-        + len(str(m)) + len(alpha.as_tuple().digits) + 32,
+        + family_size_digits + len(alpha.as_tuple().digits) + 32,
     )
+    if precision > MAX_EXACT_DECIMAL_SCALE:
+        raise ResearchStatisticsError(
+            "multiple-testing correction exceeds supported precision budget"
+        )
 
     def display_upper_bound(value: Fraction) -> Decimal:
         with localcontext() as context:
@@ -222,6 +247,10 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
         + len(str(count)) + 2
     )
     precision = max(50, product_precision, sum_precision) + 32
+    if precision > MAX_EXACT_DECIMAL_SCALE:
+        raise ResearchStatisticsError(
+            "OOS robustness diagnostics exceed supported precision budget"
+        )
     with localcontext(Context(prec=precision, rounding=ROUND_HALF_EVEN)):
         middle = count // 2
         median = ordered[middle] if count % 2 else (
