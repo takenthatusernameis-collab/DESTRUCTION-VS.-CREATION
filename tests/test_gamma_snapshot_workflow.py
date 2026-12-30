@@ -7,13 +7,18 @@ WORKFLOW = ROOT / ".github" / "workflows" / "gamma-ingestion.yml"
 
 
 class GammaSnapshotWorkflowTests(unittest.TestCase):
-    def test_restore_prefers_standalone_snapshot_but_keeps_legacy_cache_paths(self):
+    def _workflow_sections(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
-        restore_at = workflow.index("name: Restore latest durable Gamma checkpoint")
-        copy_at = workflow.index("name: Verify and restore standalone Gamma snapshot")
-        compile_at = workflow.index("name: Compile source")
-        restore_step = workflow[restore_at:copy_at]
-        copy_step = workflow[copy_at:compile_at]
+        audit_job_at = workflow.index("\n  audit:")
+        return workflow, workflow[:audit_job_at], workflow[audit_job_at:]
+
+    def test_restore_prefers_standalone_snapshot_but_keeps_legacy_cache_paths(self):
+        workflow, ingest, _ = self._workflow_sections()
+        restore_at = ingest.index("name: Restore latest durable Gamma checkpoint")
+        copy_at = ingest.index("name: Verify and restore standalone Gamma snapshot")
+        compile_at = ingest.index("name: Compile source")
+        restore_step = ingest[restore_at:copy_at]
+        copy_step = ingest[copy_at:compile_at]
 
         self.assertIn("runtime/polymarket-gamma.sqlite*", restore_step)
         self.assertIn("runtime/polymarket-gamma-snapshot.sqlite", restore_step)
@@ -24,75 +29,89 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("rm -f runtime/polymarket-gamma-snapshot.sqlite runtime/polymarket-gamma-snapshot-manifest.json", copy_step)
 
     def test_snapshot_is_created_after_scan_and_before_cache_and_artifact_export(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
-        scan_at = workflow.index("name: Resume complete public Gamma catalogue scan")
-        snapshot_at = workflow.index("name: Create and verify standalone Gamma snapshot")
-        cache_at = workflow.index("name: Save latest durable Gamma checkpoint")
-        upload_at = workflow.index("name: Preserve SQLite checkpoints and completed report")
+        _, ingest, _ = self._workflow_sections()
+        scan_at = ingest.index("name: Resume complete public Gamma catalogue scan")
+        snapshot_at = ingest.index("name: Create and verify standalone Gamma snapshot")
+        cache_at = ingest.index("name: Save latest durable Gamma checkpoint")
+        upload_at = ingest.index("name: Preserve SQLite checkpoints and completed report")
         self.assertLess(scan_at, snapshot_at)
         self.assertLess(snapshot_at, cache_at)
         self.assertLess(cache_at, upload_at)
 
-        snapshot_step = workflow[snapshot_at:cache_at]
+        snapshot_step = ingest[snapshot_at:cache_at]
         self.assertIn("if: always()", snapshot_step)
         self.assertIn("python -m paper_factory.gamma_snapshot", snapshot_step)
         self.assertIn("--snapshot runtime/polymarket-gamma-snapshot.sqlite", snapshot_step)
         self.assertIn("--manifest runtime/polymarket-gamma-snapshot-manifest.json", snapshot_step)
 
-        cache_step = workflow[cache_at:upload_at]
+        cache_step = ingest[cache_at:upload_at]
         self.assertIn("if: always()", cache_step)
         self.assertIn("runtime/polymarket-gamma-snapshot.sqlite", cache_step)
         self.assertIn("runtime/polymarket-gamma-snapshot-manifest.json", cache_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", cache_step)
 
-        upload_step = workflow[upload_at:]
+        upload_step = ingest[upload_at:]
         self.assertIn("if: always()", upload_step)
         self.assertIn("runtime/polymarket-gamma-snapshot.sqlite", upload_step)
         self.assertIn("runtime/polymarket-gamma-snapshot-manifest.json", upload_step)
         self.assertIn("runtime/polymarket-gamma-report.json", upload_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", upload_step)
+        self.assertNotIn("gamma_audit", upload_step)
 
     def test_snapshot_cache_and_artifact_phases_are_measured_and_flushed(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+        workflow, ingest, audit = self._workflow_sections()
         self.assertIn("--telemetry runtime/polymarket-gamma-phase-telemetry.jsonl", workflow)
-        self.assertIn("id: cache_save_timer", workflow)
-        self.assertIn("id: cache_save", workflow)
-        self.assertIn("Record cache-save telemetry", workflow)
-        self.assertIn("id: artifact_upload_timer", workflow)
-        self.assertIn("id: artifact_upload", workflow)
-        self.assertIn("Record artifact-upload telemetry", workflow)
-        self.assertIn("runtime/polymarket-gamma-phase-telemetry.jsonl", workflow)
-        self.assertIn("steps.cache_save.outcome", workflow)
-        self.assertIn("steps.artifact_upload.outcome", workflow)
-        self.assertIn("name: Independently audit standalone Gamma snapshot", workflow)
-        self.assertIn("python -m paper_factory.gamma_audit", workflow)
-        self.assertIn("name: Preserve independent Gamma audit report", workflow)
-        self.assertIn("runtime/polymarket-gamma-audit-report.json", workflow)
-        primary_at = workflow.index("name: Preserve SQLite checkpoints and completed report")
-        audit_at = workflow.index("name: Independently audit standalone Gamma snapshot")
-        audit_upload_at = workflow.index("name: Preserve independent Gamma audit report")
-        primary_step = workflow[primary_at:audit_at]
-        audit_step = workflow[audit_at:audit_upload_at]
-        audit_upload_step = workflow[audit_upload_at:]
-        self.assertIn("if: always()", primary_step)
-        self.assertIn("if: always()", audit_step)
-        self.assertIn("if: always()", audit_upload_step)
-        self.assertIn("name: polymarket-gamma-catalogue-", primary_step)
-        self.assertIn("name: polymarket-gamma-audit-", audit_upload_step)
-        self.assertNotIn("runtime/polymarket-gamma-audit-report.json", primary_step)
-        self.assertLess(primary_at, audit_at)
-        self.assertLess(workflow.index("Save latest durable Gamma checkpoint"), workflow.index("Record cache-save telemetry"))
-        self.assertLess(workflow.index("Record cache-save telemetry"), workflow.index("Preserve SQLite checkpoints and completed report"))
-        self.assertLess(workflow.index("Preserve SQLite checkpoints and completed report"), workflow.index("Record artifact-upload telemetry"))
+        self.assertIn("id: cache_save_timer", ingest)
+        self.assertIn("id: cache_save", ingest)
+        self.assertIn("Record cache-save telemetry", ingest)
+        self.assertIn("id: artifact_upload_timer", ingest)
+        self.assertIn("id: artifact_upload", ingest)
+        self.assertIn("Record artifact-upload telemetry", ingest)
+        self.assertIn("runtime/polymarket-gamma-phase-telemetry.jsonl", ingest)
+        self.assertIn("steps.cache_save.outcome", ingest)
+        self.assertIn("steps.artifact_upload.outcome", ingest)
 
-    def test_schedule_concurrency_permissions_and_time_caps_remain_unchanged(self):
-        workflow = WORKFLOW.read_text(encoding="utf-8")
+        primary_at = ingest.index("name: Preserve SQLite checkpoints and completed report")
+        primary_end = ingest.index("name: Record artifact-upload telemetry")
+        primary_step = ingest[primary_at:primary_end]
+        self.assertIn("if: always()", primary_step)
+        self.assertIn("name: polymarket-gamma-catalogue-", primary_step)
+        self.assertNotIn("runtime/polymarket-gamma-audit-report.json", primary_step)
+        self.assertLess(primary_at, primary_end)
+
+        self.assertIn("name: Independently audit standalone Gamma snapshot", audit)
+        self.assertIn("python -m paper_factory.gamma_audit", audit)
+        self.assertIn("name: Preserve independent Gamma audit report", audit)
+        self.assertIn("runtime/polymarket-gamma-audit-report.json", audit)
+        self.assertIn("if: always()", audit)
+        self.assertIn("name: polymarket-gamma-audit-", audit)
+        self.assertLess(audit.index("Download immutable primary Gamma artifact"), audit.index("Independently audit standalone Gamma snapshot"))
+        self.assertLess(audit.index("Independently audit standalone Gamma snapshot"), audit.index("Preserve independent Gamma audit report"))
+
+    def test_audit_runs_in_separate_bounded_job_and_survives_ingest_failure(self):
+        _, ingest, audit = self._workflow_sections()
+        self.assertIn("needs: ingest", audit)
+        self.assertIn("if: always()", audit)
+        # The independent audit has its own bounded runner budget; the
+        # existing ingestion and scan caps remain 355 and 350 minutes.
+        self.assertNotIn("timeout-minutes:", audit)
+        self.assertIn("actions/download-artifact@v6", audit)
+        self.assertIn("polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}", audit)
+        self.assertIn("path: runtime/audit-input", audit)
+        self.assertIn("--database runtime/audit-input/polymarket-gamma-snapshot.sqlite", audit)
+        self.assertIn("--manifest runtime/audit-input/polymarket-gamma-snapshot-manifest.json", audit)
+        self.assertIn("if: always()", audit[audit.index("Preserve independent Gamma audit report"):])
+        self.assertNotIn("gamma_audit", ingest)
+
+    def test_schedule_concurrency_permissions_and_existing_time_caps_remain_unchanged(self):
+        workflow, _, audit = self._workflow_sections()
         self.assertIn('cron: "17 3 * * *"', workflow)
         self.assertIn("permissions:\n  contents: read", workflow)
         self.assertIn("group: polymarket-gamma-ingestion", workflow)
         self.assertIn("cancel-in-progress: false", workflow)
         self.assertIn("timeout-minutes: 355", workflow)
         self.assertIn("timeout-minutes: 350", workflow)
+        self.assertEqual(audit.count("timeout-minutes:"), 0)
         self.assertIn("max_response_bytes", Path(ROOT / "paper_factory" / "gamma_cli.py").read_text(encoding="utf-8"))
 
     def test_operational_handoff_documents_keep_acceptance_and_safety_gates_explicit(self):
