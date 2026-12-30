@@ -74,6 +74,18 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, "HistoricalObservation"):
             ResearchSplit(training=[object()], out_of_sample=[])
 
+    def test_direct_research_split_rejects_unsorted_partitions(self):
+        with self.assertRaisesRegex(ResearchValidationError, "chronologically ordered"):
+            ResearchSplit(training=[obs(2), obs(1)], out_of_sample=[obs(5)])
+
+    def test_direct_research_split_rejects_overlapping_partitions(self):
+        with self.assertRaisesRegex(ResearchValidationError, "periods overlap"):
+            ResearchSplit(training=[obs(5)], out_of_sample=[obs(5)])
+
+    def test_direct_research_split_rejects_empty_partition(self):
+        with self.assertRaisesRegex(ResearchValidationError, "must not be empty"):
+            ResearchSplit(training=[obs(1)], out_of_sample=[])
+
     def test_chronological_split_is_disjoint_and_point_in_time(self):
         rows = [obs(1), obs(2), obs(3), obs(5), obs(6), obs(8)]
         split = chronological_split(rows, manifest())
