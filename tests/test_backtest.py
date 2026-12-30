@@ -98,6 +98,24 @@ class DeterministicBacktestTests(unittest.TestCase):
                         config=corrupted,
                     )
 
+    def test_run_backtest_revalidates_mutated_manifest(self):
+        corrupted = manifest()
+        object.__setattr__(corrupted, "fee_rate", 0.01)
+        with self.assertRaisesRegex(BacktestError, "exact finite Decimal"):
+            run_backtest(
+                manifest=corrupted, observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(),
+            )
+
+    def test_run_backtest_revalidates_mutated_observations(self):
+        corrupted = observation(1)
+        object.__setattr__(corrupted, "price", 0.5)
+        with self.assertRaisesRegex(BacktestError, "exact finite Decimal"):
+            run_backtest(
+                manifest=manifest(), observations=[corrupted],
+                strategy=FixedTarget({}), config=config(),
+            )
+
     def test_run_backtest_rejects_wrong_configuration_type(self):
         with self.assertRaisesRegex(BacktestError, "config must be a BacktestConfig"):
             run_backtest(
