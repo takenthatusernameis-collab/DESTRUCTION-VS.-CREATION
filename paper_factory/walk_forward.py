@@ -16,11 +16,33 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 from .backtest import BacktestConfig, BacktestError, BacktestFill, BacktestResult, ExecutionQuote, Resolution, run_backtest
-from .research import ExperimentManifest, HistoricalObservation, ResearchValidationError, validate_observations
+from .research import (
+    MAX_RESEARCH_OBSERVATIONS, ExperimentManifest, HistoricalObservation,
+    ResearchValidationError, validate_observations,
+)
 
 
 class WalkForwardError(ValueError):
     """Raised when a walk-forward protocol cannot be evaluated safely."""
+
+
+def _bounded_input_snapshot(values, name: str):
+    """Snapshot untrusted iterables with one-row overflow detection."""
+    try:
+        iterator = iter(values)
+    except Exception as exc:
+        raise WalkForwardError(f"{name} must be iterable") from exc
+    rows = []
+    while len(rows) <= MAX_RESEARCH_OBSERVATIONS:
+        try:
+            rows.append(next(iterator))
+        except StopIteration:
+            return tuple(rows)
+        except Exception as exc:
+            raise WalkForwardError(f"{name} iteration failed") from exc
+    raise WalkForwardError(
+        f"{name} exceeds supported input budget ({MAX_RESEARCH_OBSERVATIONS})"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,11 +272,18 @@ def run_walk_forward(
 ) -> WalkForwardResult:
     """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
     protocol = _validated_protocol(protocol)
-    rows = tuple(observations)
-    if not rows:
+    supplied_rows = _bounded_input_snapshot(observations, "observations")
+    if not supplied_rows:
         raise WalkForwardError("dataset is empty")
+    if any(type(row) is not HistoricalObservation for row in supplied_rows):
+        raise WalkForwardError(
+            "observations must contain HistoricalObservation instances"
+        )
     try:
-        rows = validate_observations(rows, dataset_as_of=max(r.available_at for r in rows))
+        rows = validate_observations(
+            supplied_rows,
+            dataset_as_of=max(row.available_at for row in supplied_rows),
+        )
     except ResearchValidationError as exc:
         raise WalkForwardError(str(exc)) from exc
     config = backtest_config or BacktestConfig(
@@ -283,8 +312,8 @@ def run_walk_forward(
         insufficient_liquidity_policy=protocol.insufficient_liquidity_policy,
     )
     try:
-        supplied_quotes = tuple(quotes)
-        supplied_resolutions = tuple(resolutions)
+        supplied_quotes = _bounded_input_snapshot(quotes, "execution quotes")
+        supplied_resolutions = _bounded_input_snapshot(resolutions, "resolutions")
         if any(not isinstance(item, ExecutionQuote) for item in supplied_quotes):
             raise WalkForwardError("execution quotes must be ExecutionQuote instances")
         if any(not isinstance(item, Resolution) for item in supplied_resolutions):
