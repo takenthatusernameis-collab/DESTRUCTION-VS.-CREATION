@@ -59,6 +59,14 @@ ROUTES = {
 
 
 class PublicHttpTests(unittest.TestCase):
+    def test_default_json_fraction_decoder_remains_float_for_other_adapters(self):
+        opener = RecordingOpener(FakeResponse(body=b'{"price":0.1}'))
+        client = PublicJsonClient(
+            base_url="https://data.example.com", routes=ROUTES, opener=opener
+        )
+        value = client.get_instruments()["price"]
+        self.assertIs(type(value), float)
+
     def test_get_only_json_transport(self):
         opener = RecordingOpener()
         client = PublicJsonClient(base_url="https://data.example.com", routes=ROUTES, opener=opener)
