@@ -311,8 +311,22 @@ def run_walk_forward(
             oos_end=fold.oos_end,
             embargo=fold.embargo,
         )
+        # The fitting callback receives detached validated rows. A frozen
+        # dataclass can still be altered with object.__setattr__; sharing the
+        # evaluator's private rows would let one fold corrupt later folds'
+        # training data and therefore change the experiment after validation.
+        callback_training = tuple(HistoricalObservation(
+            market_id=row.market_id,
+            token_id=row.token_id,
+            observed_at=row.observed_at,
+            available_at=row.available_at,
+            price=row.price,
+            source=row.source,
+            source_hash=row.source_hash,
+            resolved=row.resolved,
+        ) for row in training)
         # No OOS rows, quotes or resolutions are passed to the fitting callback.
-        strategy = strategy_factory(training, callback_fold)
+        strategy = strategy_factory(callback_training, callback_fold)
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
