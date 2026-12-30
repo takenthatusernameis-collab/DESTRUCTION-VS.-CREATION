@@ -105,6 +105,24 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, "not available"):
             chronological_split(rows, manifest())
 
+    def test_delayed_oos_observations_are_included_only_when_available_by_horizon(self):
+        rows = [
+            obs(1), obs(2), obs(3),
+            obs(5, available_day=6),
+            obs(6, available_day=8),
+        ]
+        split = chronological_split(rows, manifest())
+        self.assertEqual(
+            [(row.observed_at.day, row.available_at.day)
+             for row in split.out_of_sample],
+            [(5, 6), (6, 8)],
+        )
+
+    def test_oos_observation_available_after_horizon_is_rejected(self):
+        rows = [obs(1), obs(2), obs(3), obs(5, available_day=9)]
+        with self.assertRaisesRegex(ResearchValidationError, "not available"):
+            chronological_split(rows, manifest())
+
     def test_duplicate_identity_timestamp_rejected(self):
         with self.assertRaisesRegex(ResearchValidationError, "duplicate"):
             validate_observations([obs(1), obs(1)], dataset_as_of=dt(8))
