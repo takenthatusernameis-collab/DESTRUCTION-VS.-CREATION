@@ -684,6 +684,43 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.fills[0].notional, D("0"))
         self.assertEqual(result.fills[0].fee, D("0"))
 
+    def test_backtest_result_rejects_forged_summary_and_curve_invariants(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        invalid_results = (
+            ({"ending_cash": D("-1")}, "ending_cash cannot be negative"),
+            ({"net_return": D("0")}, "net_return does not match"),
+            ({"accounting_reconciled": 1}, "accounting_reconciled must be true"),
+            ({"equity_curve": ((dt(1), D("1")),)}, "final value must equal"),
+            ({"max_drawdown": D("0.5")}, "max_drawdown does not match"),
+            ({"unresolved_inventory": {"yes": D("-1")}}, "nonnegative finite Decimal"),
+            ({"turnover": result.turnover + D("1")}, "turnover does not match fills"),
+        )
+        for changes, message in invalid_results:
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(BacktestError, message):
+                    replace(result, **changes)
+
+        with self.assertRaisesRegex(BacktestError, "total_fees does not match fills"):
+            replace(
+                result,
+                total_fees=result.total_fees + D("0.01"),
+                realized_pnl=result.realized_pnl + D("0.01"),
+            )
+
+        with self.assertRaisesRegex(BacktestError, "strictly increasing"):
+            replace(
+                result,
+                equity_curve=((dt(1), result.equity_curve[0][1]),
+                              (dt(1), result.ending_equity)),
+            )
+
+
     def test_backtest_result_revalidates_mutated_fill_semantics(self):
         result = run_backtest(
             manifest=manifest(),
