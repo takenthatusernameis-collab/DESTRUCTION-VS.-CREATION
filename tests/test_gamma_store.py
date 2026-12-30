@@ -448,23 +448,36 @@ class GammaStoreTests(unittest.TestCase):
                 db.commit()
             finally:
                 db.close()
-            with self.assertRaisesRegex(GammaStoreError, "do not continue prior effective limit"):
+            with self.assertRaisesRegex(GammaStoreError, "safe halving from prior effective limit"):
                 store.load_checkpoint("markets", "v1", closed=False, page_size=100)
 
 
 
-    def test_compact_restore_rejects_cross_page_effective_limit_reset(self):
-        first = self._page(FakeGammaClient({
-            ("markets", "v1", False, None): {
-                "markets": [sample_market("m1")], "next_cursor": "cursor-1",
-            },
-        }))
+    def test_compact_restore_rejects_cross_page_effective_limit_increase(self):
+        class SizeLimitedClient(FakeGammaClient):
+            def get_json(self, route, params):
+                if params["limit"] > 2:
+                    raise PublicResponseSizeLimitError("decompressed response too large")
+                return super().get_json(route, params)
+
+        clock = lambda: datetime(2026, 12, 23, tzinfo=timezone.utc)
+        first_adapter = GammaDiscoveryAdapter(
+            SizeLimitedClient({
+                ("markets", "v1", False, None): {
+                    "markets": [sample_market("m1")], "next_cursor": "cursor-1",
+                },
+            }),
+            page_size=4,
+            clock=clock,
+        )
+        first = next(first_adapter.iter_keyset("markets", "v1", closed=False))
+        self.assertEqual(first.receipt.request_attempts, (4, 2))
         with tempfile.TemporaryDirectory() as tmp:
             database = Path(tmp) / "gamma.sqlite"
             store = GammaDiscoveryStore(database)
             store.save_page(first)
             checkpoint = store.load_checkpoint(
-                "markets", "v1", closed=False, page_size=2
+                "markets", "v1", closed=False, page_size=4
             )
             second_adapter = GammaDiscoveryAdapter(
                 FakeGammaClient({
@@ -472,8 +485,8 @@ class GammaStoreTests(unittest.TestCase):
                         "markets": [sample_market("m2")], "next_cursor": None,
                     },
                 }),
-                page_size=2,
-                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+                page_size=4,
+                clock=clock,
             )
             second = next(second_adapter.iter_keyset(
                 "markets", "v1", closed=False, checkpoint=checkpoint
@@ -484,8 +497,8 @@ class GammaStoreTests(unittest.TestCase):
                 receipt = json.loads(db.execute(
                     "SELECT receipt_json FROM gamma_pages WHERE page_number=2"
                 ).fetchone()[0])
-                receipt["request_limit"] = 1
-                receipt["request_attempts"] = [1]
+                receipt["request_limit"] = 4
+                receipt["request_attempts"] = [4]
                 receipt["size_limit_failures"] = 0
                 db.execute(
                     "UPDATE gamma_pages SET receipt_json=? WHERE page_number=2",
@@ -494,7 +507,7 @@ class GammaStoreTests(unittest.TestCase):
                 head = json.loads(db.execute(
                     "SELECT checkpoint_json FROM gamma_scans"
                 ).fetchone()[0])
-                head["effective_page_size"] = 1
+                head["effective_page_size"] = 4
                 db.execute(
                     "UPDATE gamma_scans SET checkpoint_json=?",
                     (json.dumps(head, sort_keys=True, separators=(",", ":")),),
@@ -502,8 +515,8 @@ class GammaStoreTests(unittest.TestCase):
                 db.commit()
             finally:
                 db.close()
-            with self.assertRaisesRegex(GammaStoreError, "do not continue prior effective limit"):
-                store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+            with self.assertRaisesRegex(GammaStoreError, "safe halving from prior effective limit"):
+                store.load_checkpoint("markets", "v1", closed=False, page_size=4)
 
     def test_legacy_full_checkpoint_resumes_then_compacts_on_next_page(self):
         first = self._page(FakeGammaClient({
