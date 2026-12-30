@@ -139,8 +139,8 @@ class PolymarketPaperAccountProjection:
     account_initialized: bool = False
     positions: dict[str, OutcomeTokenPosition] = field(default_factory=dict)
     processed_sequences: list[int] = field(default_factory=list)
-    _last_sequence: int = 0
-    _last_event_hash: str = "0" * 64
+    _last_sequence: int = field(default=0, init=False, repr=False)
+    _last_event_hash: str = field(default="0" * 64, init=False, repr=False)
     _token_identity: dict[str, tuple[str, str]] = field(default_factory=dict)
     _outcome_token: dict[tuple[str, str], str] = field(default_factory=dict)
     _resolved_tokens: set[str] = field(default_factory=set)
@@ -161,16 +161,48 @@ class PolymarketPaperAccountProjection:
         account_id: str,
         account_currency: str,
         events: Iterable[LedgerEvent],
+        *,
+        expected_final_sequence: int,
+        expected_final_hash: str,
     ) -> "PolymarketPaperAccountProjection":
-        """Replay the complete global ledger stream from its genesis event.
+        """Replay and verify the complete global ledger stream.
 
-        Account-filtered event lists are insufficient: their sequence numbers
-        and predecessor hashes may contain gaps caused by other accounts.
-        Filter only after validating every event in the global hash chain.
+        The terminal sequence/hash anchor is required because a valid prefix
+        is otherwise indistinguishable from a complete stream. Callers must
+        obtain that anchor independently from trusted ledger metadata, not
+        derive it from the supplied iterable; this check proves consistency
+        with the anchor, not the anchor's authenticity. Account-filtered event
+        lists are insufficient because their sequence numbers and predecessor
+        hashes may contain gaps caused by other accounts.
         """
+        if (
+            isinstance(expected_final_sequence, bool)
+            or not isinstance(expected_final_sequence, int)
+            or expected_final_sequence < 0
+        ):
+            raise PolymarketAccountIntegrityError(
+                "expected final ledger sequence must be a non-negative integer"
+            )
+        if (
+            not isinstance(expected_final_hash, str)
+            or len(expected_final_hash) != 64
+            or any(character not in "0123456789abcdef" for character in expected_final_hash)
+        ):
+            raise PolymarketAccountIntegrityError(
+                "expected final ledger hash must be a lowercase SHA-256 digest"
+            )
         projection = cls(account_id=account_id, account_currency=account_currency)
         for event in events:
             projection.apply(event)
+        if (
+            projection._last_sequence != expected_final_sequence
+            or projection._last_event_hash != expected_final_hash
+        ):
+            raise PolymarketAccountIntegrityError(
+                "ledger stream is truncated or does not match its terminal anchor: "
+                f"expected sequence {expected_final_sequence}, "
+                f"found {projection._last_sequence}"
+            )
         return projection
 
     @classmethod
@@ -182,7 +214,15 @@ class PolymarketPaperAccountProjection:
     ) -> "PolymarketPaperAccountProjection":
         """Verify the entire hash chain before replaying this account."""
         ledger.verify_integrity()
-        return cls.from_events(account_id, account_currency, ledger.events())
+        events = ledger.events()
+        final_event = events[-1] if events else None
+        return cls.from_events(
+            account_id,
+            account_currency,
+            events,
+            expected_final_sequence=final_event.sequence if final_event else 0,
+            expected_final_hash=final_event.event_hash if final_event else "0" * 64,
+        )
 
     def _require_initialized(self) -> None:
         if not self.account_initialized:
