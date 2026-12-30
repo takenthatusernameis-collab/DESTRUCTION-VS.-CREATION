@@ -4506,3 +4506,11 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Verification:** implementation and regressions are committed on the existing PR branch. Exact-head Foundation CI is required; do not claim tests pass until its run completes. No local Python execution is claimed.
 - **Single-flight:** Gamma run `52821019403` was observed in progress on scanner SHA `bc3276c8afcad7e923f60d5525813ed58d5085e5a33cd3d01758ebb6c8803e54`; no dispatch, rerun, cancellation or workflow-control mutation occurred. Gamma push filters watch only the Gamma workflow and `paper_factory/gamma_*.py`, `paper_factory/polymarket.py`, and `paper_factory/public_http.py`; none of the changed paths match.
 - **Remaining gate:** PR #228 remains open and must be reconciled with current main and pass exact-head Foundation CI before merge. The active Gamma run remains untouched; issue #11 and the eight-partition catalogue acceptance gate remain open.
+
+
+## 2026-12-30 23:54 UTC — non-invasive Gamma single-flight progress observation
+
+- Run [#52821019403](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403) remains `in_progress` on immutable scanner SHA `bc3276c8afcad7e923f60d5525813ed58d5085e5a33cd3d01758ebb6c8803e54`; job `163506507247`, scan step 7 active. Snapshot/export/cache/artifact steps remain pending; artifact inventory is empty.
+- Latest retrievable log event: `2026-12-30T23:43:17Z`, observed at 23:54 UTC (approximately 10m43s log age). Events partition pages 9860–9866; latest durable page checkpoint reports 9,866 cumulative pages, 986,284 unique records, 316 rejected records, zero duplicates, and cursor advancement. The log window does not establish completion or catalogue-wide acceptance.
+- Compared with the prior recorded observation at 22:39:43 UTC (page 8,630; 862,688 unique; 312 rejected), the counters advanced by 1,236 pages and 123,596 unique records; rejected count increased by 4 and duplicate count remained zero. These are cumulative event-partition counters, not catalogue-wide totals.
+- No dispatch, rerun, cancellation or workflow-control change occurred. Continue following this exact run; independently inspect the final snapshot and all eight partitions only after artifacts are available.
