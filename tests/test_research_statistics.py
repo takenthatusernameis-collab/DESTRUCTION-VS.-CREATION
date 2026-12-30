@@ -148,6 +148,19 @@ class MultipleTestingTests(unittest.TestCase):
             )
 
 
+
+    def test_malformed_hypothesis_pairs_fail_with_domain_error(self):
+        malformed_pairs = (
+            (),
+            ("candidate",),
+            7,
+            ("candidate", D("0.1"), "unexpected"),
+        )
+        for pair in malformed_pairs:
+            with self.subTest(pair=pair):
+                with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair"):
+                    adjust_p_values([pair], method="holm")
+
 class OOSRobustnessTests(unittest.TestCase):
     def test_fold_consistency_and_leave_one_out_sensitivity(self):
         result = summarize_oos_robustness([D("0.10"), D("-0.05"), D("0.20")])
