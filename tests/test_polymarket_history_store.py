@@ -1,3 +1,4 @@
+import hashlib
 import json
 import tempfile
 import unittest
@@ -34,6 +35,23 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
             cursor_chain=("opaque-next",),
             request_parameters=(("interval", "1d"), ("token_id", "token-1")),
         )
+
+    def _rewrite_manifest_with_new_identity(self, dataset_id, manifest):
+        manifest_json = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+        replacement_id = hashlib.sha256(manifest_json.encode("utf-8")).hexdigest()
+        with self.store._connect() as db:
+            db.execute("PRAGMA defer_foreign_keys = ON")
+            db.execute("BEGIN")
+            db.execute(
+                "UPDATE price_observations SET dataset_id=? WHERE dataset_id=?",
+                (replacement_id, dataset_id),
+            )
+            db.execute(
+                "UPDATE price_datasets SET dataset_id=?, manifest_json=? WHERE dataset_id=?",
+                (replacement_id, manifest_json, dataset_id),
+            )
+            db.execute("COMMIT")
+        return replacement_id
 
     def test_saves_manifest_and_observations_with_provenance(self):
         dataset_id = self.store.save(self.points, self.coverage)
@@ -176,6 +194,36 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
             self.store.load_manifest(dataset_id)
+
+    def test_load_manifest_rejects_missing_required_coverage_metadata(self):
+        dataset_id = self.store.save(self.points, self.coverage)
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
+                (dataset_id,),
+            ).fetchone()
+        manifest = json.loads(row["manifest_json"])
+        del manifest["requested_window"]
+        replacement_id = self._rewrite_manifest_with_new_identity(dataset_id, manifest)
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.load_manifest(replacement_id)
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.integrity_check()
+
+    def test_load_manifest_rejects_null_observation_digest(self):
+        dataset_id = self.store.save(self.points, self.coverage)
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
+                (dataset_id,),
+            ).fetchone()
+        manifest = json.loads(row["manifest_json"])
+        manifest["observations_sha256"] = None
+        replacement_id = self._rewrite_manifest_with_new_identity(dataset_id, manifest)
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.load_points(replacement_id)
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.integrity_check()
 
     def test_restart_reopens_durable_database(self):
         dataset_id = self.store.save(self.points, self.coverage)
