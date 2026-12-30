@@ -12,7 +12,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -122,22 +122,107 @@ class PriceHistoryCheckpointStore:
             points = db.execute(
                 "SELECT * FROM history_points WHERE run_id=? ORDER BY timestamp", (run_id,)
             ).fetchall()
+        try:
+            cursor_chain = json.loads(run["cursor_chain_json"])
+            if (not isinstance(cursor_chain, list)
+                    or any(not isinstance(cursor, str) or not cursor for cursor in cursor_chain)
+                    or len(set(cursor_chain)) != len(cursor_chain)):
+                raise ValueError("invalid cursor chain")
+            if (run["status"] not in {"running", "complete"}
+                    or type(run["page_count"]) is not int or run["page_count"] != len(pages)):
+                raise ValueError("checkpoint status/page count mismatch")
+            if type(run["point_count"]) is not int or run["point_count"] != len(points):
+                raise ValueError("point count mismatch")
+            if run["token_id"] != query.token_id:
+                raise ValueError("token identity mismatch")
+
+            restored_pages = []
+            expected_chain = []
+            page_row_counts = [0] * len(pages)
+            previous_cursor = None
+            for index, page in enumerate(pages):
+                digest = page["response_sha256"]
+                retrieved = datetime.fromisoformat(page["retrieved_at"])
+                if (type(page["page_index"]) is not int or page["page_index"] != index
+                        or type(page["row_count"]) is not int or page["row_count"] < 0
+                        or not isinstance(digest, str) or len(digest) != 64
+                        or any(char not in "0123456789abcdef" for char in digest)
+                        or retrieved.tzinfo is None or retrieved.utcoffset() is None
+                        or page["cursor_in"] != previous_cursor
+                        or (page["cursor_out"] is not None
+                            and (not isinstance(page["cursor_out"], str) or not page["cursor_out"]))):
+                    raise ValueError("invalid page provenance or cursor continuity")
+                if page["cursor_out"] is not None:
+                    if page["cursor_out"] in expected_chain:
+                        raise ValueError("cursor loop in persisted pages")
+                    expected_chain.append(page["cursor_out"])
+                previous_cursor = page["cursor_out"]
+                restored_pages.append(dict(page))
+
+            if (tuple(expected_chain) != tuple(cursor_chain)
+                    or run["next_cursor"] != previous_cursor
+                    or (run["status"] == "complete" and (not pages or previous_cursor is not None))
+                    or (run["status"] == "running" and pages and previous_cursor is None)):
+                raise ValueError("checkpoint cursor/status mismatch")
+
+            restored_points = []
+            previous_timestamp = None
+            previous_page_index = -1
+            for row in points:
+                page_index = row["page_index"]
+                if type(page_index) is not int or not 0 <= page_index < len(pages):
+                    raise ValueError("point references an unknown page")
+                page = pages[page_index]
+                timestamp = row["timestamp"]
+                resolution = row["resolution_seconds"]
+                if (type(timestamp) is not int or timestamp <= 0
+                        or type(resolution) is not int or resolution <= 0
+                        or not isinstance(row["price"], str)
+                        or not isinstance(row["response_sha256"], str)
+                        or row["response_sha256"] != page["response_sha256"]
+                        or row["retrieved_at"] != page["retrieved_at"]
+                        or page_index < previous_page_index
+                        or (previous_timestamp is not None and timestamp <= previous_timestamp)):
+                    raise ValueError("invalid restored point identity, order or page provenance")
+                price = Decimal(row["price"])
+                retrieved = datetime.fromisoformat(row["retrieved_at"])
+                if (not price.is_finite() or not Decimal("0") <= price <= Decimal("1")
+                        or retrieved.tzinfo is None or retrieved.utcoffset() is None
+                        or timestamp > int(retrieved.timestamp())
+                        or (query.start is not None and timestamp < query.start)
+                        or (query.end is not None and timestamp >= query.end)
+                        or (query.as_of is not None and timestamp > query.as_of)):
+                    raise ValueError("restored point violates price, time or query bounds")
+                restored_points.append(PriceHistoryPoint(
+                    query.token_id, timestamp, price, resolution, retrieved,
+                    row["response_sha256"], page_index,
+                ))
+                page_row_counts[page_index] += 1
+                previous_timestamp = timestamp
+                previous_page_index = page_index
+
+            if any(page["row_count"] != count for page, count in zip(pages, page_row_counts)):
+                raise ValueError("page point count mismatch")
+            first = restored_points[0].timestamp if restored_points else None
+            last = restored_points[-1].timestamp if restored_points else None
+            if (run["first_timestamp"] != first or run["last_timestamp"] != last
+                    or (not pages and (run["next_cursor"] is not None or cursor_chain))):
+                raise ValueError("checkpoint timestamp/count summary mismatch")
+        except (ValueError, TypeError, KeyError, InvalidOperation, OverflowError) as exc:
+            raise PriceHistoryCheckpointError(
+                "persisted history checkpoint failed semantic integrity validation"
+            ) from exc
         return {
             "run_id": run_id,
             "status": run["status"],
             "next_cursor": run["next_cursor"],
-            "cursor_chain": tuple(json.loads(run["cursor_chain_json"])),
+            "cursor_chain": tuple(cursor_chain),
             "page_count": run["page_count"],
             "point_count": run["point_count"],
             "first_timestamp": run["first_timestamp"],
             "last_timestamp": run["last_timestamp"],
-            "pages": tuple(dict(row) for row in pages),
-            "points": tuple(PriceHistoryPoint(
-                query.token_id, row["timestamp"], Decimal(row["price"]),
-                row["resolution_seconds"],
-                datetime.fromisoformat(row["retrieved_at"]),
-                row["response_sha256"], row["page_index"],
-            ) for row in points),
+            "pages": tuple(restored_pages),
+            "points": tuple(restored_points),
         }
 
     def append_page(
