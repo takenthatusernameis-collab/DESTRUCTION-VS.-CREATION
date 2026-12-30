@@ -178,18 +178,39 @@ class BacktestFill:
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
     def __post_init__(self) -> None:
-        """Freeze owned containers so a completed result cannot drift after creation."""
+        """Freeze owned containers and reject values outside the immutable result schema."""
+        def freeze_string_mapping(value: Mapping[str, str], field: str):
+            if not isinstance(value, Mapping):
+                raise BacktestError(f"{field} must be a mapping")
+            snapshot = dict(value)
+            if any(type(key) is not str or type(item) is not str
+                   for key, item in snapshot.items()):
+                raise BacktestError(f"{field} must contain only string keys and values")
+            return MappingProxyType(snapshot)
+
+        def freeze_decimal_mapping(value: Mapping[str, Decimal], field: str):
+            if not isinstance(value, Mapping):
+                raise BacktestError(f"{field} must be a mapping")
+            snapshot = dict(value)
+            if any(type(key) is not str or not isinstance(item, Decimal) or not item.is_finite()
+                   for key, item in snapshot.items()):
+                raise BacktestError(f"{field} must contain string keys and finite Decimal values")
+            return MappingProxyType(snapshot)
+
         object.__setattr__(self, "fills", tuple(self.fills))
         object.__setattr__(self, "equity_curve", tuple(tuple(point) for point in self.equity_curve))
-        object.__setattr__(self, "unresolved_inventory", MappingProxyType(dict(self.unresolved_inventory)))
-        object.__setattr__(self, "settled_inventory", MappingProxyType(dict(self.settled_inventory)))
+        object.__setattr__(self, "unresolved_inventory",
+                           freeze_decimal_mapping(self.unresolved_inventory, "unresolved_inventory"))
+        object.__setattr__(self, "settled_inventory",
+                           freeze_decimal_mapping(self.settled_inventory, "settled_inventory"))
         object.__setattr__(self, "unfilled_orders", tuple(
-            MappingProxyType(dict(item)) for item in self.unfilled_orders
+            freeze_string_mapping(item, "unfilled_orders") for item in self.unfilled_orders
         ))
         object.__setattr__(self, "provenance", tuple(
-            MappingProxyType(dict(item)) for item in self.provenance
+            freeze_string_mapping(item, "provenance") for item in self.provenance
         ))
-        object.__setattr__(self, "assumptions", MappingProxyType(dict(self.assumptions)))
+        object.__setattr__(self, "assumptions",
+                           freeze_string_mapping(self.assumptions, "assumptions"))
 
     experiment_id: str
     strategy_version: str
