@@ -291,6 +291,16 @@ def run_backtest(
 
     quote_rows = tuple(quotes)
     for quote in quote_rows:
+        if not isinstance(quote, ExecutionQuote):
+            raise BacktestError("quotes must contain only ExecutionQuote records")
+        # Revalidate at the trust boundary: reconstructed/deserialized instances
+        # can bypass the dataclass constructor and its frozen-field checks.
+        try:
+            quote.__post_init__()
+        except BacktestError:
+            raise
+        except Exception as exc:
+            raise BacktestError("execution quote record is malformed") from exc
         if quote.observed_at < manifest.oos_start:
             raise BacktestError("execution quote observed_at precedes manifest.oos_start")
         if quote.observed_at < embargo_end:
@@ -316,6 +326,16 @@ def run_backtest(
     resolution_rows = tuple(resolutions)
     resolved_ids: set[str] = set()
     for item in resolution_rows:
+        if not isinstance(item, Resolution):
+            raise BacktestError("resolutions must contain only Resolution records")
+        # Resolution payouts control terminal cash accounting; never trust a
+        # caller-supplied instance solely because its constructor once ran.
+        try:
+            item.__post_init__()
+        except BacktestError:
+            raise
+        except Exception as exc:
+            raise BacktestError("resolution record is malformed") from exc
         if item.token_id not in token_identity or token_identity[item.token_id] != item.market_id:
             raise BacktestError("resolution has an unknown or conflicting token identity")
         if item.token_id in resolved_ids:
