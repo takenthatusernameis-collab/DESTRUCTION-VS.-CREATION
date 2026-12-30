@@ -76,6 +76,37 @@ def resolution(day, payout="1", token="yes", available_day=None):
 
 
 class DeterministicBacktestTests(unittest.TestCase):
+    def test_run_backtest_revalidates_mutated_configuration(self):
+        invalid_fields = (
+            ("initial_cash", D("0")),
+            ("fee_rate", D("-0.01")),
+            ("slippage_rate", D("1")),
+            ("max_quote_age", timedelta(seconds=-1)),
+            ("insufficient_liquidity_policy", "unbounded"),
+            ("insufficient_liquidity_policy", []),
+            ("require_executable", 1),
+        )
+        for field, invalid_value in invalid_fields:
+            with self.subTest(field=field, invalid_value=invalid_value):
+                corrupted = config()
+                object.__setattr__(corrupted, field, invalid_value)
+                with self.assertRaises(BacktestError):
+                    run_backtest(
+                        manifest=manifest(),
+                        observations=[observation(1)],
+                        strategy=FixedTarget({"yes": D("1")}),
+                        config=corrupted,
+                    )
+
+    def test_run_backtest_rejects_wrong_configuration_type(self):
+        with self.assertRaisesRegex(BacktestError, "config must be a BacktestConfig"):
+            run_backtest(
+                manifest=manifest(),
+                observations=[observation(1)],
+                strategy=FixedTarget({"yes": D("1")}),
+                config=object(),
+            )
+
     def test_exact_hand_calculated_buy_fee_slippage_and_resolution(self):
         rows = [observation(1, "0.5"), observation(2, "0.6")]
         result = run_backtest(
