@@ -78,7 +78,6 @@ class PriceHistoryDatasetStore:
                 or len(coverage.response_hashes) != coverage.pages
                 or not isinstance(coverage.cursor_chain, tuple)
                 or len(coverage.cursor_chain) != coverage.pages - 1
-                or len(set(coverage.cursor_chain)) != len(coverage.cursor_chain)
                 or not isinstance(coverage.request_parameters, tuple)
                 or not coverage.request_parameters):
             raise PriceHistoryStoreError("coverage is incomplete or internally inconsistent")
@@ -88,6 +87,8 @@ class PriceHistoryDatasetStore:
                 raise PriceHistoryStoreError("invalid response hash in coverage")
         if any(not isinstance(cursor, str) or not cursor for cursor in coverage.cursor_chain):
             raise PriceHistoryStoreError("invalid cursor chain in coverage")
+        if len(set(coverage.cursor_chain)) != len(coverage.cursor_chain):
+            raise PriceHistoryStoreError("cursor chain contains a repeated cursor")
         parameter_keys = set()
         for item in coverage.request_parameters:
             if (not isinstance(item, tuple) or len(item) != 2
