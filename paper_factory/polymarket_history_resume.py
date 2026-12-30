@@ -91,11 +91,27 @@ class PriceHistoryCheckpointStore:
         return db
 
     @staticmethod
+    def _validated_query(query: PriceHistoryQuery) -> PriceHistoryQuery:
+        """Reconstruct caller-supplied frozen queries at persistence trust boundaries."""
+        if type(query) is not PriceHistoryQuery:
+            raise PriceHistoryCheckpointError("query must be an exact validated PriceHistoryQuery")
+        try:
+            return PriceHistoryQuery(
+                token_id=query.token_id, interval=query.interval, start=query.start,
+                end=query.end, as_of=query.as_of, bucket_seconds=query.bucket_seconds,
+                limit=query.limit,
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise PriceHistoryCheckpointError("query failed trust-boundary validation") from exc
+
+    @staticmethod
     def _identity(query: PriceHistoryQuery) -> tuple[str, str]:
+        query = PriceHistoryCheckpointStore._validated_query(query)
         query_json = json.dumps(query.params(), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(query_json.encode("utf-8")).hexdigest(), query_json
 
     def _ensure_run(self, query: PriceHistoryQuery) -> str:
+        query = self._validated_query(query)
         run_id, query_json = self._identity(query)
         with closing(self._connect()) as db:
             db.execute("BEGIN IMMEDIATE")
@@ -113,6 +129,7 @@ class PriceHistoryCheckpointStore:
         return run_id
 
     def snapshot(self, query: PriceHistoryQuery) -> dict[str, Any]:
+        query = self._validated_query(query)
         run_id = self._ensure_run(query)
         with closing(self._connect()) as db:
             run = db.execute("SELECT * FROM history_runs WHERE run_id=?", (run_id,)).fetchone()
@@ -234,8 +251,7 @@ class PriceHistoryCheckpointStore:
 
         Returns False only for an exact retry of an already committed page.
         """
-        if not isinstance(query, PriceHistoryQuery):
-            raise PriceHistoryCheckpointError("query must be a validated PriceHistoryQuery")
+        query = self._validated_query(query)
         if (type(page_index) is not int or page_index < 0
                 or not isinstance(response_sha256, str)
                 or len(response_sha256) != 64
