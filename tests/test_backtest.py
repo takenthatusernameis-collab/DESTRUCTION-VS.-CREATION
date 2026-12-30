@@ -671,6 +671,19 @@ class DeterministicBacktestTests(unittest.TestCase):
                 with self.assertRaisesRegex(BacktestError, "binary per-token payoff bounds"):
                     replace(valid_sell, realized_pnl=impossible_pnl)
 
+    def test_zero_price_fill_preserves_zero_notional(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1, "0")],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1, bid="0", ask="0", ask_size="10")],
+        )
+        self.assertEqual(len(result.fills), 1)
+        self.assertEqual(result.fills[0].price, D("0"))
+        self.assertEqual(result.fills[0].notional, D("0"))
+        self.assertEqual(result.fills[0].fee, D("0"))
+
     def test_backtest_result_revalidates_mutated_fill_semantics(self):
         result = run_backtest(
             manifest=manifest(),

@@ -3758,3 +3758,12 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Scope/safety:** no Gamma scanner/store paths, workflow definitions or controls, ingestion runs, public Polymarket endpoints, paper positions, wallet/signing, order submission or external accounts changed. Stale duplicate PRs #138 and #139 were closed; PR #141 is merged.
 - **Gamma single-flight:** no dispatch, rerun or cancellation of the existing run. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
 - **Next action:** continue the existing Gamma run's non-invasive recovery/verification task under issue #11; do not touch scanner/store paths or merge the separate checkpoint PR #81 until the active-run constraint clears and its exact-head compatibility/CI is re-established.
+
+
+## 2026-12-30 23:24 EET — preserve valid zero-price outcome-token fills
+
+- **Starting main SHA:** `44993b4033ac131b36c81cc75fbd12d6e5a92e5633358ff587dec0480d4e4dda`.
+- **Destruction finding:** the new fill invariant incorrectly rejected a zero-notional fill even when its exact binary price was zero. Zero is within the outcome-token binary price domain, and the backtest engine already permits zero-priced executable quotes; rejecting such a fill narrowed the valid execution domain.
+- **Repair:** retain exact `notional == quantity × price` validation but permit zero notional when price is zero. Added an end-to-end regression for a zero-priced executable quote and updated the README's backtest regression count.
+- **Safety:** only backtest fill validation, its regression, README and this append-only handoff changed. No Gamma scanner/store path, workflow control, ingestion run, Polymarket endpoint, paper position or external account changed. Gamma run #52821019403 remains single-flight.
+- **Verification:** exact-head Foundation CI required; no local test run is claimed. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
