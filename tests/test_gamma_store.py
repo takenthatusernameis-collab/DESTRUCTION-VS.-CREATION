@@ -59,6 +59,11 @@ class GammaStoreTests(unittest.TestCase):
             self.assertFalse(summary["checkpoint_claimed_ingestion_complete"])
             self.assertFalse(summary["ingestion_complete_verified"])
             self.assertFalse(summary["conflict_free_complete"])
+            self.assertEqual(summary["checkpoint_rejected_records_total"], 0)
+            self.assertTrue(summary["checkpoint_claimed_rejection_free"])
+            self.assertFalse(summary["catalogue_acceptance_verified"])
+            self.assertIn("persisted rejection-ledger reconciliation",
+                          summary["checkpoint_validation_scope"])
             market_partition = next(
                 item for item in summary["partitions"]
                 if item["collection"] == "markets"
