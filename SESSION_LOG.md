@@ -3304,3 +3304,14 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Verification:** branch `agent/walk-forward-result-completeness-20261230` contains the implementation and regression tests; focused and full Foundation tests are pending GitHub Actions on the latest PR head. No local test result is claimed.
 - **Operational boundary:** Gamma run [#52821019403](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403) remains active on its original scanner SHA. No dispatch, rerun, cancellation or scanner-path edit was made. Issue #11 remains open; catalogue acceptance is NOT_ESTABLISHED; CLOB integration and paper exposure remain disabled.
 - **Next action:** inspect the exact PR diff, run focused and full CI, red-team malformed result cases, and merge only through ordinary GitHub review if all checks pass. Continue observing the existing Gamma run non-invasively.
+
+
+## 2026-12-30 22:05 EET — reject impossible training availability summaries
+
+- **Starting main SHA:** `6821648ddb71cbb81d678a02c0fc9f783afb42579f5d8711f1964ee4b5639c6c`.
+- **Destruction finding:** the walk-forward persistence validator accepted a forged training summary where the latest training observation timestamp was later than the latest availability timestamp. Validated observations require availability not to precede observation; persisting the inverse ordering would falsify point-in-time provenance while still passing the cutoff checks.
+- **Repair:** reject `training_max_available_at < training_max_observed_at` before the SQLite write transaction. Added a regression that supplies the impossible summary and verifies rejection leaves no experiment row.
+- **Scope:** `paper_factory/walk_forward.py`, `tests/test_walk_forward.py`, and this append-only handoff. No Gamma scanner/store paths, workflow definitions/controls, paper positions, venue access or external accounts changed.
+- **Verification:** the preceding walk-forward completeness PR #88 was merged; its PR-head Foundation job passed compilation and unit tests. This additional regression is on branch `agent/walk-forward-training-timestamp-order-20261230`; its focused and full CI are pending. No local test execution is claimed.
+- **Active-run boundary:** Gamma ingestion run [#52821019403](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403) remains in progress on its original scanner SHA. It was not dispatched, rerun, cancelled or modified. Catalogue acceptance remains NOT_ESTABLISHED; CLOB integration and paper exposure remain disabled.
+- **Next action:** run focused and full Foundation checks on this branch, inspect the complete diff, and merge only through the ordinary GitHub PR route after exact-head checks pass.
