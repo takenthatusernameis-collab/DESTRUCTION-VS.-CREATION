@@ -120,6 +120,31 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(actual.folds[0].fold_id, "fold-1")
         self.assertEqual(frozen.folds[0].fold_id, "fold-1")
 
+    def test_strategy_factory_cannot_mutate_rows_reused_by_later_folds(self):
+        folds = (
+            WalkForwardFold("fold-1", dt(1), dt(2), dt(3)),
+            WalkForwardFold("fold-2", dt(3), dt(4), dt(5)),
+        )
+        later_training = []
+
+        def mutate_first_fold(training, fold):
+            if fold.fold_id == "fold-1":
+                self.assertEqual(training[0].price, D("0.5"))
+                # Frozen dataclasses are not an isolation boundary.
+                object.__setattr__(training[0], "price", D("0.99"))
+            else:
+                later_training.extend(training)
+            return FixedStrategy()
+
+        run_walk_forward(
+            protocol=protocol(folds=folds),
+            observations=[obs(1), obs(2), obs(3), obs(4)],
+            strategy_factory=mutate_first_fold,
+        )
+
+        first_row_in_later_fold = next(row for row in later_training if row.observed_at == dt(1))
+        self.assertEqual(first_row_in_later_fold.price, D("0.5"))
+
     def test_late_arriving_training_row_is_excluded_and_minimum_gate_fails(self):
         with self.assertRaisesRegex(WalkForwardError, "insufficient training"):
             run_walk_forward(
