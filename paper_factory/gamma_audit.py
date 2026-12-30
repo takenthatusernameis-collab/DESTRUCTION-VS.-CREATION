@@ -136,6 +136,8 @@ def _audit_partition(
     sum_rejected = 0
     sum_items = 0
     request_limits: list[int] = []
+    request_attempt_history_started = False
+    previous_request_limit: int | None = None
     attempt_history_seen = False
     previous_request_limit: int | None = None
 
@@ -297,12 +299,45 @@ def _audit_partition(
                 if receipt.get(key) != value:
                     errors.append(f"page {page_number} receipt field {key} mismatch")
             request_limit = receipt.get("request_limit")
-            if not _is_int(request_limit, minimum=1) or request_limit > page_size:
+            request_limit_valid = _is_int(request_limit, minimum=1) and request_limit <= page_size
+            if not request_limit_valid:
                 errors.append(f"page {page_number} request_limit is invalid")
             else:
                 request_limits.append(request_limit)
                 if page_items > request_limit:
                     errors.append(f"page {page_number} item_count exceeds request_limit")
+
+            has_attempts = "request_attempts" in receipt
+            has_failures = "size_limit_failures" in receipt
+            if has_attempts != has_failures:
+                errors.append(f"page {page_number} request-attempt telemetry fields must appear together")
+            if request_attempt_history_started and not (has_attempts and has_failures):
+                errors.append(f"page {page_number} request-attempt telemetry is missing after telemetry began")
+            if has_attempts and has_failures:
+                request_attempt_history_started = True
+                attempts = receipt.get("request_attempts")
+                failures = receipt.get("size_limit_failures")
+                attempts_valid = (
+                    isinstance(attempts, list)
+                    and len(attempts) >= 1
+                    and all(_is_int(value, minimum=1) and value <= page_size for value in attempts)
+                )
+                if not attempts_valid:
+                    errors.append(f"page {page_number} request_attempts must be a nonempty list of bounded positive JSON integers")
+                else:
+                    if request_limit_valid and attempts[-1] != request_limit:
+                        errors.append(f"page {page_number} final request attempt differs from request_limit")
+                    if previous_request_limit is not None and attempts[0] != previous_request_limit:
+                        errors.append(f"page {page_number} first request attempt differs from previous page request_limit")
+                    if any(current != max(1, previous // 2)
+                           for previous, current in zip(attempts, attempts[1:])):
+                        errors.append(f"page {page_number} request attempts do not follow safe-halving transitions")
+                if not _is_int(failures, minimum=0):
+                    errors.append(f"page {page_number} size_limit_failures must be a nonnegative JSON integer")
+                elif attempts_valid and failures != len(attempts) - 1:
+                    errors.append(f"page {page_number} size_limit_failures differs from request-attempt count")
+            if request_limit_valid:
+                previous_request_limit = request_limit
 
                 attempts = receipt.get("request_attempts")
                 size_failures = receipt.get("size_limit_failures")
