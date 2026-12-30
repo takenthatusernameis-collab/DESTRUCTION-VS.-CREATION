@@ -643,7 +643,7 @@ class ImmutableExperimentStore:
     @classmethod
     def _decode_backtest(cls, payload: object) -> BacktestResult:
         """Reconstruct and fully revalidate a persisted nested backtest result."""
-        expected = {
+        legacy_expected = {
             "schema_version", "experiment_id", "strategy_version", "dataset_id",
             "initial_cash", "ending_cash", "ending_equity", "net_return",
             "realized_pnl", "unrealized_pnl", "accounting_reconciled",
@@ -652,7 +652,18 @@ class ImmutableExperimentStore:
             "unresolved_inventory", "settled_inventory", "unfilled_orders",
             "execution_classification", "provenance", "assumptions",
         }
-        if not isinstance(payload, dict) or set(payload) != expected or payload.get("schema_version") != 1:
+        settlement_fields = {"settlement_cash", "settlement_realized_pnl"}
+        schema_version = payload.get("schema_version") if isinstance(payload, dict) else None
+        if (
+            not isinstance(payload, dict)
+            or (
+                schema_version == 1 and set(payload) != legacy_expected
+            )
+            or (
+                schema_version == 2 and set(payload) != legacy_expected | settlement_fields
+            )
+            or schema_version not in {1, 2}
+        ):
             raise WalkForwardError("stored nested backtest schema is malformed")
 
         def decimal_field(value: object, field: str) -> Decimal:
@@ -717,27 +728,50 @@ class ImmutableExperimentStore:
                 decimal_field(point["equity"], "equity-curve equity"),
             ))
 
+        initial_cash = decimal_field(payload["initial_cash"], "initial_cash")
+        ending_cash = decimal_field(payload["ending_cash"], "ending_cash")
+        realized_pnl = decimal_field(payload["realized_pnl"], "realized_pnl")
+        total_fees = decimal_field(payload["total_fees"], "total_fees")
+        if schema_version == 1:
+            # Legacy schema v1 did not retain settlement aggregates. Reconstruct
+            # them from its historical cash and realized-P&L summaries so old
+            # immutable experiments remain readable under the stronger v2 model.
+            fill_cash_delta = sum(
+                (fill.notional if fill.side == "sell" else -fill.notional for fill in fills),
+                Decimal("0"),
+            )
+            settlement_cash = ending_cash - initial_cash - fill_cash_delta + total_fees
+            settlement_realized_pnl = realized_pnl - sum(
+                (fill.realized_pnl for fill in fills), Decimal("0")
+            )
+        else:
+            settlement_cash = decimal_field(payload["settlement_cash"], "settlement_cash")
+            settlement_realized_pnl = decimal_field(
+                payload["settlement_realized_pnl"], "settlement_realized_pnl"
+            )
         try:
             result = BacktestResult(
                 experiment_id=payload["experiment_id"],
                 strategy_version=payload["strategy_version"],
                 dataset_id=payload["dataset_id"],
-                initial_cash=decimal_field(payload["initial_cash"], "initial_cash"),
-                ending_cash=decimal_field(payload["ending_cash"], "ending_cash"),
+                initial_cash=initial_cash,
+                ending_cash=ending_cash,
                 ending_equity=decimal_field(payload["ending_equity"], "ending_equity"),
                 net_return=decimal_field(payload["net_return"], "net_return"),
-                realized_pnl=decimal_field(payload["realized_pnl"], "realized_pnl"),
+                realized_pnl=realized_pnl,
                 unrealized_pnl=decimal_field(payload["unrealized_pnl"], "unrealized_pnl"),
                 accounting_reconciled=payload["accounting_reconciled"],
                 max_drawdown=decimal_field(payload["max_drawdown"], "max_drawdown"),
                 turnover=decimal_field(payload["turnover"], "turnover"),
-                total_fees=decimal_field(payload["total_fees"], "total_fees"),
+                total_fees=total_fees,
                 total_slippage_cost=decimal_field(payload["total_slippage_cost"], "total_slippage_cost"),
                 maximum_exposure=decimal_field(payload["maximum_exposure"], "maximum_exposure"),
                 average_exposure=decimal_field(payload["average_exposure"], "average_exposure"),
                 fills=tuple(fills), equity_curve=tuple(curve),
                 unresolved_inventory=decimal_mapping(payload["unresolved_inventory"], "unresolved_inventory"),
                 settled_inventory=decimal_mapping(payload["settled_inventory"], "settled_inventory"),
+                settlement_cash=settlement_cash,
+                settlement_realized_pnl=settlement_realized_pnl,
                 unfilled_orders=string_mappings(payload["unfilled_orders"], "unfilled_orders"),
                 execution_classification=payload["execution_classification"],
                 provenance=string_mappings(payload["provenance"], "provenance"),
@@ -747,7 +781,12 @@ class ImmutableExperimentStore:
             raise WalkForwardError(f"stored nested backtest violates accounting invariants: {exc}") from exc
         except (TypeError, ValueError, ArithmeticError, OverflowError) as exc:
             raise WalkForwardError("stored nested backtest fields are malformed") from exc
-        if result.to_json() != cls._canonical_json(payload, ensure_ascii=False):
+        if schema_version == 1:
+            normalized_payload = dict(payload)
+            normalized_payload.update(result.as_dict())
+        else:
+            normalized_payload = payload
+        if result.to_json() != cls._canonical_json(normalized_payload, ensure_ascii=False):
             raise WalkForwardError("stored nested backtest is not in canonical schema form")
         return result
 
@@ -768,6 +807,7 @@ class ImmutableExperimentStore:
         if not isinstance(raw_folds, list):
             raise WalkForwardError("stored result folds must be a list")
         evaluations = []
+        normalized_folds = []
         for raw in raw_folds:
             fields = {
                 "fold_id", "training_observations", "oos_observations",
@@ -781,6 +821,9 @@ class ImmutableExperimentStore:
                 backtest = cls._decode_backtest(raw["backtest"])
             except BacktestError as exc:
                 raise WalkForwardError(f"stored nested backtest violates accounting invariants: {exc}") from exc
+            normalized_fold = dict(raw)
+            normalized_fold["backtest"] = backtest.as_dict()
+            normalized_folds.append(normalized_fold)
             evaluations.append(FoldEvaluation(
                 fold_id=raw["fold_id"],
                 training_observations=raw["training_observations"],
@@ -806,7 +849,9 @@ class ImmutableExperimentStore:
         except (ArithmeticError, TypeError, ValueError, OverflowError) as exc:
             raise WalkForwardError("stored result fields are malformed") from exc
         _validate_result_for_protocol(protocol, result)
-        if result.to_json() != cls._canonical_json(payload, ensure_ascii=False):
+        normalized_payload = dict(payload)
+        normalized_payload["folds"] = normalized_folds
+        if result.to_json() != cls._canonical_json(normalized_payload, ensure_ascii=False):
             raise WalkForwardError("stored result is not in canonical schema form")
         return result
 
