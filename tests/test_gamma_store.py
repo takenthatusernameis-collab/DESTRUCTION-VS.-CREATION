@@ -382,19 +382,27 @@ class GammaStoreTests(unittest.TestCase):
                 store.load_checkpoint("markets", "v1", closed=False, page_size=2)
 
     def test_compact_restore_rejects_effective_limit_mismatch(self):
-        page = self._page(FakeGammaClient({
-            ("markets", "v1", False, None): {
-                "markets": [sample_market()], "next_cursor": "cursor-1",
-            },
-        }))
+        adapter = GammaDiscoveryAdapter(
+            FakeGammaClient({
+                ("markets", "v1", False, None): {
+                    "markets": [sample_market()], "next_cursor": "cursor-1",
+                },
+            }),
+            page_size=4,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        page = next(adapter.iter_keyset("markets", "v1", closed=False))
         with tempfile.TemporaryDirectory() as tmp:
             database = Path(tmp) / "gamma.sqlite"
             store = GammaDiscoveryStore(database)
             store.save_page(page)
             db = sqlite3.connect(database)
             try:
-                head = json.loads(db.execute("SELECT checkpoint_json FROM gamma_scans").fetchone()[0])
-                head["effective_page_size"] = 1
+                head = json.loads(db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans"
+                ).fetchone()[0])
+                # 3 is not reachable from the last successful limit 4 by safe halving.
+                head["effective_page_size"] = 3
                 db.execute(
                     "UPDATE gamma_scans SET checkpoint_json=?",
                     (json.dumps(head, sort_keys=True, separators=(",", ":")),),
@@ -402,8 +410,8 @@ class GammaStoreTests(unittest.TestCase):
                 db.commit()
             finally:
                 db.close()
-            with self.assertRaisesRegex(GammaStoreError, "effective page size"):
-                store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+            with self.assertRaisesRegex(GammaStoreError, "safe persisted reduction"):
+                store.load_checkpoint("markets", "v1", closed=False, page_size=4)
 
     def test_compact_restore_rejects_page_limit_discontinuity(self):
         client = FakeGammaClient({
