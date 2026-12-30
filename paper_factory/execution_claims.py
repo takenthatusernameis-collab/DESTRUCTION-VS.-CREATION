@@ -539,6 +539,43 @@ class ExecutionLedger:
                 raise ClaimTransitionError("only an ACTIVE execution can be recovered")
             if now < _timestamp(old["lease_expires_at_utc"], "lease_expires_at_utc"):
                 raise ClaimTransitionError("lease has not expired")
+
+            # Recovery creates a new attempt, so it must revalidate the task
+            # against the current canonical registry under this same writer
+            # lock. A project may have become BLOCKED (or lost a completed
+            # dependency) after the original claim was issued.
+            try:
+                current = connection.execute(
+                    "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
+                ).fetchone()
+            except sqlite3.OperationalError as exc:
+                raise ClaimConflictError(
+                    "execution ledger must share the canonical ProjectRegistryStore database"
+                ) from exc
+            if current is None or current["schema_version"] != 1:
+                raise ClaimConflictError("canonical project registry is not initialized")
+            current_payload = bytes(current["payload"])
+            current_hash = hashlib.sha256(current_payload).hexdigest()
+            if current_hash != current["version"]:
+                raise ClaimConflictError("canonical registry version/hash mismatch")
+            try:
+                canonical_registry = json.loads(current_payload.decode("utf-8"))
+                validate_registry(canonical_registry)
+            except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+                raise ClaimConflictError("canonical registry payload is invalid") from exc
+            if now < _timestamp(canonical_registry["generated_at_utc"], "generated_at_utc"):
+                raise ClaimTransitionError(
+                    "recovery timestamp precedes canonical registry generation"
+                )
+            projects = {p["project_id"]: p for p in canonical_registry["projects"]}
+            project = projects.get(old["project_id"])
+            if project is None:
+                raise ClaimTransitionError("recovered project no longer exists")
+            if project["status"] not in {"READY", "ACTIVE"}:
+                raise ClaimTransitionError("recovered project is no longer eligible")
+            if any(projects[d]["status"] != "COMPLETED" for d in project["dependencies"]):
+                raise ClaimTransitionError("recovered project dependencies are not all completed")
+
             connection.execute(
                 "UPDATE executions SET status='EXPIRED', completed_at_utc=? WHERE execution_id=?",
                 (now_utc, execution_id),
