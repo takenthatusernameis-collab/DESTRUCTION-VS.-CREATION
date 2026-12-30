@@ -17,6 +17,7 @@ from paper_factory.project_registry_store import (
     RegistryConflictError,
     RegistryNotInitializedError,
     RegistryStoreError,
+    RegistryWriteResult,
     SnapshotRecoveryError,
     canonical_registry_bytes,
     registry_version,
@@ -611,6 +612,19 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), second_candidate)
         self.assertEqual(writer_b.load().registry, second_candidate)
+
+    def test_write_result_registry_is_detached_from_input_and_each_read(self):
+        supplied = copy.deepcopy(self.initial.registry)
+        result = RegistryWriteResult(supplied, self.initial.version, False)
+
+        supplied["projects"].clear()
+        first_view = result.registry
+        first_view["projects"][0]["title"] = "mutated caller view"
+        first_view["projects"][0]["dependencies"].append("forged-dependency")
+
+        self.assertEqual(result.registry, self.initial.registry)
+        self.assertEqual(self.store.load().registry, self.initial.registry)
+        self.assertEqual(result.version, registry_version(result.registry))
 
     def test_version_is_a_deterministic_sha256_of_validated_registry(self):
         self.assertEqual(registry_version(self.initial.registry), self.initial.version)
