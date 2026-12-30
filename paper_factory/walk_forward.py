@@ -263,10 +263,50 @@ def run_walk_forward(
         protocol.insufficient_liquidity_policy,
     ):
         raise WalkForwardError("backtest config assumptions must match frozen protocol")
+    # Strategy callbacks are untrusted extension code and may retain references
+    # to the caller's mutable inputs. Snapshot every execution input before the
+    # first callback so later folds cannot observe callback-side mutations.
+    config = BacktestConfig(
+        initial_cash=protocol.initial_cash, fee_rate=protocol.fee_rate,
+        slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
+        require_executable=protocol.require_executable,
+        insufficient_liquidity_policy=protocol.insufficient_liquidity_policy,
+    )
+    try:
+        supplied_quotes = tuple(quotes)
+        supplied_resolutions = tuple(resolutions)
+        if any(not isinstance(item, ExecutionQuote) for item in supplied_quotes):
+            raise WalkForwardError("execution quotes must be ExecutionQuote instances")
+        if any(not isinstance(item, Resolution) for item in supplied_resolutions):
+            raise WalkForwardError("resolutions must be Resolution instances")
+        quote_rows = tuple(ExecutionQuote(
+            market_id=item.market_id, token_id=item.token_id,
+            observed_at=item.observed_at, available_at=item.available_at,
+            bid=item.bid, ask=item.ask, bid_size=item.bid_size,
+            ask_size=item.ask_size, source=item.source, source_hash=item.source_hash,
+        ) for item in supplied_quotes)
+        resolution_rows = tuple(Resolution(
+            market_id=item.market_id, token_id=item.token_id,
+            resolved_at=item.resolved_at, available_at=item.available_at,
+            payout_per_token=item.payout_per_token, resolution_id=item.resolution_id,
+            source=item.source, source_hash=item.source_hash,
+        ) for item in supplied_resolutions)
+    except WalkForwardError:
+        raise
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise WalkForwardError("execution inputs violate their validated contracts") from exc
+
+    token_identity: dict[str, str] = {}
+    for row in rows:
+        previous_market = token_identity.setdefault(row.token_id, row.market_id)
+        if previous_market != row.market_id:
+            raise WalkForwardError("token_id is reused across different markets")
     resolution_by_token: dict[str, Resolution] = {}
-    for item in resolutions:
+    for item in resolution_rows:
         if item.token_id in resolution_by_token:
             raise WalkForwardError("duplicate resolution token in walk-forward inputs")
+        if token_identity.get(item.token_id) != item.market_id:
+            raise WalkForwardError("resolution has an unknown or conflicting token identity")
         resolution_by_token[item.token_id] = item
 
     def is_pre_resolution(token_id: str, observed_at) -> bool:
@@ -301,9 +341,23 @@ def run_walk_forward(
             raise WalkForwardError(f"fold {fold.fold_id}: train/OOS overlap")
         if max(r.available_at for r in training) > fold.training_cutoff:
             raise WalkForwardError(f"fold {fold.fold_id}: training availability leakage")
-        # Give user strategy code a detached fold value. Frozen dataclasses can
-        # still be altered with object.__setattr__; never expose the validated
-        # protocol's own fold because it is used below for execution and hashing.
+        # Strategy code is an untrusted extension boundary. Frozen observation
+        # dataclasses can still be altered with object.__setattr__; never expose
+        # the validated rows reused by later folds to the fitting callback.
+        callback_training = tuple(
+            HistoricalObservation(
+                market_id=row.market_id,
+                token_id=row.token_id,
+                observed_at=row.observed_at,
+                available_at=row.available_at,
+                price=row.price,
+                source=row.source,
+                source_hash=row.source_hash,
+                resolved=row.resolved,
+            )
+            for row in training
+        )
+        # Give user strategy code a detached fold value for the same reason.
         callback_fold = WalkForwardFold(
             fold_id=fold.fold_id,
             training_cutoff=fold.training_cutoff,
@@ -312,12 +366,12 @@ def run_walk_forward(
             embargo=fold.embargo,
         )
         # No OOS rows, quotes or resolutions are passed to the fitting callback.
-        strategy = strategy_factory(training, callback_fold)
+        strategy = strategy_factory(callback_training, callback_fold)
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
         fold_quotes = tuple(
-            q for q in quotes
+            q for q in quote_rows
             if q.token_id in token_ids
             and fold.oos_start <= q.observed_at <= fold.oos_end
             and q.available_at <= fold.oos_end
@@ -328,7 +382,7 @@ def run_walk_forward(
         # later. run_backtest separately gates status and settlement by
         # available_at, so the strategy cannot observe the delayed resolution.
         fold_resolutions = tuple(
-            item for item in resolutions
+            item for item in resolution_rows
             if item.token_id in token_ids and item.resolved_at <= fold.oos_end
         )
         manifest = ExperimentManifest(
