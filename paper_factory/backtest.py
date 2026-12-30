@@ -253,6 +253,18 @@ def run_backtest(
     executable quotes either fail closed (require_executable=True) or use
     clearly classified chart-mark execution with configured slippage.
     """
+    # Revalidate caller-supplied configuration at the simulation trust boundary.
+    # Frozen dataclasses can be reconstructed or mutated after __post_init__.
+    if not isinstance(config, BacktestConfig):
+        raise BacktestError("config must be a BacktestConfig instance")
+    config = BacktestConfig(
+        initial_cash=config.initial_cash,
+        fee_rate=config.fee_rate,
+        slippage_rate=config.slippage_rate,
+        max_quote_age=config.max_quote_age,
+        insufficient_liquidity_policy=config.insufficient_liquidity_policy,
+        require_executable=config.require_executable,
+    )
     for name in ("experiment_id", "strategy_version", "dataset_id"):
         value = getattr(manifest, name, None)
         if not isinstance(value, str) or not value.strip():
