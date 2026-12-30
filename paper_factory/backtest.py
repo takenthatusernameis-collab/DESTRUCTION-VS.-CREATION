@@ -12,7 +12,10 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Mapping, Protocol, Sequence
 
-from .research import HistoricalObservation, ResearchValidationError, validate_observations
+from .research import (
+    HistoricalObservation, ResearchValidationError, validate_manifest,
+    validate_observations,
+)
 
 
 _ZERO = Decimal("0")
@@ -273,25 +276,15 @@ def run_backtest(
     except (AttributeError, TypeError, ValueError) as exc:
         raise BacktestError("config fields must satisfy BacktestConfig validation") from exc
 
-    for name in ("experiment_id", "strategy_version", "dataset_id"):
-        value = getattr(manifest, name, None)
-        if not isinstance(value, str) or not value.strip():
-            raise BacktestError(f"manifest {name} must be a non-empty string")
+    try:
+        manifest = validate_manifest(manifest)
+    except ResearchValidationError as exc:
+        raise BacktestError(str(exc)) from exc
     rows = tuple(observations)
     if not rows:
         raise BacktestError("observations are empty")
-    _aware(manifest.oos_start, "manifest oos_start")
-    _aware(manifest.oos_end, "manifest oos_end")
-    if manifest.oos_start >= manifest.oos_end:
-        raise BacktestError("manifest.oos_start must precede manifest.oos_end")
-    decision_cutoff = getattr(manifest, "decision_cutoff", None)
-    _aware(decision_cutoff, "manifest decision_cutoff")
-    embargo = getattr(manifest, "embargo", None)
-    if not isinstance(embargo, timedelta) or embargo < timedelta(0):
-        raise BacktestError("manifest.embargo must be a nonnegative timedelta")
-    if decision_cutoff >= manifest.oos_start:
-        raise BacktestError("manifest decision_cutoff must precede manifest.oos_start")
-    embargo_end = decision_cutoff + embargo
+    decision_cutoff = manifest.decision_cutoff
+    embargo_end = decision_cutoff + manifest.embargo
     try:
         rows = validate_observations(rows, dataset_as_of=manifest.oos_end)
     except ResearchValidationError as exc:
