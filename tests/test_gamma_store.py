@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import tempfile
@@ -380,6 +381,51 @@ class GammaStoreTests(unittest.TestCase):
                 db.close()
             with self.assertRaisesRegex(GammaStoreError, "identity hash mismatch"):
                 store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+
+    def test_compact_restore_rejects_rehashed_raw_page_detached_from_identity_ledger(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": "cursor-1",
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            db = sqlite3.connect(database)
+            try:
+                raw_page = json.loads(db.execute(
+                    "SELECT raw_json FROM gamma_pages WHERE page_number=1"
+                ).fetchone()[0])
+                # Keep the market ID and schema valid, but alter the source
+                # payload after the normalized identity row has been stored.
+                raw_page["markets"][0]["conditionId"] = "coordinated-tamper"
+                raw_json = json.dumps(
+                    raw_page, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=False, allow_nan=False,
+                )
+                digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE page_number=1"
+                ).fetchone()[0])
+                receipt["page_sha256"] = digest
+                db.execute(
+                    """UPDATE gamma_pages
+                       SET raw_json=?, raw_sha256=?, receipt_json=?
+                       WHERE page_number=1""",
+                    (raw_json, digest, json.dumps(
+                        receipt, sort_keys=True, separators=(",", ":")
+                    )),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(
+                GammaStoreError, "raw pages do not reconcile with normalized identity ledger"
+            ):
+                store.load_checkpoint(
+                    "markets", "v1", closed=False, page_size=2
+                )
 
     def test_compact_restore_rejects_effective_limit_mismatch(self):
         adapter = GammaDiscoveryAdapter(
