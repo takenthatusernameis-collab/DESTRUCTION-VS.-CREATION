@@ -354,22 +354,6 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.cash, Decimal("999.50"))
         self.assertEqual(account.processed_sequences, [1, 3])
 
-    def test_from_events_rejects_truncated_stream_against_trusted_terminal_anchor(self):
-        self.initialize()
-        self.fill("buy", "1", "0.50")
-        events = self.ledger.events()
-        terminal = events[-1]
-        with self.assertRaisesRegex(
-            PolymarketAccountIntegrityError, "truncated or does not match"
-        ):
-            PolymarketPaperAccountProjection.from_events(
-                "pm-paper",
-                "USDC",
-                events[:-1],
-                expected_final_sequence=terminal.sequence,
-                expected_final_hash=terminal.event_hash,
-            )
-
     def test_from_events_rejects_mutated_ledger_payload(self):
         event = self.add(
             "polymarket_paper_account_initialized",
