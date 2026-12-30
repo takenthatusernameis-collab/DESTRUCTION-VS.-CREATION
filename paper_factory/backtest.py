@@ -119,7 +119,8 @@ class BacktestConfig:
             raise BacktestError("fee_rate and slippage_rate must be below one")
         if not isinstance(self.max_quote_age, timedelta) or self.max_quote_age < timedelta(0):
             raise BacktestError("max_quote_age must be a nonnegative timedelta")
-        if self.insufficient_liquidity_policy not in {"reject", "partial"}:
+        if (not isinstance(self.insufficient_liquidity_policy, str)
+                or self.insufficient_liquidity_policy not in {"reject", "partial"}):
             raise BacktestError("insufficient_liquidity_policy must be reject or partial")
         if type(self.require_executable) is not bool:
             raise BacktestError("require_executable must be a boolean")
@@ -253,6 +254,25 @@ def run_backtest(
     executable quotes either fail closed (require_executable=True) or use
     clearly classified chart-mark execution with configured slippage.
     """
+    # Revalidate caller-supplied configuration at the simulation boundary.
+    # Frozen dataclasses can be reconstructed from persistence or deliberately
+    # mutated with object.__setattr__, bypassing __post_init__.
+    if type(config) is not BacktestConfig:
+        raise BacktestError("config must be a BacktestConfig instance")
+    try:
+        config = BacktestConfig(
+            initial_cash=config.initial_cash,
+            fee_rate=config.fee_rate,
+            slippage_rate=config.slippage_rate,
+            max_quote_age=config.max_quote_age,
+            insufficient_liquidity_policy=config.insufficient_liquidity_policy,
+            require_executable=config.require_executable,
+        )
+    except BacktestError:
+        raise
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise BacktestError("config fields must satisfy BacktestConfig validation") from exc
+
     for name in ("experiment_id", "strategy_version", "dataset_id"):
         value = getattr(manifest, name, None)
         if not isinstance(value, str) or not value.strip():
