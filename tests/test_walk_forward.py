@@ -109,6 +109,20 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(strategies[0].calls, 0)
         self.assertEqual(result.folds[0].as_dict()["backtest"]["fills"], [])
 
+    def test_resolution_unavailable_after_oos_cutoff_cannot_extend_or_settle_fold(self):
+        result = run_walk_forward(
+            protocol=protocol(), observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+            resolutions=[Resolution(
+                "m1", "yes", dt(3), dt(4), D("1"), "late-resolution",
+                "fixture", "resolution-late",
+            )],
+        )
+        backtest = result.folds[0].as_dict()["backtest"]
+        self.assertEqual(backtest["equity_curve"][-1]["timestamp"], dt(3).isoformat())
+        self.assertEqual(backtest["settled_inventory"], {})
+        self.assertEqual(backtest["unresolved_inventory"], {"yes": "1"})
+
     def test_insufficient_oos_history_fails_closed(self):
         with self.assertRaisesRegex(WalkForwardError, "insufficient OOS"):
             run_walk_forward(
