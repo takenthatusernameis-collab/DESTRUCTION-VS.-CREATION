@@ -129,6 +129,23 @@ class OOSRobustnessTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchStatisticsError, "below -100%"):
             summarize_oos_robustness([D("-1.01")])
 
+    def test_compounded_oos_returns_preserve_full_decimal_precision(self):
+        fold_return = D("0.12345678901234567890123456789")
+        result = summarize_oos_robustness([fold_return] * 3)
+        self.assertEqual(
+            result.compounded_return,
+            D("0.417976779669107204727736474398198238088763192829474466582507693797722198701224860897069"),
+        )
+        self.assertEqual(
+            result.leave_one_fold_out_min_compounded_return,
+            D("0.2621551567779301945529644873425361987875019051998750190521"),
+        )
+
+    def test_zero_and_full_loss_folds_keep_exact_compounding(self):
+        result = summarize_oos_robustness([D("0"), D("-1"), D("0.25")])
+        self.assertEqual(result.compounded_return, D("-1"))
+        self.assertEqual(result.leave_one_fold_out_min_compounded_return, D("-1"))
+
 
 if __name__ == "__main__":
     unittest.main()

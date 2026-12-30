@@ -205,17 +205,33 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
     median = ordered[middle] if count % 2 else (
         ordered[middle - 1] + ordered[middle]
     ) / Decimal(2)
-    compounded_factor = Decimal(1)
-    for value in values:
-        compounded_factor *= Decimal(1) + value
-    loo = []
-    if count >= 2:
-        for omitted in range(count):
-            factor = Decimal(1)
-            for index, value in enumerate(values):
-                if index != omitted:
-                    factor *= Decimal(1) + value
-            loo.append(factor - Decimal(1))
+    # Decimal arithmetic normally uses the process-wide 28-digit context.
+    # OOS compounding is a deterministic product of finite decimal inputs, so
+    # choose enough precision to retain every input digit through the product
+    # rather than silently rounding a reported robustness metric.
+    product_precision = max(
+        50,
+        sum(
+            max(0, value.adjusted())
+            - min(0, value.as_tuple().exponent)
+            + 1
+            for value in values if value
+        ) + 2,
+    )
+    with localcontext() as context:
+        context.prec = product_precision
+        compounded_factor = Decimal(1)
+        for value in values:
+            compounded_factor *= Decimal(1) + value
+        compounded_return = compounded_factor - Decimal(1)
+        loo = []
+        if count >= 2:
+            for omitted in range(count):
+                factor = Decimal(1)
+                for index, value in enumerate(values):
+                    if index != omitted:
+                        factor *= Decimal(1) + value
+                loo.append(factor - Decimal(1))
     positive = sum(value > 0 for value in values)
     return OOSRobustnessSummary(
         fold_count=count,
@@ -225,7 +241,7 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
         median_fold_return=median,
         worst_fold_return=min(values),
         best_fold_return=max(values),
-        compounded_return=compounded_factor - Decimal(1),
+        compounded_return=compounded_return,
         leave_one_fold_out_min_compounded_return=min(loo) if loo else None,
         leave_one_fold_out_max_compounded_return=max(loo) if loo else None,
     )
