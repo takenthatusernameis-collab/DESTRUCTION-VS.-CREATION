@@ -268,6 +268,66 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.cash, Decimal("49.50"))
         self.assertTrue(self.ledger.verify_integrity())
 
+    def test_from_events_rejects_rehashed_broken_predecessor_link(self):
+        self.initialize("50")
+        self.fill("buy", "2", "0.25")
+        events = self.ledger.events()
+        event = events[1]
+        forged_previous_hash = "f" * 64
+        object.__setattr__(event, "previous_hash", forged_previous_hash)
+        payload_json = AppendOnlyLedger._canonical_payload(event.payload)
+        forged_digest = AppendOnlyLedger._hash_event(
+            event.sequence,
+            event.event_id,
+            event.account_id,
+            event.event_type,
+            event.occurred_at,
+            payload_json,
+            forged_previous_hash,
+        )
+        object.__setattr__(event, "event_hash", forged_digest)
+
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "broken ledger hash link"
+        ):
+            PolymarketPaperAccountProjection.from_events(
+                "pm-paper", "USDC", events
+            )
+
+    def test_from_ledger_replays_interleaved_global_account_events(self):
+        self.initialize("50")
+        self.ledger.append(
+            event_id="other-account-event",
+            account_id="another-paper-account",
+            event_type="unrelated_account_event",
+            payload={"note": "must remain in the global chain"},
+        )
+        self.fill("buy", "2", "0.25")
+
+        account = PolymarketPaperAccountProjection.from_ledger(
+            "pm-paper", "USDC", self.ledger
+        )
+        self.assertEqual(account.cash, Decimal("49.50"))
+        self.assertEqual(account.processed_sequences, [1, 3])
+        self.assertEqual(account._last_global_sequence, 3)
+
+    def test_from_events_rejects_account_filtered_global_sequence_gaps(self):
+        self.initialize("50")
+        self.ledger.append(
+            event_id="other-account-event",
+            account_id="another-paper-account",
+            event_type="unrelated_account_event",
+            payload={"note": "global sequence 2"},
+        )
+        self.fill("buy", "2", "0.25")
+
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "ledger sequence gap"
+        ):
+            PolymarketPaperAccountProjection.from_events(
+                "pm-paper", "USDC", self.ledger.events("pm-paper")
+            )
+
     def test_event_replay_order_is_strict(self):
         self.initialize()
         event = self.ledger.events("pm-paper")[0]
