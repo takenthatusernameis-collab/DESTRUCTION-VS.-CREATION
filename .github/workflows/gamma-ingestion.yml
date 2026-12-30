@@ -160,6 +160,7 @@ jobs:
     # Run on a separate runner after primary preservation, even when ingestion fails.
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
