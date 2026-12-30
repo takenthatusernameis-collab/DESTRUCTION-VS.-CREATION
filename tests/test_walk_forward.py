@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from paper_factory.backtest import BacktestConfig, BacktestError, Resolution
+from paper_factory.backtest import BacktestConfig, BacktestError, ExecutionQuote, Resolution
 from paper_factory.research import HistoricalObservation
 from paper_factory.walk_forward import (
     ImmutableExperimentStore, WalkForwardError, WalkForwardFold,
@@ -121,7 +121,7 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(frozen.folds[0].fold_id, "fold-1")
 
     def test_strategy_factory_cannot_mutate_caller_owned_execution_inputs(self):
-        quote = __import__("paper_factory.backtest", fromlist=["ExecutionQuote"]).ExecutionQuote(
+        quote = ExecutionQuote(
             "m1", "yes", dt(2), dt(2), D("0.4"), D("0.5"),
             D("10"), D("10"), "fixture", "quote-1",
         )
