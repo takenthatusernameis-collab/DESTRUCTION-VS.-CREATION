@@ -81,7 +81,7 @@ def adjust_p_values(
     pairs = list(p_values.items()) if isinstance(p_values, Mapping) else list(p_values)
     if not pairs:
         raise ResearchStatisticsError("at least one p-value is required")
-    if method not in {"bonferroni", "holm", "benjamini-hochberg"}:
+    if not isinstance(method, str) or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
         raise ResearchStatisticsError("method must be bonferroni, holm, or benjamini-hochberg")
     alpha = _decimal(alpha, "alpha")
     if not Decimal(0) < alpha < Decimal(1):
