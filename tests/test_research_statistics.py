@@ -192,7 +192,7 @@ class MultipleTestingTests(unittest.TestCase):
                 return 1
 
         with self.assertRaisesRegex(
-            ResearchStatisticsError, "p-value input iteration failed"
+            ResearchStatisticsError, "p-value mapping lookup failed"
         ) as caught:
             adjust_p_values(BrokenLookupMapping(), method="holm")
         self.assertNotIn("private mapping lookup detail", str(caught.exception))
