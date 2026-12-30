@@ -297,7 +297,8 @@ class KeysetTests(unittest.TestCase):
         }}
         progress_events = []
         _, adapter = self.adapter(pages, progress_callback=progress_events.append)
-        page = next(adapter.iter_keyset("events", "v1", closed=False))
+        pages_scanned = list(adapter.iter_keyset("events", "v1", closed=False))
+        page = pages_scanned[0]
         page_processed = next(event for event in progress_events if event["event"] == "page_processed")
         partition_complete = next(event for event in progress_events if event["event"] == "partition_complete")
         for event in (page_processed, partition_complete):
