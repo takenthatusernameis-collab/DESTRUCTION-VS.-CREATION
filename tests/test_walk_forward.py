@@ -103,7 +103,7 @@ class WalkForwardTests(unittest.TestCase):
         self.assertTrue(backtest["accounting_reconciled"])
         self.assertEqual(backtest["schema_version"], 2)
         self.assertEqual(backtest["settlement_cash"], "1")
-        self.assertEqual(backtest["settlement_realized_pnl"], "0.5")
+        self.assertEqual(backtest["settlement_realized_pnl"], "0.49")
         with tempfile.TemporaryDirectory() as directory:
             store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
             self.assertTrue(store.save(p, result))
@@ -111,17 +111,13 @@ class WalkForwardTests(unittest.TestCase):
             self.assertEqual(loaded["result"], result.as_dict())
             persisted_backtest = loaded["result"]["folds"][0]["backtest"]
             self.assertEqual(persisted_backtest["settlement_cash"], "1")
-            self.assertEqual(persisted_backtest["settlement_realized_pnl"], "0.5")
+            self.assertEqual(persisted_backtest["settlement_realized_pnl"], "0.49")
 
     def test_store_load_migrates_legacy_v1_nested_backtest_schema(self):
         p = protocol()
         result = run_walk_forward(
             protocol=p, observations=[obs(1), obs(2, "0.5")],
             strategy_factory=lambda rows, fold: FixedStrategy(),
-            resolutions=[Resolution(
-                "m1", "yes", dt(3), dt(3), D("1"),
-                "legacy-resolution", "fixture", "legacy-resolution-hash",
-            )],
         )
         with tempfile.TemporaryDirectory() as directory:
             store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
@@ -142,9 +138,70 @@ class WalkForwardTests(unittest.TestCase):
             loaded = store.load(p.experiment_id)
             backtest = loaded["result"]["folds"][0]["backtest"]
             self.assertEqual(backtest["schema_version"], 2)
-            self.assertEqual(backtest["settlement_cash"], "1")
-            self.assertEqual(backtest["settlement_realized_pnl"], "0.5")
+            self.assertEqual(backtest["settlement_cash"], "0")
+            self.assertEqual(backtest["settlement_realized_pnl"], "0")
             self.assertTrue(store.integrity_check())
+
+    def test_store_load_normalizes_transitional_v1_settlement_schema(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2, "0.5")],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+            resolutions=[Resolution(
+                "m1", "yes", dt(3), dt(3), D("1"),
+                "transitional-resolution", "fixture", "transitional-resolution-hash",
+            )],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            store.save(p, result)
+            with store._connect() as db:
+                payload = json.loads(db.execute(
+                    "SELECT result_json FROM experiments WHERE experiment_id=?",
+                    (p.experiment_id,),
+                ).fetchone()[0])
+                nested = payload["folds"][0]["backtest"]
+                nested["schema_version"] = 1
+                db.execute(
+                    "UPDATE experiments SET result_json=? WHERE experiment_id=?",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                )
+            loaded = store.load(p.experiment_id)
+            backtest = loaded["result"]["folds"][0]["backtest"]
+            self.assertEqual(backtest["schema_version"], 2)
+            self.assertEqual(backtest["settlement_cash"], "1")
+            self.assertEqual(backtest["settlement_realized_pnl"], "0.49")
+            self.assertTrue(store.integrity_check())
+
+    def test_store_load_rejects_legacy_v1_settled_inventory_without_evidence(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2, "0.5")],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+            resolutions=[Resolution(
+                "m1", "yes", dt(3), dt(3), D("1"),
+                "legacy-settlement", "fixture", "legacy-settlement-hash",
+            )],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            store.save(p, result)
+            with store._connect() as db:
+                payload = json.loads(db.execute(
+                    "SELECT result_json FROM experiments WHERE experiment_id=?",
+                    (p.experiment_id,),
+                ).fetchone()[0])
+                legacy_backtest = payload["folds"][0]["backtest"]
+                legacy_backtest["schema_version"] = 1
+                legacy_backtest.pop("settlement_cash")
+                legacy_backtest.pop("settlement_realized_pnl")
+                db.execute(
+                    "UPDATE experiments SET result_json=? WHERE experiment_id=?",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                )
+            with self.assertRaisesRegex(WalkForwardError, "lacks settlement evidence"):
+                store.load(p.experiment_id)
+            self.assertFalse(store.integrity_check())
 
     def test_strategy_factory_cannot_mutate_validated_protocol_fold(self):
         frozen = protocol()
