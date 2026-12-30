@@ -340,6 +340,100 @@ class GammaDiscoveryStore:
                 "compact checkpoint effective page size is not a safe persisted reduction from final page receipt"
             )
 
+        # Re-parse every retained raw page and derive the exact identity and
+        # rejection ledgers that the adapter would have persisted. Hash checks
+        # alone are insufficient: a coordinated edit to raw_json, raw_sha256
+        # and receipt.page_sha256 must not detach source evidence from rows.
+        expected_identities: dict[str, tuple[str, str]] = {}
+        expected_rejections: list[tuple[int, int, str, str]] = []
+        seen_hashes: dict[str, str] = {}
+        for page_number, page in enumerate(pages, start=1):
+            try:
+                raw_page = json.loads(page["raw_json"])
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise GammaStoreError(
+                    f"compact checkpoint raw page {page_number} is invalid"
+                ) from exc
+            if (not isinstance(raw_page, dict)
+                    or not isinstance(raw_page.get(head.collection), list)
+                    or raw_page.get("next_cursor") != page["next_cursor"]):
+                raise GammaStoreError(
+                    f"compact checkpoint raw page {page_number} shape/cursor differs from page ledger"
+                )
+            items = raw_page[head.collection]
+            receipt = json.loads(str(page["receipt_json"]))
+            if len(items) != receipt["item_count"]:
+                raise GammaStoreError(
+                    f"compact checkpoint raw page {page_number} item count differs from receipt"
+                )
+            page_unique = page_duplicates = page_rejected = 0
+            for item_index, item in enumerate(items):
+                try:
+                    record = (
+                        EventIdentity.from_payload(item, requested_version=head.protocol_version)
+                        if head.collection == "events"
+                        else MarketIdentity.from_payload(item, requested_version=head.protocol_version)
+                    )
+                except (GammaDiscoveryError, TypeError, ValueError) as exc:
+                    try:
+                        item_json = json.dumps(
+                            item, sort_keys=True, separators=(",", ":"),
+                            ensure_ascii=False, allow_nan=False,
+                        )
+                    except (TypeError, ValueError) as encode_exc:
+                        raise GammaStoreError(
+                            f"compact checkpoint raw page {page_number} item {item_index} cannot be canonicalized"
+                        ) from encode_exc
+                    expected_rejections.append((
+                        page_number, item_index, item_json,
+                        f"{type(exc).__name__}: {exc}",
+                    ))
+                    page_rejected += 1
+                    continue
+                record_id = (
+                    record.event_id if isinstance(record, EventIdentity)
+                    else record.market_id
+                )
+                prior_hash = seen_hashes.get(record_id)
+                if prior_hash is not None:
+                    if prior_hash == record.raw_sha256:
+                        page_duplicates += 1
+                    else:
+                        expected_rejections.append((
+                            page_number, item_index, record.raw_json,
+                            f"GammaDiscoveryError: duplicate {head.collection[:-1]} ID "
+                            f"has conflicting raw payload: {record_id}",
+                        ))
+                        page_rejected += 1
+                    continue
+                seen_hashes[record_id] = record.raw_sha256
+                expected_identities[record_id] = (record.raw_json, record.raw_sha256)
+                page_unique += 1
+            if (
+                page_unique != receipt["unique_count"]
+                or page_duplicates != receipt["duplicate_count"]
+                or page_rejected != receipt["rejected_count"]
+            ):
+                raise GammaStoreError(
+                    f"compact checkpoint raw page {page_number} records do not reconcile with receipt"
+                )
+
+        persisted_rejections = db.execute(
+            """SELECT page_number, item_index, raw_json, reason
+               FROM gamma_rejected_records WHERE scan_id=?
+               ORDER BY page_number, item_index""",
+            (scan_id,),
+        ).fetchall()
+        actual_rejections = [
+            (int(row["page_number"]), int(row["item_index"]),
+             str(row["raw_json"]), str(row["reason"]))
+            for row in persisted_rejections
+        ]
+        if actual_rejections != expected_rejections:
+            raise GammaStoreError(
+                "compact checkpoint raw pages do not reconcile with normalized rejection ledger"
+            )
+
         if head.collection == "events":
             identity_rows = db.execute(
                 "SELECT event_id AS record_id, raw_json, raw_sha256 FROM gamma_events WHERE scan_id=? ORDER BY event_id",
@@ -350,6 +444,11 @@ class GammaDiscoveryStore:
                 "SELECT market_id AS record_id, raw_json, raw_sha256 FROM gamma_markets WHERE scan_id=? ORDER BY market_id",
                 (scan_id,),
             ).fetchall()
+        persisted_identity_ids = {str(row["record_id"]) for row in identity_rows}
+        if persisted_identity_ids != set(expected_identities):
+            raise GammaStoreError(
+                "compact checkpoint raw pages do not reconcile with normalized identity ledger"
+            )
         fingerprints_list = []
         for row in identity_rows:
             raw_text = str(row["raw_json"])
@@ -357,6 +456,11 @@ class GammaDiscoveryStore:
             if identity_digest != row["raw_sha256"]:
                 raise GammaStoreError(
                     f"compact checkpoint identity hash mismatch: {row['record_id']}"
+                )
+            expected_identity = expected_identities.get(str(row["record_id"]))
+            if expected_identity != (raw_text, identity_digest):
+                raise GammaStoreError(
+                    "compact checkpoint raw pages do not reconcile with normalized identity ledger"
                 )
             try:
                 identity_payload = json.loads(raw_text)
