@@ -1,4 +1,5 @@
 import unittest
+from collections.abc import Mapping
 from itertools import count
 from unittest.mock import patch
 from decimal import Decimal, localcontext, ROUND_DOWN
@@ -136,6 +137,29 @@ class MultipleTestingTests(unittest.TestCase):
             adjust_p_values(
                 {"a": D("0.1")}, method="holm", family_size=IntegerSubclass(2)
             )
+
+    def test_mapping_items_override_cannot_bypass_observation_budget(self):
+        consumed = []
+
+        class HostileItemsMapping(Mapping):
+            def __iter__(self):
+                for index in count():
+                    consumed.append(index)
+                    yield f"h{index}"
+
+            def __getitem__(self, key):
+                return D("0.1")
+
+            def __len__(self):
+                return 0
+
+            def items(self):
+                raise AssertionError("overridable items() must not be called")
+
+        with patch("paper_factory.research_statistics.MAX_STATISTICAL_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchStatisticsError, "observation budget"):
+                adjust_p_values(HostileItemsMapping(), method="holm")
+        self.assertEqual(consumed, [0, 1, 2, 3])
 
     def test_hypothesis_iterator_failures_are_normalized(self):
         def broken():

@@ -119,10 +119,23 @@ def adjust_p_values(
     unreported trials. If omitted it equals the supplied count. Missing family
     members are conservatively represented as p=1 in the correction.
     """
-    try:
-        pairs = p_values.items() if isinstance(p_values, Mapping) else p_values
-    except Exception as exc:
-        raise ResearchStatisticsError("p-value input must be iterable") from exc
+    if isinstance(p_values, Mapping):
+        # Do not call an overridable Mapping.items(): implementations may
+        # eagerly materialize an unbounded collection before our input budget
+        # gets a chance to inspect it. Stream keys and perform bounded lookups.
+        def mapping_pairs():
+            for hypothesis_id in _guarded_iter(p_values, "p-value mapping keys"):
+                try:
+                    raw_value = p_values[hypothesis_id]
+                except Exception as exc:
+                    raise ResearchStatisticsError(
+                        "p-value mapping lookup failed"
+                    ) from exc
+                yield hypothesis_id, raw_value
+
+        pairs = mapping_pairs()
+    else:
+        pairs = p_values
     if type(method) is not str or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
         raise ResearchStatisticsError("method must be bonferroni, holm, or benjamini-hochberg")
     alpha = _decimal(alpha, "alpha")
