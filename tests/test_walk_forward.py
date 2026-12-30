@@ -99,6 +99,27 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(result.mean_fold_return, D("0.00484900"))
         self.assertTrue(fold.as_dict()["backtest"]["accounting_reconciled"])
 
+    def test_strategy_factory_cannot_mutate_validated_protocol_fold(self):
+        frozen = protocol()
+        expected = run_walk_forward(
+            protocol=frozen, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+
+        def mutate_callback_fold(_training, callback_fold):
+            # A callback can deliberately bypass frozen-dataclass protections.
+            # Its copy must not be the fold used for evaluation or provenance.
+            object.__setattr__(callback_fold, "fold_id", "tampered-fold")
+            return FixedStrategy()
+
+        actual = run_walk_forward(
+            protocol=frozen, observations=[obs(1), obs(2)],
+            strategy_factory=mutate_callback_fold,
+        )
+        self.assertEqual(actual.protocol_sha256, expected.protocol_sha256)
+        self.assertEqual(actual.folds[0].fold_id, "fold-1")
+        self.assertEqual(frozen.folds[0].fold_id, "fold-1")
+
     def test_late_arriving_training_row_is_excluded_and_minimum_gate_fails(self):
         with self.assertRaisesRegex(WalkForwardError, "insufficient training"):
             run_walk_forward(
