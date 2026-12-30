@@ -73,6 +73,14 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, "chronologically"):
             validate_observations([obs(2), obs(1)], dataset_as_of=dt(8))
 
+    def test_availability_cannot_precede_observation_even_when_aggregate_maxima_hide_it(self):
+        impossible = replace(
+            obs(1), available_at=datetime(2025, 12, 31, tzinfo=UTC)
+        )
+        # A later valid row keeps the aggregate maxima equal, hiding the invalid row.
+        with self.assertRaisesRegex(ResearchValidationError, "availability precedes observation"):
+            validate_observations([impossible, obs(2)], dataset_as_of=dt(8))
+
     def test_future_available_data_rejected(self):
         with self.assertRaisesRegex(ResearchValidationError, "not available"):
             validate_observations([obs(1, available_day=9)], dataset_as_of=dt(8))
