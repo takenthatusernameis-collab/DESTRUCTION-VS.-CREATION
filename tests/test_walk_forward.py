@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from paper_factory.backtest import BacktestConfig, Resolution
+from paper_factory.backtest import BacktestConfig, BacktestError, Resolution
 from paper_factory.research import HistoricalObservation
 from paper_factory.walk_forward import (
     ImmutableExperimentStore, WalkForwardError, WalkForwardFold,
@@ -89,7 +89,7 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(decision_times, [dt(3)])
         self.assertEqual(result.folds[0].oos_late_arrivals, 1)
 
-    def test_resolution_before_oos_window_blocks_later_token_trade(self):
+    def test_resolution_before_oos_window_rejects_post_resolution_oos_observation(self):
         class CountStrategy:
             def __init__(self):
                 self.calls = 0
@@ -101,13 +101,13 @@ class WalkForwardTests(unittest.TestCase):
             strategy = CountStrategy()
             strategies.append(strategy)
             return strategy
-        result = run_walk_forward(
-            protocol=protocol(), observations=[obs(1), obs(2)],
-            strategy_factory=fit,
-            resolutions=[Resolution("m1", "yes", dt(1), dt(1), D("0"), "resolved-before-oos", "fixture", "resolution-pre")],
-        )
+        with self.assertRaisesRegex(BacktestError, "observation observed_at must precede resolved_at"):
+            run_walk_forward(
+                protocol=protocol(), observations=[obs(1), obs(2)],
+                strategy_factory=fit,
+                resolutions=[Resolution("m1", "yes", dt(1), dt(1), D("0"), "resolved-before-oos", "fixture", "resolution-pre")],
+            )
         self.assertEqual(strategies[0].calls, 0)
-        self.assertEqual(result.folds[0].as_dict()["backtest"]["fills"], [])
 
     def test_resolution_unavailable_after_oos_cutoff_cannot_extend_or_settle_fold(self):
         result = run_walk_forward(
