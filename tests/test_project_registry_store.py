@@ -66,6 +66,26 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.candidate["projects"][0]["last_progress_at_utc"] = CANDIDATE_TIME
         self.candidate["projects"][0]["next_action"] = "Verify durable CAS persistence."
 
+    def test_database_and_snapshot_reject_identical_path_before_initialization(self):
+        root = self.database.parent / "aliased-path"
+        shared = root / "registry.sqlite3"
+        with self.assertRaisesRegex(ValueError, "must refer to different files"):
+            ProjectRegistryStore(shared, shared)
+        self.assertFalse(root.exists())
+
+    def test_database_and_snapshot_reject_symlink_alias_without_overwriting_database(self):
+        root = self.database.parent / "symlink-alias"
+        root.mkdir()
+        database = root / "registry.sqlite3"
+        sentinel = b"existing database bytes must remain untouched"
+        database.write_bytes(sentinel)
+        snapshot_alias = root / "snapshot.json"
+        snapshot_alias.symlink_to(database)
+        with self.assertRaisesRegex(ValueError, "must refer to different files"):
+            ProjectRegistryStore(database, snapshot_alias)
+        self.assertEqual(database.read_bytes(), sentinel)
+        self.assertTrue(snapshot_alias.is_symlink())
+
     def test_timeout_seconds_rejects_invalid_values_before_creating_paths(self):
         invalid_values = (
             ("boolean-true", True),
