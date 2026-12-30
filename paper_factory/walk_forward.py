@@ -263,8 +263,41 @@ def run_walk_forward(
         protocol.insufficient_liquidity_policy,
     ):
         raise WalkForwardError("backtest config assumptions must match frozen protocol")
+    # Strategy callbacks are untrusted extension code and may retain references
+    # to the caller's mutable inputs. Snapshot every execution input before the
+    # first callback so later folds cannot observe callback-side mutations.
+    config = BacktestConfig(
+        initial_cash=protocol.initial_cash, fee_rate=protocol.fee_rate,
+        slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
+        require_executable=protocol.require_executable,
+        insufficient_liquidity_policy=protocol.insufficient_liquidity_policy,
+    )
+    try:
+        supplied_quotes = tuple(quotes)
+        supplied_resolutions = tuple(resolutions)
+        if any(not isinstance(item, ExecutionQuote) for item in supplied_quotes):
+            raise WalkForwardError("execution quotes must be ExecutionQuote instances")
+        if any(not isinstance(item, Resolution) for item in supplied_resolutions):
+            raise WalkForwardError("resolutions must be Resolution instances")
+        quote_rows = tuple(ExecutionQuote(
+            market_id=item.market_id, token_id=item.token_id,
+            observed_at=item.observed_at, available_at=item.available_at,
+            bid=item.bid, ask=item.ask, bid_size=item.bid_size,
+            ask_size=item.ask_size, source=item.source, source_hash=item.source_hash,
+        ) for item in supplied_quotes)
+        resolution_rows = tuple(Resolution(
+            market_id=item.market_id, token_id=item.token_id,
+            resolved_at=item.resolved_at, available_at=item.available_at,
+            payout_per_token=item.payout_per_token, resolution_id=item.resolution_id,
+            source=item.source, source_hash=item.source_hash,
+        ) for item in supplied_resolutions)
+    except WalkForwardError:
+        raise
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise WalkForwardError("execution inputs violate their validated contracts") from exc
+
     resolution_by_token: dict[str, Resolution] = {}
-    for item in resolutions:
+    for item in resolution_rows:
         if item.token_id in resolution_by_token:
             raise WalkForwardError("duplicate resolution token in walk-forward inputs")
         resolution_by_token[item.token_id] = item
@@ -331,7 +364,7 @@ def run_walk_forward(
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
         fold_quotes = tuple(
-            q for q in quotes
+            q for q in quote_rows
             if q.token_id in token_ids
             and fold.oos_start <= q.observed_at <= fold.oos_end
             and q.available_at <= fold.oos_end
@@ -342,7 +375,7 @@ def run_walk_forward(
         # later. run_backtest separately gates status and settlement by
         # available_at, so the strategy cannot observe the delayed resolution.
         fold_resolutions = tuple(
-            item for item in resolutions
+            item for item in resolution_rows
             if item.token_id in token_ids and item.resolved_at <= fold.oos_end
         )
         manifest = ExperimentManifest(
