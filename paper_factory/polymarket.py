@@ -125,6 +125,11 @@ def _outcome_tokens(payload: Mapping[str, Any], protocol_version: str) -> tuple[
     outcomes = payload.get("outcomes")
     ids_value = payload.get(array_field)
     if isinstance(outcomes, Mapping):
+        normalized_labels = [str(label).casefold() for label in outcomes]
+        if set(normalized_labels) != {"yes", "no"} or len(normalized_labels) != 2:
+            raise GammaDiscoveryError(
+                "named market outcomes must contain exactly one YES and one NO member"
+            )
         result = []
         for label, details in outcomes.items():
             _identifier(label, "market.outcomes key")
