@@ -119,23 +119,12 @@ def adjust_p_values(
     unreported trials. If omitted it equals the supplied count. Missing family
     members are conservatively represented as p=1 in the correction.
     """
-    if isinstance(p_values, Mapping):
-        # Do not call an overridable Mapping.items(): implementations may
-        # eagerly materialize an unbounded collection before our input budget
-        # gets a chance to inspect it. Stream keys and perform bounded lookups.
-        def mapping_pairs():
-            for hypothesis_id in _guarded_iter(p_values, "p-value mapping keys"):
-                try:
-                    raw_value = p_values[hypothesis_id]
-                except Exception:
-                    raise ResearchStatisticsError(
-                        "p-value mapping lookup failed"
-                    ) from None
-                yield hypothesis_id, raw_value
-
-        pairs = mapping_pairs()
-    else:
-        pairs = p_values
+    mapping_input = isinstance(p_values, Mapping)
+    # Stream mapping keys rather than calling an overridable .items(), which
+    # may eagerly materialize an unbounded collection. Perform each lookup in
+    # the consumer loop so lookup errors are not mistaken for iterator errors
+    # by the outer guarded-iteration boundary.
+    pairs = p_values
     if type(method) is not str or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
         raise ResearchStatisticsError("method must be bonferroni, holm, or benjamini-hochberg")
     alpha = _decimal(alpha, "alpha")
@@ -145,7 +134,18 @@ def adjust_p_values(
     rows: list[tuple[str, Decimal]] = []
     total_decimal_cost = _decimal_resource_cost(alpha)
     total_hypothesis_id_chars = 0
-    for pair in _guarded_iter(pairs, "p-value input"):
+    for pair in _guarded_iter(
+        pairs, "p-value mapping keys" if mapping_input else "p-value input"
+    ):
+        if mapping_input:
+            hypothesis_id = pair
+            try:
+                raw_value = p_values[hypothesis_id]
+            except Exception:
+                raise ResearchStatisticsError(
+                    "p-value mapping lookup failed"
+                ) from None
+            pair = (hypothesis_id, raw_value)
         if len(rows) >= MAX_STATISTICAL_OBSERVATIONS:
             raise ResearchStatisticsError(
                 "multiple-testing input exceeds supported observation budget"
