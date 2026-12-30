@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from paper_factory import gamma_snapshot as snapshot_module
 from paper_factory.gamma_snapshot import (
     GammaSnapshotError,
     create_verified_snapshot,
@@ -494,7 +495,7 @@ class GammaSnapshotTests(unittest.TestCase):
             self.assertFalse((root / "manifest.json").exists())
 
 
-    def test_preflight_completion_telemetry_failure_cleans_temporary_snapshot(self):
+    def _assert_snapshot_succeeds_when_telemetry_fails(self, failed_phase, failed_event):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
@@ -502,11 +503,68 @@ class GammaSnapshotTests(unittest.TestCase):
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
             telemetry = root / "phases.jsonl"
+            original_writer = snapshot_module.record_phase_event
+
+            def fail_one_event(path, phase, event, **kwargs):
+                if (phase, event) == (failed_phase, failed_event):
+                    raise OSError("telemetry disk full")
+                return original_writer(path, phase, event, **kwargs)
+
             with mock.patch(
                 "paper_factory.gamma_snapshot.record_phase_event",
-                side_effect=[None, OSError("telemetry disk full")],
+                side_effect=fail_one_event,
             ):
-                with self.assertRaisesRegex(OSError, "telemetry disk full"):
+                result = create_verified_snapshot(
+                    source, root / "snapshot.sqlite", root / "manifest.json", telemetry
+                )
+
+            self.assertTrue((root / "snapshot.sqlite").is_file())
+            self.assertTrue((root / "manifest.json").is_file())
+            self.assertTrue(result["snapshot"]["standalone"])
+            self.assertEqual(result["verification"]["sqlite_integrity_check"], ["ok"])
+
+    def test_preflight_start_telemetry_failure_does_not_abort_snapshot(self):
+        self._assert_snapshot_succeeds_when_telemetry_fails(
+            "snapshot_preflight", "start"
+        )
+
+    def test_preflight_completion_telemetry_failure_does_not_abort_snapshot(self):
+        self._assert_snapshot_succeeds_when_telemetry_fails(
+            "snapshot_preflight", "complete"
+        )
+
+    def test_phase_start_telemetry_failure_does_not_abort_snapshot(self):
+        self._assert_snapshot_succeeds_when_telemetry_fails(
+            "snapshot_backup", "start"
+        )
+
+    def test_phase_completion_telemetry_failure_does_not_abort_snapshot(self):
+        self._assert_snapshot_succeeds_when_telemetry_fails(
+            "snapshot_backup", "complete"
+        )
+
+    def test_simultaneous_primary_and_telemetry_failures_preserve_primary_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            with sqlite3.connect(source) as db:
+                db.execute("CREATE TABLE sample (value INTEGER)")
+                db.execute("INSERT INTO sample VALUES (1)")
+            telemetry = root / "phases.jsonl"
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot.record_phase_event",
+                    side_effect=OSError("telemetry disk full"),
+                ),
+                mock.patch(
+                    "paper_factory.gamma_snapshot._data_version",
+                    side_effect=sqlite3.DatabaseError("primary database failure"),
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError,
+                    "snapshot/export failed: DatabaseError: primary database failure",
+                ):
                     create_verified_snapshot(
                         source, root / "snapshot.sqlite", root / "manifest.json", telemetry
                     )
