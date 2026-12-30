@@ -239,7 +239,7 @@ class PriceHistoryCheckpointStore:
                 )
                 if cursor_out is not None:
                     chain.append(cursor_out)
-                count = run["point_count"] + len(points)
+                count = run["point_count"] + len(page_points)
                 first = run["first_timestamp"]
                 if first is None and page_points:
                     first = page_points[0].timestamp
