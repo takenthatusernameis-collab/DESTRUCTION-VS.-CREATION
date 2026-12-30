@@ -752,7 +752,6 @@ class DeterministicBacktestTests(unittest.TestCase):
                 settled_result,
                 realized_pnl=settled_result.realized_pnl + D("1"),
                 unrealized_pnl=settled_result.unrealized_pnl - D("1"),
-                settlement_realized_pnl=settled_result.settlement_realized_pnl + D("1"),
             )
 
 
