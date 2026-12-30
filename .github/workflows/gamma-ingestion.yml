@@ -21,6 +21,8 @@ concurrency:
 
 jobs:
   ingest:
+    outputs:
+      primary_artifact_id: ${{ steps.artifact_upload.outputs.artifact-id }}
     runs-on: ubuntu-latest
     # Hard cap requested for this workflow. Leave a five-minute shutdown
     # reserve after the bounded scan step for checkpoint cache/artifact export.
@@ -153,12 +155,35 @@ jobs:
           fi
           if [ -f runtime/polymarket-gamma-phase-telemetry.jsonl ]; then cat runtime/polymarket-gamma-phase-telemetry.jsonl; fi
 
-      - name: Independently audit standalone Gamma snapshot
-        if: always()
+  # Run on a fresh runner after ingestion has terminated. The immutable primary
+  # artifact is the sole audit input; scan failure/cancellation does not suppress
+  # the audit when artifact preservation already succeeded.
+  audit:
+    needs: ingest
+    if: ${{ always() && needs.ingest.outputs.primary_artifact_id != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Download preserved primary snapshot artifact
+        uses: actions/download-artifact@v6
+        with:
+          name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
+          path: runtime/artifacts
+
+      - name: Independently audit preserved Gamma snapshot
+        id: audit
         run: >-
           PYTHONPATH=. python -m paper_factory.gamma_audit
-          --database runtime/polymarket-gamma-snapshot.sqlite
-          --manifest runtime/polymarket-gamma-snapshot-manifest.json
+          --database runtime/artifacts/polymarket-gamma-snapshot.sqlite
+          --manifest runtime/artifacts/polymarket-gamma-snapshot-manifest.json
           --report runtime/polymarket-gamma-audit-report.json
 
       - name: Preserve independent Gamma audit report
