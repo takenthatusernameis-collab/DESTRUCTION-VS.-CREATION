@@ -562,14 +562,187 @@ class ImmutableExperimentStore:
                        (protocol.experiment_id, digest, pjson, rjson))
         return True
 
-    def load(self, experiment_id: str) -> dict | None:
-        with self._connect() as db:
-            row = db.execute("SELECT protocol_json, result_json FROM experiments WHERE experiment_id=?",
-                             (experiment_id,)).fetchone()
+    @staticmethod
+    def _canonical_json(value: object) -> str:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+    @staticmethod
+    def _parse_timestamp(value: object, field: str) -> datetime:
+        if not isinstance(value, str):
+            raise WalkForwardError(f"stored {field} must be an ISO timestamp")
+        try:
+            parsed = datetime.fromisoformat(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise WalkForwardError(f"stored {field} is invalid") from exc
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise WalkForwardError(f"stored {field} must be timezone-aware")
+        return parsed
+
+    @staticmethod
+    def _parse_duration(value: object, field: str) -> timedelta:
+        if not isinstance(value, str):
+            raise WalkForwardError(f"stored {field} must be a decimal string")
+        try:
+            seconds = Decimal(value)
+        except (ArithmeticError, ValueError) as exc:
+            raise WalkForwardError(f"stored {field} is invalid") from exc
+        if not seconds.is_finite() or seconds < 0:
+            raise WalkForwardError(f"stored {field} must be finite and nonnegative")
+        micros = seconds * Decimal(1_000_000)
+        if micros != micros.to_integral_value():
+            raise WalkForwardError(f"stored {field} exceeds timedelta precision")
+        return timedelta(microseconds=int(micros))
+
+    @classmethod
+    def _decode_protocol(cls, payload: object) -> WalkForwardProtocol:
+        expected = {
+            "schema_version", "experiment_id", "hypothesis", "dataset_id",
+            "strategy_family", "folds", "initial_cash", "fee_rate",
+            "slippage_rate", "min_training_observations", "min_oos_observations",
+            "max_quote_age_seconds", "require_executable",
+            "insufficient_liquidity_policy", "hypotheses_tested",
+        }
+        if not isinstance(payload, dict) or set(payload) != expected or payload.get("schema_version") != 2:
+            raise WalkForwardError("stored protocol schema is malformed")
+        raw_folds = payload["folds"]
+        if not isinstance(raw_folds, list):
+            raise WalkForwardError("stored protocol folds must be a list")
+        folds = []
+        for raw in raw_folds:
+            fields = {"fold_id", "training_cutoff", "oos_start", "oos_end", "embargo_seconds"}
+            if not isinstance(raw, dict) or set(raw) != fields:
+                raise WalkForwardError("stored protocol fold schema is malformed")
+            folds.append(WalkForwardFold(
+                fold_id=raw["fold_id"],
+                training_cutoff=cls._parse_timestamp(raw["training_cutoff"], "training_cutoff"),
+                oos_start=cls._parse_timestamp(raw["oos_start"], "oos_start"),
+                oos_end=cls._parse_timestamp(raw["oos_end"], "oos_end"),
+                embargo=cls._parse_duration(raw["embargo_seconds"], "embargo_seconds"),
+            ))
+        try:
+            protocol = _validated_protocol(WalkForwardProtocol(
+                experiment_id=payload["experiment_id"], hypothesis=payload["hypothesis"],
+                dataset_id=payload["dataset_id"], strategy_family=payload["strategy_family"],
+                folds=tuple(folds), initial_cash=Decimal(payload["initial_cash"]),
+                fee_rate=Decimal(payload["fee_rate"]), slippage_rate=Decimal(payload["slippage_rate"]),
+                min_training_observations=payload["min_training_observations"],
+                min_oos_observations=payload["min_oos_observations"],
+                max_quote_age=cls._parse_duration(payload["max_quote_age_seconds"], "max_quote_age_seconds"),
+                require_executable=payload["require_executable"],
+                insufficient_liquidity_policy=payload["insufficient_liquidity_policy"],
+                hypotheses_tested=payload["hypotheses_tested"],
+            ))
+        except WalkForwardError:
+            raise
+        except (ArithmeticError, TypeError, ValueError, OverflowError) as exc:
+            raise WalkForwardError("stored protocol violates its frozen contract") from exc
+        if protocol_dict(protocol) != payload:
+            raise WalkForwardError("stored protocol is not in canonical schema form")
+        return protocol
+
+    @classmethod
+    def _decode_result(cls, payload: object, protocol: WalkForwardProtocol) -> WalkForwardResult:
+        expected = {
+            "schema_version", "experiment_id", "protocol_sha256", "hypotheses_tested",
+            "folds", "compounded_oos_return", "mean_fold_return",
+            "execution_classification", "promotion_eligible", "promotion_note",
+        }
+        if not isinstance(payload, dict) or set(payload) != expected or payload.get("schema_version") != 1:
+            raise WalkForwardError("stored result schema is malformed")
+        if payload.get("promotion_note") != (
+            "Walk-forward mechanics do not establish empirical eligibility; independent review and genuine-data evidence are required."
+        ):
+            raise WalkForwardError("stored result promotion note is not canonical")
+        raw_folds = payload["folds"]
+        if not isinstance(raw_folds, list):
+            raise WalkForwardError("stored result folds must be a list")
+        evaluations = []
+        for raw in raw_folds:
+            fields = {
+                "fold_id", "training_observations", "oos_observations",
+                "training_max_observed_at", "training_max_available_at",
+                "oos_min_observed_at", "oos_max_observed_at",
+                "oos_late_arrivals", "backtest",
+            }
+            if not isinstance(raw, dict) or set(raw) != fields or not isinstance(raw["backtest"], dict):
+                raise WalkForwardError("stored fold result schema is malformed")
+            evaluations.append(FoldEvaluation(
+                fold_id=raw["fold_id"],
+                training_observations=raw["training_observations"],
+                oos_observations=raw["oos_observations"],
+                training_max_observed_at=cls._parse_timestamp(raw["training_max_observed_at"], "training_max_observed_at"),
+                training_max_available_at=cls._parse_timestamp(raw["training_max_available_at"], "training_max_available_at"),
+                oos_min_observed_at=cls._parse_timestamp(raw["oos_min_observed_at"], "oos_min_observed_at"),
+                oos_max_observed_at=cls._parse_timestamp(raw["oos_max_observed_at"], "oos_max_observed_at"),
+                oos_late_arrivals=raw["oos_late_arrivals"],
+                result_json=cls._canonical_json(raw["backtest"]),
+            ))
+        try:
+            result = WalkForwardResult(
+                experiment_id=payload["experiment_id"],
+                protocol_sha256=payload["protocol_sha256"],
+                folds=tuple(evaluations),
+                hypotheses_tested=payload["hypotheses_tested"],
+                compounded_oos_return=Decimal(payload["compounded_oos_return"]),
+                mean_fold_return=Decimal(payload["mean_fold_return"]),
+                execution_classification=payload["execution_classification"],
+                promotion_eligible=payload["promotion_eligible"],
+            )
+        except (ArithmeticError, TypeError, ValueError, OverflowError) as exc:
+            raise WalkForwardError("stored result fields are malformed") from exc
+        _validate_result_for_protocol(protocol, result)
+        if result.to_json() != cls._canonical_json(payload):
+            raise WalkForwardError("stored result is not in canonical schema form")
+        return result
+
+    def _validated_stored_row(self, experiment_id: str, row):
         if row is None:
             return None
-        return {"protocol": json.loads(row[0]), "result": json.loads(row[1])}
+        stored_digest, protocol_json, result_json = row
+        try:
+            protocol_payload = json.loads(protocol_json)
+            result_payload = json.loads(result_json)
+        except (TypeError, ValueError) as exc:
+            raise WalkForwardError("stored experiment JSON is malformed") from exc
+        if self._canonical_json(protocol_payload) != protocol_json:
+            raise WalkForwardError("stored protocol JSON is not canonical")
+        digest = hashlib.sha256(protocol_json.encode("utf-8")).hexdigest()
+        if stored_digest != digest:
+            raise WalkForwardError("stored protocol digest column does not match protocol JSON")
+        protocol = self._decode_protocol(protocol_payload)
+        if protocol.experiment_id != experiment_id:
+            raise WalkForwardError("stored protocol experiment identity mismatch")
+        if self._canonical_json(result_payload) != result_json:
+            raise WalkForwardError("stored result JSON is not canonical")
+        result = self._decode_result(result_payload, protocol)
+        if result.protocol_sha256 != digest:
+            raise WalkForwardError("stored result protocol digest mismatch")
+        if result.experiment_id != experiment_id:
+            raise WalkForwardError("stored result experiment identity mismatch")
+        return {"protocol": protocol_dict(protocol), "result": result.as_dict()}
+
+    def load(self, experiment_id: str) -> dict | None:
+        if not isinstance(experiment_id, str) or not experiment_id.strip():
+            raise WalkForwardError("experiment_id must be a non-empty string")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT protocol_sha256, protocol_json, result_json FROM experiments WHERE experiment_id=?",
+                (experiment_id,),
+            ).fetchone()
+        return self._validated_stored_row(experiment_id, row)
 
     def integrity_check(self) -> bool:
-        with self._connect() as db:
-            return db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        try:
+            with self._connect() as db:
+                if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    return False
+                rows = db.execute(
+                    "SELECT experiment_id, protocol_sha256, protocol_json, result_json FROM experiments ORDER BY experiment_id"
+                ).fetchall()
+            for experiment_id, stored_digest, protocol_json, result_json in rows:
+                self._validated_stored_row(
+                    experiment_id, (stored_digest, protocol_json, result_json)
+                )
+            return True
+        except (sqlite3.Error, WalkForwardError, TypeError, ValueError):
+            return False
