@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from paper_factory.polymarket import GammaDiscoveryAdapter
+from paper_factory.polymarket import GammaDiscoveryAdapter, GammaDiscoveryError
 from paper_factory.gamma_store import GammaDiscoveryStore, GammaStoreError
 from paper_factory.public_http import PublicResponseSizeLimitError
 
@@ -53,6 +53,25 @@ class GammaStoreTests(unittest.TestCase):
                              {"pages": 1, "events": 0, "markets": 1, "tokens": 2, "rejected_records": 0})
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
             self.assertEqual(restored.to_json(), page.checkpoint.to_json())
+            summary = store.progress_summary(page_size=2)
+            self.assertEqual(summary["partition_count"], 8)
+            self.assertEqual(summary["started_partition_count"], 1)
+            self.assertFalse(summary["checkpoint_claimed_ingestion_complete"])
+            self.assertFalse(summary["ingestion_complete_verified"])
+            self.assertFalse(summary["conflict_free_complete"])
+            market_partition = next(
+                item for item in summary["partitions"]
+                if item["collection"] == "markets"
+                and item["protocol_version"] == "v1"
+                and item["closed"] is False
+            )
+            self.assertTrue(market_partition["checkpoint_json_valid"])
+            self.assertTrue(market_partition["checkpoint_summary_valid"])
+            self.assertIsNotNone(market_partition["checkpoint_schema_version"])
+            self.assertEqual(market_partition["pages_completed"], 1)
+            self.assertEqual(market_partition["page_hash_count"], 1)
+            self.assertIsNotNone(market_partition["current_cursor_sha256"])
+            self.assertNotIn("cursor-1", json.dumps(summary))
 
             second = FakeGammaClient({
                 ("markets", "v1", False, "cursor-1"): {
@@ -92,7 +111,11 @@ class GammaStoreTests(unittest.TestCase):
                 "next_cursor": "cursor-1",
             },
         })
-        first_adapter = GammaDiscoveryAdapter(first_client, page_size=100, clock=clock)
+        progress_events = []
+        first_adapter = GammaDiscoveryAdapter(
+            first_client, page_size=100, clock=clock,
+            progress_callback=progress_events.append,
+        )
 
         with tempfile.TemporaryDirectory() as tmp:
             store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
@@ -119,6 +142,21 @@ class GammaStoreTests(unittest.TestCase):
             finally:
                 db.close()
             self.assertEqual(receipt["request_limit"], 25)
+            self.assertEqual(receipt["request_attempts"], [100, 50, 25])
+            self.assertEqual(receipt["size_limit_failures"], 2)
+            page_event = next(
+                event for event in progress_events if event["event"] == "page_processed"
+            )
+            metrics = page_event["persistence_metrics"]
+            self.assertEqual(
+                set(metrics),
+                {"checkpoint_serialization_ms", "checkpoint_json_bytes",
+                 "receipt_serialization_ms", "receipt_json_bytes", "sqlite_transaction_ms"},
+            )
+            self.assertTrue(all(isinstance(value, (int, float)) and value >= 0
+                                for value in metrics.values()))
+            self.assertGreaterEqual(page_event["page_processing_ms"], 0)
+            self.assertGreaterEqual(page_event["persistence_callback_ms"], 0)
 
             checkpoint = store.load_checkpoint(
                 "markets", "v1", closed=False, page_size=100
