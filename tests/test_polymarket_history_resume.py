@@ -184,7 +184,8 @@ class ResumableHistoryTests(unittest.TestCase):
                 retrieved_at=datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc),
                 points=(),
             )
-        self.assertFalse(self.checkpoints.database_path.exists())
+        with self.checkpoints._connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history_runs").fetchone()[0], 0)
 
     def test_query_identity_is_separate_and_immutable_per_run(self):
         one = self.checkpoints.snapshot(self.query)
