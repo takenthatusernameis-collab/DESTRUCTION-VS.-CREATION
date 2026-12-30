@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -475,6 +476,52 @@ class WalkForwardTests(unittest.TestCase):
             store.save(p, first)
             with self.assertRaisesRegex(WalkForwardError, "immutable experiment conflict"):
                 store.save(p, changed)
+
+    def test_store_load_rejects_tampered_persisted_backtest_result(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            store.save(p, result)
+            with store._connect() as db:
+                payload = json.loads(db.execute(
+                    "SELECT result_json FROM experiments WHERE experiment_id=?",
+                    (p.experiment_id,),
+                ).fetchone()[0])
+                payload["folds"][0]["backtest"]["net_return"] = "0.9"
+                db.execute(
+                    "UPDATE experiments SET result_json=? WHERE experiment_id=?",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                )
+            with self.assertRaisesRegex(WalkForwardError, "does not reconcile"):
+                store.load(p.experiment_id)
+            self.assertFalse(store.integrity_check())
+
+    def test_store_load_rejects_protocol_tampering_even_with_result_intact(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            store.save(p, result)
+            with store._connect() as db:
+                payload = json.loads(db.execute(
+                    "SELECT protocol_json FROM experiments WHERE experiment_id=?",
+                    (p.experiment_id,),
+                ).fetchone()[0])
+                payload["hypothesis"] = "tampered hypothesis"
+                db.execute(
+                    "UPDATE experiments SET protocol_json=? WHERE experiment_id=?",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                )
+            with self.assertRaisesRegex(WalkForwardError, "digest"):
+                store.load(p.experiment_id)
+            self.assertFalse(store.integrity_check())
 
     def test_store_rejects_incomplete_fold_set(self):
         p = protocol()
