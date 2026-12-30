@@ -224,7 +224,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         late = observation(1, "0.5", available_day=3)
         strategy = FixedTarget({})
         result = run_backtest(
-            manifest=manifest(), observations=[observation(1), late],
+            manifest=manifest(), observations=[late],
             strategy=strategy, config=config(),
             resolutions=[resolution(2, available_day=4)],
         )
