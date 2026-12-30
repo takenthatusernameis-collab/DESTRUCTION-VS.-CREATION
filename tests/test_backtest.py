@@ -510,5 +510,30 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_revalidates_mutated_configuration_at_trust_boundary(self):
+        mutations = (
+            ("fee_rate", D("-0.01"), "fee_rate must be at least"),
+            ("require_executable", 1, "require_executable must be a boolean"),
+            ("insufficient_liquidity_policy", [], "insufficient_liquidity_policy must be"),
+            ("max_quote_age", timedelta(seconds=-1), "max_quote_age must be"),
+        )
+        for field, invalid_value, message in mutations:
+            with self.subTest(field=field):
+                forged = config()
+                object.__setattr__(forged, field, invalid_value)
+                with self.assertRaisesRegex(BacktestError, message):
+                    run_backtest(
+                        manifest=manifest(), observations=[observation(1)],
+                        strategy=FixedTarget({}), config=forged,
+                    )
+
+    def test_backtest_rejects_wrong_configuration_type_cleanly(self):
+        with self.assertRaisesRegex(BacktestError, "config must be a BacktestConfig"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=object(),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
