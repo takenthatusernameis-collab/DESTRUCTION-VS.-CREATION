@@ -518,6 +518,36 @@ class GammaAuditTests(unittest.TestCase):
 
 
 
+    def test_valid_adaptive_attempt_history_is_accepted(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            row = db.execute(
+                "SELECT receipt_json FROM gamma_pages WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            receipt = json.loads(row[0])
+            receipt["request_limit"] = 25
+            receipt["request_attempts"] = [100, 50, 25]
+            receipt["size_limit_failures"] = 2
+            db.execute(
+                "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=?",
+                (json.dumps(receipt, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+
+            row = db.execute(
+                "SELECT checkpoint_json FROM gamma_scans WHERE scan_id=?", (scan_id,)
+            ).fetchone()
+            checkpoint = json.loads(row[0])
+            checkpoint["effective_page_size"] = 25
+            db.execute(
+                "UPDATE gamma_scans SET checkpoint_json=? WHERE scan_id=?",
+                (json.dumps(checkpoint, sort_keys=True, separators=(",", ":")), scan_id),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertTrue(result["accepted"], result["errors"])
+
     def test_receipt_adaptive_attempt_history_must_follow_safe_halving(self):
         def mutate(db):
             scan_id = "events:v1:closed=0:limit=100"
