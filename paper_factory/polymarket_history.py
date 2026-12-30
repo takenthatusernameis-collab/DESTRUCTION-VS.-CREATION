@@ -106,15 +106,35 @@ class PriceHistoryCoverage:
 
 
 def _canonical_hash(payload: Any) -> str:
-    def encode_exact_decimal(value: Any) -> str:
+    """Hash a deterministic, type-preserving representation of a parsed JSON page.
+
+    Decimal values originate from JSON numeric literals. Tagging every node avoids
+    conflating those numbers with JSON strings (or other scalar/container types)
+    while keeping object-key ordering deterministic.
+    """
+    def canonical(value: Any) -> Any:
+        if value is None:
+            return ["null"]
+        if isinstance(value, bool):
+            return ["boolean", value]
         if isinstance(value, Decimal):
-            # Keep every source digit in the canonical provenance representation.
-            return str(value)
+            return ["decimal", str(value)]
+        if isinstance(value, int):
+            return ["integer", str(value)]
+        if isinstance(value, float):
+            return ["float", repr(value)]
+        if isinstance(value, str):
+            return ["string", value]
+        if isinstance(value, list):
+            return ["array", [canonical(item) for item in value]]
+        if isinstance(value, dict):
+            if any(not isinstance(key, str) for key in value):
+                raise TypeError("JSON object keys must be strings")
+            return ["object", [[key, canonical(value[key])] for key in sorted(value)]]
         raise TypeError(f"unsupported value in price-history response: {type(value).__name__}")
 
     encoded = json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
-        default=encode_exact_decimal,
+        canonical(payload), separators=(",", ":"), ensure_ascii=False,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
