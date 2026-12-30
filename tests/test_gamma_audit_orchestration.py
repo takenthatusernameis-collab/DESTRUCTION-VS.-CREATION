@@ -153,6 +153,29 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
                 size_bytes=1,
             )
 
+    def test_primary_artifact_receipt_rejects_malformed_metadata(self):
+        valid = {
+            "run_id": 123,
+            "run_attempt": 1,
+            "name": "polymarket-gamma-catalogue-123-1",
+            "sha256": "a" * 64,
+            "size_bytes": 4096,
+        }
+        invalid_fields = [
+            ("boolean run_id", {"run_id": True}),
+            ("zero run_id", {"run_id": 0}),
+            ("boolean run_attempt", {"run_attempt": True}),
+            ("blank artifact name", {"name": "  "}),
+            ("uppercase SHA-256", {"sha256": "A" * 64}),
+            ("boolean size", {"size_bytes": True}),
+            ("negative size", {"size_bytes": -1}),
+        ]
+        for label, change in invalid_fields:
+            with self.subTest(label=label):
+                payload = {**valid, **change}
+                with self.assertRaises((TypeError, ValueError)):
+                    PrimaryArtifact(**payload)
+
     def test_invalid_scan_conclusion_is_rejected(self):
         with self.assertRaises(ValueError):
             execute_gamma_audit_job(
