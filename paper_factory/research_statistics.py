@@ -28,6 +28,22 @@ MAX_HYPOTHESIS_ID_LENGTH = 4_096
 MAX_TOTAL_HYPOTHESIS_ID_CHARS = 1_000_000
 
 
+def _guarded_iter(values: Iterable[object], name: str):
+    """Normalize hostile iterator construction and advancement failures."""
+    try:
+        iterator = iter(values)
+    except Exception as exc:
+        raise ResearchStatisticsError(f"{name} must be iterable") from exc
+    while True:
+        try:
+            item = next(iterator)
+        except StopIteration:
+            return
+        except Exception as exc:
+            raise ResearchStatisticsError(f"{name} iteration failed") from exc
+        yield item
+
+
 def _decimal_resource_cost(value: Decimal) -> int:
     parts = value.as_tuple()
     return len(parts.digits) + abs(parts.exponent)
@@ -103,7 +119,10 @@ def adjust_p_values(
     unreported trials. If omitted it equals the supplied count. Missing family
     members are conservatively represented as p=1 in the correction.
     """
-    pairs = p_values.items() if isinstance(p_values, Mapping) else iter(p_values)
+    try:
+        pairs = p_values.items() if isinstance(p_values, Mapping) else p_values
+    except Exception as exc:
+        raise ResearchStatisticsError("p-value input must be iterable") from exc
     if type(method) is not str or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
         raise ResearchStatisticsError("method must be bonferroni, holm, or benjamini-hochberg")
     alpha = _decimal(alpha, "alpha")
@@ -113,7 +132,7 @@ def adjust_p_values(
     rows: list[tuple[str, Decimal]] = []
     total_decimal_cost = _decimal_resource_cost(alpha)
     total_hypothesis_id_chars = 0
-    for pair in pairs:
+    for pair in _guarded_iter(pairs, "p-value input"):
         if len(rows) >= MAX_STATISTICAL_OBSERVATIONS:
             raise ResearchStatisticsError(
                 "multiple-testing input exceeds supported observation budget"
@@ -125,7 +144,7 @@ def adjust_p_values(
             hypothesis_id = next(pair_iterator)
             raw = next(pair_iterator)
             extra = next(pair_iterator, sentinel)
-        except (TypeError, StopIteration, ValueError) as exc:
+        except Exception as exc:
             raise ResearchStatisticsError(pair_error) from exc
         if extra is not sentinel:
             raise ResearchStatisticsError(pair_error)
@@ -262,7 +281,7 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
     """Summarize already-computed, chronological OOS fold net returns."""
     values_list: list[Decimal] = []
     total_decimal_cost = 0
-    for raw_value in fold_returns:
+    for raw_value in _guarded_iter(fold_returns, "OOS fold input"):
         if len(values_list) >= MAX_STATISTICAL_OBSERVATIONS:
             raise ResearchStatisticsError(
                 "OOS fold input exceeds supported observation budget"

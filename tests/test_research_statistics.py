@@ -137,6 +137,25 @@ class MultipleTestingTests(unittest.TestCase):
                 {"a": D("0.1")}, method="holm", family_size=IntegerSubclass(2)
             )
 
+    def test_hypothesis_iterator_failures_are_normalized(self):
+        def broken():
+            yield ("candidate", D("0.1"))
+            raise RuntimeError("private iterator detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "p-value input iteration failed") as caught:
+            adjust_p_values(broken(), method="holm")
+        self.assertNotIn("private iterator detail", str(caught.exception))
+
+    def test_nested_hypothesis_pair_iterator_failures_are_normalized(self):
+        def broken_pair():
+            yield "candidate"
+            yield D("0.1")
+            raise RuntimeError("private pair detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair") as caught:
+            adjust_p_values([broken_pair()], method="holm")
+        self.assertNotIn("private pair detail", str(caught.exception))
+
     def test_unbounded_hypothesis_iterable_is_stopped_at_observation_budget(self):
         consumed = []
         def endless():
@@ -306,6 +325,15 @@ class OOSRobustnessTests(unittest.TestCase):
             summarize_oos_robustness([0.05])
         with self.assertRaisesRegex(ResearchStatisticsError, "below -100%"):
             summarize_oos_robustness([D("-1.01")])
+
+    def test_fold_iterator_failures_are_normalized(self):
+        def broken():
+            yield D("0.1")
+            raise RuntimeError("private fold detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "OOS fold input iteration failed") as caught:
+            summarize_oos_robustness(broken())
+        self.assertNotIn("private fold detail", str(caught.exception))
 
     def test_unbounded_fold_iterable_is_stopped_at_observation_budget(self):
         consumed = []
