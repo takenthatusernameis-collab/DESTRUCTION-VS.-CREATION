@@ -7,6 +7,7 @@ from paper_factory.polymarket_history import (
     PriceHistoryError,
     PriceHistoryQuery,
     PolymarketPriceHistoryClient,
+    _parse_point,
 )
 
 
@@ -74,6 +75,16 @@ class PriceHistoryQueryTests(unittest.TestCase):
 
 
 class PriceHistoryClientTests(unittest.TestCase):
+    def test_float_price_is_rejected_at_parser_trust_boundary(self):
+        with self.assertRaisesRegex(PriceHistoryError, "exact JSON decimal precision"):
+            _parse_point(
+                {"timestamp": 100, "price": 0.1, "resolution_seconds": 60},
+                token_id="123",
+                retrieved_at=datetime(2026, 12, 30, tzinfo=timezone.utc),
+                response_hash="a" * 64,
+                page_index=0,
+            )
+
     def test_numeric_json_prices_preserve_all_decimal_digits(self):
         class RawResponse:
             def __init__(self, body, url):
