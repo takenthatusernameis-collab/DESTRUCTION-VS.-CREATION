@@ -553,5 +553,25 @@ class DeterministicBacktestTests(unittest.TestCase):
 
         self.assertEqual(result.to_json(), original_json)
 
+
+    def test_completed_backtest_result_rejects_mutable_nested_evidence(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1, ask_size="1")],
+        )
+        invalid_records = (
+            ("assumptions", {"nested": {"mutable": "value"}}),
+            ("provenance", ({"nested": ["mutable"]},)),
+            ("unfilled_orders", ({"nested": {"mutable": "value"}},)),
+        )
+        for field, value in invalid_records:
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(BacktestError, "only string keys and values"):
+                    replace(result, **{field: value})
+
+
 if __name__ == "__main__":
     unittest.main()
