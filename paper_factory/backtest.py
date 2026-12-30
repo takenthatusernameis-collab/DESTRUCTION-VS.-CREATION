@@ -289,7 +289,22 @@ def run_backtest(
         if previous_market != row.market_id:
             raise BacktestError("token_id is reused across different markets")
 
-    quote_rows = tuple(quotes)
+    # Re-run constructor validation at the trust boundary. Frozen dataclasses
+    # can still be reconstructed from untrusted persistence or deliberately
+    # mutated with object.__setattr__; constructor-time checks alone are not a
+    # durable guarantee that supplied execution evidence is valid.
+    quote_rows_list = []
+    for quote in quotes:
+        if not isinstance(quote, ExecutionQuote):
+            raise BacktestError("execution quotes must be ExecutionQuote instances")
+        quote_rows_list.append(ExecutionQuote(
+            market_id=quote.market_id, token_id=quote.token_id,
+            observed_at=quote.observed_at, available_at=quote.available_at,
+            bid=quote.bid, ask=quote.ask, bid_size=quote.bid_size,
+            ask_size=quote.ask_size, source=quote.source,
+            source_hash=quote.source_hash,
+        ))
+    quote_rows = tuple(quote_rows_list)
     for quote in quote_rows:
         if quote.observed_at < manifest.oos_start:
             raise BacktestError("execution quote observed_at precedes manifest.oos_start")
@@ -313,7 +328,18 @@ def run_backtest(
         key=lambda q: (q.token_id, q.observed_at, q.available_at, q.source_hash),
     ))
 
-    resolution_rows = tuple(resolutions)
+    resolution_rows_list = []
+    for item in resolutions:
+        if not isinstance(item, Resolution):
+            raise BacktestError("resolutions must be Resolution instances")
+        resolution_rows_list.append(Resolution(
+            market_id=item.market_id, token_id=item.token_id,
+            resolved_at=item.resolved_at, available_at=item.available_at,
+            payout_per_token=item.payout_per_token,
+            resolution_id=item.resolution_id, source=item.source,
+            source_hash=item.source_hash,
+        ))
+    resolution_rows = tuple(resolution_rows_list)
     resolved_ids: set[str] = set()
     for item in resolution_rows:
         if item.token_id not in token_identity or token_identity[item.token_id] != item.market_id:
