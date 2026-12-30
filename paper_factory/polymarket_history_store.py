@@ -65,16 +65,38 @@ class PriceHistoryDatasetStore:
     def _manifest(coverage: PriceHistoryCoverage) -> dict:
         if not isinstance(coverage, PriceHistoryCoverage):
             raise PriceHistoryStoreError("coverage must be a PriceHistoryCoverage")
-        if (not coverage.token_id or coverage.pages < 1 or coverage.point_count < 1
+        if (not isinstance(coverage.token_id, str) or not coverage.token_id.strip()
+                or not isinstance(coverage.requested_window, str) or not coverage.requested_window.strip()
+                or type(coverage.pages) is not int or coverage.pages < 1
+                or type(coverage.point_count) is not int or coverage.point_count < 1
+                or type(coverage.first_timestamp) is not int or coverage.first_timestamp <= 0
+                or type(coverage.last_timestamp) is not int or coverage.last_timestamp <= 0
+                or coverage.first_timestamp > coverage.last_timestamp
+                or type(coverage.terminal_cursor_reached) is not bool
                 or not coverage.terminal_cursor_reached
+                or not isinstance(coverage.response_hashes, tuple)
                 or len(coverage.response_hashes) != coverage.pages
+                or not isinstance(coverage.cursor_chain, tuple)
                 or len(coverage.cursor_chain) != coverage.pages - 1
+                or len(set(coverage.cursor_chain)) != len(coverage.cursor_chain)
+                or not isinstance(coverage.request_parameters, tuple)
                 or not coverage.request_parameters):
             raise PriceHistoryStoreError("coverage is incomplete or internally inconsistent")
         for digest in coverage.response_hashes:
             if (not isinstance(digest, str) or len(digest) != 64
                     or any(ch not in "0123456789abcdef" for ch in digest)):
                 raise PriceHistoryStoreError("invalid response hash in coverage")
+        if any(not isinstance(cursor, str) or not cursor for cursor in coverage.cursor_chain):
+            raise PriceHistoryStoreError("invalid cursor chain in coverage")
+        parameter_keys = set()
+        for item in coverage.request_parameters:
+            if (not isinstance(item, tuple) or len(item) != 2
+                    or any(not isinstance(value, str) or not value for value in item)
+                    or item[0] in parameter_keys):
+                raise PriceHistoryStoreError("invalid request parameters in coverage")
+            parameter_keys.add(item[0])
+        if dict(coverage.request_parameters).get("token_id") != coverage.token_id:
+            raise PriceHistoryStoreError("request parameters do not match coverage token identity")
         return {
             "token_id": coverage.token_id,
             "requested_window": coverage.requested_window,
