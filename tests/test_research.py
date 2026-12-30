@@ -116,6 +116,12 @@ class HistoricalResearchContractTests(unittest.TestCase):
                 with self.assertRaisesRegex(ResearchValidationError, "exact finite Decimal"):
                     obs(1, price=value)
 
+    def test_resolved_flag_requires_an_exact_boolean(self):
+        for value in (None, 0, 1, "false", "true"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ResearchValidationError, "resolved must be a boolean"):
+                    replace(obs(1), resolved=value)
+
     def test_malformed_identity_and_timestamp_types_raise_domain_error(self):
         with self.assertRaisesRegex(ResearchValidationError, "market_id"):
             replace(obs(1), market_id=None)
