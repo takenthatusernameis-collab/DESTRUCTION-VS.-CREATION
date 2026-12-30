@@ -324,6 +324,23 @@ class WalkForwardTests(unittest.TestCase):
                 store.save(p, corrupted)
             self.assertIsNone(store.load(p.experiment_id))
 
+    def test_store_rejects_training_availability_before_observation(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        impossible = replace(result, folds=(replace(
+            result.folds[0],
+            training_max_available_at=dt(1) - timedelta(seconds=1),
+        ),))
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "availability precedes observations"):
+                store.save(p, impossible)
+            self.assertIsNone(store.load(p.experiment_id))
+            self.assertTrue(store.integrity_check())
+
     def test_store_rejects_result_from_different_protocol(self):
         p = protocol()
         result = run_walk_forward(
