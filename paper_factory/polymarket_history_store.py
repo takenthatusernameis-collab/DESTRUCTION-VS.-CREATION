@@ -91,6 +91,8 @@ class PriceHistoryDatasetStore:
                        else 300 if interval == "1w" else 60)
             if not minimum <= bucket <= 86_400:
                 raise ValueError("invalid persisted bucket_seconds parameter")
+        if selector != "as_of" and "limit" not in values:
+            raise ValueError("paginated request is missing its explicit page limit")
         if "limit" in values:
             limit = positive_integer("limit")
             if selector == "as_of" or limit > MAX_PAGE_SIZE:
