@@ -19,6 +19,8 @@ from typing import Any
 class CatalogueReconciliation:
     partitions_expected: int
     partitions_complete: int
+    rejected_records: int
+    rejection_count_conflicts: tuple[str, ...]
     events: int
     markets: int
     outcome_tokens: int
@@ -43,12 +45,14 @@ class CatalogueReconciliation:
                 + len(self.market_condition_conflicts)
                 + len(self.market_identity_conflicts)
                 + len(self.token_identity_conflicts)
-                + len(self.orphan_event_market_references))
+                + len(self.orphan_event_market_references)
+                + len(self.rejection_count_conflicts))
 
     @property
     def complete(self) -> bool:
         """Whether ingestion completed and cross-partition identity checks are clean."""
-        return self.ingestion_complete and self.conflict_count == 0
+        return (self.ingestion_complete and self.rejected_records == 0
+                and self.conflict_count == 0)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self) | {
@@ -77,10 +81,14 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
         scans = db.execute(
-            """SELECT collection, protocol_version, closed, page_size,
+            """SELECT scan_id, collection, protocol_version, closed, page_size,
                       checkpoint_json
                FROM gamma_scans
                ORDER BY collection, protocol_version, closed"""
+        ).fetchall()
+        rejected_rows = db.execute(
+            """SELECT scan_id, COUNT(*) AS rejected_count
+               FROM gamma_rejected_records GROUP BY scan_id"""
         ).fetchall()
         event_rows = db.execute(
             "SELECT event_id, raw_json FROM gamma_events ORDER BY scan_id, event_id"
@@ -90,10 +98,23 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
                FROM gamma_markets ORDER BY scan_id, market_id"""
         ).fetchall()
 
+    rejected_by_scan = {
+        row["scan_id"]: row["rejected_count"] for row in rejected_rows
+    }
+    rejected_records = sum(rejected_by_scan.values())
+    rejection_count_conflicts = set()
+    for row in scans:
+        checkpoint_count = _checkpoint_rejected_count(row["checkpoint_json"])
+        persisted_count = rejected_by_scan.get(row["scan_id"], 0)
+        if checkpoint_count is None or checkpoint_count != persisted_count:
+            checkpoint_label = "invalid" if checkpoint_count is None else str(checkpoint_count)
+            rejection_count_conflicts.add(
+                f'{row["scan_id"]}:checkpoint={checkpoint_label},persisted={persisted_count}'
+            )
     complete_keys = {
         (row["collection"], row["protocol_version"], bool(row["closed"]))
         for row in scans
-        if _checkpoint_complete(row["checkpoint_json"])
+        if _checkpoint_ingestion_complete(row["checkpoint_json"])
     }
     expected_keys = {
         (collection, version, closed)
@@ -171,6 +192,8 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
     return CatalogueReconciliation(
         partitions_expected=len(expected_keys),
         partitions_complete=len(complete_keys & expected_keys),
+        rejected_records=rejected_records,
+        rejection_count_conflicts=tuple(sorted(rejection_count_conflicts)),
         events=len(events),
         markets=len(markets),
         outcome_tokens=len(token_to_identities),
@@ -188,13 +211,28 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
     )
 
 
-def _checkpoint_complete(value: str) -> bool:
+def _checkpoint_ingestion_complete(value: str) -> bool:
     try:
         checkpoint = json.loads(value)
     except (TypeError, json.JSONDecodeError):
         return False
-    return (isinstance(checkpoint, dict) and checkpoint.get("complete") is True
-            and checkpoint.get("rejected_records", 0) == 0)
+    # Cursor completion is independent of acceptance counters. A malformed
+    # rejection count is reported as a reconciliation conflict below; it must
+    # not rewrite a terminal ingestion state as incomplete.
+    return isinstance(checkpoint, dict) and checkpoint.get("complete") is True
+
+
+def _checkpoint_rejected_count(value: str) -> int | None:
+    try:
+        checkpoint = json.loads(value)
+    except (TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(checkpoint, dict):
+        return None
+    rejected = checkpoint.get("rejected_records", 0)
+    # Older valid checkpoints predate this field; all present values must be
+    # nonnegative integers. Malformed evidence must never default to zero.
+    return rejected if type(rejected) is int and rejected >= 0 else None
 
 
 def _tokens_from_payload(payload: dict[str, Any], protocol_version: str | None = None) -> tuple[tuple[str, str, str], ...]:

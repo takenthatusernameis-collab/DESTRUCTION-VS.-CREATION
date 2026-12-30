@@ -863,3 +863,30 @@ Issue #11 remains open. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB i
 - Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains open. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled. No dispatch, rerun, cancellation, wallet/authenticated access, order submission, trading or external automation occurred in this invocation.
 
 **Next action:** reconcile PR #58 against the current main ancestry without discarding its unique telemetry work, obtain Foundation CI on the exact final PR head, inspect all new regression results, then continue issue #11 by following the next naturally scheduled Gamma run and independently reconciling its primary artifact. Do not dispatch or duplicate a scan. Keep catalogue acceptance NOT_ESTABLISHED until all eight partitions and every independent integrity/provenance gate pass.
+
+
+## Current-main Gamma telemetry integration — 2026-12-30
+
+Draft PR [#65](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/65) is a current-main-based reconciliation of the unique code, tests and workflow changes from stale PR #58, together with the snapshot telemetry-isolation repair. It is based on main `b17c49bcd4fa65bce83f5cedd427ac8937772fe2eb0c93d081c7dd1b547483a6` and changes 14 code/test/workflow files. The stale branch was not merged or copied wholesale: the telemetry changes were reconciled against merge base `ab4f747025b2837f8f81742231e34a19dd8272726817779c70b2416faeb92c82`; current-main README, SESSION_LOG and MASTER_PROMPT content was preserved.
+
+The integrated changes add bounded HTTP request/page/partition telemetry, SHA-256-only cursor representation, response byte-completeness fields, adaptive same-cursor request-attempt history and persistence/serialization/transaction timings. The independent audit validates attempt-history continuity, safe halving, final request limits and size-limit failure counts. A read-only eight-partition progress summary runs before cache/artifact export and is included in the primary artifact. Snapshot telemetry is best-effort and cannot abort a valid export or mask the primary failure. The progress-summary tests cover read-only SQLite access, rejected writes, missing database and corrupt database behavior.
+
+Exact code/test/workflow PR head `06d2e2246b9e280ecad55f9b2bd4df6068f8014c2ff026bd0a4df30eea9b5e43` passed Foundation CI [#52698199524](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52698199524): compilation succeeded and **416 unit tests passed**. Documentation-only README/SESSION_LOG updates are now being added to the PR; a new exact-head Foundation run is required before merge. PR #58 and duplicate fix PR #64 remain open pending supersession cleanup.
+
+Workflow schedule, concurrency, permissions, runner, cache keys, response ceiling and 350/355-minute caps are unchanged. The added progress-summary step is read-only and does not establish catalogue acceptance. Issue #11 remains open; catalogue acceptance is **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
+
+
+### Rejection-aware completion reconciliation added — 2026-12-30
+
+The current-main integration also incorporates the unique acceptance-separation changes from stale PR #17: partition/cursor ingestion completion is now reported separately from conflict-free catalogue acceptance; persisted rejected-record rows are reconciled against each checkpoint's rejected counter; malformed counters, missing ledger rows and count mismatches fail closed. These changes and their regressions are included in PR #65 alongside request/page telemetry and snapshot isolation.
+
+The lightweight progress report is explicitly non-authoritative: checkpoint-derived rejection totals are labelled `checkpoint_rejected_records_total`, the all-partition rejection-free flag is `checkpoint_claimed_rejection_free`, and the validation-scope text states that persisted rejection-ledger and cross-partition identity reconciliation are not performed there. The summary keeps `ingestion_complete_verified=false` and `catalogue_acceptance_verified=false`; only the independent full reconciliation/audit can establish acceptance.
+
+PR #65 now includes 20 implementation/test/workflow files plus current-main README/SESSION_LOG updates. PR #58 and PR #64 are closed as superseded after their unique code/test/workflow work was incorporated. PR #17 remains open until its unique rejection-aware completion work is verified on PR #65's exact final head. Exact-head Foundation CI is pending for the latest integration commits; do not merge until it passes.
+
+
+### Final canonical integration verification — 2026-12-30
+
+PR [#65](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/65) is the single canonical current-main Gamma implementation PR. It includes the unique request/page/partition telemetry and read-only progress-summary work from PR #58, rejection-aware ingestion/acceptance reconciliation from PR #17, and the stronger snapshot telemetry-isolation fix from PR #64. PRs #58, #17 and #64 have been closed as superseded only after their unique code/test/workflow changes were incorporated.
+
+Exact final PR head af4865e032897b6b8456dd9c1b43f2dce38cac0402fe65f879480ffcf2a785f6 passed Foundation CI [#52699124402](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52699124402): compilation succeeded and **420 unit tests passed**. The PR is ready for merge, subject to a fresh pair of complete no-active-Gamma Actions inventories immediately before the scanner-path merge. Catalogue acceptance remains **NOT_ESTABLISHED** until the naturally triggered post-merge run yields a primary artifact that passes independent eight-partition, rejection-ledger, identity, integrity and provenance checks.

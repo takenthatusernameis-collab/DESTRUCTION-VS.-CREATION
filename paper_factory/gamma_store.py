@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 from datetime import datetime, timezone
+from typing import Any
 from contextlib import closing
 from pathlib import Path
 
@@ -25,18 +27,44 @@ class GammaStoreError(RuntimeError):
 class GammaDiscoveryStore:
     """Durable, idempotent storage for one or more Gamma keyset scans."""
 
-    def __init__(self, database_path: str | Path):
+    def __init__(self, database_path: str | Path, *, read_only: bool = False):
         self.database_path = Path(database_path)
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+        self.read_only = bool(read_only)
+        if self.read_only:
+            if not self.database_path.is_file():
+                raise GammaStoreError("read-only catalogue database does not exist")
+        else:
+            self.database_path.parent.mkdir(parents=True, exist_ok=True)
+            self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(
-            self.database_path, timeout=30, isolation_level=None
-        )
+        if self.read_only:
+            # URI mode=ro prevents accidental database/schema creation in
+            # forensic summary paths. SQLite still reads a valid WAL snapshot.
+            uri = self.database_path.resolve().as_uri() + "?mode=ro"
+            connection = sqlite3.connect(
+                uri, uri=True, timeout=30, isolation_level=None
+            )
+        else:
+            connection = sqlite3.connect(
+                self.database_path, timeout=30, isolation_level=None
+            )
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA busy_timeout = 30000")
         connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    def _connect_readonly(self) -> sqlite3.Connection:
+        """Open an existing catalogue DB without schema/WAL initialization or writes."""
+        if not self.database_path.is_file():
+            raise FileNotFoundError(f"Gamma checkpoint database does not exist: {self.database_path}")
+        connection = sqlite3.connect(
+            f"{self.database_path.resolve().as_uri()}?mode=ro",
+            uri=True, timeout=30, isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 30000")
+        connection.execute("PRAGMA query_only = ON")
         return connection
 
     def _initialize(self) -> None:
@@ -258,8 +286,8 @@ class GammaDiscoveryStore:
                     db.execute("ROLLBACK")
                 raise
 
-    def save_page(self, page: GammaScanPage) -> None:
-        """Atomically persist one yielded page and its successor checkpoint."""
+    def save_page(self, page: GammaScanPage) -> dict[str, float]:
+        """Atomically persist one page and return bounded serialization/write timings."""
         receipt = page.receipt
         checkpoint = page.checkpoint
         try:
@@ -282,6 +310,19 @@ class GammaDiscoveryStore:
                 or receipt.request_limit > checkpoint.page_size
                 or receipt.item_count > receipt.request_limit):
             raise GammaStoreError("page receipt request_limit is inconsistent with the scan")
+        attempts = receipt.request_attempts
+        if (not isinstance(attempts, tuple) or not attempts
+                or any(isinstance(value, bool) or not isinstance(value, int) or value < 1
+                       or value > checkpoint.page_size for value in attempts)
+                or attempts[-1] != receipt.request_limit
+                or isinstance(receipt.size_limit_failures, bool)
+                or not isinstance(receipt.size_limit_failures, int)
+                or receipt.size_limit_failures < 0
+                or receipt.size_limit_failures != len(attempts) - 1):
+            raise GammaStoreError("page receipt request-attempt history is inconsistent")
+        if any(current != max(1, previous // 2)
+               for previous, current in zip(attempts, attempts[1:])):
+            raise GammaStoreError("page receipt adaptive limits do not follow safe halving")
         if (receipt.source_host != "gamma-api.polymarket.com"
                 or receipt.endpoint not in {"/events/keyset", "/markets/keyset"}
                 or receipt.protocol_version != checkpoint.protocol_version
@@ -297,6 +338,12 @@ class GammaDiscoveryStore:
             checkpoint.closed, checkpoint.page_size,
         )
         page_number = checkpoint.pages_completed
+        checkpoint_started = time.perf_counter_ns()
+        checkpoint_json = checkpoint.to_json()
+        checkpoint_serialization_ms = round(
+            (time.perf_counter_ns() - checkpoint_started) / 1_000_000, 3
+        )
+        receipt_started = time.perf_counter_ns()
         receipt_json = json.dumps({
             "source_host": receipt.source_host, "endpoint": receipt.endpoint,
             "protocol_version": receipt.protocol_version, "closed": receipt.closed,
@@ -306,9 +353,15 @@ class GammaDiscoveryStore:
             "item_count": receipt.item_count, "unique_count": receipt.unique_count,
             "duplicate_count": receipt.duplicate_count, "rejected_count": receipt.rejected_count,
             "scan_complete": receipt.scan_complete,
+            "request_attempts": list(receipt.request_attempts),
+            "size_limit_failures": receipt.size_limit_failures,
         }, sort_keys=True, separators=(",", ":"))
+        receipt_serialization_ms = round(
+            (time.perf_counter_ns() - receipt_started) / 1_000_000, 3
+        )
 
         with closing(self._connect()) as db:
+            transaction_started = time.perf_counter_ns()
             try:
                 db.execute("BEGIN IMMEDIATE")
                 current = db.execute(
@@ -333,7 +386,7 @@ class GammaDiscoveryStore:
                     ON CONFLICT(scan_id) DO UPDATE SET
                     checkpoint_json=excluded.checkpoint_json, updated_at=excluded.updated_at""",
                     (scan_id, checkpoint.collection, checkpoint.protocol_version,
-                     int(checkpoint.closed), checkpoint.page_size, checkpoint.to_json(),
+                     int(checkpoint.closed), checkpoint.page_size, checkpoint_json,
                      receipt.retrieved_at),
                 )
                 db.execute(
@@ -395,10 +448,207 @@ class GammaDiscoveryStore:
                                  token.identifier_kind, token.identifier_value, token.token_id),
                             )
                 db.execute("COMMIT")
+                sqlite_transaction_ms = round(
+                    (time.perf_counter_ns() - transaction_started) / 1_000_000, 3
+                )
             except Exception:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
                 raise
+        return {
+            "checkpoint_serialization_ms": checkpoint_serialization_ms,
+            "checkpoint_json_bytes": len(checkpoint_json.encode("utf-8")),
+            "receipt_serialization_ms": receipt_serialization_ms,
+            "receipt_json_bytes": len(receipt_json.encode("utf-8")),
+            "sqlite_transaction_ms": sqlite_transaction_ms,
+        }
+
+
+    def progress_summary(self, *, page_size: int = 100) -> dict[str, Any]:
+        """Return a fast, read-only checkpoint summary without materializing identity/hash arrays."""
+        if isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
+            raise ValueError("page_size must be a positive integer")
+
+        def is_nonnegative_int(value: Any) -> bool:
+            return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+        with closing(self._connect_readonly()) as db:
+            scans = {
+                row["scan_id"]: row
+                for row in db.execute(
+                    """
+                    SELECT
+                        scan_id,
+                        updated_at,
+                        json_valid(checkpoint_json) AS json_valid,
+                        CASE WHEN json_valid(checkpoint_json) THEN
+                            json_extract(
+                                checkpoint_json,
+                                '$.schema_version',
+                                '$.collection',
+                                '$.protocol_version',
+                                '$.closed',
+                                '$.page_size',
+                                '$.effective_page_size',
+                                '$.after_cursor',
+                                '$.pages_completed',
+                                '$.records_seen',
+                                '$.duplicate_records',
+                                '$.rejected_records',
+                                '$.complete'
+                            )
+                        END AS checkpoint_fields_json,
+                        CASE WHEN json_valid(checkpoint_json)
+                             THEN json_array_length(checkpoint_json, '$.page_hashes') END
+                             AS page_hash_count
+                    FROM gamma_scans
+                    """
+                ).fetchall()
+            }
+
+        partitions = []
+        for collection in ("events", "markets"):
+            for version in ("v1", "v2"):
+                for closed in (False, True):
+                    scan_id = self.scan_id(collection, version, closed, page_size)
+                    row = scans.get(scan_id)
+                    item = {
+                        "scan_id": scan_id,
+                        "collection": collection,
+                        "protocol_version": version,
+                        "closed": closed,
+                        "status": "not_started",
+                        "checkpoint_present": False,
+                        "checkpoint_json_valid": False,
+                        "checkpoint_summary_valid": False,
+                        "checkpoint_complete": False,
+                        "checkpoint_schema_version": None,
+                        "page_size": page_size,
+                        "effective_page_size": page_size,
+                        "pages_completed": 0,
+                        "page_hash_count": 0,
+                        "records_seen": 0,
+                        "duplicate_records": 0,
+                        "rejected_records": 0,
+                        "current_cursor_sha256": None,
+                        "updated_at": None,
+                    }
+                    if row is not None:
+                        item["checkpoint_present"] = True
+                        if not row["json_valid"]:
+                            item["status"] = "invalid_checkpoint_json"
+                        else:
+                            fields = json.loads(row["checkpoint_fields_json"])
+                            (
+                                schema_version, stored_collection, stored_version,
+                                stored_closed, stored_page_size, effective_page_size,
+                                cursor, pages_completed, records_seen, duplicates,
+                                rejected, complete_value,
+                            ) = fields
+                            item["checkpoint_json_valid"] = True
+                            scalar_fields_valid = (
+                                is_nonnegative_int(schema_version) and schema_version > 0
+                                and isinstance(stored_collection, str)
+                                and isinstance(stored_version, str)
+                                and isinstance(stored_closed, (int, bool))
+                                and stored_closed in (0, 1)
+                                and is_nonnegative_int(stored_page_size) and stored_page_size > 0
+                                and (
+                                    effective_page_size is None
+                                    or (
+                                        is_nonnegative_int(effective_page_size)
+                                        and effective_page_size > 0
+                                    )
+                                )
+                                and (cursor is None or isinstance(cursor, str))
+                                and is_nonnegative_int(pages_completed)
+                                and is_nonnegative_int(row["page_hash_count"])
+                                and row["page_hash_count"] == pages_completed
+                                and is_nonnegative_int(records_seen)
+                                and is_nonnegative_int(duplicates)
+                                and is_nonnegative_int(rejected)
+                                and isinstance(complete_value, (int, bool))
+                                and complete_value in (0, 1)
+                            )
+                            if not scalar_fields_valid:
+                                item["status"] = "invalid_checkpoint_fields"
+                            else:
+                                identity_matches = (
+                                    stored_collection == collection
+                                    and stored_version == version
+                                    and bool(stored_closed) == closed
+                                    and stored_page_size == page_size
+                                )
+                                if not identity_matches:
+                                    item["status"] = "checkpoint_identity_mismatch"
+                                else:
+                                    complete = bool(complete_value)
+                                    rejected = int(rejected or 0)
+                                    item.update({
+                                    "status": (
+                                        "complete_with_rejections" if complete and rejected
+                                        else "complete" if complete else "in_progress"
+                                    ),
+                                    "checkpoint_summary_valid": True,
+                                    "checkpoint_complete": complete,
+                                    "checkpoint_schema_version": schema_version,
+                                    "page_size": int(stored_page_size),
+                                    "effective_page_size": int(
+                                        effective_page_size or stored_page_size
+                                    ),
+                                    "pages_completed": int(pages_completed or 0),
+                                    "page_hash_count": int(row["page_hash_count"] or 0),
+                                    "records_seen": int(records_seen or 0),
+                                    "duplicate_records": int(duplicates or 0),
+                                    "rejected_records": rejected,
+                                    "current_cursor_sha256": (
+                                        hashlib.sha256(cursor.encode("utf-8")).hexdigest()
+                                        if cursor is not None else None
+                                    ),
+                                    "updated_at": row["updated_at"],
+                                    })
+                    partitions.append(item)
+
+        present_count = sum(item["checkpoint_present"] for item in partitions)
+        started = sum(item["checkpoint_summary_valid"] for item in partitions)
+        invalid_count = sum(
+            item["status"] in (
+                "invalid_checkpoint_json", "invalid_checkpoint_fields",
+                "checkpoint_identity_mismatch",
+            )
+            for item in partitions
+        )
+        complete_count = sum(item["checkpoint_complete"] for item in partitions)
+        rejected_total = sum(item["rejected_records"] for item in partitions)
+        return {
+            "schema_version": 1,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "source": "gamma-api.polymarket.com",
+            "database_path": str(self.database_path),
+            "database_available": True,
+            "progress_only": True,
+            "checkpoint_validation_scope": (
+                "JSON syntax, scalar fields and partition identity only; not full checkpoint, "
+                "page-hash/cursor-chain or persisted rejection-ledger reconciliation, "
+                "or cross-partition identity audit"
+            ),
+            "partition_count": len(partitions),
+            "present_partition_count": present_count,
+            "started_partition_count": started,
+            "invalid_checkpoint_count": invalid_count,
+            "checkpoint_complete_partition_count": complete_count,
+            "checkpoint_rejected_records_total": rejected_total,
+            "checkpoint_claimed_ingestion_complete": (
+                len(partitions) == 8 and complete_count == 8
+            ),
+            "ingestion_complete_verified": False,
+            "checkpoint_claimed_rejection_free": (
+                len(partitions) == 8 and complete_count == 8 and rejected_total == 0
+            ),
+            "conflict_free_complete": False,
+            "catalogue_acceptance_verified": False,
+            "partitions": partitions,
+        }
 
     def counts(self, collection: str, protocol_version: str, *,
                closed: bool, page_size: int) -> dict[str, int]:
