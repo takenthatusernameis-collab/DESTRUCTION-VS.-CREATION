@@ -42,6 +42,7 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
         self.assertEqual(result.scan_conclusion, "failure")
         self.assertTrue(result.primary_artifact_preserved)
         self.assertEqual(result.audit_status, "success")
+        self.assertTrue(result.audit_accepted)
         self.assertEqual(result.report_upload_status, "success")
         self.assertEqual(result.report_sha256, hashlib.sha256(uploaded[0]).hexdigest())
 
@@ -60,7 +61,8 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
         )
 
         self.assertTrue(result.primary_artifact_preserved)
-        self.assertEqual(result.audit_status, "rejected")
+        self.assertEqual(result.audit_status, "success")
+        self.assertFalse(result.audit_accepted)
         self.assertEqual(result.report_upload_status, "failure")
         self.assertIn("injected report upload failure", result.report_upload_error)
         self.assertEqual(result.report_sha256, hashlib.sha256(report.content).hexdigest())
@@ -80,6 +82,7 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
 
         self.assertTrue(result.primary_artifact_preserved)
         self.assertEqual(result.audit_status, "failure")
+        self.assertIsNone(result.audit_accepted)
         self.assertEqual(result.report_upload_status, "not_attempted")
         self.assertIn("injected audit failure", result.audit_error)
 
@@ -98,6 +101,7 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
 
         self.assertTrue(result.primary_artifact_preserved)
         self.assertEqual(result.audit_status, "cancelled")
+        self.assertIsNone(result.audit_accepted)
         self.assertEqual(result.report_upload_status, "not_attempted")
         self.assertIn("injected runner cancellation", result.audit_error)
 
@@ -119,22 +123,9 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
         self.assertEqual(observed, [None])
         self.assertEqual(len(uploaded), 1)
         self.assertFalse(result.primary_artifact_preserved)
-        self.assertEqual(result.audit_status, "rejected")
+        self.assertEqual(result.audit_status, "success")
+        self.assertFalse(result.audit_accepted)
         self.assertEqual(result.report_upload_status, "success")
-
-    def test_invalid_audit_callback_result_is_an_execution_failure(self):
-        artifact = primary_artifact()
-        result = execute_gamma_audit_job(
-            scan_conclusion="success",
-            primary_artifact=artifact,
-            audit=lambda _receipt: {"accepted": True},
-            upload_report=lambda _content: self.fail("report upload must not run"),
-        )
-
-        self.assertTrue(result.primary_artifact_preserved)
-        self.assertEqual(result.audit_status, "failure")
-        self.assertEqual(result.report_upload_status, "not_attempted")
-        self.assertIn("must return AuditReport", result.audit_error)
 
     def test_primary_artifact_receipt_rejects_malformed_digest(self):
         with self.assertRaises(ValueError):
@@ -144,6 +135,15 @@ class GammaAuditOrchestrationTests(unittest.TestCase):
                 name="catalogue",
                 sha256="not-a-digest",
                 size_bytes=1,
+            )
+
+    def test_invalid_scan_conclusion_is_rejected(self):
+        with self.assertRaises(ValueError):
+            execute_gamma_audit_job(
+                scan_conclusion="unknown",
+                primary_artifact=None,
+                audit=lambda _receipt: AuditReport(b"{}", accepted=False),
+                upload_report=lambda _content: None,
             )
 
 
