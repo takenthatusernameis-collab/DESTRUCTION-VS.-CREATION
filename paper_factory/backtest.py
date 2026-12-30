@@ -177,6 +177,8 @@ class BacktestFill:
         if self.notional == _ZERO or self.notional != self.quantity * self.price:
             raise BacktestError("fill notional must equal quantity multiplied by price")
         _decimal(self.realized_pnl, "fill realized_pnl")
+        if abs(self.realized_pnl) > self.quantity:
+            raise BacktestError("fill realized_pnl must be within the binary per-token payoff bounds")
         if self.side == "buy" and self.realized_pnl != _ZERO:
             raise BacktestError("buy fills cannot realize P&L")
         if self.execution_basis not in {"ask_depth", "bid_depth", "chart_mark_with_slippage"}:
