@@ -537,6 +537,30 @@ class WalkForwardTests(unittest.TestCase):
             self.assertIsNone(store.load(p.experiment_id))
             self.assertTrue(store.integrity_check())
 
+    def test_walk_forward_result_snapshots_caller_owned_fold_sequence(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        original_json = result.to_json()
+        supplied_folds = list(result.folds)
+        detached = replace(result, folds=supplied_folds)
+
+        self.assertIsInstance(detached.folds, tuple)
+        supplied_folds.clear()
+        self.assertEqual(len(detached.folds), 1)
+        self.assertEqual(detached.to_json(), original_json)
+
+    def test_walk_forward_result_rejects_non_fold_entries(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        with self.assertRaisesRegex(WalkForwardError, "only FoldEvaluation"):
+            replace(result, folds=[object()])
+
     def test_store_rejects_result_from_different_protocol(self):
         p = protocol()
         result = run_walk_forward(
