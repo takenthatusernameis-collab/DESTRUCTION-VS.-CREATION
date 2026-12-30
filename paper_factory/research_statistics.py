@@ -103,7 +103,7 @@ def adjust_p_values(
     members are conservatively represented as p=1 in the correction.
     """
     pairs = p_values.items() if isinstance(p_values, Mapping) else iter(p_values)
-    if not isinstance(method, str) or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
+    if type(method) is not str or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
         raise ResearchStatisticsError("method must be bonferroni, holm, or benjamini-hochberg")
     alpha = _decimal(alpha, "alpha")
     if not Decimal(0) < alpha < Decimal(1):
