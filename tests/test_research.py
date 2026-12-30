@@ -81,6 +81,43 @@ class HistoricalResearchContractTests(unittest.TestCase):
                 ResearchSplit(training=endless(), out_of_sample=[obs(5)])
         self.assertEqual(consumed, [0, 1, 2, 3])
 
+    def test_observation_iterable_construction_failures_are_normalized(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private iterator-construction failure")
+
+        with self.assertRaisesRegex(
+            ResearchValidationError, "observations must be iterable"
+        ) as raised:
+            validate_observations(BrokenIterable(), dataset_as_of=dt(8))
+        self.assertNotIn("private iterator-construction failure", str(raised.exception))
+
+        with self.assertRaisesRegex(
+            ResearchValidationError, "training must be iterable"
+        ) as raised:
+            ResearchSplit(training=BrokenIterable(), out_of_sample=[obs(5)])
+        self.assertNotIn("private iterator-construction failure", str(raised.exception))
+
+    def test_observation_iterator_advancement_failures_are_normalized(self):
+        class BrokenIterator:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise RuntimeError("private iterator-advancement failure")
+
+        with self.assertRaisesRegex(
+            ResearchValidationError, "observations iteration failed"
+        ) as raised:
+            validate_observations(BrokenIterator(), dataset_as_of=dt(8))
+        self.assertNotIn("private iterator-advancement failure", str(raised.exception))
+
+        with self.assertRaisesRegex(
+            ResearchValidationError, "training iteration failed"
+        ) as raised:
+            ResearchSplit(training=BrokenIterator(), out_of_sample=[obs(5)])
+        self.assertNotIn("private iterator-advancement failure", str(raised.exception))
+
     def test_observation_budget_accepts_exact_limit(self):
         rows = [obs(1), obs(2), obs(3)]
         with patch("paper_factory.research.MAX_RESEARCH_OBSERVATIONS", 3):
