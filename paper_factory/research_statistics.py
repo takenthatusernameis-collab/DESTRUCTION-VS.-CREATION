@@ -115,10 +115,17 @@ def adjust_p_values(
             raise ResearchStatisticsError(
                 "multiple-testing input exceeds supported observation budget"
             )
+        pair_error = "each p-value entry must be an ID/value pair"
+        sentinel = object()
         try:
-            hypothesis_id, raw = pair
-        except (TypeError, ValueError) as exc:
-            raise ResearchStatisticsError("each p-value entry must be an ID/value pair") from exc
+            pair_iterator = iter(pair)
+            hypothesis_id = next(pair_iterator)
+            raw = next(pair_iterator)
+            extra = next(pair_iterator, sentinel)
+        except (TypeError, StopIteration, ValueError) as exc:
+            raise ResearchStatisticsError(pair_error) from exc
+        if extra is not sentinel:
+            raise ResearchStatisticsError(pair_error)
         if not isinstance(hypothesis_id, str) or not hypothesis_id.strip():
             raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
         if hypothesis_id in seen:
