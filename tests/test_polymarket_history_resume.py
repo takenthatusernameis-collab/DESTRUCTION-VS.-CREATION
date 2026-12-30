@@ -128,6 +128,44 @@ class ResumableHistoryTests(unittest.TestCase):
             )
         self.assertEqual(self.checkpoints.snapshot(self.query)["page_count"], 0)
 
+    def test_snapshot_rejects_tampered_persisted_point_values_and_provenance(self):
+        retrieved_at = datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc)
+        point = PriceHistoryPoint(
+            self.query.token_id, 100, Decimal("0.4"), 60, retrieved_at,
+            "a" * 64, 0,
+        )
+        self.checkpoints.append_page(
+            self.query, page_index=0, cursor_in=None, cursor_out=None,
+            response_sha256="a" * 64, retrieved_at=retrieved_at, points=(point,),
+        )
+        run_id = self.checkpoints.snapshot(self.query)["run_id"]
+        with self.checkpoints._connect() as db:
+            db.execute(
+                "UPDATE history_points SET price=? WHERE run_id=?",
+                ("1.01", run_id),
+            )
+        with self.assertRaisesRegex(PriceHistoryCheckpointError, "semantic integrity"):
+            self.checkpoints.snapshot(self.query)
+
+    def test_snapshot_rejects_checkpoint_counter_and_cursor_tampering(self):
+        retrieved_at = datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc)
+        point = PriceHistoryPoint(
+            self.query.token_id, 100, Decimal("0.4"), 60, retrieved_at,
+            "b" * 64, 0,
+        )
+        self.checkpoints.append_page(
+            self.query, page_index=0, cursor_in=None, cursor_out="opaque-next",
+            response_sha256="b" * 64, retrieved_at=retrieved_at, points=(point,),
+        )
+        run_id = self.checkpoints.snapshot(self.query)["run_id"]
+        with self.checkpoints._connect() as db:
+            db.execute(
+                "UPDATE history_runs SET point_count=point_count+1 WHERE run_id=?",
+                (run_id,),
+            )
+        with self.assertRaisesRegex(PriceHistoryCheckpointError, "semantic integrity"):
+            self.checkpoints.snapshot(self.query)
+
     def test_query_identity_is_separate_and_immutable_per_run(self):
         one = self.checkpoints.snapshot(self.query)
         other_query = PriceHistoryQuery("different-token",interval="1d")
