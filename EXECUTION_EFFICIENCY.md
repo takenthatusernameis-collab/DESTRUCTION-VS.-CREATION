@@ -1,11 +1,11 @@
 # Execution Efficiency Contract
 
-This document supplements `MASTER_PROMPT.md`. It governs recurring link-triggered sessions; the master prompt remains authoritative for mission, data, safety, and paper-only boundaries.
+This document supplements `MASTER_PROMPT.md` and the domain specification in `prompt.md`. `MASTER_PROMPT.md` controls invocation and execution behavior; `prompt.md` defines the mission, data, safety, architecture and paper-only boundaries. This contract governs recurring-session efficiency.
 
-## External cadence and single-flight execution
+## GitHub invocation cadence and single-flight execution
 
-- The protected sender schedule, cadence, destination, submission behavior and shutdown contract are defined exclusively in `MASTER_PROMPT.md`. This document must not duplicate or reinterpret those values. Repository agents must not inspect or modify the installed external automation as a side effect of repository work.
-- A delivered invocation is one bounded work opportunity, not a deadline to interrupt work. Follow the single-flight and skip-busy behavior defined in `MASTER_PROMPT.md`; never queue or replay missed opportunities.
+- Repository workflow triggers, schedules, concurrency and permissions are defined by the reviewed GitHub Actions configuration and the current user authorization. This document does not authorize changing them.
+- A delivered GitHub-triggered invocation is one bounded work opportunity, not a deadline to interrupt work. Follow the single-flight and skip-busy behavior defined by the workflow and `MASTER_PROMPT.md`; never queue or replay missed opportunities.
 - Treat each delivered link as one bounded invocation. Never start a duplicate workflow, scan, agent, or task because another invocation arrived.
 - Do not allow parallel workers to mutate the same branch, files, database, checkpoint, issue, or paper-account state. Preserve existing locks, concurrency, idempotency, and fail-closed behavior.
 
@@ -15,6 +15,7 @@ This document supplements `MASTER_PROMPT.md`. It governs recurring link-triggere
 2. Inspect active/queued runs before dispatch or rerun. If an equivalent run is active, follow that exact run; do not create a duplicate.
 3. Reuse current verified evidence. Do not repeatedly reread the entire repository or prompt without a material reason.
 4. Choose one primary bounded outcome with explicit acceptance criteria and a concrete verification method. Planning must lead to implementation or a useful diagnostic in the same invocation.
+5. Resolve routine unknowns autonomously from existing evidence and conservative defaults. Ask the user only for essential facts or new permissions they alone can provide; complete independent work before asking.
 
 ## Evidence-based progress
 
@@ -41,7 +42,7 @@ For long-running work, record measurable facts where available: throughput, late
 
 ## CI, commits, and repository memory
 
-- Batch related source, tests, and necessary documentation into coherent commits. Do not create meaningless commits merely to trigger CI.
+- Batch related source, tests, and necessary documentation into coherent commits. Commit count is not a goal; read-only work needs no commit. Do not create cosmetic, status-only or meaningless commits merely to satisfy a session gate or trigger CI.
 - Run focused tests for changed behavior, then compilation and the full suite when relevant. Verify CI against the exact resulting main SHA; an unrelated green run is not acceptance.
 - Where appropriate, documentation-only changes should use lightweight documentation checks rather than repeatedly running the full Python suite. Full tests remain mandatory for source, test, dependency, build, and relevant workflow changes. Never use path filters to conceal failures.
 - Update README only when verified implementation/operational status materially changes. Append SESSION_LOG at meaningful session boundaries, not after every inspection or tool call.

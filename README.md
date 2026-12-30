@@ -7,9 +7,13 @@ An autonomous, paper-only quantitative research and trading-simulation factory g
 
 Both orientations act on the same persistent paper-simulation account. The probability weighting controls session focus only; it does not prescribe trade frequency, liquidation frequency, capital allocation or a quota of changes.
 
-## Governing specification
+## Governing documents
 
-See [MASTER_PROMPT.md](MASTER_PROMPT.md) for the authoritative mission, safety, architecture and execution specification. The chronological append-only handoff history is in [SESSION_LOG.md](SESSION_LOG.md).
+- [MASTER_PROMPT.md](MASTER_PROMPT.md): concise ChatGPT workflow entrypoint, autonomy, materiality and execution protocol.
+- [prompt.md](prompt.md): domain mission, paper-only safety boundaries, architecture and durable technical acceptance criteria.
+- [AGENTS.md](AGENTS.md): repository-specific implementation and safety instructions.
+- [EXECUTION_EFFICIENCY.md](EXECUTION_EFFICIENCY.md): bounded-session, anti-duplication and evidence-based progress rules.
+- [SESSION_LOG.md](SESSION_LOG.md): chronological append-only execution evidence and handoffs.
 
 ## Current venue mandate
 

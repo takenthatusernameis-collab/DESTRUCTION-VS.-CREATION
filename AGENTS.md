@@ -4,10 +4,12 @@
 
 Before making substantive changes, read:
 
-1. [README.md](README.md) for verified implementation and operational status.
-2. [MASTER_PROMPT.md](MASTER_PROMPT.md) for the authoritative mission, safety, architecture, invocation and execution specification.
-3. [SESSION_LOG.md](SESSION_LOG.md), starting with the latest handoff and enough prior context to understand unresolved work. Do not treat historical log claims as current proof.
-4. Any applicable nested instruction files.
+1. [MASTER_PROMPT.md](MASTER_PROMPT.md) for the workflow invocation, autonomy, materiality and execution protocol.
+2. The relevant sections of [prompt.md](prompt.md) for the domain mission, safety boundaries, architecture and technical acceptance criteria. Do not load the entire specification or historical log on every invocation when task-relevant sections are sufficient.
+3. [EXECUTION_EFFICIENCY.md](EXECUTION_EFFICIENCY.md) for bounded-session, anti-duplication and evidence-based progress rules.
+4. [README.md](README.md) for verified implementation and operational status.
+5. [SESSION_LOG.md](SESSION_LOG.md), starting with the latest relevant handoff and enough prior context to understand unresolved work. Do not treat historical log claims as current proof.
+6. Any applicable nested instruction files.
 
 If instructions conflict, preserve the paper-only boundary, ledger integrity, explicit risk controls and the stricter safety requirement. Do not silently rewrite the governing prompt to justify an implementation.
 
@@ -22,7 +24,7 @@ If instructions conflict, preserve the paper-only boundary, ledger integrity, ex
 - Agents may choose documented, conservative, versioned **virtual simulation** equity, currency, risk and execution assumptions without routine user guidance. Never represent assumptions as real funds, observed venue facts or a connected Polymarket balance.
 - Preserve the event history. Corrections must be auditable; do not reset or rewrite account history to improve reported results.
 - Creation/Destruction randomization controls session orientation only. It must not bypass continuous monitoring, safety controls or create activity/liquidation quotas.
-- Do not change external automations, scheduled applications or unrelated repositories as a side effect of this work.
+- Do not modify resources outside this repository or its explicitly authorized GitHub workflows as a side effect of this work.
 
 ## Implementation and verification workflow
 
@@ -35,9 +37,11 @@ If instructions conflict, preserve the paper-only boundary, ledger integrity, ex
    `PYTHONPATH=. python -m unittest discover -s tests -v`
 6. Inspect the full diff for correctness, unintended scope, secrets, safety regressions and documentation drift.
 7. Verify GitHub Actions results for the exact resulting commit. A successful older run does not verify newer code.
-8. Update README.md and the repository-specific baseline in MASTER_PROMPT.md whenever verified capabilities or limitations materially change; append concise chronological handoffs to SESSION_LOG.md, preserving all prior entries. Do not embed the historical journal in MASTER_PROMPT.md.
+8. Update README.md and the relevant domain-status/acceptance sections in prompt.md whenever verified capabilities or limitations materially change; keep MASTER_PROMPT.md focused on workflow execution policy; append concise chronological handoffs to SESSION_LOG.md, preserving all prior entries. Do not embed the historical journal in either prompt.
 9. Report completed work, exact evidence, remaining limitations and the next highest-value blocker. Never claim the paper simulation is operational unless end-to-end acceptance requirements have passed.
 
 ## Autonomous execution
 
-Use already-authorized repository and CI capabilities to complete routine implementation and verification. Do not ask the user for routine guidance or manual execution. If an implementation route fails, investigate another authorized route; do not bypass permissions, secrets, external approvals or safety requirements. Continue independent work and document any genuine external blocker precisely.
+Use already-authorized repository and CI capabilities to complete routine implementation and verification. Resolve ordinary engineering choices from repository evidence, official documentation and conservative defaults; do not ask the user for routine guidance, approval or manual execution. Ask only when an essential user-only fact or new permission/administrative approval is genuinely required, after completing all safe preparatory and independent work. If an implementation route fails, investigate a materially different authorized route; do not repeat unchanged failures or bypass permissions, secrets, external approvals or safety requirements. Continue independent work and document any genuine external blocker precisely.
+
+Commit only coherent, verified, material changes when authorized. Read-only work needs no commit. Never make cosmetic or status-only changes to satisfy a commit quota.
