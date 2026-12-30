@@ -116,6 +116,34 @@ class ResumableHistoryTests(unittest.TestCase):
                     )
                 self.assertEqual(self.checkpoints.snapshot(self.query)["page_count"], 0)
 
+    def test_append_page_rejects_future_and_out_of_window_observations_before_commit(self):
+        retrieved_at = datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc)
+        invalid_cases = (
+            (PriceHistoryQuery("token-123", start=1000, end=2000), 999),
+            (PriceHistoryQuery("token-123", start=1000, end=2000), 2000),
+            (PriceHistoryQuery("token-123", as_of=100), 101),
+            (self.query, 2_000_000_000),
+        )
+        for query, timestamp in invalid_cases:
+            with self.subTest(query=query.params(), timestamp=timestamp):
+                point = self._checkpoint_point(timestamp=timestamp)
+                with self.assertRaisesRegex(
+                    PriceHistoryCheckpointError, "identity/provenance/schema"
+                ):
+                    self.checkpoints.append_page(
+                        query, page_index=0, cursor_in=None,
+                        cursor_out="must-not-advance",
+                        response_sha256="a" * 64, retrieved_at=retrieved_at,
+                        points=(point,),
+                    )
+                with self.checkpoints._connect() as db:
+                    self.assertEqual(
+                        db.execute("SELECT COUNT(*) FROM history_runs").fetchone()[0], 0
+                    )
+                    self.assertEqual(
+                        db.execute("SELECT COUNT(*) FROM history_pages").fetchone()[0], 0
+                    )
+
     def test_append_page_rejects_mutated_point_provenance(self):
         retrieved_at = datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc)
         point = self._checkpoint_point()

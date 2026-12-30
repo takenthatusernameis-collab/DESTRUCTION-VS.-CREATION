@@ -14,7 +14,10 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from .polymarket_history import PriceHistoryCoverage, PriceHistoryPoint
+from .polymarket_history import (
+    ALLOWED_INTERVALS, MAX_PAGE_SIZE, MAX_WINDOW_SECONDS,
+    PriceHistoryCoverage, PriceHistoryPoint,
+)
 
 
 class PriceHistoryStoreError(RuntimeError):
@@ -28,6 +31,74 @@ class PriceHistoryDatasetStore:
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
+
+    @staticmethod
+    def _validate_request_parameters(parameters, token_id: str, requested_window: str) -> None:
+        """Validate persisted request provenance against the Data API v2 query contract."""
+        allowed = {
+            "token_id", "interval", "start", "end", "as_of",
+            "bucket_seconds", "limit",
+        }
+        if not isinstance(parameters, (list, tuple)):
+            raise ValueError("request parameters must be a sequence")
+        values = {}
+        keys = []
+        for item in parameters:
+            if (not isinstance(item, (list, tuple)) or len(item) != 2
+                    or any(not isinstance(value, str) or not value for value in item)):
+                raise ValueError("invalid request parameter entry")
+            key, value = item
+            if key not in allowed or key in values:
+                raise ValueError("unknown or duplicate request parameter")
+            values[key] = value
+            keys.append(key)
+        if keys != sorted(keys) or values.get("token_id") != token_id:
+            raise ValueError("request parameter ordering or token identity mismatch")
+
+        selectors = [key for key in ("interval", "start", "as_of") if key in values]
+        if len(selectors) != 1:
+            raise ValueError("request must contain exactly one window selector")
+
+        def positive_integer(key):
+            raw = values.get(key)
+            if (not isinstance(raw, str) or not raw.isascii() or not raw.isdecimal()
+                    or str(int(raw)) != raw or int(raw) <= 0):
+                raise ValueError(f"invalid persisted {key} parameter")
+            return int(raw)
+
+        selector = selectors[0]
+        if selector == "interval":
+            interval = values["interval"]
+            if interval not in ALLOWED_INTERVALS or "end" in values:
+                raise ValueError("invalid persisted interval request")
+            expected_window = f"interval:{interval}"
+        elif selector == "start":
+            start = positive_integer("start")
+            end = positive_integer("end") if "end" in values else None
+            if end is not None and (end < start or end - start > MAX_WINDOW_SECONDS):
+                raise ValueError("invalid persisted explicit request window")
+            expected_window = f"start:{start};end:{end}"
+        else:
+            as_of = positive_integer("as_of")
+            if any(key in values for key in ("end", "bucket_seconds", "limit")):
+                raise ValueError("as_of request contains forbidden parameters")
+            expected_window = f"as_of:{as_of}"
+
+        if "bucket_seconds" in values:
+            bucket = positive_integer("bucket_seconds")
+            interval = values.get("interval")
+            minimum = (600 if interval in {"max", "all", "1m"}
+                       else 300 if interval == "1w" else 60)
+            if not minimum <= bucket <= 86_400:
+                raise ValueError("invalid persisted bucket_seconds parameter")
+        if selector != "as_of" and "limit" not in values:
+            raise ValueError("paginated request is missing its explicit page limit")
+        if "limit" in values:
+            limit = positive_integer("limit")
+            if selector == "as_of" or limit > MAX_PAGE_SIZE:
+                raise ValueError("invalid persisted page limit")
+        if not isinstance(requested_window, str) or requested_window != expected_window:
+            raise ValueError("requested window does not match request parameters")
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=30, isolation_level=None)
@@ -96,8 +167,12 @@ class PriceHistoryDatasetStore:
                     or item[0] in parameter_keys):
                 raise PriceHistoryStoreError("invalid request parameters in coverage")
             parameter_keys.add(item[0])
-        if dict(coverage.request_parameters).get("token_id") != coverage.token_id:
-            raise PriceHistoryStoreError("request parameters do not match coverage token identity")
+        try:
+            PriceHistoryDatasetStore._validate_request_parameters(
+                coverage.request_parameters, coverage.token_id, coverage.requested_window
+            )
+        except ValueError as exc:
+            raise PriceHistoryStoreError("coverage request parameters are invalid") from exc
         return {
             "token_id": coverage.token_id,
             "requested_window": coverage.requested_window,
@@ -282,15 +357,7 @@ class PriceHistoryDatasetStore:
                     or len(set(cursors)) != len(cursors)
                     or not isinstance(parameters, list)):
                 raise ValueError("manifest schema or coverage mismatch")
-            parameter_keys = set()
-            for item in parameters:
-                if (not isinstance(item, list) or len(item) != 2
-                        or any(not isinstance(value, str) or not value for value in item)
-                        or item[0] in parameter_keys):
-                    raise ValueError("invalid manifest request parameters")
-                parameter_keys.add(item[0])
-            if dict((item[0], item[1]) for item in parameters).get("token_id") != token_id:
-                raise ValueError("manifest request token mismatch")
+            self._validate_request_parameters(parameters, token_id, requested_window)
 
             restored = []
             previous_timestamp = None
