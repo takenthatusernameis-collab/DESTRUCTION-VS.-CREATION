@@ -122,10 +122,12 @@ def adjust_p_values(
             hypothesis_id, raw = pair
         except (TypeError, ValueError) as exc:
             raise ResearchStatisticsError("each p-value entry must be an ID/value pair") from exc
-        if not isinstance(hypothesis_id, str) or not hypothesis_id.strip():
+        if not isinstance(hypothesis_id, str) or not hypothesis_id:
             raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
         if len(hypothesis_id) > MAX_HYPOTHESIS_ID_LENGTH:
             raise ResearchStatisticsError("hypothesis ID exceeds supported length budget")
+        if not hypothesis_id.strip():
+            raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
         total_hypothesis_id_characters += len(hypothesis_id)
         if total_hypothesis_id_characters > MAX_TOTAL_HYPOTHESIS_ID_CHARACTERS:
             raise ResearchStatisticsError("multiple-testing input exceeds aggregate hypothesis ID budget")
