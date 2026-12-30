@@ -629,19 +629,20 @@ class GammaDiscoveryStore:
             "progress_only": True,
             "checkpoint_validation_scope": (
                 "JSON syntax, scalar fields and partition identity only; not full checkpoint, "
-                "page-hash or cursor-chain reconciliation"
+                "page-hash/cursor-chain or persisted rejection-ledger reconciliation, "
+                "or cross-partition identity audit"
             ),
             "partition_count": len(partitions),
             "present_partition_count": present_count,
             "started_partition_count": started,
             "invalid_checkpoint_count": invalid_count,
             "checkpoint_complete_partition_count": complete_count,
-            "rejected_records_total": rejected_total,
+            "checkpoint_rejected_records_total": rejected_total,
             "checkpoint_claimed_ingestion_complete": (
                 len(partitions) == 8 and complete_count == 8
             ),
             "ingestion_complete_verified": False,
-            "all_partitions_rejection_free": (
+            "checkpoint_claimed_rejection_free": (
                 len(partitions) == 8 and complete_count == 8 and rejected_total == 0
             ),
             "conflict_free_complete": False,
