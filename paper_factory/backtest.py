@@ -159,6 +159,37 @@ class BacktestFill:
     realized_pnl: Decimal
     execution_basis: str
 
+    def __post_init__(self) -> None:
+        _aware(self.timestamp, "fill timestamp")
+        for name in ("market_id", "token_id"):
+            value = getattr(self, name)
+            if type(value) is not str or not value.strip():
+                raise BacktestError(f"{name} must be a non-empty string")
+        if type(self.side) is not str or self.side not in {"buy", "sell"}:
+            raise BacktestError("fill side must be buy or sell")
+        _decimal(self.quantity, "fill quantity", minimum=_ZERO)
+        if self.quantity == _ZERO:
+            raise BacktestError("fill quantity must be greater than zero")
+        _decimal(self.price, "fill price", minimum=_ZERO, maximum=_ONE)
+        _decimal(self.fee, "fill fee", minimum=_ZERO)
+        _decimal(self.slippage_cost, "fill slippage_cost", minimum=_ZERO)
+        _decimal(self.notional, "fill notional", minimum=_ZERO)
+        if self.notional == _ZERO or self.notional != self.quantity * self.price:
+            raise BacktestError("fill notional must equal quantity multiplied by price")
+        _decimal(self.realized_pnl, "fill realized_pnl")
+        if abs(self.realized_pnl) > self.quantity:
+            raise BacktestError("fill realized_pnl must be within the binary per-token payoff bounds")
+        if self.side == "buy" and self.realized_pnl != _ZERO:
+            raise BacktestError("buy fills cannot realize P&L")
+        if (type(self.execution_basis) is not str
+                or self.execution_basis not in {"ask_depth", "bid_depth", "chart_mark_with_slippage"}):
+            raise BacktestError("unsupported fill execution_basis")
+        if ((self.execution_basis == "ask_depth" and self.side != "buy")
+                or (self.execution_basis == "bid_depth" and self.side != "sell")):
+            raise BacktestError("quote-backed execution_basis must match fill side")
+        if self.execution_basis != "chart_mark_with_slippage" and self.slippage_cost != _ZERO:
+            raise BacktestError("quote-backed fills cannot include modeled slippage")
+
     def as_dict(self) -> dict[str, str]:
         return {
             "timestamp": self.timestamp.isoformat(),
