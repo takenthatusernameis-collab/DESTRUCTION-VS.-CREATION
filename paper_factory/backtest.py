@@ -255,20 +255,6 @@ class BacktestResult:
         if self.net_return != expected_return:
             raise BacktestError("result net_return does not match ending_equity and initial_cash")
 
-        if self.ending_cash != (
-            self.initial_cash
-            + sum((fill.notional if fill.side == "sell" else -fill.notional
-                   for fill in self.fills), _ZERO)
-            - self.total_fees
-            + self.settlement_cash
-        ):
-            raise BacktestError("result ending_cash does not reconcile to fills and settlements")
-        if self.realized_pnl != (
-            sum((fill.realized_pnl for fill in self.fills), _ZERO)
-            + self.settlement_realized_pnl
-        ):
-            raise BacktestError("result realized_pnl does not reconcile to fills and settlements")
-
         try:
             curve = tuple(tuple(point) for point in self.equity_curve)
         except (TypeError, ValueError) as exc:
@@ -352,6 +338,20 @@ class BacktestResult:
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
             ))
         object.__setattr__(self, "fills", tuple(fill_snapshots))
+        if self.ending_cash != (
+            self.initial_cash
+            + sum((fill.notional if fill.side == "sell" else -fill.notional
+                   for fill in self.fills), _ZERO)
+            - self.total_fees
+            + self.settlement_cash
+        ):
+            raise BacktestError("result ending_cash does not reconcile to fills and settlements")
+        if self.realized_pnl != (
+            sum((fill.realized_pnl for fill in self.fills), _ZERO)
+            + self.settlement_realized_pnl
+        ):
+            raise BacktestError("result realized_pnl does not reconcile to fills and settlements")
+
         curve_timestamps = {point[0] for point in curve}
         if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
             raise BacktestError("fill timestamps must be represented in equity_curve")
