@@ -180,6 +180,7 @@ jobs:
 
       - name: Independently audit preserved Gamma snapshot
         id: audit
+        if: always()
         run: >-
           PYTHONPATH=. python -m paper_factory.gamma_audit
           --database runtime/artifacts/polymarket-gamma-snapshot.sqlite
