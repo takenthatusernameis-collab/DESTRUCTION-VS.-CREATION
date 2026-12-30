@@ -44,11 +44,31 @@ class IdentityTests(unittest.TestCase):
     def test_event_preserves_market_mapping_and_raw_hash(self):
         item = EventIdentity.from_payload({
             "id": "e1", "slug": "event", "title": "Title",
-            "markets": [{"id": "m1"}, {"id": "m2"}],
-        })
+            "markets": [
+                {"id": "m1", "version": "v1"},
+                {"id": "m2", "version": "v1"},
+            ],
+        }, requested_version="v1")
         self.assertEqual(item.market_ids, ("m1", "m2"))
         self.assertEqual(len(item.raw_sha256), 64)
         self.assertEqual(json.loads(item.raw_json)["id"], "e1")
+
+    def test_event_embedded_markets_require_explicit_typed_identity(self):
+        invalid_markets = (
+            {"id": "missing-version"},
+            {"id": "null-version", "version": None},
+            {
+                "id": "partial-outcomes", "version": "v1",
+                "outcomes": {"YES": {"tokenId": "1"}},
+            },
+        )
+        for market in invalid_markets:
+            with self.subTest(market=market):
+                with self.assertRaises(GammaDiscoveryError):
+                    EventIdentity.from_payload(
+                        {"id": "event", "markets": [market]},
+                        requested_version="v1",
+                    )
 
     def test_multi_outcome_market_preserves_each_token(self):
         item = MarketIdentity.from_payload(
