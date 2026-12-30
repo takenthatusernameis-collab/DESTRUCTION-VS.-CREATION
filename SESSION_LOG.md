@@ -4140,3 +4140,11 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - Main has since advanced to `e1adc2ee8bb08c919b686363d10e3ed4f5147989d2049448e93fea044876173f`; exact-head Foundation run [#52853336899](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52853336899) passed compilation and **541 unit tests**. This verifies the current main SHA at the time of this entry.
 - The README now explicitly states that `from_events()` can validate only against an independently trusted terminal anchor; `from_ledger()` verifies the whole ledger before deriving that anchor. No further source or workflow changes were made in this correction.
 - Gamma recovery remains the controlling open issue #11. Its existing run was observed without dispatch, rerun, cancellation or scanner-path edits; catalogue acceptance remains unestablished and paper exposure remains disabled.
+
+
+## 2026-12-31 — reconcile concurrent main SHA and CI references
+
+- **Correction to the immediately preceding verification note:** Foundation run [#52853336899](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52853336899) was for main SHA `38c0655c7181fe6baa89f0d1bacc625bb742720cef8ba20cdb318bc78ce54f58`, not `e1adc2ee8bb08c919b686363d10e3ed4f5147989d2049448e93fea044876173f`; it passed compilation and **541 tests**.
+- Main SHA `e1adc2ee8bb08c919b686363d10e3ed4f5147989d2049448e93fea044876173f` passed exact-head run [#52853507280](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52853507280), compilation and **541 tests**.
+- Main SHA `296263d234e0e203f461f6777f81fe3b414441caf5d8bc727ea0aac6f11b1315` passed exact-head run [#52853616824](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52853616824), compilation and **541 tests**. This is the verified SHA at the time of this correction.
+- These are separate exact-SHA observations; do not transfer one run's status to another commit. The Gamma run and its safety boundaries remain unchanged.
