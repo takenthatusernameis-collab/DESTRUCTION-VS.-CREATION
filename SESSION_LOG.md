@@ -2971,3 +2971,21 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 3. Require Foundation CI on the exact final PR #65 head; compile and all unit tests must pass. Re-fetch head and CI after any correction.
 4. Only after two consecutive complete Actions inventories confirm no active Gamma run, merge PR #65. Then close PR #17 as superseded because its unique four-file code/test work is now included; preserve the PR record with a supersession note.
 5. Follow the naturally triggered Gamma run through scan, snapshot, cache, primary artifact and audit. Independently validate the primary SQLite artifact, all eight partitions, persisted rejection ledger/checkpoint agreement, typed identities, conflicts/orphans and both completion flags. Keep issue #11 open and catalogue acceptance **NOT_ESTABLISHED** until the full independent gate passes. Keep CLOB integration and paper exposure disabled.
+
+
+## 2026-12-30 07:00 UTC — canonical PR #65 exact-head verification
+
+- The unique implementation work from PR #58 (HTTP/page/partition telemetry, adaptive request attempt receipts, read-only progress summary) and PR #17 (rejection-ledger/checkpoint reconciliation, separate ingestion completion and acceptance) is incorporated into one current-main-based branch. PR #64's snapshot telemetry-isolation repair and expanded fault-injection tests are also included. Current-main README, SESSION_LOG and MASTER_PROMPT changes were preserved.
+- PR #58, PR #17 and duplicate PR #64 were closed as superseded only after confirming their unique code/test/workflow paths are present in PR #65. PR #65 is the sole canonical Gamma implementation PR.
+- Final implementation changes also ensure progress-summary checkpoint-derived rejection values are explicitly labelled as claims; the summary's validation scope states that it does not independently reconcile persisted rejection-ledger rows or cross-partition identity. ingestion_complete_verified and catalogue_acceptance_verified remain false in this lightweight report.
+- Exact final PR #65 head af4865e032897b6b8456dd9c1b43f2dce38cac0402fe65f879480ffcf2a785f6 passed Foundation CI [#52699124402](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52699124402): compilation succeeded and **420 unit tests passed** in 3.167 seconds. The PR is ready for merge; no scanner-path changes have reached main.
+- The previous two full Actions inventories (896 runs, page counts [100,100,100,100,100,100,100,100,96,0], 896 unique IDs, zero duplicates, no active runs) predated the final PR #17 integration. Repeat two consecutive complete inventories immediately before merge.
+- No workflow schedule, concurrency, permissions, runner, cache key, 50 MB response ceiling, 350/355-minute cap or public-read-only boundary changed. No Gamma dispatch/rerun/cancellation, wallet/authenticated access, CLOB, signing, order submission, trading or paper exposure occurred.
+
+### Next agent task
+
+1. Re-fetch main, PR #65 and the exact head af4865e032897b6b8456dd9c1b43f2dce38cac0402fe65f879480ffcf2a785f6. Confirm main is still the exact PR base, the branch remains mergeable, and CI #52699124402 is green on that exact head.
+2. Run two consecutive complete paginated Actions inventories; reconcile total_count, all page counts, unique run IDs, exact Gamma workflow/job/step states and artifacts. Require no queued/active Gamma run in both.
+3. Merge PR #65 only if the base/head and exact-head CI are unchanged and both inventories are complete/stable. The existing main push filter will naturally trigger the next Gamma run; do not dispatch or rerun it.
+4. Follow that run through scan, snapshot, cache, primary artifact and downstream audit. Independently download/verify the primary artifact once; validate SQLite integrity/FKs, all eight partitions, persisted rejection ledger/checkpoint agreement, cursor/page provenance, typed identities, rejection accounting, relationships, conflicts/orphans and both completion flags.
+5. Keep issue #11 open and catalogue acceptance NOT_ESTABLISHED until the full independent audit passes. Keep CLOB integration and paper exposure disabled.
