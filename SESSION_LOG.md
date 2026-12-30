@@ -3092,3 +3092,10 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Verification state:** code/test changes are on an isolated branch; focused and full CI checks have not yet run. No local execution is claimed. Exact-head Foundation CI is required before merge.
 - **Safety:** no Gamma scanner/source path, workflow, schedule, active ingestion run, CLOB integration, authenticated access, wallet/signing, order submission, external account or paper exposure was changed. The active Gamma run #52732513057 remains untouched; issue #11 and the catalogue acceptance gate remain open/NOT_ESTABLISHED.
 - **Next:** inspect the full diff, run exact-head Foundation CI, red-team the new chronology semantics and merge only after successful verification and branch-policy checks.
+
+
+### CI red-team correction — PR #72
+
+- First exact-head Foundation run [#52815659069](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52815659069) compiled successfully but failed the unit suite: 424 tests ran, 20 errored with `NameError: resolved is not defined`. The first mechanical rename had updated only one of three visibility predicates.
+- The failure is localized to the remaining `visible_history` predicate in `paper_factory/backtest.py`; replace every remaining reference with the availability-gated `resolution_known` set. No test expectation was weakened.
+- PR #72 remains open; rerun exact-head Foundation CI after this correction. No Gamma workflow or active ingestion state was touched.
