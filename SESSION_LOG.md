@@ -3099,3 +3099,13 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - First exact-head Foundation run [#52815659069](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52815659069) compiled successfully but failed the unit suite: 424 tests ran, 20 errored with `NameError: resolved is not defined`. The first mechanical rename had updated only one of three visibility predicates.
 - The failure is localized to the remaining `visible_history` predicate in `paper_factory/backtest.py`; replace every remaining reference with the availability-gated `resolution_known` set. No test expectation was weakened.
 - PR #72 remains open; rerun exact-head Foundation CI after this correction. No Gamma workflow or active ingestion state was touched.
+
+
+## 2026-12-30 18:44 UTC — merge and exact-main verification for resolution-visibility repair
+
+- PR [#72](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/72) was squash-merged as `be161265f8592162e0306d27068fa31296b70e8c4304e413ab790996f431c449`.
+- Exact-PR-head Foundation run [#52815792893](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52815792893) passed compilation and all **424 unit tests** on head `00c747047fe4ed3a63ae084dee5c2705c9f9524731a174f6cb2fce49059c9476`.
+- Exact-merge-commit Foundation run [#52815934539](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52815934539) passed compilation and all **424 unit tests** on exact main SHA `be161265f8592162e0306d27068fa31296b70e8c4304e413ab790996f431c449`.
+- The first CI attempt (#52815659069) exposed a missed reference in one strategy-visibility predicate; all references were corrected and the full suite passed on the next PR head. No failure was hidden or waived.
+- Final implementation keeps the resolution event's execution lock separate from strategy-visible resolution knowledge, and walk-forward now excludes records unavailable by its OOS cutoff. README and regression tests were updated.
+- Gamma run [#52732513057](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52732513057) remains `in_progress`; no scanner-path changes, dispatch, rerun or cancellation occurred. Issue #67 remains isolated pending current-main reconciliation, exact-head CI and terminal Gamma-run reconciliation; issue #11 remains the canonical catalogue-recovery task. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
