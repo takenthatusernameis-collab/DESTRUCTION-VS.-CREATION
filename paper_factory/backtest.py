@@ -451,12 +451,12 @@ def run_backtest(
             visible_history = tuple(sorted(
                 (row for row in rows
                  if row.available_at <= timestamp and row.observed_at <= timestamp
-                 and row.token_id not in resolved),
+                 and row.token_id not in resolution_known),
                 key=lambda row: (row.observed_at, row.market_id, row.token_id, row.source_hash),
             ))
             visible_latest = {
                 token_id: row for token_id, row in latest.items()
-                if token_id not in resolved
+                if token_id not in resolution_known
             }
             context = StrategyContext(
                 decision_at=timestamp,
