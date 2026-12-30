@@ -21,6 +21,14 @@ class ResearchStatisticsError(ValueError):
 # 100,000 coefficient/scale digits is far beyond practical research precision,
 # while preventing untrusted exponents from allocating enormous integers or contexts.
 MAX_EXACT_DECIMAL_SCALE = 100_000
+# Bound aggregate caller input before allocating exact Fractions or OOS arrays.
+MAX_STATISTICAL_OBSERVATIONS = 100_000
+MAX_TOTAL_EXACT_DECIMAL_DIGITS = 1_000_000
+
+
+def _decimal_resource_cost(value: Decimal) -> int:
+    parts = value.as_tuple()
+    return len(parts.digits) + abs(parts.exponent)
 
 
 def _decimal(value: object, name: str) -> Decimal:
@@ -93,9 +101,7 @@ def adjust_p_values(
     unreported trials. If omitted it equals the supplied count. Missing family
     members are conservatively represented as p=1 in the correction.
     """
-    pairs = list(p_values.items()) if isinstance(p_values, Mapping) else list(p_values)
-    if not pairs:
-        raise ResearchStatisticsError("at least one p-value is required")
+    pairs = p_values.items() if isinstance(p_values, Mapping) else iter(p_values)
     if not isinstance(method, str) or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
         raise ResearchStatisticsError("method must be bonferroni, holm, or benjamini-hochberg")
     alpha = _decimal(alpha, "alpha")
@@ -103,7 +109,16 @@ def adjust_p_values(
         raise ResearchStatisticsError("alpha must be strictly between 0 and 1")
     seen: set[str] = set()
     rows: list[tuple[str, Decimal]] = []
-    for hypothesis_id, raw in pairs:
+    total_decimal_cost = _decimal_resource_cost(alpha)
+    for pair in pairs:
+        if len(rows) >= MAX_STATISTICAL_OBSERVATIONS:
+            raise ResearchStatisticsError(
+                "multiple-testing input exceeds supported observation budget"
+            )
+        try:
+            hypothesis_id, raw = pair
+        except (TypeError, ValueError) as exc:
+            raise ResearchStatisticsError("each p-value entry must be an ID/value pair") from exc
         if not isinstance(hypothesis_id, str) or not hypothesis_id.strip():
             raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
         if hypothesis_id in seen:
@@ -112,7 +127,14 @@ def adjust_p_values(
         p = _decimal(raw, f"p-value for {hypothesis_id}")
         if not Decimal(0) <= p <= Decimal(1):
             raise ResearchStatisticsError("p-values must be within [0, 1]")
+        total_decimal_cost += _decimal_resource_cost(p)
+        if total_decimal_cost > MAX_TOTAL_EXACT_DECIMAL_DIGITS:
+            raise ResearchStatisticsError(
+                "multiple-testing input exceeds supported aggregate decimal budget"
+            )
         rows.append((hypothesis_id, p))
+    if not rows:
+        raise ResearchStatisticsError("at least one p-value is required")
     rows.sort(key=lambda item: (item[1], item[0]))
     n = len(rows)
     m = n if family_size is None else family_size
@@ -219,7 +241,21 @@ class OOSRobustnessSummary:
 
 def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSummary:
     """Summarize already-computed, chronological OOS fold net returns."""
-    values = tuple(_decimal(value, "fold return") for value in fold_returns)
+    values_list: list[Decimal] = []
+    total_decimal_cost = 0
+    for raw_value in fold_returns:
+        if len(values_list) >= MAX_STATISTICAL_OBSERVATIONS:
+            raise ResearchStatisticsError(
+                "OOS fold input exceeds supported observation budget"
+            )
+        value = _decimal(raw_value, "fold return")
+        total_decimal_cost += _decimal_resource_cost(value)
+        if total_decimal_cost > MAX_TOTAL_EXACT_DECIMAL_DIGITS:
+            raise ResearchStatisticsError(
+                "OOS fold input exceeds supported aggregate decimal budget"
+            )
+        values_list.append(value)
+    values = tuple(values_list)
     if not values:
         raise ResearchStatisticsError("at least one OOS fold return is required")
     if any(value < Decimal(-1) for value in values):
