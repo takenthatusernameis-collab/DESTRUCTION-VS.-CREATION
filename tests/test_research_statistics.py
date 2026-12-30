@@ -161,6 +161,25 @@ class MultipleTestingTests(unittest.TestCase):
                 adjust_p_values(HostileItemsMapping(), method="holm")
         self.assertEqual(consumed, [0, 1, 2, 3])
 
+    def test_mapping_key_iterator_failures_do_not_retain_private_exception_context(self):
+        class BrokenKeysMapping(Mapping):
+            def __iter__(self):
+                raise RuntimeError("private mapping iterator detail")
+
+            def __getitem__(self, key):
+                return D("0.1")
+
+            def __len__(self):
+                return 1
+
+        with self.assertRaisesRegex(
+            ResearchStatisticsError, "p-value mapping keys must be iterable"
+        ) as caught:
+            adjust_p_values(BrokenKeysMapping(), method="holm")
+        self.assertNotIn("private mapping iterator detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
     def test_mapping_lookup_failures_do_not_retain_private_exception_context(self):
         class BrokenLookupMapping(Mapping):
             def __iter__(self):
