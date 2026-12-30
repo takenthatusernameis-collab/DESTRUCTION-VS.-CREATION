@@ -874,3 +874,12 @@ The integrated changes add bounded HTTP request/page/partition telemetry, SHA-25
 Exact code/test/workflow PR head `06d2e2246b9e280ecad55f9b2bd4df6068f8014c2ff026bd0a4df30eea9b5e43` passed Foundation CI [#52698199524](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52698199524): compilation succeeded and **416 unit tests passed**. Documentation-only README/SESSION_LOG updates are now being added to the PR; a new exact-head Foundation run is required before merge. PR #58 and duplicate fix PR #64 remain open pending supersession cleanup.
 
 Workflow schedule, concurrency, permissions, runner, cache keys, response ceiling and 350/355-minute caps are unchanged. The added progress-summary step is read-only and does not establish catalogue acceptance. Issue #11 remains open; catalogue acceptance is **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
+
+
+### Rejection-aware completion reconciliation added — 2026-12-30
+
+The current-main integration also incorporates the unique acceptance-separation changes from stale PR #17: partition/cursor ingestion completion is now reported separately from conflict-free catalogue acceptance; persisted rejected-record rows are reconciled against each checkpoint's rejected counter; malformed counters, missing ledger rows and count mismatches fail closed. These changes and their regressions are included in PR #65 alongside request/page telemetry and snapshot isolation.
+
+The lightweight progress report is explicitly non-authoritative: checkpoint-derived rejection totals are labelled `checkpoint_rejected_records_total`, the all-partition rejection-free flag is `checkpoint_claimed_rejection_free`, and the validation-scope text states that persisted rejection-ledger and cross-partition identity reconciliation are not performed there. The summary keeps `ingestion_complete_verified=false` and `catalogue_acceptance_verified=false`; only the independent full reconciliation/audit can establish acceptance.
+
+PR #65 now includes 20 implementation/test/workflow files plus current-main README/SESSION_LOG updates. PR #58 and PR #64 are closed as superseded after their unique code/test/workflow work was incorporated. PR #17 remains open until its unique rejection-aware completion work is verified on PR #65's exact final head. Exact-head Foundation CI is pending for the latest integration commits; do not merge until it passes.
