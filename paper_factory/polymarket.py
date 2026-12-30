@@ -461,6 +461,10 @@ class GammaDiscoveryAdapter:
             raise ValueError("closed must be explicitly true or false")
         state = checkpoint or GammaCheckpoint(collection, protocol_version, closed, self.page_size)
         state.validate()
+        if state.compact_storage:
+            raise GammaDiscoveryError(
+                "compact checkpoint heads must be restored through GammaDiscoveryStore.load_checkpoint"
+            )
         if (state.collection, state.protocol_version, state.closed, state.page_size) != (
             collection, protocol_version, closed, self.page_size
         ):
