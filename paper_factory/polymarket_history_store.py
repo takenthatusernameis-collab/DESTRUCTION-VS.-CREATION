@@ -117,9 +117,6 @@ class PriceHistoryDatasetStore:
         manifest = self._manifest(coverage)
         if not isinstance(points, tuple) or len(points) != coverage.point_count:
             raise PriceHistoryStoreError("point count does not match coverage")
-        ordered = tuple(sorted(points, key=lambda point: point.timestamp))
-        if ordered != points:
-            raise PriceHistoryStoreError("observations must be in strict chronological order")
         timestamps = set()
         for point in points:
             if (not isinstance(point, PriceHistoryPoint)
@@ -142,6 +139,9 @@ class PriceHistoryDatasetStore:
                     or point.response_sha256 not in coverage.response_hashes):
                 raise PriceHistoryStoreError("observation identity or provenance is invalid")
             timestamps.add(point.timestamp)
+        ordered = tuple(sorted(points, key=lambda point: point.timestamp))
+        if ordered != points:
+            raise PriceHistoryStoreError("observations must be in strict chronological order")
         if (points[0].timestamp != coverage.first_timestamp
                 or points[-1].timestamp != coverage.last_timestamp
                 or len({point.page_index for point in points}) > coverage.pages):
