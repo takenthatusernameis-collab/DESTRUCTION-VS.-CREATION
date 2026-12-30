@@ -175,7 +175,7 @@ jobs:
       - name: Download preserved primary snapshot artifact
         uses: actions/download-artifact@v6
         with:
-          name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}
           path: runtime/artifacts
 
       - name: Independently audit preserved Gamma snapshot
