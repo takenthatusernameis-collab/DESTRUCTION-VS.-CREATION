@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from dataclasses import replace
@@ -50,6 +51,63 @@ class FixedStrategy:
 
 
 class WalkForwardTests(unittest.TestCase):
+
+    def test_observation_generator_is_bounded_before_materialization(self):
+        consumed = []
+        def unbounded():
+            day = 1
+            while True:
+                consumed.append(day)
+                yield obs(1)
+                day += 1
+
+        with patch("paper_factory.walk_forward.MAX_RESEARCH_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(WalkForwardError, "observations exceeds supported input budget"):
+                run_walk_forward(
+                    protocol=protocol(), observations=unbounded(),
+                    strategy_factory=lambda rows, fold: FixedStrategy(),
+                )
+        self.assertEqual(len(consumed), 4)
+
+    def test_quote_and_resolution_generators_are_bounded_before_materialization(self):
+        quote = ExecutionQuote(
+            "m1", "yes", dt(2), dt(2), D("0.4"), D("0.5"),
+            D("10"), D("10"), "fixture", "quote-1",
+        )
+        resolution = Resolution(
+            "m1", "yes", dt(10), dt(10), D("1"), "r1", "fixture", "resolution-1",
+        )
+        for field, value in (("execution quotes", quote), ("resolutions", resolution)):
+            consumed = []
+            def unbounded(item=value):
+                while True:
+                    consumed.append(item)
+                    yield item
+            kwargs = {"quotes": unbounded()} if field == "execution quotes" else {"resolutions": unbounded()}
+            with self.subTest(field=field), patch(
+                "paper_factory.walk_forward.MAX_RESEARCH_OBSERVATIONS", 2
+            ):
+                with self.assertRaisesRegex(WalkForwardError, "exceeds supported input budget"):
+                    run_walk_forward(
+                        protocol=protocol(), observations=[obs(1), obs(2)],
+                        strategy_factory=lambda rows, fold: FixedStrategy(),
+                        **kwargs,
+                    )
+            self.assertEqual(len(consumed), 3)
+
+    def test_observation_iterator_failures_are_normalized(self):
+        class BrokenIterator:
+            def __iter__(self):
+                return self
+            def __next__(self):
+                raise RuntimeError("private iterator failure")
+
+        with self.assertRaisesRegex(WalkForwardError, "observations iteration failed") as raised:
+            run_walk_forward(
+                protocol=protocol(), observations=BrokenIterator(),
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+            )
+        self.assertNotIn("private iterator failure", str(raised.exception))
 
     def test_resolved_observations_are_excluded_from_training_and_oos(self):
         fold = WalkForwardFold("fold-1", dt(2), dt(3), dt(4), timedelta(0))
