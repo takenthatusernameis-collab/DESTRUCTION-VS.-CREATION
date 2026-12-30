@@ -138,8 +138,7 @@ def create_verified_snapshot(
         temporary_path = Path(temporary_snapshot)
     except Exception as exc:
         if telemetry_path is not None:
-            try:
-                _record_phase_event_best_effort(
+            _record_phase_event_best_effort(
                     telemetry_path, "snapshot_preflight", "failure",
                     started_at_ns=preflight_started_ns,
                     outcome=type(exc).__name__, detail=str(exc),
@@ -376,8 +375,7 @@ def create_verified_snapshot(
         return payload
     except (sqlite3.Error, OSError) as exc:
         if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
-            try:
-                _record_phase_event_best_effort(
+            _record_phase_event_best_effort(
                     telemetry_path, active_phase, "failure",
                     started_at_ns=active_phase_started_ns,
                     outcome=type(exc).__name__, detail=str(exc),
@@ -388,8 +386,7 @@ def create_verified_snapshot(
         raise GammaSnapshotError(f"snapshot/export failed: {type(exc).__name__}: {exc}") from exc
     except Exception as exc:
         if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
-            try:
-                _record_phase_event_best_effort(
+            _record_phase_event_best_effort(
                     telemetry_path, active_phase, "failure",
                     started_at_ns=active_phase_started_ns,
                     outcome=type(exc).__name__, detail=str(exc),
