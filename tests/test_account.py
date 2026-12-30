@@ -215,6 +215,29 @@ class PaperAccountProjectionTests(unittest.TestCase):
         with self.assertRaises(AccountIntegrityError):
             projection.apply(event)
 
+    def test_from_events_rejects_mutated_ledger_payload(self):
+        event = self.add(
+            "paper_account_initialized",
+            {"initial_capital": "100", "account_currency": "USDT"},
+        )
+        # LedgerEvent is frozen, but its payload dictionary is not. A caller
+        # can mutate the returned snapshot without changing its stored digest.
+        event.payload["initial_capital"] = "900000"
+        with self.assertRaisesRegex(AccountIntegrityError, "event digest mismatch"):
+            PaperAccountProjection.from_events("paper-1", "USDT", [event])
+
+    def test_apply_checks_event_identity_before_account_filtering(self):
+        event = self.add(
+            "paper_account_initialized",
+            {"initial_capital": "100", "account_currency": "USDT"},
+        )
+        # Even deliberate frozen-dataclass mutation must not hide an event
+        # from its intended account by changing the account identifier.
+        object.__setattr__(event, "account_id", "another-account")
+        projection = PaperAccountProjection("paper-1", "USDT")
+        with self.assertRaisesRegex(AccountIntegrityError, "event digest mismatch"):
+            projection.apply(event)
+
     def test_from_ledger_verifies_hash_chain(self):
         self.add("paper_account_initialized", {"initial_capital": "100", "account_currency": "USDT"})
         p = PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
