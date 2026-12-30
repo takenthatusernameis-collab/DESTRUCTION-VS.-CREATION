@@ -129,10 +129,15 @@ class WalkForwardTests(unittest.TestCase):
             "m1", "yes", dt(10), dt(10), D("1"), "r1", "fixture", "resolution-1",
         )
         config = BacktestConfig(D("100"), D("0.01"), D("0.02"))
+        quotes = [quote]
+        resolutions = [resolution]
+
         def mutate_caller_inputs(_training, _fold):
             object.__setattr__(quote, "ask", D("0.99"))
             object.__setattr__(resolution, "resolved_at", dt(1))
             object.__setattr__(config, "fee_rate", D("0.5"))
+            quotes.clear()
+            resolutions.clear()
             return FixedStrategy()
 
         result = run_walk_forward(
@@ -140,8 +145,8 @@ class WalkForwardTests(unittest.TestCase):
             observations=[obs(1), obs(2)],
             strategy_factory=mutate_caller_inputs,
             backtest_config=config,
-            quotes=[quote],
-            resolutions=[resolution],
+            quotes=quotes,
+            resolutions=resolutions,
         )
         backtest = result.folds[0].as_dict()["backtest"]
         self.assertEqual(backtest["fills"][0]["price"], "0.5")
