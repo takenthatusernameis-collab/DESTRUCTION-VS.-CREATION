@@ -260,7 +260,6 @@ class GammaDiscoveryStore:
                 or not isinstance(attempts, list) or not attempts
                 or any(isinstance(value, bool) or not isinstance(value, int)
                        or not 1 <= value <= head.page_size for value in attempts)
-                or attempts[0] != previous_request_limit
                 or attempts[-1] != request_limit
                 or isinstance(failures, bool) or not isinstance(failures, int)
                 or failures != len(attempts) - 1
