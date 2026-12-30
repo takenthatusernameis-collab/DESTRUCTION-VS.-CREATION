@@ -132,37 +132,88 @@ class ProjectRegistryStore:
         connection.execute("PRAGMA synchronous = FULL")
         return connection
 
+    _REGISTRY_SCHEMA_SQL = {
+        "registry_state": """
+            CREATE TABLE registry_state (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                schema_version INTEGER NOT NULL,
+                payload BLOB NOT NULL,
+                version TEXT NOT NULL CHECK (length(version) = 64)
+            )
+        """,
+        "registry_operations": """
+            CREATE TABLE registry_operations (
+                operation_id TEXT PRIMARY KEY,
+                request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
+                result_payload BLOB NOT NULL,
+                result_version TEXT NOT NULL CHECK (length(result_version) = 64),
+                committed_at_utc TEXT NOT NULL
+            )
+        """,
+    }
+
+    @staticmethod
+    def _normalized_schema_sql(sql: str) -> str:
+        return " ".join(sql.split()).casefold()
+
+    @classmethod
+    def _validate_existing_schema(cls, connection: sqlite3.Connection, version: int) -> set[str]:
+        expected = set(cls._REGISTRY_SCHEMA_SQL)
+        rows = connection.execute(
+            "SELECT type, name, sql FROM sqlite_master WHERE name IN (?, ?)",
+            tuple(sorted(expected)),
+        ).fetchall()
+        found: dict[str, str] = {}
+        for row in rows:
+            name = row["name"]
+            if row["type"] != "table" or not isinstance(row["sql"], str):
+                raise RegistryStoreError(
+                    f"registry schema object {name!r} is not the expected table"
+                )
+            found[name] = row["sql"]
+        for name, actual_sql in found.items():
+            expected_sql = cls._REGISTRY_SCHEMA_SQL[name]
+            if cls._normalized_schema_sql(actual_sql) != cls._normalized_schema_sql(expected_sql):
+                raise RegistryStoreError(
+                    f"registry table schema mismatch for {name!r}; refusing implicit migration"
+                )
+        missing = expected - set(found)
+        if version == cls.SCHEMA_VERSION and missing:
+            raise RegistryStoreError(
+                "versioned registry schema is incomplete; missing tables: "
+                + ", ".join(sorted(missing))
+            )
+        return set(found)
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
-            # Reject unknown database versions before changing journal mode or
-            # creating tables. A newer schema must remain untouched by an older
-            # client that cannot safely interpret or migrate it.
+            # Preflight the on-disk schema before changing journal mode. user_version
+            # alone is not proof that existing tables have the shape this client uses.
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, self.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
+            self._validate_existing_schema(connection, version)
+
             connection.execute("PRAGMA journal_mode = WAL")
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS registry_state (
-                    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-                    schema_version INTEGER NOT NULL,
-                    payload BLOB NOT NULL,
-                    version TEXT NOT NULL CHECK (length(version) = 64)
-                );
-                CREATE TABLE IF NOT EXISTS registry_operations (
-                    operation_id TEXT PRIMARY KEY,
-                    request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
-                    result_payload BLOB NOT NULL,
-                    result_version TEXT NOT NULL CHECK (length(result_version) = 64),
-                    committed_at_utc TEXT NOT NULL
-                );
-                """
-            )
+            # DDL and user_version move together. A process interruption cannot
+            # leave a partially created registry schema marked as version 1.
+            connection.execute("BEGIN IMMEDIATE")
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, self.SCHEMA_VERSION):
+                raise RegistryStoreError(f"unsupported store schema version: {version}")
+            existing = self._validate_existing_schema(connection, version)
+            for name, statement in self._REGISTRY_SCHEMA_SQL.items():
+                if name not in existing:
+                    connection.execute(statement)
             connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
                 raise RegistryStoreError(f"SQLite integrity check failed: {integrity}")
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
         finally:
             connection.close()
 
