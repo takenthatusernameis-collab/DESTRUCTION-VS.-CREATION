@@ -223,6 +223,7 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
         compounded_factor = Decimal(1)
         for value in values:
             compounded_factor *= Decimal(1) + value
+        compounded_return = compounded_factor - Decimal(1)
         loo = []
         if count >= 2:
             for omitted in range(count):
@@ -240,7 +241,7 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
         median_fold_return=median,
         worst_fold_return=min(values),
         best_fold_return=max(values),
-        compounded_return=compounded_factor - Decimal(1),
+        compounded_return=compounded_return,
         leave_one_fold_out_min_compounded_return=min(loo) if loo else None,
         leave_one_fold_out_max_compounded_return=max(loo) if loo else None,
     )
