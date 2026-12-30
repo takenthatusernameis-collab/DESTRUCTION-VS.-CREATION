@@ -225,6 +225,53 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
             self.store.integrity_check()
 
+    def test_save_rejects_request_parameters_outside_query_contract(self):
+        invalid_parameters = (
+            (("interval", "1d"), ("mystery", "x"), ("token_id", "token-1")),
+            (("interval", "1d"), ("start", "100"), ("token_id", "token-1")),
+            (("as_of", "200"), ("limit", "10"), ("token_id", "token-1")),
+            (("interval", "1d"), ("limit", "10001"), ("token_id", "token-1")),
+            (("interval", "1d"), ("bucket_seconds", "30"), ("token_id", "token-1")),
+            (("interval", "1d"), ("token_id", "token-1")),
+        )
+        for parameters in invalid_parameters:
+            with self.subTest(parameters=parameters):
+                coverage = PriceHistoryCoverage(
+                    token_id="token-1", requested_window="interval:1d", pages=2,
+                    point_count=2, first_timestamp=100, last_timestamp=200,
+                    terminal_cursor_reached=True, response_hashes=self.hashes,
+                    cursor_chain=("opaque-next",), request_parameters=parameters,
+                )
+                with self.assertRaises(PriceHistoryStoreError):
+                    self.store.save(self.points, coverage)
+        mismatched_window = PriceHistoryCoverage(
+            token_id="token-1", requested_window="interval:1w", pages=2,
+            point_count=2, first_timestamp=100, last_timestamp=200,
+            terminal_cursor_reached=True, response_hashes=self.hashes,
+            cursor_chain=("opaque-next",),
+            request_parameters=(("interval", "1d"), ("token_id", "token-1")),
+        )
+        with self.assertRaises(PriceHistoryStoreError):
+            self.store.save(self.points, mismatched_window)
+        self.assertEqual(self.store.integrity_check(), "ok")
+
+    def test_load_rejects_rehashed_manifest_with_invalid_request_contract(self):
+        dataset_id = self.store.save(self.points, self.coverage)
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
+                (dataset_id,),
+            ).fetchone()
+        manifest = json.loads(row["manifest_json"])
+        manifest["request_parameters"] = [
+            ["interval", "1d"], ["unknown_parameter", "x"], ["token_id", "token-1"]
+        ]
+        replacement_id = self._rewrite_manifest_with_new_identity(dataset_id, manifest)
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.load_manifest(replacement_id)
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.integrity_check()
+
     def test_restart_reopens_durable_database(self):
         dataset_id = self.store.save(self.points, self.coverage)
         reopened = PriceHistoryDatasetStore(self.path)
