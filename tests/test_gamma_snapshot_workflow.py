@@ -55,6 +55,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("runtime/polymarket-gamma-snapshot.sqlite", upload_step)
         self.assertIn("runtime/polymarket-gamma-snapshot-manifest.json", upload_step)
         self.assertIn("runtime/polymarket-gamma-report.json", upload_step)
+        self.assertIn("runtime/polymarket-gamma-progress.json", upload_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", upload_step)
         self.assertNotIn("gamma_audit", upload_step)
 

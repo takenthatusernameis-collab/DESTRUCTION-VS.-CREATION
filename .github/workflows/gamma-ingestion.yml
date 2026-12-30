@@ -133,6 +133,7 @@ jobs:
             runtime/polymarket-gamma-snapshot.sqlite
             runtime/polymarket-gamma-snapshot-manifest.json
             runtime/polymarket-gamma-report.json
+            runtime/polymarket-gamma-progress.json
             runtime/polymarket-gamma-phase-telemetry.jsonl
           if-no-files-found: warn
           retention-days: 30
