@@ -3119,3 +3119,12 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Regression coverage:** add a resolution-inside/payout-after-horizon test and reject observations unavailable by the OOS end. Update the existing delayed-resolution regression to assert the explicit terminal OOS valuation.
 - **Scope:** backtest engine, backtest tests, README and this log only. No Gamma scanner/parser paths, workflow definitions, schedules, ingestion runs, venue access, CLOB integration, authenticated access, wallet/signing, order submission, paper positions or exposure changed. Issue #11 remains open and catalogue acceptance NOT_ESTABLISHED.
 - **Verification:** prior exact-head CI on the isolated pre-rebase branch passed 425 tests, but it does not verify this current-main-based branch. Run Foundation CI against the final PR head before merge. Continue observing the existing Gamma run; do not dispatch or duplicate it.
+
+
+### Exact-main delivery — OOS horizon leakage repair
+
+- PR [#73](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/73) was squash-merged as `947577b4c227e3926d3866a913a4d30d5003e3eb0e0b3d8a4a5967a7451bb6f5`.
+- Exact PR-head Foundation CI [#52816281366](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52816281366) passed compilation and **426 unit tests** on PR head `7af498bcf0eb2897b7bf3d89cee5bf3f4cb23af9c9eb63a7eeefe0d9df2b7d15`. Exact merge-commit Foundation CI [#52816384413](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52816384413) also passed compilation and **426 unit tests** on main SHA `947577b4c227e3926d3866a913a4d30d5003e3eb0e0b3d8a4a5967a7451bb6f5`.
+- The earlier stale PR #70 was closed as superseded by #73 after the independent delayed-resolution visibility fix advanced main. No scanner paths or workflow controls were changed.
+- Gamma run [#52732513057](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52732513057) remained `in_progress` on its original head at the latest check; it was not dispatched, rerun or cancelled. Issue #11 remains open; catalogue acceptance is NOT_ESTABLISHED; CLOB integration and paper exposure remain disabled.
+- **Next action:** continue the existing Gamma run to terminal and independently inspect its snapshot/artifacts/audit. Separately, retain PR #71's remaining post-resolution-observation regression work for reconciliation against current main; do not merge its stale branch wholesale.
