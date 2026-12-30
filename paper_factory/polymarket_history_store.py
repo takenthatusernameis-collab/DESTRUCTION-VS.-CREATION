@@ -136,7 +136,8 @@ class PriceHistoryDatasetStore:
                     or any(ch not in "0123456789abcdef" for ch in point.response_sha256)
                     or type(point.page_index) is not int
                     or not 0 <= point.page_index < coverage.pages
-                    or point.response_sha256 not in coverage.response_hashes):
+                    or point.response_sha256 not in coverage.response_hashes
+                    or point.response_sha256 != coverage.response_hashes[point.page_index]):
                 raise PriceHistoryStoreError("observation identity or provenance is invalid")
             timestamps.add(point.timestamp)
         ordered = tuple(sorted(points, key=lambda point: point.timestamp))
