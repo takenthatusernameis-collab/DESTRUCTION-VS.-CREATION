@@ -747,5 +747,22 @@ class WalkForwardTests(unittest.TestCase):
                 store.save(altered, result)
 
 
+    def test_nested_backtest_schema_version_rejects_bool_and_float(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        payload = result.folds[0].as_dict()["backtest"]
+        for invalid_version in (True, False, 1.0, 2.0):
+            with self.subTest(schema_version=invalid_version):
+                corrupted = dict(payload)
+                corrupted["schema_version"] = invalid_version
+                with self.assertRaisesRegex(
+                    WalkForwardError, "stored nested backtest schema is malformed"
+                ):
+                    ImmutableExperimentStore._decode_backtest(corrupted)
+
+
 if __name__ == "__main__":
     unittest.main()
