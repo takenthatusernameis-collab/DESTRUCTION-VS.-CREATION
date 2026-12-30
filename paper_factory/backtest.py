@@ -76,10 +76,11 @@ class ExecutionQuote:
 
 @dataclass(frozen=True, slots=True)
 class Resolution:
-    """Verified caller-supplied terminal outcome-token payout."""
+    """Verified terminal payout with separate event and information timestamps."""
     market_id: str
     token_id: str
     resolved_at: datetime
+    available_at: datetime
     payout_per_token: Decimal
     resolution_id: str
     source: str
@@ -91,6 +92,9 @@ class Resolution:
             if not isinstance(value, str) or not value.strip():
                 raise BacktestError(f"{name} must be a non-empty string")
         _aware(self.resolved_at, "resolved_at")
+        _aware(self.available_at, "resolution available_at")
+        if self.available_at < self.resolved_at:
+            raise BacktestError("resolution available_at cannot precede resolved_at")
         _decimal(self.payout_per_token, "payout_per_token", minimum=_ZERO, maximum=_ONE)
         if self.payout_per_token not in {_ZERO, _ONE}:
             raise BacktestError("resolved outcome-token payout must be exactly zero or one")
@@ -285,10 +289,16 @@ def run_backtest(
         if item.token_id in resolved_ids:
             raise BacktestError("duplicate token resolution")
         resolved_ids.add(item.token_id)
-    resolution_rows = tuple(sorted(resolution_rows, key=lambda r: (r.resolved_at, r.token_id)))
+    resolution_rows = tuple(sorted(
+        resolution_rows, key=lambda r: (r.available_at, r.resolved_at, r.token_id)
+    ))
 
     decision_times = {row.available_at for row in rows}
-    timeline = sorted(decision_times | {item.resolved_at for item in resolution_rows})
+    timeline = sorted(
+        decision_times
+        | {item.resolved_at for item in resolution_rows}
+        | {item.available_at for item in resolution_rows}
+    )
     latest: dict[str, HistoricalObservation] = {}
     positions: dict[str, Decimal] = {}
     lots: dict[str, list[tuple[Decimal, Decimal]]] = {}
@@ -401,9 +411,13 @@ def run_backtest(
         ))
 
     for timestamp in timeline:
-        # Settlement wins ties with decisions: a token is never traded at or
-        # after its resolution timestamp.
-        for item in (r for r in resolution_rows if r.resolved_at == timestamp):
+        # Lock trading at the actual resolution time, but do not expose
+        # settlement proceeds until the resolution record becomes available.
+        resolved.update(
+            item.token_id for item in resolution_rows
+            if item.resolved_at == timestamp
+        )
+        for item in (r for r in resolution_rows if r.available_at == timestamp):
             quantity = positions.get(item.token_id, _ZERO)
             if quantity > _ZERO:
                 cash += quantity * item.payout_per_token
@@ -415,7 +429,6 @@ def run_backtest(
                 lots[item.token_id] = []
                 settled[item.token_id] = settled.get(item.token_id, _ZERO) + quantity
                 positions[item.token_id] = _ZERO
-            resolved.add(item.token_id)
 
         newly_available = [row for row in rows if row.available_at == timestamp]
         for row in newly_available:

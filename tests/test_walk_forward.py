@@ -56,7 +56,7 @@ class WalkForwardTests(unittest.TestCase):
         result = run_walk_forward(
             protocol=protocol(), observations=[obs(1), obs(2, "0.5")],
             strategy_factory=fit,
-            resolutions=[Resolution("m1", "yes", dt(3), D("1"), "r1", "fixture", "resolution-1")],
+            resolutions=[Resolution("m1", "yes", dt(3), dt(3), D("1"), "r1", "fixture", "resolution-1")],
         )
         self.assertEqual(len(seen), 1)
         self.assertEqual([x.observed_at for x in seen[0][0]], [dt(1)])
@@ -104,7 +104,7 @@ class WalkForwardTests(unittest.TestCase):
         result = run_walk_forward(
             protocol=protocol(), observations=[obs(1), obs(2)],
             strategy_factory=fit,
-            resolutions=[Resolution("m1", "yes", dt(1), D("0"), "resolved-before-oos", "fixture", "resolution-pre")],
+            resolutions=[Resolution("m1", "yes", dt(1), dt(1), D("0"), "resolved-before-oos", "fixture", "resolution-pre")],
         )
         self.assertEqual(strategies[0].calls, 0)
         self.assertEqual(result.folds[0].as_dict()["backtest"]["fills"], [])
