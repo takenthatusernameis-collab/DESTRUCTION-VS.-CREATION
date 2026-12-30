@@ -340,7 +340,7 @@ class ResumablePolymarketPriceHistoryClient:
         )
         coverage = PriceHistoryCoverage(
             token_id=query.token_id,requested_window=requested_window,
-            pages=state["page_count"],point_count=len(page_points),
+            pages=state["page_count"],point_count=len(points),
             first_timestamp=points[0].timestamp,last_timestamp=points[-1].timestamp,
             terminal_cursor_reached=True,
             response_hashes=tuple(p["response_sha256"] for p in pages),
