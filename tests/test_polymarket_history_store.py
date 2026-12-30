@@ -77,6 +77,7 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
         malformed = (
             {"timestamp": True},
             {"timestamp": 100.0},
+            {"timestamp": "not-an-epoch"},
             {"timestamp": 0},
             {"resolution_seconds": True},
             {"resolution_seconds": 0},
