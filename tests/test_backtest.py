@@ -200,15 +200,28 @@ class DeterministicBacktestTests(unittest.TestCase):
             resolutions=[resolution(2, available_day=4)],
         )
         day_three = next(c for c in strategy.contexts if c.decision_at == dt(3))
-        # The resolution event occurred on day 2, but its record is not
-        # available until day 4. Hiding this day-3 mark would leak future
-        # resolution knowledge through missing strategy-visible data.
+        # Resolution status remains hidden until day 4. The last valid
+        # pre-resolution mark stays visible, but the post-resolution 0.9 mark
+        # is excluded because it can encode the terminal outcome.
         self.assertIn("yes", day_three.latest_by_token)
-        self.assertEqual(day_three.latest_by_token["yes"].price, D("0.9"))
-        self.assertIn(observation(3, "0.9"), day_three.observations)
+        self.assertEqual(day_three.latest_by_token["yes"].price, D("0.5"))
+        self.assertNotIn(observation(3, "0.9"), day_three.observations)
         self.assertEqual(day_three.positions, {"yes": D("1")})
         self.assertEqual(result.fills[0].side, "buy")
         self.assertEqual(result.unfilled_orders[0]["reason"], "market_resolved")
+        self.assertEqual(result.settled_inventory, {"yes": D("1")})
+        self.assertTrue(result.accounting_reconciled)
+
+    def test_post_resolution_observation_alone_does_not_trigger_strategy_decision(self):
+        strategy = FixedTarget({"yes": D("1")})
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1, "0.5"), observation(3, "0.9")],
+            strategy=strategy,
+            config=config(slippage_rate=D("0")),
+            resolutions=[resolution(2, available_day=4)],
+        )
+        self.assertEqual([context.decision_at for context in strategy.contexts], [dt(1)])
         self.assertEqual(result.settled_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
 
