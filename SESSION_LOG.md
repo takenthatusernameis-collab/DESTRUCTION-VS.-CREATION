@@ -2269,3 +2269,11 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 4. Add executable orchestration/failure-injection coverage for scan failure with successful primary upload, audit failure, audit-report upload failure, and runner/job cancellation after primary preservation. Static YAML assertions alone must not be described as runtime simulation.
 5. Re-run focused and full Foundation tests and require exact-head CI. Re-fetch the exact commit, changed paths and files.
 6. Independently audit a materialized snapshot against all eight partitions, page/cursor/receipt/rejection provenance, typed identity, conflicts/orphans, SQLite integrity/FKs, and both completion flags. Keep catalogue acceptance NOT_ESTABLISHED until every gate passes.
+
+
+## 2026-12-30 02:20 UTC — exact Gamma scan and snapshot log evidence
+
+- Re-read the full job log for run [#52611515281](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52611515281), job `162802680525`. The scan error was Gamma HTTP **500 Internal Server Error** via CloudFront, with response `{"type":"internal error","error":"internal server error"}`; this was not a connection reset.
+- Snapshot log: `integrity_check=["ok"]`; `foreign_key_violation_count=0`; `snapshot_bytes=13367242752`; SHA-256 `d7b603366a1733b9407c98cfae1f7453a162a65f5847bd660ad6c7bc90e9725d`; `catalogue_acceptance="not_assessed"`.
+- The previously recorded artifact metadata and telemetry remain unchanged. The primary uploaded ZIP digest is distinct from the SQLite snapshot digest; neither one is locally verified because artifact download returned opaque UNKNOWN. The audit was cancelled after the runner shutdown signal; the exact platform reason is not established.
+- This entry corrects and supplements the earlier generic scan-failure description without rewriting history. Catalogue acceptance remains NOT_ESTABLISHED.
