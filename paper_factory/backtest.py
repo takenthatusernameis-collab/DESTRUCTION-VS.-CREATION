@@ -197,7 +197,44 @@ class BacktestResult:
                 raise BacktestError(f"{field} must contain string keys and finite Decimal values")
             return MappingProxyType(snapshot)
 
-        object.__setattr__(self, "fills", tuple(self.fills))
+        try:
+            supplied_fills = tuple(self.fills)
+        except TypeError as exc:
+            raise BacktestError("fills must be an iterable of BacktestFill values") from exc
+        fill_snapshots = []
+        for fill in supplied_fills:
+            if type(fill) is not BacktestFill:
+                raise BacktestError("fills must contain only BacktestFill values")
+            try:
+                timestamp = fill.timestamp
+                market_id = fill.market_id
+                token_id = fill.token_id
+                side = fill.side
+                quantity = fill.quantity
+                price = fill.price
+                fee = fill.fee
+                slippage_cost = fill.slippage_cost
+                notional = fill.notional
+                realized_pnl = fill.realized_pnl
+                execution_basis = fill.execution_basis
+            except AttributeError as exc:
+                raise BacktestError("fill fields do not satisfy the immutable result schema") from exc
+            if (not isinstance(timestamp, datetime) or timestamp.tzinfo is None
+                    or timestamp.utcoffset() is None):
+                raise BacktestError("fill timestamp must be timezone-aware")
+            if any(type(value) is not str or not value.strip()
+                   for value in (market_id, token_id, side, execution_basis)):
+                raise BacktestError("fill identity and classification fields must be non-empty strings")
+            if any(not isinstance(value, Decimal) or not value.is_finite()
+                   for value in (quantity, price, fee, slippage_cost, notional, realized_pnl)):
+                raise BacktestError("fill numeric fields must be finite Decimals")
+            fill_snapshots.append(BacktestFill(
+                timestamp=timestamp, market_id=market_id, token_id=token_id,
+                side=side, quantity=quantity, price=price, fee=fee,
+                slippage_cost=slippage_cost, notional=notional,
+                realized_pnl=realized_pnl, execution_basis=execution_basis,
+            ))
+        object.__setattr__(self, "fills", tuple(fill_snapshots))
         object.__setattr__(self, "equity_curve", tuple(tuple(point) for point in self.equity_curve))
         object.__setattr__(self, "unresolved_inventory",
                            freeze_decimal_mapping(self.unresolved_inventory, "unresolved_inventory"))
