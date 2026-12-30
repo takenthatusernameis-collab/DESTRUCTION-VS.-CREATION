@@ -11,7 +11,7 @@ import json
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from .polymarket_history import PriceHistoryCoverage, PriceHistoryPoint
