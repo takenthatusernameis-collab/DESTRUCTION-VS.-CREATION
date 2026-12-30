@@ -654,6 +654,23 @@ class DeterministicBacktestTests(unittest.TestCase):
                 with self.assertRaises(BacktestError):
                     replace(valid, **changes)
 
+    def test_sell_fill_realized_pnl_cannot_exceed_binary_payoff_bounds(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        valid_sell = replace(
+            result.fills[0], side="sell", execution_basis="bid_depth",
+            realized_pnl=D("0"),
+        )
+        for impossible_pnl in (D("10.0001"), D("-10.0001")):
+            with self.subTest(realized_pnl=impossible_pnl):
+                with self.assertRaisesRegex(BacktestError, "binary per-token payoff bounds"):
+                    replace(valid_sell, realized_pnl=impossible_pnl)
+
     def test_backtest_result_revalidates_mutated_fill_semantics(self):
         result = run_backtest(
             manifest=manifest(),
