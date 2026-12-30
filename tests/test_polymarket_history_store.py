@@ -177,6 +177,35 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
         with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
             self.store.load_manifest(dataset_id)
 
+    def test_load_manifest_rejects_missing_required_coverage_metadata(self):
+        dataset_id = self.store.save(self.points, self.coverage)
+        with self.store._connect() as db:
+            row = db.execute(
+                "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
+                (dataset_id,),
+            ).fetchone()
+            manifest = json.loads(row["manifest_json"])
+            del manifest["requested_window"]
+            manifest_json = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+            replacement_id = __import__("hashlib").sha256(
+                manifest_json.encode("utf-8")
+            ).hexdigest()
+            db.execute("PRAGMA defer_foreign_keys = ON")
+            db.execute("BEGIN")
+            db.execute(
+                "UPDATE price_observations SET dataset_id=? WHERE dataset_id=?",
+                (replacement_id, dataset_id),
+            )
+            db.execute(
+                "UPDATE price_datasets SET dataset_id=?, manifest_json=? WHERE dataset_id=?",
+                (replacement_id, manifest_json, dataset_id),
+            )
+            db.execute("COMMIT")
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.load_manifest(replacement_id)
+        with self.assertRaisesRegex(PriceHistoryStoreError, "semantic integrity"):
+            self.store.integrity_check()
+
     def test_restart_reopens_durable_database(self):
         dataset_id = self.store.save(self.points, self.coverage)
         reopened = PriceHistoryDatasetStore(self.path)
