@@ -2344,3 +2344,12 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 2. Re-run focused and full Foundation CI on the exact final PR head, independently inspect its logs, and red-team the workflow's `always()` behavior and artifact isolation.
 3. Before any merge that can trigger Gamma ingestion, repeat the complete paginated Actions inventory, reconcile all run IDs and confirm no equivalent Gamma run is queued or active. Keep the existing protected workflow controls unchanged.
 4. Keep issue #11 open and catalogue acceptance NOT_ESTABLISHED until an immutable snapshot is materialized and independently passes every eight-partition/provenance/identity/reconciliation/integrity criterion.
+
+
+## 2026-12-30 02:42 UTC — correction: preserve authorized Gamma timeout controls
+
+- Red-team review found the separate audit job had acquired a custom `timeout-minutes: 60` setting. The governing `MASTER_PROMPT.md` requires preserving timeout caps unless explicitly authorized; the user's link-only execution instruction does not authorize adding a new workflow timeout cap.
+- Removed the audit-job-specific timeout. The existing 350-minute scan and 355-minute ingest-job caps remain unchanged. The separate audit job retains the platform runner's default execution bound; no new custom timeout is introduced.
+- Exact Foundation run [#52645862245](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52645862245) on head `a70cdadca0c3ad5466890befb52baa27f0c162a56fa2b8c79f2e6eef04a13494` compiled successfully but failed two workflow assertions because the workflow contained the unauthorized 60-minute timeout while tests correctly expected no additional custom timeout. **391 tests ran; 2 failed.** The deterministic orchestration module's tests and audit CLI tests completed successfully in that run.
+- Corrective workflow change is now aligned with the existing no-new-timeout assertions. Exact-head Foundation CI must be rerun before claiming the branch is green.
+- Do not merge until the current PR head is independently verified, exact-head CI passes, and a complete authorized repository-wide Actions inventory proves no Gamma ingestion run is active/queued. Catalogue acceptance remains NOT_ESTABLISHED.
