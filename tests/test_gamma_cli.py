@@ -91,6 +91,103 @@ class GammaCliTests(unittest.TestCase):
             self.assertTrue(report.exists())
             self.assertEqual(json.loads(report.read_text())["access"], "public-read-only")
 
+    def test_summary_only_mode_writes_eight_partition_checkpoint_report(self):
+        from paper_factory.gamma_cli import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "runtime" / "gamma.sqlite"
+            progress = Path(tmp) / "runtime" / "progress.json"
+            from paper_factory.gamma_store import GammaDiscoveryStore
+            GammaDiscoveryStore(database)  # Existing initialized source DB.
+            result = main([
+                "--database", str(database),
+                "--progress-report", str(progress),
+                "--summary-only",
+            ])
+            self.assertEqual(result, 0)
+            summary = json.loads(progress.read_text(encoding="utf-8"))
+            self.assertEqual(summary["partition_count"], 8)
+            self.assertEqual(summary["present_partition_count"], 0)
+            self.assertEqual(summary["started_partition_count"], 0)
+            self.assertEqual(summary["invalid_checkpoint_count"], 0)
+            self.assertEqual(summary["checkpoint_complete_partition_count"], 0)
+            self.assertFalse(summary["checkpoint_claimed_ingestion_complete"])
+            self.assertFalse(summary["ingestion_complete_verified"])
+            self.assertFalse(summary["conflict_free_complete"])
+            self.assertFalse(summary["catalogue_acceptance_verified"])
+            self.assertTrue(all(item["status"] == "not_started"
+                                for item in summary["partitions"]))
+
+    def test_summary_existing_database_uses_read_only_connection(self):
+        from paper_factory.gamma_cli import write_progress_summary
+        from paper_factory.gamma_store import GammaDiscoveryStore
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "catalogue.sqlite"
+            progress = Path(tmp) / "progress.json"
+            GammaDiscoveryStore(database)  # initialize the real schema
+            before = database.stat().st_mtime_ns
+            summary = write_progress_summary(database, progress)
+            after = database.stat().st_mtime_ns
+
+            self.assertTrue(summary["database_available"])
+            self.assertEqual(before, after)
+            self.assertTrue(database.is_file())
+            self.assertTrue(progress.is_file())
+
+    def test_summary_only_missing_database_fails_without_creating_source_or_report(self):
+        from paper_factory.gamma_cli import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "missing" / "gamma.sqlite"
+            progress = Path(tmp) / "progress.json"
+            result = main([
+                "--database", str(database), "--progress-report", str(progress),
+                "--summary-only",
+            ])
+            self.assertEqual(result, 1)
+            self.assertFalse(database.exists())
+            self.assertFalse(database.parent.exists())
+            self.assertFalse(progress.exists())
+
+    def test_summary_only_corrupt_database_fails_without_modifying_it(self):
+        from paper_factory.gamma_cli import main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            corrupt_bytes = b"not a sqlite database\\x00\\xff"
+            database.write_bytes(corrupt_bytes)
+            progress = Path(tmp) / "progress.json"
+            result = main([
+                "--database", str(database), "--progress-report", str(progress),
+                "--summary-only",
+            ])
+            self.assertEqual(result, 1)
+            self.assertEqual(database.read_bytes(), corrupt_bytes)
+            self.assertFalse(progress.exists())
+
+
+    def test_summary_existing_database_is_opened_with_sqlite_read_only_mode(self):
+        from paper_factory.gamma_cli import write_progress_summary
+        from paper_factory.gamma_store import GammaDiscoveryStore
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "catalogue.sqlite"
+            progress = Path(tmp) / "progress.json"
+            GammaDiscoveryStore(database)
+            before = database.stat().st_mtime_ns
+
+            summary = write_progress_summary(database, progress)
+            after = database.stat().st_mtime_ns
+            self.assertEqual(before, after)
+            self.assertEqual(summary["partition_count"], 8)
+            self.assertFalse(summary["catalogue_acceptance_verified"])
+
+            read_only_store = GammaDiscoveryStore(database, read_only=True)
+            with read_only_store._connect() as connection:
+                with self.assertRaises(sqlite3.OperationalError):
+                    connection.execute("CREATE TABLE forbidden_write (id INTEGER)")
 
 if __name__ == "__main__":
     unittest.main()
