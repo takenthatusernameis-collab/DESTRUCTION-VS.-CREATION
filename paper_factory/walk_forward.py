@@ -650,7 +650,8 @@ class ImmutableExperimentStore:
             "accounting_reconciled",
             "max_drawdown", "turnover", "total_fees", "total_slippage_cost",
             "maximum_exposure", "average_exposure", "fills", "equity_curve",
-            "unresolved_inventory", "settled_inventory", "unfilled_orders",
+            "unresolved_inventory", "settled_inventory", "settlement_cash",
+            "settlement_realized_pnl", "unfilled_orders",
             "execution_classification", "provenance", "assumptions",
         }
         if not isinstance(payload, dict) or set(payload) != expected or payload.get("schema_version") != 1:
@@ -741,6 +742,8 @@ class ImmutableExperimentStore:
                 fills=tuple(fills), equity_curve=tuple(curve),
                 unresolved_inventory=decimal_mapping(payload["unresolved_inventory"], "unresolved_inventory"),
                 settled_inventory=decimal_mapping(payload["settled_inventory"], "settled_inventory"),
+                settlement_cash=decimal_field(payload["settlement_cash"], "settlement_cash"),
+                settlement_realized_pnl=decimal_field(payload["settlement_realized_pnl"], "settlement_realized_pnl"),
                 unfilled_orders=string_mappings(payload["unfilled_orders"], "unfilled_orders"),
                 execution_classification=payload["execution_classification"],
                 provenance=string_mappings(payload["provenance"], "provenance"),
