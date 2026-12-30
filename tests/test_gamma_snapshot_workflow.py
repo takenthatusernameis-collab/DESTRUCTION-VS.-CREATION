@@ -104,6 +104,23 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", audit[audit.index("Preserve independent Gamma audit report"):])
         self.assertNotIn("gamma_audit", ingest)
 
+    def test_progress_summary_runs_before_cache_and_primary_artifact_export(self):
+        _, ingest, _ = self._workflow_sections()
+        summary_at = ingest.index("name: Write durable checkpoint progress summary")
+        cache_at = ingest.index("name: Save latest durable Gamma checkpoint")
+        upload_at = ingest.index("name: Preserve SQLite checkpoints and completed report")
+        self.assertLess(summary_at, cache_at)
+        self.assertLess(cache_at, upload_at)
+
+        summary_step = ingest[summary_at:cache_at]
+        self.assertIn("if: always()", summary_step)
+        self.assertIn("python -m paper_factory.gamma_cli", summary_step)
+        self.assertIn("--progress-report runtime/polymarket-gamma-progress.json", summary_step)
+        self.assertIn("--summary-only", summary_step)
+
+        upload_step = ingest[upload_at:]
+        self.assertIn("runtime/polymarket-gamma-progress.json", upload_step)
+
     def test_schedule_concurrency_permissions_and_existing_time_caps_remain_unchanged(self):
         workflow, _, audit = self._workflow_sections()
         self.assertIn('cron: "17 3 * * *"', workflow)
