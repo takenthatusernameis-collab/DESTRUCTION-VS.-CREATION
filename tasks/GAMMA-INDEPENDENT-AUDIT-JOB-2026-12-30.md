@@ -20,7 +20,7 @@ Move audit execution to a separately bounded GitHub Actions job on a fresh runne
 - Expose `steps.artifact_upload.outputs.artifact-id` as `jobs.ingest.outputs.primary_artifact_id`.
 - Add a separate `audit` job with `needs: ingest` and `if: always() && needs.ingest.outputs.primary_artifact_id != ''`. The gate must not depend on scan success: a failed/cancelled scan can still have a valid primary snapshot artifact.
 - Give the follow-on job a separate explicit 60-minute timeout. Keep the existing ingest 355-minute and scan 350-minute caps unchanged.
-- Download the exact same-run primary artifact by its run/attempt-specific name, into a separate path. Run `paper_factory.gamma_audit` against only the downloaded standalone SQLite snapshot and matching manifest. Do not use the mutable scan database or cache as audit input.
+- Download the exact primary artifact by the artifact ID emitted from the ingest job, into a separate path. The download action defaults to the current repository and current workflow run; do not resolve a different artifact by name. Run `paper_factory.gamma_audit` against only the downloaded standalone SQLite snapshot and matching manifest. Do not use the mutable scan database or cache as audit input.
 - Upload the independent audit report under a distinct artifact name with `if: always()` and a missing-file warning policy. Preserve the primary artifact regardless of audit or report-upload failure.
 - Keep the existing cron, triggers, concurrency group, cancel-in-progress setting, permissions, runner, cache keys, response ceiling and primary artifact contents unchanged.
 
