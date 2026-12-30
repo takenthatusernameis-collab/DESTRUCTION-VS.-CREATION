@@ -496,7 +496,30 @@ class WalkForwardTests(unittest.TestCase):
                     "UPDATE experiments SET result_json=? WHERE experiment_id=?",
                     (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
                 )
-            with self.assertRaisesRegex(WalkForwardError, "does not reconcile"):
+            with self.assertRaisesRegex(WalkForwardError, "accounting invariants"):
+                store.load(p.experiment_id)
+            self.assertFalse(store.integrity_check())
+
+    def test_store_load_rejects_tampered_nested_backtest_drawdown(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            store.save(p, result)
+            with store._connect() as db:
+                payload = json.loads(db.execute(
+                    "SELECT result_json FROM experiments WHERE experiment_id=?",
+                    (p.experiment_id,),
+                ).fetchone()[0])
+                payload["folds"][0]["backtest"]["max_drawdown"] = "0.5"
+                db.execute(
+                    "UPDATE experiments SET result_json=? WHERE experiment_id=?",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                )
+            with self.assertRaisesRegex(WalkForwardError, "drawdown"):
                 store.load(p.experiment_id)
             self.assertFalse(store.integrity_check())
 
