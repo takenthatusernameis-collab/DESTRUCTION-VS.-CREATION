@@ -486,6 +486,23 @@ class DeterministicBacktestTests(unittest.TestCase):
         run_backtest(manifest=manifest(), observations=rows, strategy=strategy, config=config())
         self.assertEqual([r.token_id for r in strategy.contexts[0].observations], ["a", "z"])
 
+    def test_result_rejects_token_identity_reused_across_markets(self):
+        strategy = FixedTarget(
+            lambda context: {"yes": D("5")} if context.decision_at == dt(1) else {"yes": D("0")}
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2)],
+            strategy=strategy,
+            config=config(slippage_rate=D("0")),
+        )
+        self.assertEqual([fill.side for fill in result.fills], ["buy", "sell"])
+        corrupted_sell = replace(result.fills[1], market_id="different-market")
+        with self.assertRaisesRegex(
+            BacktestError, "fill token_id is reused across different markets"
+        ):
+            replace(result, fills=(result.fills[0], corrupted_sell))
+
     def test_cash_shorting_and_price_identity_fail_closed(self):
         with self.assertRaisesRegex(BacktestError, "exceeds available cash"):
             run_backtest(
