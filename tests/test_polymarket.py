@@ -115,10 +115,12 @@ class IdentityTests(unittest.TestCase):
 
 
 class KeysetTests(unittest.TestCase):
-    def adapter(self, pages, page_size=2):
+    def adapter(self, pages, page_size=2, progress_callback=None):
         client = FakeGammaClient(pages)
         now = lambda: datetime(2026, 12, 23, tzinfo=timezone.utc)
-        return client, GammaDiscoveryAdapter(client, page_size=page_size, clock=now)
+        return client, GammaDiscoveryAdapter(
+            client, page_size=page_size, clock=now, progress_callback=progress_callback,
+        )
 
     def test_cursor_pagination_emits_provenance_and_completion(self):
         pages = {
@@ -183,15 +185,23 @@ class KeysetTests(unittest.TestCase):
                 }
 
         client = SizeLimitedClient()
-        adapter = GammaDiscoveryAdapter(client, page_size=100)
+        progress_events = []
+        adapter = GammaDiscoveryAdapter(
+            client, page_size=100, progress_callback=progress_events.append,
+        )
         checkpoint_updates = []
+        saved_pages = []
         pages = list(adapter.iter_keyset(
-            "events", "v1", closed=False, on_checkpoint=checkpoint_updates.append
+            "events", "v1", closed=False, on_checkpoint=checkpoint_updates.append,
+            on_page=saved_pages.append,
         ))
 
         self.assertEqual([call["limit"] for call in client.calls], [100, 50, 25, 25])
         self.assertEqual(client.calls[3]["after_cursor"], "cursor-1")
         self.assertEqual([page.receipt.request_limit for page in pages], [25, 25])
+        self.assertEqual(pages[0].receipt.request_attempts, (100, 50, 25))
+        self.assertEqual(pages[0].receipt.size_limit_failures, 2)
+        self.assertEqual(pages[1].receipt.request_attempts, (25,))
         self.assertEqual([page.checkpoint.page_size for page in pages], [100, 100])
         self.assertEqual(
             [item.effective_page_size for item in checkpoint_updates], [50, 25]
@@ -202,6 +212,18 @@ class KeysetTests(unittest.TestCase):
         )
         self.assertEqual([page.checkpoint.pages_completed for page in pages], [1, 2])
         self.assertTrue(pages[-1].checkpoint.complete)
+        page_events = [event for event in progress_events if event["event"] == "page_processed"]
+        self.assertEqual(len(page_events), 2)
+        self.assertEqual(page_events[0]["request_attempts"], [100, 50, 25])
+        self.assertEqual(page_events[0]["size_limit_failures"], 2)
+        self.assertTrue(page_events[0]["page_callback_completed"])
+        self.assertEqual(len(saved_pages), 2)
+        self.assertEqual(page_events[0]["response_items"], 1)
+        self.assertEqual(page_events[0]["cumulative_unique_records"], 1)
+        self.assertEqual(
+            [event["event"] for event in progress_events if event["event"].startswith("partition_")],
+            ["partition_start", "partition_complete"],
+        )
 
     def test_legacy_checkpoints_default_effective_limit_to_scan_page_size(self):
         current = GammaCheckpoint("events", "v1", False, 100)
@@ -273,8 +295,16 @@ class KeysetTests(unittest.TestCase):
             ],
             "next_cursor": None,
         }}
-        _, adapter = self.adapter(pages)
-        page = next(adapter.iter_keyset("events", "v1", closed=False))
+        progress_events = []
+        _, adapter = self.adapter(pages, progress_callback=progress_events.append)
+        pages_scanned = list(adapter.iter_keyset("events", "v1", closed=False))
+        page = pages_scanned[0]
+        page_processed = next(event for event in progress_events if event["event"] == "page_processed")
+        partition_complete = next(event for event in progress_events if event["event"] == "partition_complete")
+        for event in (page_processed, partition_complete):
+            self.assertTrue(event["checkpoint_complete"])
+            self.assertFalse(event["complete"])
+            self.assertTrue(event["complete_with_rejections"])
         self.assertEqual(len(page.records), 1)
         self.assertEqual(len(page.rejected_records), 2)
         self.assertEqual(page.receipt.item_count, 3)
@@ -287,6 +317,41 @@ class KeysetTests(unittest.TestCase):
         self.assertEqual(json.loads(page.rejected_records[0].raw_json)["id"], "")
         restored = GammaCheckpoint.from_json(page.checkpoint.to_json())
         self.assertEqual(restored.rejected_records, 2)
+
+    def test_skipped_terminal_checkpoint_distinguishes_rejections_from_completion(self):
+        for rejected, expected_complete, expected_with_rejections in (
+            (0, True, False),
+            (2, False, True),
+        ):
+            with self.subTest(rejected=rejected):
+                events = []
+                _, adapter = self.adapter({}, progress_callback=events.append)
+                checkpoint = GammaCheckpoint(
+                    collection="events",
+                    protocol_version="v1",
+                    closed=False,
+                    page_size=2,
+                    pages_completed=1,
+                    page_hashes=("a" * 64,),
+                    complete=True,
+                    rejected_records=rejected,
+                    effective_page_size=2,
+                )
+                self.assertEqual(
+                    list(adapter.iter_keyset(
+                        "events", "v1", closed=False, checkpoint=checkpoint
+                    )),
+                    [],
+                )
+                self.assertEqual(len(events), 1)
+                event = events[0]
+                self.assertEqual(event["event"], "partition_skipped_complete")
+                self.assertTrue(event["checkpoint_complete"])
+                self.assertEqual(event["complete"], expected_complete)
+                self.assertEqual(
+                    event["complete_with_rejections"], expected_with_rejections
+                )
+                self.assertEqual(event["rejected"], rejected)
 
     def test_host_route_checkpoint_filter_and_bad_cursor_are_rejected(self):
         client = FakeGammaClient({})
