@@ -723,7 +723,11 @@ class DeterministicBacktestTests(unittest.TestCase):
         with self.assertRaisesRegex(BacktestError, "ending_cash does not reconcile"):
             replace(result, ending_cash=result.ending_cash + D("1"))
         with self.assertRaisesRegex(BacktestError, "realized_pnl does not reconcile"):
-            replace(result, realized_pnl=result.realized_pnl + D("1"))
+            replace(
+                result,
+                realized_pnl=result.realized_pnl + D("1"),
+                unrealized_pnl=result.unrealized_pnl - D("1"),
+            )
 
         settled_result = run_backtest(
             manifest=manifest(),
@@ -746,6 +750,8 @@ class DeterministicBacktestTests(unittest.TestCase):
         with self.assertRaisesRegex(BacktestError, "realized_pnl does not reconcile"):
             replace(
                 settled_result,
+                realized_pnl=settled_result.realized_pnl + D("1"),
+                unrealized_pnl=settled_result.unrealized_pnl - D("1"),
                 settlement_realized_pnl=settled_result.settlement_realized_pnl + D("1"),
             )
 
