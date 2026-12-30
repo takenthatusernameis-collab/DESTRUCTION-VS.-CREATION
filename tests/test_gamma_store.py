@@ -282,72 +282,6 @@ class GammaStoreTests(unittest.TestCase):
                 store.save_page(replace(page, receipt=bad_receipt))
 
 
-class GammaTypedIdentityMigrationTests(unittest.TestCase):
-    def test_legacy_token_rows_migrate_transactionally_to_ctf_kind(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "legacy.sqlite"
-            db = sqlite3.connect(path)
-            db.executescript("""
-                CREATE TABLE gamma_scans(scan_id TEXT PRIMARY KEY, collection TEXT,
-                    protocol_version TEXT, closed INTEGER, page_size INTEGER,
-                    checkpoint_json TEXT, updated_at TEXT);
-                CREATE TABLE gamma_markets(scan_id TEXT, market_id TEXT,
-                    protocol_version TEXT, condition_id TEXT, raw_json TEXT,
-                    raw_sha256 TEXT, PRIMARY KEY(scan_id,market_id));
-                CREATE TABLE gamma_tokens(scan_id TEXT NOT NULL, market_id TEXT NOT NULL,
-                    outcome TEXT NOT NULL, token_id TEXT NOT NULL,
-                    PRIMARY KEY(scan_id,market_id,outcome), UNIQUE(scan_id,token_id));
-                INSERT INTO gamma_markets VALUES('markets:v1:closed=0:limit=2',
-                    'm1','v1','condition','{}','hash');
-                INSERT INTO gamma_tokens VALUES('markets:v1:closed=0:limit=2',
-                    'm1','Yes','legacy-token');
-            """)
-            db.commit()
-            db.close()
-            GammaDiscoveryStore(path)
-            with sqlite3.connect(path) as migrated:
-                columns = {row[1] for row in migrated.execute("PRAGMA table_info(gamma_tokens)")}
-                row = migrated.execute("""SELECT identifier_kind,identifier_value,token_id
-                    FROM gamma_tokens WHERE market_id='m1'""").fetchone()
-            self.assertIn("identifier_kind", columns)
-            self.assertEqual(row, ("ctf_token_id", "legacy-token", "legacy-token"))
-
-
-    def test_legacy_migration_failure_rolls_back_table_rebuild(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "legacy-invalid.sqlite"
-            db = sqlite3.connect(path)
-            db.execute("PRAGMA foreign_keys = ON")
-            db.executescript("""
-                CREATE TABLE gamma_scans(scan_id TEXT PRIMARY KEY, collection TEXT,
-                    protocol_version TEXT, closed INTEGER, page_size INTEGER,
-                    checkpoint_json TEXT, updated_at TEXT);
-                CREATE TABLE gamma_markets(scan_id TEXT, market_id TEXT,
-                    protocol_version TEXT, condition_id TEXT, raw_json TEXT,
-                    raw_sha256 TEXT, PRIMARY KEY(scan_id,market_id));
-                CREATE TABLE gamma_tokens(scan_id TEXT NOT NULL, market_id TEXT NOT NULL,
-                    outcome TEXT NOT NULL, token_id TEXT NOT NULL,
-                    PRIMARY KEY(scan_id,market_id,outcome), UNIQUE(scan_id,token_id));
-                INSERT INTO gamma_tokens VALUES('missing-scan','missing-market','Yes','orphan-token');
-            """)
-            db.commit()
-            db.close()
-
-            with self.assertRaises(sqlite3.IntegrityError):
-                GammaDiscoveryStore(path)
-
-            with sqlite3.connect(path) as after:
-                columns = {row[1] for row in after.execute("PRAGMA table_info(gamma_tokens)")}
-                row = after.execute("SELECT scan_id,market_id,outcome,token_id FROM gamma_tokens").fetchone()
-                legacy_table = after.execute(
-                    "SELECT name FROM sqlite_master WHERE type='table' AND name='gamma_tokens_legacy'"
-                ).fetchone()
-                integrity = after.execute("PRAGMA integrity_check").fetchone()[0]
-            self.assertNotIn("identifier_kind", columns)
-            self.assertEqual(row, ("missing-scan", "missing-market", "Yes", "orphan-token"))
-            self.assertIsNone(legacy_table)
-            self.assertEqual(integrity, "ok")
-
     def test_compact_checkpoint_head_is_persisted_and_reconstructed(self):
         page = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {
@@ -469,6 +403,74 @@ class GammaTypedIdentityMigrationTests(unittest.TestCase):
                 db.close()
             with self.assertRaisesRegex(GammaStoreError, "effective page size"):
                 store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+
+
+class GammaTypedIdentityMigrationTests(unittest.TestCase):
+    def test_legacy_token_rows_migrate_transactionally_to_ctf_kind(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.sqlite"
+            db = sqlite3.connect(path)
+            db.executescript("""
+                CREATE TABLE gamma_scans(scan_id TEXT PRIMARY KEY, collection TEXT,
+                    protocol_version TEXT, closed INTEGER, page_size INTEGER,
+                    checkpoint_json TEXT, updated_at TEXT);
+                CREATE TABLE gamma_markets(scan_id TEXT, market_id TEXT,
+                    protocol_version TEXT, condition_id TEXT, raw_json TEXT,
+                    raw_sha256 TEXT, PRIMARY KEY(scan_id,market_id));
+                CREATE TABLE gamma_tokens(scan_id TEXT NOT NULL, market_id TEXT NOT NULL,
+                    outcome TEXT NOT NULL, token_id TEXT NOT NULL,
+                    PRIMARY KEY(scan_id,market_id,outcome), UNIQUE(scan_id,token_id));
+                INSERT INTO gamma_markets VALUES('markets:v1:closed=0:limit=2',
+                    'm1','v1','condition','{}','hash');
+                INSERT INTO gamma_tokens VALUES('markets:v1:closed=0:limit=2',
+                    'm1','Yes','legacy-token');
+            """)
+            db.commit()
+            db.close()
+            GammaDiscoveryStore(path)
+            with sqlite3.connect(path) as migrated:
+                columns = {row[1] for row in migrated.execute("PRAGMA table_info(gamma_tokens)")}
+                row = migrated.execute("""SELECT identifier_kind,identifier_value,token_id
+                    FROM gamma_tokens WHERE market_id='m1'""").fetchone()
+            self.assertIn("identifier_kind", columns)
+            self.assertEqual(row, ("ctf_token_id", "legacy-token", "legacy-token"))
+
+
+    def test_legacy_migration_failure_rolls_back_table_rebuild(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy-invalid.sqlite"
+            db = sqlite3.connect(path)
+            db.execute("PRAGMA foreign_keys = ON")
+            db.executescript("""
+                CREATE TABLE gamma_scans(scan_id TEXT PRIMARY KEY, collection TEXT,
+                    protocol_version TEXT, closed INTEGER, page_size INTEGER,
+                    checkpoint_json TEXT, updated_at TEXT);
+                CREATE TABLE gamma_markets(scan_id TEXT, market_id TEXT,
+                    protocol_version TEXT, condition_id TEXT, raw_json TEXT,
+                    raw_sha256 TEXT, PRIMARY KEY(scan_id,market_id));
+                CREATE TABLE gamma_tokens(scan_id TEXT NOT NULL, market_id TEXT NOT NULL,
+                    outcome TEXT NOT NULL, token_id TEXT NOT NULL,
+                    PRIMARY KEY(scan_id,market_id,outcome), UNIQUE(scan_id,token_id));
+                INSERT INTO gamma_tokens VALUES('missing-scan','missing-market','Yes','orphan-token');
+            """)
+            db.commit()
+            db.close()
+
+            with self.assertRaises(sqlite3.IntegrityError):
+                GammaDiscoveryStore(path)
+
+            with sqlite3.connect(path) as after:
+                columns = {row[1] for row in after.execute("PRAGMA table_info(gamma_tokens)")}
+                row = after.execute("SELECT scan_id,market_id,outcome,token_id FROM gamma_tokens").fetchone()
+                legacy_table = after.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name='gamma_tokens_legacy'"
+                ).fetchone()
+                integrity = after.execute("PRAGMA integrity_check").fetchone()[0]
+            self.assertNotIn("identifier_kind", columns)
+            self.assertEqual(row, ("missing-scan", "missing-market", "Yes", "orphan-token"))
+            self.assertIsNone(legacy_table)
+            self.assertEqual(integrity, "ok")
+
 
 if __name__ == "__main__":
     unittest.main()
