@@ -275,9 +275,17 @@ def run_backtest(
             raise BacktestError("token_id is reused across different markets")
 
     quote_rows = tuple(quotes)
+    quote_snapshots: dict[tuple[str, datetime], tuple[Decimal, Decimal, Decimal, Decimal]] = {}
     for quote in quote_rows:
         if quote.token_id not in token_identity or token_identity[quote.token_id] != quote.market_id:
             raise BacktestError("execution quote has an unknown or conflicting token identity")
+        event_key = (quote.token_id, quote.observed_at)
+        snapshot = (quote.bid, quote.ask, quote.bid_size, quote.ask_size)
+        previous = quote_snapshots.setdefault(event_key, snapshot)
+        if previous != snapshot:
+            raise BacktestError(
+                "conflicting execution quotes share token_id and observed_at"
+            )
     quote_rows = tuple(sorted(
         quote_rows,
         key=lambda q: (q.token_id, q.observed_at, q.available_at, q.source_hash),
