@@ -317,7 +317,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             quotes=[at_boundary],
         )
         self.assertEqual(result.fills[0].price, D("0.52"))
-        self.assertEqual(result.fills[0].timestamp, embargo_end)
+        self.assertEqual(result.fills[0].timestamp, dt(2))
         self.assertTrue(result.accounting_reconciled)
 
     def test_observations_unavailable_after_oos_end_are_rejected(self):
