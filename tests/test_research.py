@@ -89,6 +89,18 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, "must not be empty"):
             ResearchSplit(training=[obs(1)], out_of_sample=[])
 
+    def test_direct_research_split_rejects_duplicates_within_each_partition(self):
+        cases = (
+            ([obs(1), obs(1)], [obs(5)]),
+            ([obs(1)], [obs(5), obs(5)]),
+        )
+        for training, oos in cases:
+            with self.subTest(training_count=len(training), oos_count=len(oos)):
+                with self.assertRaisesRegex(
+                    ResearchValidationError, "duplicate observations"
+                ):
+                    ResearchSplit(training=training, out_of_sample=oos)
+
     def test_chronological_split_is_disjoint_and_point_in_time(self):
         rows = [obs(1), obs(2), obs(3), obs(5), obs(6), obs(8)]
         split = chronological_split(rows, manifest())
