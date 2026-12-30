@@ -44,11 +44,31 @@ class IdentityTests(unittest.TestCase):
     def test_event_preserves_market_mapping_and_raw_hash(self):
         item = EventIdentity.from_payload({
             "id": "e1", "slug": "event", "title": "Title",
-            "markets": [{"id": "m1"}, {"id": "m2"}],
-        })
+            "markets": [
+                {"id": "m1", "version": "v1"},
+                {"id": "m2", "version": "v1"},
+            ],
+        }, requested_version="v1")
         self.assertEqual(item.market_ids, ("m1", "m2"))
         self.assertEqual(len(item.raw_sha256), 64)
         self.assertEqual(json.loads(item.raw_json)["id"], "e1")
+
+    def test_event_embedded_markets_require_explicit_typed_identity(self):
+        invalid_markets = (
+            {"id": "missing-version"},
+            {"id": "null-version", "version": None},
+            {
+                "id": "partial-outcomes", "version": "v1",
+                "outcomes": {"YES": {"tokenId": "1"}},
+            },
+        )
+        for market in invalid_markets:
+            with self.subTest(market=market):
+                with self.assertRaises(GammaDiscoveryError):
+                    EventIdentity.from_payload(
+                        {"id": "event", "markets": [market]},
+                        requested_version="v1",
+                    )
 
     def test_multi_outcome_market_preserves_each_token(self):
         item = MarketIdentity.from_payload(
@@ -98,6 +118,46 @@ class IdentityTests(unittest.TestCase):
     def test_missing_mapping_is_retained_as_non_complete(self):
         item = MarketIdentity.from_payload({"id": "m", "version": "v1"}, requested_version="v1")
         self.assertFalse(item.token_mapping_complete)
+
+    def test_missing_or_null_market_version_fails_closed(self):
+        for payload in ({"id": "missing-version"}, {"id": "null-version", "version": None}):
+            with self.subTest(payload=payload):
+                with self.assertRaisesRegex(GammaDiscoveryError, "market.version"):
+                    MarketIdentity.from_payload(payload, requested_version="v1")
+
+    def test_named_event_outcomes_require_exact_yes_no_members(self):
+        for outcomes in (
+            {"YES": {"tokenId": "1"}},
+            {"YES": {"tokenId": "1"}, "NO": {"tokenId": "2"}, "MAYBE": {"tokenId": "3"}},
+            {"YES": {"tokenId": "1"}, "Y": {"tokenId": "2"}},
+        ):
+            with self.subTest(outcomes=outcomes):
+                with self.assertRaisesRegex(GammaDiscoveryError, "exactly one YES and one NO"):
+                    MarketIdentity.from_payload(
+                        {"id": "bad-outcomes", "version": "v1", "outcomes": outcomes},
+                        requested_version="v1",
+                    )
+
+    def test_named_event_outcomes_accept_case_insensitive_yes_no_labels(self):
+        item = MarketIdentity.from_payload({
+            "id": "case-insensitive-outcomes", "version": "v1",
+            "outcomes": {"yes": {"tokenId": "101"}, "No": {"tokenId": "102"}},
+        }, requested_version="v1")
+        self.assertEqual(
+            tuple((token.outcome, token.identifier_value) for token in item.outcome_tokens),
+            (("yes", "101"), ("No", "102")),
+        )
+
+    def test_named_event_outcomes_reject_case_colliding_yes_labels(self):
+        with self.assertRaisesRegex(GammaDiscoveryError, "exactly one YES and one NO"):
+            MarketIdentity.from_payload({
+                "id": "case-collision", "version": "v1",
+                "outcomes": {
+                    "YES": {"tokenId": "101"},
+                    "yes": {"tokenId": "102"},
+                    "NO": {"tokenId": "103"},
+                },
+            }, requested_version="v1")
 
     def test_malformed_mapping_lengths_duplicates_and_flags_fail_closed(self):
         with self.assertRaisesRegex(GammaDiscoveryError, "different lengths"):
