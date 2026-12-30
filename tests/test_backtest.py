@@ -886,5 +886,27 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_result_rejects_ambiguous_same_time_fills_for_one_token(self):
+        strategy = FixedTarget(
+            lambda context: {"yes": D("2")} if context.decision_at == dt(1)
+            else {"yes": D("1")}
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1, "0.5"), observation(2, "0.6")],
+            strategy=strategy,
+            config=config(fee_rate=D("0"), slippage_rate=D("0")),
+        )
+        self.assertEqual([fill.side for fill in result.fills], ["buy", "sell"])
+
+        # The two fills are individually valid and FIFO-consistent in tuple
+        # order, but their shared timestamp cannot prove which executed first.
+        ambiguous_sell = replace(
+            result.fills[1], timestamp=result.fills[0].timestamp
+        )
+        with self.assertRaisesRegex(BacktestError, "same token at one timestamp are ambiguous"):
+            replace(result, fills=(result.fills[0], ambiguous_sell))
+
+
 if __name__ == "__main__":
     unittest.main()
