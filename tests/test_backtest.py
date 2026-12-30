@@ -720,6 +720,35 @@ class DeterministicBacktestTests(unittest.TestCase):
                               (dt(1), result.ending_equity)),
             )
 
+        with self.assertRaisesRegex(BacktestError, "ending_cash does not reconcile"):
+            replace(result, ending_cash=result.ending_cash + D("1"))
+        with self.assertRaisesRegex(BacktestError, "realized_pnl does not reconcile"):
+            replace(result, realized_pnl=result.realized_pnl + D("1"))
+
+        settled_result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            resolutions=[resolution(3)],
+        )
+        self.assertEqual(settled_result.settlement_cash, D("10"))
+        self.assertEqual(
+            settled_result.realized_pnl,
+            sum((fill.realized_pnl for fill in settled_result.fills), D("0"))
+            + settled_result.settlement_realized_pnl,
+        )
+        with self.assertRaisesRegex(BacktestError, "ending_cash does not reconcile"):
+            replace(
+                settled_result,
+                settlement_cash=settled_result.settlement_cash + D("1"),
+            )
+        with self.assertRaisesRegex(BacktestError, "realized_pnl does not reconcile"):
+            replace(
+                settled_result,
+                settlement_realized_pnl=settled_result.settlement_realized_pnl + D("1"),
+            )
+
 
     def test_backtest_result_revalidates_mutated_fill_semantics(self):
         result = run_backtest(
