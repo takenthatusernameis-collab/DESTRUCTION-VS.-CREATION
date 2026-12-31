@@ -442,9 +442,12 @@ class GammaStoreTests(unittest.TestCase):
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
             self.assertFalse(restored.compact_storage)
             self.assertFalse(page.checkpoint.compact_storage)
-            self.assertEqual(page.checkpoint.page_hashes, ())
-            self.assertEqual(page.checkpoint.seen_fingerprints, ())
-            self.assertEqual(page.checkpoint.cursor_history, ())
+            self.assertEqual(page.checkpoint.page_hashes, (page.receipt.page_sha256,))
+            self.assertEqual(
+                page.checkpoint.seen_fingerprints,
+                ((page.records[0].market_id, page.records[0].raw_sha256),),
+            )
+            self.assertEqual(page.checkpoint.cursor_history, ("cursor-1",))
             self.assertEqual(restored.pages_completed, page.checkpoint.pages_completed)
             self.assertEqual(restored.records_seen, page.checkpoint.records_seen)
             self.assertEqual(restored.page_hashes, (page.receipt.page_sha256,))

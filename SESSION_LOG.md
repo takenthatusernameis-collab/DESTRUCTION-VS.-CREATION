@@ -5876,3 +5876,11 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Changed paths:** `paper_factory/gamma_store.py`, `tests/test_gamma_store.py`, and this append-only correction. No workflow controls or README acceptance state changed.
 - **Verification:** the previous exact-head run [#53002771382](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53002771382) compiled successfully but failed 4 of 767 tests; its failure analysis is recorded immediately above. The new source hardening and two regressions are committed for a fresh exact-head Foundation run. No local test run is claimed.
 - **Next action:** inspect the new exact-head CI and full diff; address any remaining failure, then independently verify current-main CI and the scanner single-flight inventory before merge. Keep issue #11 open; no scan dispatch or rerun.
+
+
+## 2026-12-31 16:53 UTC — correction: one remaining compact-checkpoint test expectation
+
+- Exact PR-head Foundation run [#53002957584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53002957584) passed compilation and ran **767 tests**, with one remaining failure in `test_compact_checkpoint_head_is_persisted_and_reconstructed`: three assertions still expected the adapter-returned full checkpoint to have empty history arrays. That expectation contradicted the documented explicit-opt-in compatibility contract; only the persisted schema-v4 head is compact, while the adapter's default page checkpoint remains self-contained.
+- Corrected the assertions to verify the full adapter checkpoint's page hash, identity fingerprint and cursor history, while the same test continues to verify the persisted JSON omits all three arrays and reload reconstructs them.
+- The exact-type persistence hardening and two hostile-mutation regressions were included in that run; no source failure was reported. This run is still **failed** because of the one stale assertion set. No test pass is claimed for this head.
+- **Next action:** rerun the full Foundation workflow on the corrected head and inspect its exact result before further changes or merge.
