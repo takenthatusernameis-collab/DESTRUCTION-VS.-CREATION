@@ -1,5 +1,6 @@
 """Regression tests for durable single-flight execution claims."""
 
+from contextlib import closing
 from copy import deepcopy
 import json
 from pathlib import Path
