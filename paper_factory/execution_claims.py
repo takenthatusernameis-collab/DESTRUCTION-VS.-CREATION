@@ -227,6 +227,10 @@ class ExecutionLedger:
                     row["name"]: row
                     for row in connection.execute("PRAGMA table_info(execution_meta)")
                 }
+                metadata_definition = connection.execute(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'execution_meta'"
+                ).fetchone()
                 singleton_column = metadata_info.get("singleton")
                 version_column = metadata_info.get("schema_version")
                 if (
@@ -234,6 +238,13 @@ class ExecutionLedger:
                     or singleton_column is None
                     or singleton_column["type"].upper() != "INTEGER"
                     or singleton_column["pk"] != 1
+                    or metadata_definition is None
+                    or type(metadata_definition["sql"]) is not str
+                    or re.fullmatch(
+                        r"\s*CREATE\s+TABLE\s+execution_meta\s*\(\s*singleton\s+INTEGER\s+PRIMARY\s+KEY\s+CHECK\s*\(\s*singleton\s*=\s*1\s*\)\s*,\s*schema_version\s+INTEGER\s+NOT\s+NULL\s*\)\s*",
+                        metadata_definition["sql"],
+                        re.IGNORECASE,
+                    ) is None
                     or version_column is None
                     or version_column["type"].upper() != "INTEGER"
                     or version_column["notnull"] != 1
