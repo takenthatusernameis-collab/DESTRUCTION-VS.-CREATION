@@ -401,6 +401,17 @@ class ProjectRegistryStore:
             if row is None:
                 if seed_registry is None:
                     raise RegistryNotInitializedError("initial registry seed is required")
+                # Operation receipts are durable evidence of a previously
+                # initialized registry. Re-seeding beside them would create a
+                # new state history while leaving old idempotency keys replayable.
+                prior_operations = connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations"
+                ).fetchone()[0]
+                if prior_operations:
+                    raise RegistryStoreError(
+                        "registry state is missing while operation receipts remain; "
+                        "refusing to reseed"
+                    )
                 payload = canonical_registry_bytes(seed_registry)
                 version = hashlib.sha256(payload).hexdigest()
                 connection.execute(
