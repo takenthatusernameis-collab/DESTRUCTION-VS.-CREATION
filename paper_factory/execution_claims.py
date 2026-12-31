@@ -1128,6 +1128,41 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution recovery event pair is inconsistent"
                 )
+            expired_event = row if event_type == "EXPIRED_FOR_RECOVERY" else paired
+            predecessor_event = connection.execute(
+                "SELECT operation_id FROM execution_events "
+                "WHERE execution_id = ? AND sequence < ? "
+                "ORDER BY sequence DESC LIMIT 1",
+                (previous_execution_id, expired_event["sequence"]),
+            ).fetchone()
+            if predecessor_event is None:
+                raise ExecutionClaimError(
+                    "execution recovery predecessor event receipt is missing"
+                )
+            predecessor_receipt = connection.execute(
+                "SELECT execution_id, result_json FROM execution_operations "
+                "WHERE operation_id = ?",
+                (predecessor_event["operation_id"],),
+            ).fetchone()
+            if (
+                predecessor_receipt is None
+                or predecessor_receipt["execution_id"] != previous_execution_id
+            ):
+                raise ExecutionClaimError(
+                    "execution recovery predecessor receipt is missing or misbound"
+                )
+            predecessor_record = ExecutionLedger._record_from_receipt(
+                predecessor_receipt["result_json"],
+                expected_execution_id=previous_execution_id,
+            )
+            if predecessor_record.status != "ACTIVE":
+                raise ExecutionClaimError(
+                    "execution recovery predecessor receipt is not active"
+                )
+            if result.project_id != predecessor_record.project_id:
+                raise ExecutionClaimError(
+                    "execution recovery receipt does not preserve predecessor project identity"
+                )
             if receipt["execution_id"] != replacement_execution_id:
                 raise ExecutionClaimError(
                     "execution recovery receipt is missing or misbound"
