@@ -127,6 +127,57 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertEqual(claimed.status, "ACTIVE")
         self.assertEqual(original_get(claimed.execution_id).status, "ACTIVE")
 
+    def test_get_rejects_valid_looking_projection_tampering_against_receipt(self):
+        claimed = self.claim()
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                "UPDATE executions SET status='FAILED', completed_at_utc=?, "
+                "evidence_refs_json='[]' WHERE execution_id=?",
+                ("2026-12-27T02:00:01Z", claimed.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        # The modified row remains individually well-formed. It must still be
+        # rejected because no immutable event/receipt records this transition.
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "projection does not match its immutable receipt"
+        ):
+            self.ledger.get(claimed.execution_id)
+
+    def test_transition_rejects_projection_tampering_before_appending_event(self):
+        claimed = self.claim()
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                "UPDATE executions SET lease_expires_at_utc=? WHERE execution_id=?",
+                ("2026-12-27T02:00:20Z", claimed.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "projection does not match its immutable receipt"
+        ):
+            self.ledger.heartbeat(
+                claimed.execution_id, operation_id="tampered-heartbeat",
+                now_utc="2026-12-27T02:00:01Z", lease_seconds=10,
+            )
+        connection = sqlite3.connect(self.database)
+        try:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM execution_events WHERE execution_id=?",
+                    (claimed.execution_id,),
+                ).fetchone()[0],
+                1,
+            )
+        finally:
+            connection.close()
+
     def test_execution_record_rejects_inconsistent_persisted_state(self):
         valid = dict(
             execution_id="execution-1",
@@ -267,7 +318,21 @@ class ExecutionLedgerTests(unittest.TestCase):
             ExecutionClaimError, "execution identity mismatch"
         ):
             self.claim()
-        self.assertEqual(self.ledger.get(claimed.execution_id).status, "ACTIVE")
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "operation receipt execution identity mismatch"
+        ):
+            self.ledger.get(claimed.execution_id)
+        connection = sqlite3.connect(self.database)
+        try:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT status FROM executions WHERE execution_id=?",
+                    (claimed.execution_id,),
+                ).fetchone()[0],
+                "ACTIVE",
+            )
+        finally:
+            connection.close()
 
     def test_operation_receipts_are_immutable(self):
         claimed = self.claim()

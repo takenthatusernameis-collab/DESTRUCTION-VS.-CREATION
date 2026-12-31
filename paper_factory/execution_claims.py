@@ -631,6 +631,7 @@ class ExecutionLedger:
             ).fetchone()
             if row is None:
                 raise KeyError(execution_id)
+            self._validated_current_record(connection, row)
             if row["status"] != self.ACTIVE:
                 raise ClaimTransitionError("only ACTIVE executions may transition")
             now = _timestamp(now_utc, "now_utc")
@@ -691,6 +692,7 @@ class ExecutionLedger:
             ).fetchone()
             if old is None:
                 raise KeyError(execution_id)
+            self._validated_current_record(connection, old)
             if old["status"] != self.ACTIVE:
                 raise ClaimTransitionError("only an ACTIVE execution can be recovered")
             if now < _timestamp(old["lease_expires_at_utc"], "lease_expires_at_utc"):
@@ -761,16 +763,141 @@ class ExecutionLedger:
             connection.close()
         return result_record
 
+    def _validated_current_record(
+        self, connection: sqlite3.Connection, row: sqlite3.Row
+    ) -> ExecutionRecord:
+        """Bind the mutable execution projection to its immutable event/receipt tail."""
+        record = self._record(row)
+        latest = connection.execute(
+            "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+            "FROM execution_events WHERE execution_id = ? ORDER BY sequence DESC LIMIT 1",
+            (record.execution_id,),
+        ).fetchone()
+        if latest is None:
+            raise ExecutionClaimError("execution record has no immutable event history")
+        payload = self._validated_event_payload(latest, record.execution_id)
+        event_type = latest["event_type"]
+        event_time = latest["occurred_at_utc"]
+
+        if event_type == "EXPIRED_FOR_RECOVERY":
+            # Recovery's idempotency receipt belongs to the replacement attempt.
+            # Bind the expired row to its preceding receipt, then verify the paired
+            # RECOVERED event and receipt before accepting this derived terminal state.
+            previous = connection.execute(
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? AND sequence < ? "
+                "ORDER BY sequence DESC LIMIT 1",
+                (record.execution_id, latest["sequence"]),
+            ).fetchone()
+            if previous is None:
+                raise ExecutionClaimError("recovered execution has no prior event receipt")
+            prior_receipt = connection.execute(
+                "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
+                (previous["operation_id"],),
+            ).fetchone()
+            if prior_receipt is None or prior_receipt["execution_id"] != record.execution_id:
+                raise ExecutionClaimError("prior execution event receipt is missing or misbound")
+            prior_record = self._record_from_receipt(
+                prior_receipt["result_json"], expected_execution_id=record.execution_id
+            )
+            if prior_record.status != self.ACTIVE:
+                raise ExecutionClaimError("recovery predecessor receipt is not active")
+            expected_expired = ExecutionRecord(
+                execution_id=prior_record.execution_id,
+                project_id=prior_record.project_id,
+                owner_role=prior_record.owner_role,
+                status="EXPIRED",
+                started_at_utc=prior_record.started_at_utc,
+                lease_expires_at_utc=prior_record.lease_expires_at_utc,
+                last_heartbeat_at_utc=prior_record.last_heartbeat_at_utc,
+                completed_at_utc=event_time,
+                recovered_from_execution_id=prior_record.recovered_from_execution_id,
+                evidence_refs=prior_record.evidence_refs,
+            )
+            if expected_expired != record:
+                raise ExecutionClaimError("expired execution projection does not match its event receipt")
+            replacement_id = payload["recovered_as"]
+            paired = connection.execute(
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? AND operation_id = ? "
+                "AND event_type = 'RECOVERED'",
+                (replacement_id, latest["operation_id"]),
+            ).fetchone()
+            if paired is None or paired["occurred_at_utc"] != event_time:
+                raise ExecutionClaimError("execution recovery event pair is missing or inconsistent")
+            paired_payload = self._validated_event_payload(paired, replacement_id)
+            if paired_payload["recovered_from"] != record.execution_id:
+                raise ExecutionClaimError("execution recovery event pair identity is inconsistent")
+            replacement_receipt = connection.execute(
+                "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
+                (latest["operation_id"],),
+            ).fetchone()
+            if replacement_receipt is None or replacement_receipt["execution_id"] != replacement_id:
+                raise ExecutionClaimError("recovery operation receipt is missing or misbound")
+            replacement_record = self._record_from_receipt(
+                replacement_receipt["result_json"], expected_execution_id=replacement_id
+            )
+            if (
+                replacement_record.status != self.ACTIVE
+                or replacement_record.recovered_from_execution_id != record.execution_id
+                or replacement_record.started_at_utc != event_time
+            ):
+                raise ExecutionClaimError("recovery operation receipt does not match its event")
+            return record
+
+        receipt = connection.execute(
+            "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
+            (latest["operation_id"],),
+        ).fetchone()
+        if receipt is None or receipt["execution_id"] != record.execution_id:
+            raise ExecutionClaimError("latest execution event receipt is missing or misbound")
+        receipt_record = self._record_from_receipt(
+            receipt["result_json"], expected_execution_id=record.execution_id
+        )
+        if receipt_record != record:
+            raise ExecutionClaimError("execution projection does not match its immutable receipt")
+
+        expected_status = {
+            "CLAIMED": "ACTIVE",
+            "HEARTBEAT": "ACTIVE",
+            "RECOVERED": "ACTIVE",
+            "COMPLETED": "COMPLETED",
+            "FAILED": "FAILED",
+            "BLOCKED": "BLOCKED",
+        }.get(event_type)
+        if expected_status is None or record.status != expected_status:
+            raise ExecutionClaimError("execution projection status does not match its latest event")
+        if event_type == "CLAIMED":
+            if (
+                payload["project_id"] != record.project_id
+                or payload["owner_role"] != record.owner_role
+                or record.started_at_utc != event_time
+            ):
+                raise ExecutionClaimError("execution claim event does not match its projection")
+        elif event_type == "HEARTBEAT":
+            if record.last_heartbeat_at_utc != event_time:
+                raise ExecutionClaimError("execution heartbeat event does not match its projection")
+        elif event_type == "RECOVERED":
+            if (
+                payload["recovered_from"] != record.recovered_from_execution_id
+                or record.started_at_utc != event_time
+            ):
+                raise ExecutionClaimError("execution recovery event does not match its projection")
+        elif record.completed_at_utc != event_time:
+            raise ExecutionClaimError("execution terminal event does not match its projection")
+        return record
+
     def get(self, execution_id: str) -> ExecutionRecord:
         _require_text(execution_id, "execution_id", non_empty=True)
         connection = self._connect()
         try:
+            connection.execute("BEGIN")
             row = connection.execute(
                 "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
             ).fetchone()
             if row is None:
                 raise KeyError(execution_id)
-            return self._record(row)
+            return self._validated_current_record(connection, row)
         finally:
             connection.close()
 
@@ -908,6 +1035,9 @@ class ExecutionLedger:
         _require_text(execution_id, "execution_id", non_empty=True)
         connection = self._connect()
         try:
+            # Keep the event list, current projection and receipt-tail check on
+            # one SQLite read snapshot while concurrent writers may commit.
+            connection.execute("BEGIN")
             rows = connection.execute(
                 "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
                 "FROM execution_events WHERE execution_id=? ORDER BY sequence",
@@ -934,6 +1064,12 @@ class ExecutionLedger:
                     "event_type": row["event_type"], "occurred_at_utc": row["occurred_at_utc"],
                     "payload": payload,
                 })
+            current = connection.execute(
+                "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
+            ).fetchone()
+            if current is None:
+                raise KeyError(execution_id)
+            self._validated_current_record(connection, current)
             return result
         finally:
             connection.close()
