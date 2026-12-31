@@ -264,7 +264,6 @@ class ProjectRegistryStore:
                 os.fsync(stream.fileno())
             os.replace(temporary_name, self.snapshot_path)
             unsupported_directory_fsync_errors = {
-                errno.EBADF,
                 errno.EINVAL,
                 getattr(errno, "ENOSYS", errno.EINVAL),
                 getattr(errno, "ENOTSUP", errno.EINVAL),
@@ -274,11 +273,10 @@ class ProjectRegistryStore:
                 directory_fd = os.open(self.snapshot_path.parent, os.O_RDONLY)
             except OSError as exc:
                 # Windows does not provide the POSIX directory-handle fsync
-                # contract. On POSIX, ignore only explicit "unsupported"
-                # errors; permission and I/O failures must remain visible.
-                if not (
-                    os.name == "nt" and exc.errno in {errno.EACCES, errno.EPERM}
-                ) and exc.errno not in unsupported_directory_fsync_errors:
+                # contract and may reject opening a directory through os.open.
+                # On POSIX, every directory-open failure is material and must
+                # remain visible; unsupported-fsync errors apply only after open.
+                if not (os.name == "nt" and exc.errno in {errno.EACCES, errno.EPERM}):
                     raise
             else:
                 try:
