@@ -6,6 +6,7 @@ paper-account events. Chart-price executions are explicitly exploratory.
 """
 from __future__ import annotations
 
+import gc
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -789,7 +790,99 @@ class BacktestResult:
     assumptions: Mapping[str, str]
     settlements: tuple[BacktestSettlement, ...] = ()
 
+    def _validated_snapshot(self) -> "BacktestResult":
+        """Reconstruct the complete immutable result before serialization.
+
+        Frozen dataclasses can still be altered with object.__setattr__ after
+        construction. Serialization is a trust boundary: do not let mutated
+        summary fields or evidence containers bypass the accounting checks
+        performed by __post_init__.
+        """
+        if type(self) is not BacktestResult:
+            raise BacktestError("result must be an exact BacktestResult instance")
+
+        # Validate container types before reconstructing anything. Calling
+        # tuple(), dict(), or iter() on a caller-replaced frozen field could
+        # execute an overridden method before the constructor gets a chance
+        # to reject the corrupted evidence.
+        tuple_fields = (
+            "fills", "equity_curve", "settlements", "unfilled_orders", "provenance",
+        )
+        if any(type(getattr(self, name)) is not tuple for name in tuple_fields):
+            raise BacktestError("result collections must remain immutable built-in tuples")
+        if any(type(point) is not tuple or len(point) != 2 for point in self.equity_curve):
+            raise BacktestError(
+                "result equity_curve must contain immutable timestamp/equity pairs"
+            )
+        if any(type(fill) is not BacktestFill for fill in self.fills):
+            raise BacktestError("result fills must contain only BacktestFill values")
+        if any(type(item) is not BacktestSettlement for item in self.settlements):
+            raise BacktestError("result settlements must contain only BacktestSettlement values")
+
+        mapping_proxy_type = type(MappingProxyType({}))
+
+        def has_builtin_mapping_backing(value) -> bool:
+            if type(value) is not mapping_proxy_type:
+                return False
+            # MappingProxyType can wrap a dict subclass whose keys()/iteration
+            # methods are caller-controlled. Inspect its direct referent before
+            # passing it to dict() in the constructor.
+            referents = gc.get_referents(value)
+            return len(referents) == 1 and type(referents[0]) is dict
+
+        for name in ("unresolved_inventory", "settled_inventory", "assumptions"):
+            if not has_builtin_mapping_backing(getattr(self, name)):
+                raise BacktestError(
+                    f"result {name} must remain an immutable mapping snapshot"
+                )
+        for name in ("unfilled_orders", "provenance"):
+            if any(not has_builtin_mapping_backing(item) for item in getattr(self, name)):
+                raise BacktestError(
+                    f"result {name} entries must remain immutable mapping snapshots"
+                )
+
+        try:
+            return BacktestResult(
+                experiment_id=self.experiment_id,
+                strategy_version=self.strategy_version,
+                dataset_id=self.dataset_id,
+                initial_cash=self.initial_cash,
+                ending_cash=self.ending_cash,
+                ending_equity=self.ending_equity,
+                net_return=self.net_return,
+                realized_pnl=self.realized_pnl,
+                unrealized_pnl=self.unrealized_pnl,
+                accounting_reconciled=self.accounting_reconciled,
+                max_drawdown=self.max_drawdown,
+                turnover=self.turnover,
+                total_fees=self.total_fees,
+                total_slippage_cost=self.total_slippage_cost,
+                maximum_exposure=self.maximum_exposure,
+                average_exposure=self.average_exposure,
+                fills=self.fills,
+                equity_curve=self.equity_curve,
+                unresolved_inventory=self.unresolved_inventory,
+                settled_inventory=self.settled_inventory,
+                settlement_cash=self.settlement_cash,
+                settlement_realized_pnl=self.settlement_realized_pnl,
+                unfilled_orders=self.unfilled_orders,
+                execution_classification=self.execution_classification,
+                provenance=self.provenance,
+                assumptions=self.assumptions,
+                settlements=self.settlements,
+            )
+        except BacktestError:
+            raise
+        except Exception:
+            raise BacktestError(
+                "result fields violate the immutable backtest result contract"
+            ) from None
+
     def as_dict(self) -> dict:
+        """Serialize only a freshly reconstructed, fully validated snapshot."""
+        return self._validated_snapshot()._as_dict_validated()
+
+    def _as_dict_validated(self) -> dict:
         return {
             "schema_version": 3,
             "experiment_id": self.experiment_id,
