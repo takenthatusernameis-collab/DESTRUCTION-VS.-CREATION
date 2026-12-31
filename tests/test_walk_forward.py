@@ -6,7 +6,7 @@ from unittest.mock import patch
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from decimal import Context, Decimal, ROUND_DOWN, ROUND_UP, localcontext
 from pathlib import Path
 
@@ -685,6 +685,27 @@ class WalkForwardTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(WalkForwardError, "result timestamps must be timezone-aware"):
             detached.to_json()
+
+    def test_walk_forward_result_rejects_hostile_tzinfo_without_invoking_it(self):
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, value):
+                raise AssertionError("caller-controlled tzinfo callback must never execute")
+
+            def dst(self, value):
+                raise AssertionError("caller-controlled tzinfo callback must never execute")
+
+        original = run_walk_forward(
+            protocol=protocol(), observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        object.__setattr__(
+            original.folds[0], "oos_min_observed_at",
+            datetime(2026, 1, 2, tzinfo=HostileTimezone()),
+        )
+        with self.assertRaisesRegex(
+            WalkForwardError, "result timestamps must be timezone-aware"
+        ):
+            original.to_json()
 
     def test_store_rejects_hostile_fold_result_timestamp_subclass(self):
         class HostileDateTime(datetime):
