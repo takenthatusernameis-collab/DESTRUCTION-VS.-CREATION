@@ -389,6 +389,25 @@ class MultipleTestingTests(unittest.TestCase):
                     adjust_p_values([pair], method="holm")
 
 
+    def test_serialization_enforces_aggregate_hypothesis_id_budget_before_recorrection(self):
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.04")}, method="holm"
+        )
+
+        with patch(
+            "paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARS", 1
+        ):
+            with patch(
+                "paper_factory.research_statistics.adjust_p_values",
+                side_effect=AssertionError("correction must not run"),
+            ) as recalculate:
+                with self.assertRaisesRegex(
+                    ResearchStatisticsError, "hypothesis ID character budget"
+                ):
+                    result.as_dict()
+                recalculate.assert_not_called()
+
+
     def test_serialization_recomputes_multiple_testing_adjustments(self):
         result = adjust_p_values(
             {"a": D("0.01"), "b": D("0.04")},
