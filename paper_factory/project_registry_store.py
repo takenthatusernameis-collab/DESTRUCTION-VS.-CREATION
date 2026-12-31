@@ -284,6 +284,24 @@ class ProjectRegistryStore:
             )
         return set(found)
 
+    @classmethod
+    def _validate_registry_trigger_inventory(cls, connection: sqlite3.Connection) -> None:
+        """Reject unreviewed triggers that can mutate registry-owned state or receipts."""
+        tables = tuple(sorted(cls._REGISTRY_SCHEMA_SQL))
+        rows = connection.execute(
+            "SELECT name, tbl_name FROM sqlite_master "
+            "WHERE type = 'trigger' AND tbl_name COLLATE NOCASE IN (?, ?) "
+            "ORDER BY name COLLATE NOCASE",
+            tables,
+        ).fetchall()
+        if rows:
+            details = ", ".join(
+                f"{row['name']} on {row['tbl_name']}" for row in rows
+            )
+            raise RegistryStoreError(
+                "unexpected triggers on registry-owned tables: " + details
+            )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
@@ -293,6 +311,9 @@ class ProjectRegistryStore:
             if version not in (0, 1, 2, self.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
             self._validate_existing_schema(connection, version)
+            # Registry writes are validated in application code; unreviewed SQL
+            # triggers could add side effects to otherwise atomic CAS operations.
+            self._validate_registry_trigger_inventory(connection)
 
             connection.execute("PRAGMA journal_mode = WAL")
             # DDL and user_version move together. A process interruption cannot

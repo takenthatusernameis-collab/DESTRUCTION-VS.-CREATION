@@ -1975,5 +1975,65 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 self.assertFalse(snapshot.exists())
 
 
+
+    def test_unexpected_registry_triggers_are_rejected_before_wal_mutation(self):
+        cases = (
+            (
+                "registry_state",
+                "unexpected_registry_state_update",
+                "CREATE TRIGGER unexpected_registry_state_update "
+                "AFTER UPDATE ON registry_state BEGIN SELECT 1; END",
+            ),
+            (
+                "registry_operations",
+                "unexpected_registry_operations_insert",
+                "CREATE TRIGGER unexpected_registry_operations_insert "
+                "AFTER INSERT ON registry_operations BEGIN SELECT 1; END",
+            ),
+        )
+        for table_name, trigger_name, statement in cases:
+            with self.subTest(table=table_name):
+                database = self.database.parent / f"unexpected-trigger-{table_name}.sqlite3"
+                snapshot = self.snapshot.parent / f"unexpected-trigger-{table_name}.json"
+                ProjectRegistryStore(database, snapshot)
+                with closing(sqlite3.connect(database)) as connection:
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode = DELETE").fetchone()[0].lower(),
+                        "delete",
+                    )
+                    connection.execute(statement)
+                    connection.commit()
+                    original_version = connection.execute(
+                        "PRAGMA user_version"
+                    ).fetchone()[0]
+
+                with self.assertRaisesRegex(
+                    RegistryStoreError,
+                    "unexpected triggers on registry-owned tables",
+                ):
+                    ProjectRegistryStore(database, snapshot)
+
+                with closing(sqlite3.connect(database)) as connection:
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+                    self.assertEqual(
+                        connection.execute("PRAGMA user_version").fetchone()[0],
+                        original_version,
+                    )
+                    triggers = connection.execute(
+                        "SELECT name, tbl_name FROM sqlite_master "
+                        "WHERE type='trigger' AND tbl_name COLLATE NOCASE = ?",
+                        (table_name,),
+                    ).fetchall()
+                    self.assertEqual(
+                        [tuple(row) for row in triggers],
+                        [(trigger_name, table_name)],
+                    )
+                self.assertFalse(Path(str(database) + "-wal").exists())
+                self.assertFalse(Path(str(database) + "-shm").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
