@@ -74,7 +74,7 @@ class FixtureGammaClient:
         return self.responses[key]
 
 
-def make_snapshot(root: Path, mutation=None):
+def make_snapshot(root: Path, mutation=None, *, responses_override=None, allow_rejections=False):
     database = root / "source.sqlite"
     responses = {}
     for collection in ("events", "markets"):
@@ -89,6 +89,8 @@ def make_snapshot(root: Path, mutation=None):
                     collection: records,
                     "next_cursor": None,
                 }
+    if responses_override:
+        responses.update(responses_override)
 
     clock = lambda: datetime(2026, 12, 28, tzinfo=timezone.utc)
     def adapter_factory():
@@ -96,7 +98,10 @@ def make_snapshot(root: Path, mutation=None):
 
     store = GammaDiscoveryStore(database)
     report = run_gamma_catalogue(adapter_factory, store)
-    if not report.complete:
+    if allow_rejections:
+        if not report.ingestion_complete:
+            raise AssertionError("synthetic catalogue must finish all eight partitions")
+    elif not report.complete:
         raise AssertionError("synthetic eight-partition catalogue must reconcile")
     if mutation is not None:
         with closing(sqlite3.connect(database)) as db, db:
@@ -123,6 +128,41 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(result["reconciliation"]["markets"], 1)
             self.assertEqual(result["integrity_check"], ["ok"])
             self.assertEqual(result["foreign_key_violations"], [])
+
+    def test_rejection_reason_diagnostics_are_reported_without_raw_payload(self):
+        responses_override = {
+            ("events", "v1", False): {
+                "events": [{"id": 123, "title": "invalid numeric event ID"}],
+                "next_cursor": None,
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(
+                Path(tmp),
+                responses_override=responses_override,
+                allow_rejections=True,
+            )
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            partition = next(
+                item for item in result["partitions"]
+                if item["collection"] == "events"
+                and item["protocol_version"] == "v1"
+                and item["closed"] is False
+            )
+
+            self.assertFalse(result["accepted"])
+            self.assertEqual(partition["rejected_records"], 1)
+            self.assertEqual(
+                sum(item["count"] for item in partition["rejection_reason_counts"]),
+                1,
+            )
+            self.assertIn("event.id", partition["rejection_reason_counts"][0]["reason"])
+            self.assertEqual(len(partition["rejection_samples"]), 1)
+            sample = partition["rejection_samples"][0]
+            self.assertEqual((sample["page_number"], sample["item_index"]), (1, 0))
+            self.assertEqual(len(sample["raw_sha256"]), 64)
+            self.assertNotIn("raw_json", sample)
+            self.assertEqual(partition["rejection_samples_omitted"], 0)
 
     def test_non_boolean_closed_partition_value_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
