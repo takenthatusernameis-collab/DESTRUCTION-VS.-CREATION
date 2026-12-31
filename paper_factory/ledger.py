@@ -265,6 +265,7 @@ class AppendOnlyLedger:
                         or existing["occurred_at"] == requested_timestamp
                     )
                 )
+                self._verify_integrity_connection(connection)
                 connection.execute("COMMIT")
                 if not same_content:
                     raise LedgerIntegrityError(
