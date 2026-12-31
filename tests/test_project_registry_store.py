@@ -2,6 +2,7 @@
 
 import copy
 import errno
+import hashlib
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -223,6 +224,30 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             connection.close()
         with self.assertRaises(RegistryStoreError):
             self.store.load()
+
+    def test_noncanonical_duplicate_key_state_is_rejected_before_snapshot_refresh(self):
+        original_snapshot = self.snapshot.read_bytes()
+        canonical = canonical_registry_bytes(self.initial.registry)
+        self.assertIn(b',"projects":[', canonical)
+        noncanonical = canonical.replace(
+            b',"projects":[', b',"projects":[],"projects":[', 1
+        )
+        self.assertNotEqual(noncanonical, canonical)
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "UPDATE registry_state SET payload = ?, version = ? WHERE singleton = 1",
+                (noncanonical, hashlib.sha256(noncanonical).hexdigest()),
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(RegistryStoreError, "not canonical JSON"):
+            self.store.load()
+
+        # Reject the ambiguous persisted representation before it can replace
+        # the last known-good snapshot, even when its byte hash is self-consistent.
+        self.assertEqual(self.snapshot.read_bytes(), original_snapshot)
+
 
     def test_unsupported_database_schema_version_is_rejected_before_schema_mutation(self):
         database = self.database.parent / "unsupported-schema.sqlite3"
