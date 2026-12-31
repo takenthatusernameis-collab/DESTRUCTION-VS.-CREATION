@@ -212,7 +212,7 @@ class KeysetTests(unittest.TestCase):
         _, adapter = self.adapter(pages)
         with self.assertRaisesRegex(
             GammaDiscoveryError,
-            "compact checkpoint storage requires a durable page persistence callback",
+            "compact checkpoint storage requires a page persistence callback",
         ):
             next(adapter.iter_keyset(
                 "events", "v1", closed=False, compact_checkpoint_storage=True,

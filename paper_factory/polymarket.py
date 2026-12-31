@@ -479,7 +479,7 @@ class GammaDiscoveryAdapter:
             raise GammaDiscoveryError("compact_checkpoint_storage must be a boolean")
         if compact_checkpoint_storage and on_page is None:
             raise GammaDiscoveryError(
-                "compact checkpoint storage requires a durable page persistence callback"
+                "compact checkpoint storage requires a page persistence callback"
             )
         state = checkpoint if checkpoint is not None else GammaCheckpoint(
             collection, protocol_version, closed, self.page_size
