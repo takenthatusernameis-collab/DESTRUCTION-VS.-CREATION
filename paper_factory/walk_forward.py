@@ -323,7 +323,16 @@ def run_walk_forward(
         )
     except ResearchValidationError as exc:
         raise WalkForwardError(str(exc)) from exc
-    config = backtest_config or BacktestConfig(
+    # Reject caller-defined subclasses before truthiness or attribute access.
+    # A frozen BacktestConfig is not a trust boundary: subclasses can override
+    # __bool__ / __getattribute__ and execute arbitrary code while assumptions
+    # are being compared. The backtest engine itself accepts only the exact
+    # built-in configuration type, so enforce the same contract here.
+    if backtest_config is not None and type(backtest_config) is not BacktestConfig:
+        raise WalkForwardError(
+            "backtest_config must be an exact BacktestConfig instance"
+        )
+    config = backtest_config if backtest_config is not None else BacktestConfig(
         initial_cash=protocol.initial_cash, fee_rate=protocol.fee_rate,
         slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
         require_executable=protocol.require_executable,

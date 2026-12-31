@@ -708,6 +708,34 @@ class WalkForwardTests(unittest.TestCase):
         with self.assertRaisesRegex(WalkForwardError, "positive integer"):
             protocol(min_oos_observations=True)
 
+    def test_backtest_configuration_rejects_hostile_subclasses_before_callbacks(self):
+        class HostileBacktestConfig(BacktestConfig):
+            armed = False
+
+            def __getattribute__(self, name):
+                if type(self).armed:
+                    raise AssertionError(
+                        "caller-controlled config attribute access must never execute"
+                    )
+                return object.__getattribute__(self, name)
+
+            def __bool__(self):
+                raise AssertionError(
+                    "caller-controlled config truthiness must never execute"
+                )
+
+        hostile = HostileBacktestConfig(D("100"), D("0.01"), D("0.02"))
+        HostileBacktestConfig.armed = True
+        with self.assertRaisesRegex(
+            WalkForwardError,
+            "backtest_config must be an exact BacktestConfig instance",
+        ):
+            run_walk_forward(
+                protocol=protocol(), observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+                backtest_config=hostile,
+            )
+
     def test_backtest_configuration_cannot_override_frozen_assumptions(self):
         with self.assertRaisesRegex(WalkForwardError, "match frozen protocol"):
             run_walk_forward(
