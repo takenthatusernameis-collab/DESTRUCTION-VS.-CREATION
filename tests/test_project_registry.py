@@ -165,6 +165,56 @@ class ProjectRegistryContractTests(unittest.TestCase):
         for project_id in self.by_id:
             visit(project_id)
 
+    def test_deep_acyclic_dependency_and_parent_graphs_do_not_overflow_recursion(self):
+        from datetime import timezone
+
+        start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        projects = []
+        project_ids = [
+            f"{(start + timedelta(seconds=index)).strftime('%Y%m%d-%H%M%S')}-000"
+            for index in range(1100)
+        ]
+        for index, project_id in enumerate(project_ids):
+            created = start + timedelta(seconds=index)
+            next_id = project_ids[index + 1] if index + 1 < len(project_ids) else None
+            projects.append({
+                "project_id": project_id,
+                "title": f"Project {index}",
+                "objective": "Exercise deep but valid lifecycle graphs.",
+                "created_at_utc": created.isoformat().replace("+00:00", "Z"),
+                "updated_at_utc": created.isoformat().replace("+00:00", "Z"),
+                "status": "READY",
+                "priority": "P3",
+                "project_type": "research",
+                "parent_project_id": next_id,
+                "dependencies": [] if next_id is None else [next_id],
+                "next_action": "Validate graph traversal.",
+                "acceptance_criteria": ["Deep graph validates without recursion failure."],
+                "last_progress_at_utc": created.isoformat().replace("+00:00", "Z"),
+                "last_execution_id": f"execution-{index}",
+                "owner_role": "research",
+                "branch": None,
+                "evidence_paths": [f"tests/evidence-{index}.json"],
+                "risk_level": "low",
+                "resource_budget": {},
+                "archive_reason": None,
+                "blocker": None,
+                "independent_work": None,
+            })
+
+        generated = start + timedelta(seconds=1100)
+        registry = {
+            "schema_version": 1,
+            "generated_at_utc": generated.isoformat().replace("+00:00", "Z"),
+            "projects": projects,
+        }
+        validate_registry(registry)
+
+        cyclic = deepcopy(registry)
+        cyclic["projects"][-1]["dependencies"] = [project_ids[0]]
+        with self.assertRaisesRegex(RegistryValidationError, "dependency cycle detected"):
+            validate_registry(cyclic)
+
     def test_resource_budget_rejects_invalid_limits_and_values(self):
         invalid_values = (
             -1, -0.5, True, False, float("nan"), float("inf"),
