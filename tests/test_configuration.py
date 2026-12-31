@@ -7,6 +7,7 @@ from pathlib import Path
 from paper_factory.configuration import (
     ConfigurationError, MarketDataConfig, PaperAccountConfig, RiskPolicy,
 )
+from paper_factory.decimal_safety import is_supported_decimal
 
 
 def valid_config():
@@ -274,6 +275,46 @@ class ConfigurationTests(unittest.TestCase):
         hostile_market = HostileMarketDataConfig(**{field: getattr(config.market_data, field) for field in config.market_data.__dataclass_fields__})
         with self.assertRaisesRegex(ConfigurationError, "exact MarketDataConfig"):
             replace(config, market_data=hostile_market).validate()
+
+    def test_configuration_rejects_unbounded_decimal_inputs(self):
+        for path, value in (
+            (("account", "initial_capital"), "1e1001"),
+            (("execution", "maker_fee_rate"), "1e-1001"),
+            (("risk", "max_gross_notional"), "9" * 129),
+        ):
+            with self.subTest(path=path, value=value):
+                raw = valid_config()
+                raw[path[0]][path[1]] = value
+                with self.assertRaises(ConfigurationError):
+                    PaperAccountConfig.from_mapping(raw)
+
+    def test_direct_config_validation_rejects_unbounded_decimal_values(self):
+        config = PaperAccountConfig.from_mapping(valid_config())
+        with self.assertRaises(ConfigurationError):
+            replace(config, initial_capital=Decimal("1e1001")).validate()
+        with self.assertRaises(ConfigurationError):
+            replace(
+                config,
+                execution=replace(config.execution, maker_fee_rate=Decimal("1e-1001")),
+            ).validate()
+        with self.assertRaises(ConfigurationError):
+            replace(
+                config,
+                risk=replace(config.risk, max_gross_notional=Decimal("1e1001")),
+            ).validate()
+        for field in ("max_daily_loss_fraction", "max_drawdown_fraction"):
+            with self.subTest(field=field):
+                invalid_risk = replace(config.risk, **{field: Decimal("1e-1001")})
+                with self.assertRaises(ConfigurationError):
+                    replace(config, risk=invalid_risk).validate()
+
+    def test_decimal_resource_budget_accepts_inclusive_boundaries(self):
+        self.assertTrue(is_supported_decimal(Decimal("1e1000")))
+        self.assertTrue(is_supported_decimal(Decimal("1e-1000")))
+        self.assertTrue(is_supported_decimal(Decimal("9" * 128)))
+        self.assertFalse(is_supported_decimal(Decimal("1e1001")))
+        self.assertFalse(is_supported_decimal(Decimal("1e-1001")))
+        self.assertFalse(is_supported_decimal(Decimal("9" * 129)))
 
     def test_toml_parse_errors_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
