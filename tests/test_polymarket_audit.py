@@ -12,6 +12,7 @@ from paper_factory.polymarket_audit import (
     PolymarketAuditError,
     audit_polymarket_database,
 )
+from paper_factory.polymarket_account import PolymarketPaperAccountProjection
 
 
 ACCOUNT = "forward-paper-test"
@@ -58,7 +59,10 @@ def append_test_account(path: Path):
         occurred_at=datetime(2026, 12, 31, 12, 2, tzinfo=timezone.utc),
     )
     events = ledger.events()
-    return events[-1].sequence, events[-1].event_hash
+    projection = PolymarketPaperAccountProjection.from_ledger(
+        ACCOUNT, CURRENCY, ledger,
+    )
+    return events[-1].sequence, events[-1].event_hash, projection.snapshot()
 
 
 def snapshot_database(source: Path, destination: Path):
@@ -81,7 +85,7 @@ class PolymarketAuditTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         source = self.root / "writer.sqlite"
         self.snapshot = self.root / "paper-snapshot.sqlite"
-        self.sequence, self.final_hash = append_test_account(source)
+        self.sequence, self.final_hash, self.expected_snapshot = append_test_account(source)
         snapshot_database(source, self.snapshot)
         self.database_hash = file_hash(self.snapshot)
 
@@ -95,6 +99,7 @@ class PolymarketAuditTests(unittest.TestCase):
             "expected_database_sha256": self.database_hash,
             "expected_final_sequence": self.sequence,
             "expected_final_hash": self.final_hash,
+            "expected_account_snapshot": self.expected_snapshot,
         }
         args.update(overrides)
         return audit_polymarket_database(path or self.snapshot, **args)
@@ -109,6 +114,12 @@ class PolymarketAuditTests(unittest.TestCase):
         self.assertEqual(report.account_snapshot["market_value"], "4.50")
         self.assertEqual(report.account_snapshot["equity"], "1000.40")
         self.assertEqual(report.account_snapshot["fees"], "0.10")
+
+    def test_rejects_primary_snapshot_mismatch(self):
+        changed = dict(self.expected_snapshot)
+        changed["cash"] = "999999"
+        with self.assertRaisesRegex(PolymarketAuditError, "does not match the primary-run snapshot"):
+            self.audit(expected_account_snapshot=changed)
 
     def test_rejects_database_hash_mismatch(self):
         with self.assertRaisesRegex(PolymarketAuditError, "SHA-256"):
@@ -201,6 +212,7 @@ class PolymarketAuditTests(unittest.TestCase):
                 expected_database_sha256=file_hash(empty_snapshot),
                 expected_final_sequence=0,
                 expected_final_hash=GENESIS,
+                expected_account_snapshot={},
             )
 
 
