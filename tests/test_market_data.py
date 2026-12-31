@@ -547,5 +547,25 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual([item.instrument_id for item in result], ["X-0", "X-1", "X-2"])
 
 
+
+    def test_quote_requests_enforce_market_data_item_budget_before_copy(self):
+        with patch("paper_factory.market_data.MAX_MARKET_DATA_ITEMS", 3):
+            with self.assertRaisesRegex(MarketDataError, "requested instrument_ids exceed"):
+                MarketDataGateway(Adapter(), 30).quotes(
+                    ["X-0", "X-1", "X-2", "X-3"], now=NOW
+                )
+
+    def test_candle_query_rejects_oversized_window_before_adapter_call(self):
+        class MustNotBeCalledAdapter:
+            def get_candles(self, instrument_id, interval, start, end):
+                raise AssertionError("oversized query must be rejected before adapter call")
+
+        with patch("paper_factory.market_data.MAX_MARKET_DATA_ITEMS", 3):
+            with self.assertRaisesRegex(MarketDataError, "candle query exceeds"):
+                MarketDataGateway(MustNotBeCalledAdapter(), 30).candles(
+                    "X", "1m", NOW - timedelta(minutes=4), NOW, now=NOW
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
