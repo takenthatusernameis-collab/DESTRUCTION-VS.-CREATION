@@ -19,6 +19,76 @@ class LedgerTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_incompatible_existing_schema_is_rejected_before_wal_mutation(self):
+        malformed_db = Path(self.temp_dir.name) / "malformed-ledger.sqlite3"
+        with closing(sqlite3.connect(malformed_db)) as connection, connection:
+            connection.execute(
+                """
+                CREATE TABLE ledger_events (
+                    sequence INTEGER PRIMARY KEY,
+                    event_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL
+                )
+                """
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
+            )
+
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "uniqueness constraints are incomplete"
+        ):
+            AppendOnlyLedger(malformed_db)
+
+        with closing(sqlite3.connect(malformed_db)) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                    "AND name NOT LIKE 'sqlite_%'"
+                ).fetchall(),
+                [("ledger_events",)],
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+                ).fetchall(),
+                [],
+            )
+        self.assertFalse(Path(f"{malformed_db}-wal").exists())
+        self.assertFalse(Path(f"{malformed_db}-shm").exists())
+
+    def test_non_table_ledger_object_is_rejected_before_wal_mutation(self):
+        malformed_db = Path(self.temp_dir.name) / "ledger-view.sqlite3"
+        with closing(sqlite3.connect(malformed_db)) as connection, connection:
+            connection.execute("CREATE VIEW ledger_events AS SELECT 1 AS sequence")
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
+            )
+
+        with self.assertRaisesRegex(LedgerIntegrityError, "object is not a table"):
+            AppendOnlyLedger(malformed_db)
+
+        with closing(sqlite3.connect(malformed_db)) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT type, name FROM sqlite_master WHERE name = 'ledger_events'"
+                ).fetchall(),
+                [("view", "ledger_events")],
+            )
+        self.assertFalse(Path(f"{malformed_db}-wal").exists())
+        self.assertFalse(Path(f"{malformed_db}-shm").exists())
+
     def test_append_and_verify_chain(self):
         first = self.ledger.append(
             event_id="evt-1", account_id="paper-1", event_type="capital_configured",
