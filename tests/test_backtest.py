@@ -876,6 +876,25 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_result_rejects_tampered_settlement_resolution_identity(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2, "0.5")],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            resolutions=[resolution(3)],
+        )
+        evidence = result.settlements[0]
+        with self.assertRaisesRegex(
+            BacktestError,
+            "settlement resolution identity does not match result provenance ledger",
+        ):
+            replace(
+                result,
+                settlements=(replace(evidence, resolution_id="forged-resolution-id"),),
+            )
+
+
     def test_backtest_result_reconciles_inventory_quantities_to_fill_ledger(self):
         unresolved_result = run_backtest(
             manifest=manifest(),
