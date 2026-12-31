@@ -667,16 +667,20 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             connection.commit()
 
         with self.assertRaisesRegex(
-            RegistryStoreError, "operation receipt result does not match the requested candidate"
+            RegistryStoreError, "operation receipt request hash does not match its expected version and result"
         ):
             self.store.apply(
                 self.candidate, expected_version=self.initial.version,
                 operation_id="tampered-replay",
             )
 
-        current = self.store.load()
-        self.assertEqual(current.registry, self.candidate)
-        self.assertEqual(current.version, registry_version(self.candidate))
+        # The stronger ledger validator rejects the corrupted receipt on
+        # every read boundary, not only when the operation ID is replayed.
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "request hash does not match its expected version and result",
+        ):
+            self.store.load()
         self.assertEqual(
             json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate
         )
@@ -1512,6 +1516,117 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 ).fetchone()[0],
                 0,
             )
+
+
+    def test_request_hash_corruption_is_detected_before_load_or_later_writes(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="request-hash-integrity",
+        )
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "UPDATE registry_operations SET request_hash = ? WHERE operation_id = ?",
+                ("0" * 64, "request-hash-integrity"),
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "request hash does not match its expected version and result",
+        ):
+            self.store.load()
+
+        later = copy.deepcopy(first.registry)
+        later["generated_at_utc"] = LATER_TIME
+        later["projects"][0]["updated_at_utc"] = LATER_TIME
+        later["projects"][0]["last_progress_at_utc"] = LATER_TIME
+        later["projects"][0]["next_action"] = "Do not extend a receipt ledger with a corrupted request binding."
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "request hash does not match its expected version and result",
+        ):
+            self.store.apply(
+                later, expected_version=first.version,
+                operation_id="blocked-by-request-hash-corruption",
+            )
+
+    def test_v1_receipts_migrate_as_explicit_legacy_and_new_receipts_bind_expected_version(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="legacy-before-v2",
+        )
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("ALTER TABLE registry_operations DROP COLUMN request_schema_version")
+            connection.execute("ALTER TABLE registry_operations DROP COLUMN expected_version")
+            connection.execute(
+                "UPDATE registry_state SET schema_version = 1 WHERE singleton = 1"
+            )
+            connection.execute("PRAGMA user_version = 1")
+            connection.commit()
+
+        migrated = ProjectRegistryStore(self.database, self.snapshot)
+        loaded = migrated.load()
+        self.assertEqual(loaded.registry, first.registry)
+        self.assertEqual(loaded.version, first.version)
+        replay = migrated.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="legacy-before-v2",
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.registry, first.registry)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 2)
+            receipt = connection.execute(
+                "SELECT expected_version, request_schema_version FROM registry_operations "
+                "WHERE operation_id = ?",
+                ("legacy-before-v2",),
+            ).fetchone()
+            self.assertEqual(tuple(receipt), (None, 1))
+
+        later = copy.deepcopy(first.registry)
+        later["generated_at_utc"] = LATER_TIME
+        later["projects"][0]["updated_at_utc"] = LATER_TIME
+        later["projects"][0]["last_progress_at_utc"] = LATER_TIME
+        later["projects"][0]["next_action"] = "Bind new idempotency receipts to their expected version."
+        second = migrated.apply(
+            later, expected_version=first.version,
+            operation_id="new-v2-bound-receipt",
+        )
+        self.assertEqual(second.registry, later)
+        with closing(sqlite3.connect(self.database)) as connection:
+            receipt = connection.execute(
+                "SELECT expected_version, request_schema_version FROM registry_operations "
+                "WHERE operation_id = ?",
+                ("new-v2-bound-receipt",),
+            ).fetchone()
+            self.assertEqual(tuple(receipt), (first.version, 2))
+
+
+
+    def test_v1_incomplete_schema_is_rejected_before_migration(self):
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("DROP TABLE registry_operations")
+            connection.execute(
+                "UPDATE registry_state SET schema_version = 1 WHERE singleton = 1"
+            )
+            connection.execute("PRAGMA user_version = 1")
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "versioned registry schema is incomplete"
+        ):
+            ProjectRegistryStore(self.database, self.snapshot)
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 1)
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                    "AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"registry_state"})
+
 
 
 if __name__ == "__main__":

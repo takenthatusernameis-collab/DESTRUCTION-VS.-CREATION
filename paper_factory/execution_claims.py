@@ -18,7 +18,7 @@ import uuid
 from typing import Any, Mapping
 
 from .project_registry import validate_registry
-from .project_registry_store import registry_version
+from .project_registry_store import ProjectRegistryStore, registry_version
 
 
 class ExecutionClaimError(RuntimeError):
@@ -516,7 +516,7 @@ class ExecutionLedger:
                 raise ClaimConflictError(
                     "execution ledger must share the canonical ProjectRegistryStore database"
                 ) from exc
-            if current is None or current["schema_version"] != 1:
+            if current is None or current["schema_version"] != ProjectRegistryStore.SCHEMA_VERSION:
                 raise ClaimConflictError("canonical project registry is not initialized")
             current_payload = bytes(current["payload"])
             current_hash = hashlib.sha256(current_payload).hexdigest()
@@ -708,7 +708,7 @@ class ExecutionLedger:
                 raise ClaimConflictError(
                     "execution ledger must share the canonical ProjectRegistryStore database"
                 ) from exc
-            if current is None or current["schema_version"] != 1:
+            if current is None or current["schema_version"] != ProjectRegistryStore.SCHEMA_VERSION:
                 raise ClaimConflictError("canonical project registry is not initialized")
             current_payload = bytes(current["payload"])
             current_hash = hashlib.sha256(current_payload).hexdigest()
