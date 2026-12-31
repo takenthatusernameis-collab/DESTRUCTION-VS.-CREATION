@@ -358,17 +358,36 @@ class ExecutionLedger:
         )
 
     @staticmethod
-    def _record_from_receipt(result_json: str) -> ExecutionRecord:
+    def _record_from_receipt(
+        result_json: str, *, expected_execution_id: str | None = None,
+    ) -> ExecutionRecord:
+        def reject_duplicate_keys(pairs):
+            payload = {}
+            for key, value in pairs:
+                if key in payload:
+                    raise ExecutionClaimError(
+                        "operation receipt payload contains duplicate JSON keys"
+                    )
+                payload[key] = value
+            return payload
+
         try:
-            row = json.loads(result_json)
+            row = json.loads(result_json, object_pairs_hook=reject_duplicate_keys)
             if type(row) is not dict:
                 raise ExecutionClaimError(
                     "operation receipt payload must be a JSON object"
                 )
+            # Receipts are written with _json(); requiring the exact canonical
+            # representation prevents alternate/ambiguous encodings from
+            # crossing the immutable persistence boundary.
+            if _json(row) != result_json:
+                raise ExecutionClaimError(
+                    "operation receipt payload is not canonical JSON"
+                )
             evidence_refs = ExecutionLedger._evidence_refs(
                 row["evidence_refs_json"]
             )
-            return ExecutionRecord(
+            record = ExecutionRecord(
                 execution_id=row["execution_id"],
                 project_id=row["project_id"],
                 owner_role=row["owner_role"],
@@ -380,6 +399,14 @@ class ExecutionLedger:
                 recovered_from_execution_id=row["recovered_from_execution_id"],
                 evidence_refs=evidence_refs,
             )
+            if (
+                expected_execution_id is not None
+                and record.execution_id != expected_execution_id
+            ):
+                raise ExecutionClaimError(
+                    "operation receipt execution identity mismatch"
+                )
+            return record
         except ExecutionClaimError:
             raise
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
@@ -389,7 +416,8 @@ class ExecutionLedger:
         self, connection: sqlite3.Connection, operation_id: str, request_hash: str
     ) -> ExecutionRecord | None:
         prior = connection.execute(
-            "SELECT request_hash, result_json FROM execution_operations WHERE operation_id = ?",
+            "SELECT request_hash, execution_id, result_json "
+            "FROM execution_operations WHERE operation_id = ?",
             (operation_id,),
         ).fetchone()
         if prior is None:
@@ -398,9 +426,12 @@ class ExecutionLedger:
             raise ClaimOperationConflictError(
                 "operation_id was already used with a different request"
             )
-        # Replay the immutable result captured when the operation committed,
-        # not the execution's mutable current state after later transitions.
-        return self._record_from_receipt(prior["result_json"])
+        # The receipt's denormalized identity must agree with the FK identity
+        # column. Otherwise a corrupted JSON payload could replay a different
+        # execution while retaining a valid operation ID and request hash.
+        return self._record_from_receipt(
+            prior["result_json"], expected_execution_id=prior["execution_id"]
+        )
 
     @staticmethod
     def _validate_operation(operation_id: str) -> None:
@@ -520,10 +551,13 @@ class ExecutionLedger:
                 raise ClaimConflictError("project already has an active execution") from exc
             self._append(connection, execution_id, operation_id, "CLAIMED", now_utc, request)
             self._receipt(connection, operation_id, request_hash, execution_id)
-            result_record = self._record_from_receipt(connection.execute(
-                "SELECT result_json FROM execution_operations WHERE operation_id = ?",
+            receipt = connection.execute(
+                "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
                 (operation_id,),
-            ).fetchone()["result_json"])
+            ).fetchone()
+            result_record = self._record_from_receipt(
+                receipt["result_json"], expected_execution_id=receipt["execution_id"]
+            )
             connection.commit()
         except Exception:
             connection.rollback()
@@ -615,10 +649,13 @@ class ExecutionLedger:
             )
             self._append(connection, execution_id, operation_id, event_type, now_utc, request)
             self._receipt(connection, operation_id, request_hash, execution_id)
-            result_record = self._record_from_receipt(connection.execute(
-                "SELECT result_json FROM execution_operations WHERE operation_id = ?",
+            receipt = connection.execute(
+                "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
                 (operation_id,),
-            ).fetchone()["result_json"])
+            ).fetchone()
+            result_record = self._record_from_receipt(
+                receipt["result_json"], expected_execution_id=receipt["execution_id"]
+            )
             connection.commit()
         except Exception:
             connection.rollback()
@@ -709,10 +746,13 @@ class ExecutionLedger:
             self._append(connection, new_id, operation_id, "RECOVERED",
                          now_utc, {"reason": reason, "recovered_from": execution_id})
             self._receipt(connection, operation_id, request_hash, new_id)
-            result_record = self._record_from_receipt(connection.execute(
-                "SELECT result_json FROM execution_operations WHERE operation_id = ?",
+            receipt = connection.execute(
+                "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
                 (operation_id,),
-            ).fetchone()["result_json"])
+            ).fetchone()
+            result_record = self._record_from_receipt(
+                receipt["result_json"], expected_execution_id=receipt["execution_id"]
+            )
             connection.commit()
         except Exception:
             connection.rollback()
