@@ -102,6 +102,9 @@ def _audit_partition(
         "records_seen": 0,
         "duplicate_records": 0,
         "rejected_records": 0,
+        "rejection_reason_counts": [],
+        "rejection_samples": [],
+        "rejection_samples_omitted": 0,
         "unique_events": 0,
         "unique_markets": 0,
         "unique_tokens": 0,
@@ -140,6 +143,29 @@ def _audit_partition(
            ORDER BY page_number, item_index""",
         (scan_id,),
     ).fetchall()
+    reason_counts: dict[str, int] = defaultdict(int)
+    rejection_samples: list[dict[str, Any]] = []
+    valid_reason_rows = 0
+    for rejected in rejected_rows:
+        reason = rejected["reason"]
+        raw_json = rejected["raw_json"]
+        if type(reason) is str:
+            reason_counts[reason] += 1
+            valid_reason_rows += 1
+            if len(rejection_samples) < 5:
+                rejection_samples.append({
+                    "page_number": rejected["page_number"] if type(rejected["page_number"]) is int else None,
+                    "item_index": rejected["item_index"] if type(rejected["item_index"]) is int else None,
+                    "reason": reason,
+                    "raw_sha256": _sha256_text(raw_json) if type(raw_json) is str else None,
+                })
+    result["rejection_reason_counts"] = [
+        {"reason": reason, "count": count}
+        for reason, count in sorted(reason_counts.items(), key=lambda item: (-item[1], item[0]))
+    ]
+    result["rejection_samples"] = rejection_samples
+    result["rejection_samples_omitted"] = max(0, valid_reason_rows - len(rejection_samples))
+
     rejected_by_page: dict[int, list[sqlite3.Row]] = defaultdict(list)
     for rejected in rejected_rows:
         rejected_page = rejected["page_number"]
