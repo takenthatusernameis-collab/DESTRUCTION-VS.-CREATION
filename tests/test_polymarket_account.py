@@ -571,5 +571,31 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         with self.assertRaisesRegex(PolymarketAccountIntegrityError, "non-empty string"):
             _required_text({"field": HostileString("value")}, "field")
 
+
+    def test_shared_financial_context_ignores_ambient_rounding_traps_and_exponents(self):
+        @financial_precision
+        def one_third():
+            return Decimal("1") / Decimal("3")
+
+        with localcontext(Context(
+            prec=MAX_DECIMAL_ARITHMETIC_PRECISION,
+            rounding=ROUND_HALF_EVEN,
+        )) as reference:
+            expected = Decimal("1") / Decimal("3")
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            actual = one_third()
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        self.assertEqual(actual, expected)
+
 if __name__ == "__main__":
     unittest.main()
