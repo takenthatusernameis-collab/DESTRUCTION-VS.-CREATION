@@ -385,7 +385,29 @@ class WalkForwardTests(unittest.TestCase):
         )
         self.assertEqual([(row.token_id, row.observed_at) for row in seen],
                          [("yes", dt(1)), ("no", dt(2))])
+        self.assertTrue(all(row.resolved is False for row in seen))
         self.assertEqual(result.folds[0].training_observations, 2)
+
+    def test_oos_callbacks_never_receive_snapshot_resolution_flags(self):
+        fold = WalkForwardFold("fold-1", dt(1), dt(2), dt(3), timedelta(0))
+        seen = []
+
+        class ObserveStrategy:
+            def decide(self, context):
+                seen.extend(row.resolved for row in context.observations)
+                return {}
+
+        run_walk_forward(
+            protocol=protocol(folds=(fold,)),
+            observations=[obs(1), replace(obs(2), resolved=True)],
+            strategy_factory=lambda rows, spec: ObserveStrategy(),
+            resolutions=[Resolution(
+                "m1", "yes", dt(3), dt(4), D("1"), "late-resolution",
+                "fixture", "late-resolution-hash",
+            )],
+        )
+        self.assertTrue(seen)
+        self.assertTrue(all(value is False for value in seen))
 
     def test_late_arriving_oos_row_is_not_visible_until_available(self):
         decision_times = []
