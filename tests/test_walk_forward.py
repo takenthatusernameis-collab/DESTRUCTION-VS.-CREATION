@@ -631,7 +631,7 @@ class WalkForwardTests(unittest.TestCase):
 
 
     def test_protocol_rejects_non_fold_entries(self):
-        with self.assertRaisesRegex(WalkForwardError, "only WalkForwardFold"):
+        with self.assertRaisesRegex(WalkForwardError, "only exact WalkForwardFold"):
             protocol(folds=[object()])
 
     def test_oos_folds_must_not_overlap(self):
