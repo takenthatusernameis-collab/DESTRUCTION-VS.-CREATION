@@ -1020,9 +1020,16 @@ def run_backtest(
         if delta == _ZERO:
             return
         if token_id in trading_locked:
+            # The actual resolution time is a conservative execution boundary,
+            # but its status may not yet be public at this decision timestamp.
+            # Do not encode that future fact in the OOS result's rejection log.
+            reason = (
+                "market_resolved" if token_id in resolution_known
+                else "execution_unavailable"
+            )
             unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
                              "side": "buy" if delta > _ZERO else "sell",
-                             "reason": "market_resolved"})
+                             "reason": reason})
             return
         side = "buy" if delta > _ZERO else "sell"
         requested = abs(delta)
