@@ -365,15 +365,66 @@ class WalkForwardResult:
             frozen_folds.append(snapshot)
         object.__setattr__(self, "folds", tuple(frozen_folds))
 
+    def _validated_copy(self) -> "WalkForwardResult":
+        """Revalidate every outer field before serialization can invoke methods.
+
+        Frozen dataclasses can be deliberately altered with object.__setattr__.
+        Nested FoldEvaluation values already revalidate themselves; the outer
+        summary must provide the same fail-closed boundary for direct to_json()
+        callers that do not pass through ImmutableExperimentStore.save().
+        """
+        if type(self) is not WalkForwardResult:
+            raise WalkForwardError("result must be a WalkForwardResult instance")
+        if type(self.experiment_id) is not str or not self.experiment_id.strip():
+            raise WalkForwardError("result experiment_id must be a non-empty built-in string")
+        digest = self.protocol_sha256
+        if (
+            type(digest) is not str or len(digest) != 64
+            or any(character not in "0123456789abcdef" for character in digest)
+        ):
+            raise WalkForwardError("result protocol_sha256 must be a lowercase SHA-256 digest")
+        if type(self.hypotheses_tested) is not int or self.hypotheses_tested < 1:
+            raise WalkForwardError("result hypotheses_tested must be a positive built-in integer")
+        for name in ("compounded_oos_return", "mean_fold_return"):
+            value = getattr(self, name)
+            if type(value) is not Decimal or not value.is_finite():
+                raise WalkForwardError(f"result {name} must be a finite exact Decimal")
+        if (
+            type(self.execution_classification) is not str
+            or not self.execution_classification.strip()
+        ):
+            raise WalkForwardError(
+                "result execution_classification must be a non-empty built-in string"
+            )
+        if self.promotion_eligible is not False:
+            raise WalkForwardError("walk-forward results cannot assert promotion eligibility")
+        if (
+            type(self.folds) is not tuple or not self.folds
+            or len(self.folds) > MAX_RESEARCH_OBSERVATIONS
+            or any(type(fold) is not FoldEvaluation for fold in self.folds)
+        ):
+            raise WalkForwardError("result folds must be a non-empty bounded tuple of FoldEvaluation values")
+        return WalkForwardResult(
+            experiment_id=self.experiment_id,
+            protocol_sha256=digest,
+            folds=self.folds,
+            hypotheses_tested=self.hypotheses_tested,
+            compounded_oos_return=self.compounded_oos_return,
+            mean_fold_return=self.mean_fold_return,
+            execution_classification=self.execution_classification,
+            promotion_eligible=False,
+        )
+
     def as_dict(self) -> dict:
+        result = self._validated_copy()
         return {
-            "schema_version": 1, "experiment_id": self.experiment_id,
-            "protocol_sha256": self.protocol_sha256,
-            "hypotheses_tested": self.hypotheses_tested,
-            "folds": [f.as_dict() for f in self.folds],
-            "compounded_oos_return": str(self.compounded_oos_return),
-            "mean_fold_return": str(self.mean_fold_return),
-            "execution_classification": self.execution_classification,
+            "schema_version": 1, "experiment_id": result.experiment_id,
+            "protocol_sha256": result.protocol_sha256,
+            "hypotheses_tested": result.hypotheses_tested,
+            "folds": [f.as_dict() for f in result.folds],
+            "compounded_oos_return": str(result.compounded_oos_return),
+            "mean_fold_return": str(result.mean_fold_return),
+            "execution_classification": result.execution_classification,
             "promotion_eligible": False,
             "promotion_note": "Walk-forward mechanics do not establish empirical eligibility; independent review and genuine-data evidence are required.",
         }
