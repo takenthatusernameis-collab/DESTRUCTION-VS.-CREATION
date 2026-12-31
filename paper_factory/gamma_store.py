@@ -19,6 +19,7 @@ from pathlib import Path
 from .polymarket import (
     EventIdentity, GammaDiscoveryError, GammaScanPage, MarketIdentity,
 )
+from .gamma_payload import decode_payload, encode_payload
 
 
 class GammaStoreError(RuntimeError):
@@ -88,6 +89,7 @@ class GammaDiscoveryStore:
                     request_cursor TEXT,
                     next_cursor TEXT,
                     raw_json TEXT NOT NULL,
+                    raw_json_zlib BLOB,
                     raw_sha256 TEXT NOT NULL,
                     receipt_json TEXT NOT NULL,
                     retrieved_at TEXT NOT NULL,
@@ -98,6 +100,7 @@ class GammaDiscoveryStore:
                     scan_id TEXT NOT NULL REFERENCES gamma_scans(scan_id),
                     event_id TEXT NOT NULL,
                     raw_json TEXT NOT NULL,
+                    raw_json_zlib BLOB,
                     raw_sha256 TEXT NOT NULL,
                     PRIMARY KEY(scan_id, event_id)
                 );
@@ -107,6 +110,7 @@ class GammaDiscoveryStore:
                     protocol_version TEXT NOT NULL,
                     condition_id TEXT,
                     raw_json TEXT NOT NULL,
+                    raw_json_zlib BLOB,
                     raw_sha256 TEXT NOT NULL,
                     PRIMARY KEY(scan_id, market_id)
                 );
@@ -143,6 +147,14 @@ class GammaDiscoveryStore:
                         REFERENCES gamma_markets(scan_id, market_id)
                 );
             """)
+            # Additive nullable columns preserve every legacy TEXT payload. New rows
+            # store compressed JSON in the BLOB and leave the TEXT field empty.
+            for table in ("gamma_pages", "gamma_events", "gamma_markets"):
+                columns = {
+                    row["name"] for row in db.execute(f"PRAGMA table_info({table})")
+                }
+                if "raw_json_zlib" not in columns:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN raw_json_zlib BLOB")
             # Additive, transactional migration for pre-typed catalogue databases.
             columns = {row["name"] for row in db.execute("PRAGMA table_info(gamma_tokens)")}
             if "identifier_kind" not in columns:
@@ -272,7 +284,7 @@ class GammaDiscoveryStore:
             raise GammaStoreError("compact checkpoint page count differs from normalized page ledger")
 
         page_query = """SELECT page_number, request_cursor, next_cursor, raw_json,
-                               raw_sha256, receipt_json, retrieved_at
+                               raw_json_zlib, raw_sha256, receipt_json, retrieved_at
                         FROM gamma_pages WHERE scan_id=? ORDER BY page_number"""
         page_hashes: list[str] = []
         cursor_history: list[str] = []
@@ -289,7 +301,15 @@ class GammaDiscoveryStore:
                 raise GammaStoreError("compact checkpoint page sequence is not contiguous")
             if page["request_cursor"] != expected_cursor:
                 raise GammaStoreError("compact checkpoint cursor chain does not continue")
-            digest = self._canonical_hash(page["raw_json"])
+            try:
+                page_raw_text = decode_payload(
+                    page["raw_json"], page["raw_json_zlib"]
+                )
+                digest = self._canonical_hash(page_raw_text)
+            except (TypeError, ValueError, GammaStoreError) as exc:
+                raise GammaStoreError(
+                    f"compact checkpoint raw page {expected_page} payload is invalid"
+                ) from exc
             if digest != page["raw_sha256"]:
                 raise GammaStoreError(f"compact checkpoint page {expected_page} hash mismatch")
             try:
@@ -405,7 +425,10 @@ class GammaDiscoveryStore:
         seen_pages = db.execute(page_query, (scan_id,))
         for page_number, page in enumerate(seen_pages, start=1):
             try:
-                raw_page = json.loads(page["raw_json"])
+                page_raw_text = decode_payload(
+                    page["raw_json"], page["raw_json_zlib"]
+                )
+                raw_page = json.loads(page_raw_text)
             except (TypeError, ValueError, json.JSONDecodeError) as exc:
                 raise GammaStoreError(
                     f"compact checkpoint raw page {page_number} is invalid"
@@ -548,8 +571,7 @@ class GammaDiscoveryStore:
                 JOIN temp.gamma_restore_expected_identities AS expected
                   ON expected.record_id = actual.{identity_column}
                 WHERE actual.scan_id=?
-                  AND (actual.raw_json != expected.raw_json
-                       OR actual.raw_sha256 != expected.raw_sha256)
+                  AND actual.raw_sha256 != expected.raw_sha256
                 LIMIT 1""",
             (scan_id,),
         ).fetchone()
@@ -562,13 +584,18 @@ class GammaDiscoveryStore:
 
         fingerprints_list = []
         identity_rows = db.execute(
-            f"""SELECT {identity_column} AS record_id, raw_json, raw_sha256
+            f"""SELECT {identity_column} AS record_id, raw_json, raw_json_zlib, raw_sha256
                 FROM {identity_table} WHERE scan_id=? ORDER BY {identity_column}""",
             (scan_id,),
         )
         for row in identity_rows:
-            raw_text = str(row["raw_json"])
-            identity_digest = self._canonical_hash(raw_text)
+            try:
+                raw_text = decode_payload(row["raw_json"], row["raw_json_zlib"])
+                identity_digest = self._canonical_hash(raw_text)
+            except (TypeError, ValueError, GammaStoreError) as exc:
+                raise GammaStoreError(
+                    f"compact checkpoint identity payload is invalid: {row['record_id']}"
+                ) from exc
             if identity_digest != row["raw_sha256"]:
                 raise GammaStoreError(
                     f"compact checkpoint identity hash mismatch: {row['record_id']}"
@@ -879,6 +906,31 @@ class GammaDiscoveryStore:
             (time.perf_counter_ns() - receipt_started) / 1_000_000, 3
         )
 
+        payload_compression_started = time.perf_counter_ns()
+        try:
+            stored_page_json, compressed_page_json = encode_payload(page.raw_json)
+            stored_record_payloads = []
+            for record in page.records:
+                stored_record_json, compressed_record_json = encode_payload(record.raw_json)
+                stored_record_payloads.append(
+                    (record, stored_record_json, compressed_record_json)
+                )
+        except (TypeError, ValueError) as exc:
+            raise GammaStoreError(f"Gamma payload compression failed: {exc}") from exc
+        payload_compression_ms = round(
+            (time.perf_counter_ns() - payload_compression_started) / 1_000_000, 3
+        )
+        raw_payload_bytes = len(page.raw_json.encode("utf-8")) + sum(
+            len(record.raw_json.encode("utf-8")) for record in page.records
+        )
+        stored_payload_bytes = (
+            len(compressed_page_json) if compressed_page_json is not None
+            else len(stored_page_json.encode("utf-8"))
+        ) + sum(
+            len(compressed) if compressed is not None else len(stored.encode("utf-8"))
+            for _, stored, compressed in stored_record_payloads
+        )
+
         with closing(self._connect()) as db:
             transaction_started = time.perf_counter_ns()
             try:
@@ -927,10 +979,11 @@ class GammaDiscoveryStore:
                 db.execute(
                     """INSERT INTO gamma_pages
                     (scan_id, page_number, request_cursor, next_cursor, raw_json,
-                     raw_sha256, receipt_json, retrieved_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                     raw_json_zlib, raw_sha256, receipt_json, retrieved_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (scan_id, page_number, receipt.request_cursor, receipt.next_cursor,
-                     page.raw_json, digest, receipt_json, receipt.retrieved_at),
+                     stored_page_json, compressed_page_json, digest, receipt_json,
+                     receipt.retrieved_at),
                 )
                 for rejected in page.rejected_records:
                     db.execute(
@@ -940,7 +993,7 @@ class GammaDiscoveryStore:
                         (scan_id, page_number, rejected.item_index,
                          rejected.raw_json, rejected.reason),
                     )
-                for record in page.records:
+                for record, stored_record_json, compressed_record_json in stored_record_payloads:
                     if isinstance(record, EventIdentity):
                         old = db.execute(
                             "SELECT raw_sha256 FROM gamma_events WHERE scan_id=? AND event_id=?",
@@ -951,8 +1004,11 @@ class GammaDiscoveryStore:
                                 raise GammaStoreError(f"conflicting event identity: {record.event_id}")
                             raise GammaStoreError(f"page repeats persisted event identity: {record.event_id}")
                         db.execute(
-                            "INSERT INTO gamma_events VALUES (?, ?, ?, ?)",
-                            (scan_id, record.event_id, record.raw_json, record.raw_sha256),
+                            """INSERT INTO gamma_events
+                            (scan_id, event_id, raw_json, raw_json_zlib, raw_sha256)
+                            VALUES (?, ?, ?, ?, ?)""",
+                            (scan_id, record.event_id, stored_record_json,
+                             compressed_record_json, record.raw_sha256),
                         )
                     else:
                         old = db.execute(
@@ -965,9 +1021,12 @@ class GammaDiscoveryStore:
                             raise GammaStoreError(f"page repeats persisted market identity: {record.market_id}")
                         db.execute(
                             """INSERT INTO gamma_markets
-                            VALUES (?, ?, ?, ?, ?, ?)""",
+                            (scan_id, market_id, protocol_version, condition_id,
+                             raw_json, raw_json_zlib, raw_sha256)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)""",
                             (scan_id, record.market_id, record.protocol_version,
-                             record.condition_id, record.raw_json, record.raw_sha256),
+                             record.condition_id, stored_record_json,
+                             compressed_record_json, record.raw_sha256),
                         )
                         for event_id in record.event_ids:
                             if db.execute(
@@ -999,6 +1058,13 @@ class GammaDiscoveryStore:
             "checkpoint_json_bytes": len(checkpoint_json.encode("utf-8")),
             "receipt_serialization_ms": receipt_serialization_ms,
             "receipt_json_bytes": len(receipt_json.encode("utf-8")),
+            "payload_compression_ms": payload_compression_ms,
+            "raw_payload_bytes": raw_payload_bytes,
+            "stored_payload_bytes": stored_payload_bytes,
+            "payload_compression_ratio": (
+                round(stored_payload_bytes / raw_payload_bytes, 6)
+                if raw_payload_bytes else 1.0
+            ),
             "sqlite_transaction_ms": sqlite_transaction_ms,
         }
 
