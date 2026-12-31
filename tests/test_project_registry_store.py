@@ -1917,5 +1917,54 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
 
 
+    def test_case_variant_incompatible_registry_objects_are_rejected_before_wal(self):
+        cases = (
+            (
+                "table",
+                "CREATE TABLE REGISTRY_STATE (wrong_column TEXT NOT NULL)",
+                "schema mismatch",
+            ),
+            (
+                "view",
+                "CREATE VIEW REGISTRY_STATE AS SELECT 1 AS wrong_column",
+                "is not the expected table",
+            ),
+        )
+        for label, statement, error in cases:
+            with self.subTest(object_type=label):
+                database = self.database.parent / f"case-variant-{label}.sqlite3"
+                snapshot = self.snapshot.parent / f"case-variant-{label}.json"
+                with closing(sqlite3.connect(database)) as connection:
+                    connection.execute(statement)
+                    connection.commit()
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+
+                with self.assertRaisesRegex(RegistryStoreError, error):
+                    ProjectRegistryStore(database, snapshot)
+
+                # Reject the case-variant object before WAL conversion or mutation.
+                with closing(sqlite3.connect(database)) as connection:
+                    objects = connection.execute(
+                        "SELECT type, name FROM sqlite_master "
+                        "WHERE name COLLATE NOCASE = 'registry_state'"
+                    ).fetchall()
+                    self.assertEqual(
+                        [(row["type"], row["name"]) for row in objects],
+                        [(label, "REGISTRY_STATE")],
+                    )
+                    self.assertEqual(
+                        connection.execute("PRAGMA user_version").fetchone()[0],
+                        0,
+                    )
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+                self.assertFalse(snapshot.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

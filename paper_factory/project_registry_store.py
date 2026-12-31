@@ -251,7 +251,8 @@ class ProjectRegistryStore:
     def _validate_existing_schema(cls, connection: sqlite3.Connection, version: int) -> set[str]:
         expected = set(cls._REGISTRY_SCHEMA_SQL)
         rows = connection.execute(
-            "SELECT type, name, sql FROM sqlite_master WHERE name IN (?, ?)",
+            "SELECT type, name, sql FROM sqlite_master "
+            "WHERE name COLLATE NOCASE IN (?, ?)",
             tuple(sorted(expected)),
         ).fetchall()
         found: dict[str, str] = {}
@@ -261,7 +262,10 @@ class ProjectRegistryStore:
                 raise RegistryStoreError(
                     f"registry schema object {name!r} is not the expected table"
                 )
-            found[name] = row["sql"]
+            # SQLite identifiers are ASCII case-insensitive by default. Keep
+            # discovered keys canonical so the completeness check cannot miss
+            # a case-variant object that SQLite will treat as the same table.
+            found[name.casefold()] = row["sql"]
         for name, actual_sql in found.items():
             expected_sql = (
                 cls._LEGACY_REGISTRY_OPERATIONS_SCHEMA_SQL
