@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 from .configuration import RiskPolicy
+from .decimal_safety import is_supported_decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,8 +19,10 @@ class RiskDecision:
 
 
 def _valid_nonnegative(value: Decimal, name: str, violations: list[str]) -> bool:
-    if type(value) is not Decimal or not value.is_finite() or value < 0:
-        violations.append(f"{name} must be a finite nonnegative Decimal")
+    if not is_supported_decimal(value) or value < 0:
+        violations.append(
+            f"{name} must be a supported finite nonnegative Decimal"
+        )
         return False
     return True
 
@@ -52,8 +55,11 @@ def evaluate_additive_exposure(
         policy.max_daily_loss_fraction,
         policy.max_drawdown_fraction,
     )
-    if any(type(value) is not Decimal or not value.is_finite() for value in policy_values):
-        return RiskDecision(False, ("risk policy contains missing, non-Decimal or non-finite limits",))
+    if any(not is_supported_decimal(value) for value in policy_values):
+        return RiskDecision(
+            False,
+            ("risk policy contains unsupported or out-of-budget Decimal limits",),
+        )
     if (policy.max_gross_leverage <= 0 or policy.max_gross_notional <= 0
             or policy.max_position_notional <= 0
             or policy.max_position_notional > policy.max_gross_notional
@@ -75,7 +81,7 @@ def evaluate_additive_exposure(
     if type(current_open_positions) is not int or current_open_positions < 0:
         violations.append("current_open_positions must be a nonnegative integer")
         valid = False
-    if not isinstance(is_new_position, bool):
+    if type(is_new_position) is not bool:
         violations.append("is_new_position must be boolean")
         valid = False
     if not valid:
