@@ -31,12 +31,13 @@ _FINANCIAL_CONTEXT = Context(
 
 
 def financial_precision(function):
-    \"\"\"Run financial arithmetic in a fixed context isolated from caller settings.\"\"\"
+    """Run financial arithmetic in a fixed context isolated from caller settings."""
     @wraps(function)
     def wrapped(*args, **kwargs):
         with localcontext(_FINANCIAL_CONTEXT):
             return function(*args, **kwargs)
     return wrapped
+
 
 def is_supported_decimal(value: object) -> bool:
     """Return whether value is an exact finite Decimal within the resource budget."""
