@@ -1196,6 +1196,68 @@ class ExecutionLedger:
         result = ExecutionLedger._record_from_receipt(
             receipt["result_json"], expected_execution_id=execution_id
         )
+        if event_type in {"HEARTBEAT", "COMPLETED", "FAILED", "BLOCKED"}:
+            previous = connection.execute(
+                "SELECT operation_id FROM execution_events "
+                "WHERE execution_id = ? AND sequence < ? "
+                "ORDER BY sequence DESC LIMIT 1",
+                (execution_id, row["sequence"]),
+            ).fetchone()
+            if previous is None:
+                raise ExecutionClaimError(
+                    "execution transition event has no predecessor receipt"
+                )
+            previous_receipt = connection.execute(
+                "SELECT execution_id, result_json FROM execution_operations "
+                "WHERE operation_id = ?",
+                (previous["operation_id"],),
+            ).fetchone()
+            if (
+                previous_receipt is None
+                or previous_receipt["execution_id"] != execution_id
+            ):
+                raise ExecutionClaimError(
+                    "execution transition predecessor receipt is missing or misbound"
+                )
+            prior = ExecutionLedger._record_from_receipt(
+                previous_receipt["result_json"],
+                expected_execution_id=execution_id,
+            )
+            # A transition may change only the fields its event type owns.
+            # In particular, a valid-looking historical heartbeat receipt must
+            # not rewrite the execution's project or owner while later receipts
+            # and the current projection remain unchanged.
+            preserves_identity_and_history = (
+                prior.status == "ACTIVE"
+                and result.project_id == prior.project_id
+                and result.owner_role == prior.owner_role
+                and result.started_at_utc == prior.started_at_utc
+                and result.recovered_from_execution_id
+                == prior.recovered_from_execution_id
+            )
+            preserves_active_history = (
+                event_type != "HEARTBEAT"
+                or (
+                    result.completed_at_utc == prior.completed_at_utc
+                    and result.evidence_refs == prior.evidence_refs
+                )
+            )
+            preserves_lease_for_terminal = (
+                event_type == "HEARTBEAT"
+                or (
+                    result.lease_expires_at_utc == prior.lease_expires_at_utc
+                    and result.last_heartbeat_at_utc
+                    == prior.last_heartbeat_at_utc
+                )
+            )
+            if (
+                not preserves_identity_and_history
+                or not preserves_active_history
+                or not preserves_lease_for_terminal
+            ):
+                raise ExecutionClaimError(
+                    "execution event receipt does not preserve prior execution state"
+                )
         if event_type == "CLAIMED":
             expected_expiry = _format(
                 event_time + timedelta(seconds=payload["lease_seconds"])
