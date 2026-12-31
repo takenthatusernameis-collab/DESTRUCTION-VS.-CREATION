@@ -546,9 +546,6 @@ class BacktestResult:
             ))
         settlement_snapshots.sort(key=lambda item: (item.settled_at, item.token_id))
         object.__setattr__(self, "settlements", tuple(settlement_snapshots))
-        curve_timestamps = {point[0] for point in curve}
-        if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
-            raise BacktestError("fill timestamps must be represented in equity_curve")
         if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
             raise BacktestError("fills must be chronologically ordered")
 
@@ -580,6 +577,7 @@ class BacktestResult:
                     "fill token_id is reused across different markets"
                 )
 
+        curve_timestamps = {point[0] for point in curve}
         settlement_by_token: dict[str, BacktestSettlement] = {}
         for settlement in settlement_snapshots:
             if settlement.token_id in settlement_by_token:
@@ -657,6 +655,12 @@ class BacktestResult:
             if fill.realized_pnl != realized_from_lots:
                 raise BacktestError("fill realized_pnl does not match FIFO lot accounting")
             fifo_lots[token_id] = remaining_lots
+
+        # Check the terminal-event lock before requiring fill timestamps
+        # to appear in the visible curve: a forged post-resolution fill must
+        # fail for its actual safety violation, not a secondary curve mismatch.
+        if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
+            raise BacktestError("fill timestamps must be represented in equity_curve")
 
         if self.settlement_cash != settlement_cash_from_evidence:
             raise BacktestError("result settlement_cash does not match settlement evidence")
@@ -964,6 +968,13 @@ def run_backtest(
         if resolution is not None and quote.observed_at >= resolution.resolved_at:
             raise BacktestError("execution quote observed_at must precede resolved_at")
 
+    # Resolution event times are retained internally as execution locks,
+    # but only publicly available events may create observable result timestamps.
+    visible_timeline = (
+        set(rows_by_available_at)
+        | set(resolutions_by_available_at)
+        | {manifest.oos_end}
+    )
     timeline = sorted(
         timestamp for timestamp in (
             set(rows_by_available_at)
@@ -1020,9 +1031,16 @@ def run_backtest(
         if delta == _ZERO:
             return
         if token_id in trading_locked:
+            # A terminal event may be known to the simulator before its public
+            # resolution record is available. Do not expose that future status
+            # through the result artifact.
             unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
                              "side": "buy" if delta > _ZERO else "sell",
-                             "reason": "market_resolved"})
+                             "reason": (
+                                 "market_resolved"
+                                 if resolution_by_token[token_id].available_at <= timestamp
+                                 else "execution_unavailable"
+                             )})
             return
         side = "buy" if delta > _ZERO else "sell"
         requested = abs(delta)
@@ -1237,8 +1255,9 @@ def run_backtest(
                 raise BacktestError(f"open inventory has no point-in-time mark: {token_id}")
             marked_value += quantity * mark.price
         equity = cash + marked_value
-        curve.append((timestamp, equity))
-        exposure_values.append(marked_value)
+        if timestamp in visible_timeline:
+            curve.append((timestamp, equity))
+            exposure_values.append(marked_value)
 
     ending_equity = curve[-1][1] if curve else cash
     peak = config.initial_cash
