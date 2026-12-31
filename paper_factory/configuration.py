@@ -45,6 +45,9 @@ def _decimal(value: Any, name: str, blockers: list[str], *, positive: bool = Fal
     except InvalidOperation:
         blockers.append(f"{name} must be a valid decimal string")
         return Decimal("0")
+    if not number.is_finite():
+        blockers.append(f"{name} must be finite")
+        return Decimal("0")
     if not is_supported_decimal(number):
         blockers.append(f"{name} exceeds the supported decimal precision/exponent budget")
         return Decimal("0")
