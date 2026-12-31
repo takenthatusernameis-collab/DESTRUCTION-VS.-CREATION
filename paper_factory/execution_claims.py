@@ -1504,8 +1504,10 @@ class ExecutionLedger:
         row: sqlite3.Row,
         execution_id: str,
         payload: dict[str, Any],
+        *,
+        validate_predecessor_origin: bool = True,
     ) -> None:
-        """Bind every historical event to its immutable operation receipt."""
+        """Bind an event to its immutable receipt with bounded predecessor validation."""
         event_type = row["event_type"]
         event_time = _timestamp(row["occurred_at_utc"], "event occurred_at_utc")
         receipt = connection.execute(
@@ -1581,9 +1583,17 @@ class ExecutionLedger:
             predecessor_payload = ExecutionLedger._validated_event_payload(
                 predecessor, previous_execution_id
             )
-            ExecutionLedger._validate_event_receipt_binding(
-                connection, predecessor, previous_execution_id, predecessor_payload
-            )
+            if validate_predecessor_origin:
+                # The predecessor's own recovery origin is checked one level
+                # deep. Recursing through every prior recovery makes ordinary
+                # current-record reads proportional to the entire retry chain.
+                ExecutionLedger._validate_event_receipt_binding(
+                    connection,
+                    predecessor,
+                    previous_execution_id,
+                    predecessor_payload,
+                    validate_predecessor_origin=False,
+                )
             predecessor_receipt = connection.execute(
                 "SELECT execution_id, result_json FROM execution_operations "
                 "WHERE operation_id = ?",
