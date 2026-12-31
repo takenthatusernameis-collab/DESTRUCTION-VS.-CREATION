@@ -124,6 +124,52 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(result["integrity_check"], ["ok"])
             self.assertEqual(result["foreign_key_violations"], [])
 
+    def test_non_boolean_closed_partition_value_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            with closing(sqlite3.connect(snapshot)) as db, db:
+                # Simulate a legacy/corrupted schema without the writer-side CHECK.
+                db.execute("PRAGMA writable_schema=ON")
+                db.execute(
+                    """UPDATE sqlite_master
+                       SET sql=replace(sql, 'closed INTEGER NOT NULL CHECK(closed IN (0,1))',
+                                          'closed INTEGER NOT NULL')
+                       WHERE type='table' AND name='gamma_scans'"""
+                )
+                db.execute("PRAGMA writable_schema=OFF")
+                version = db.execute("PRAGMA schema_version").fetchone()[0]
+                db.execute(f"PRAGMA schema_version={int(version) + 1}")
+                db.execute(
+                    "UPDATE gamma_scans SET closed=2 WHERE scan_id=?",
+                    ("events:v1:closed=1:limit=100",),
+                )
+
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any(
+                "closed must be the integer 0 or 1" in error
+                for partition in result["partitions"]
+                for error in partition["errors"]
+            ))
+
+    def test_non_integral_partition_page_size_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            with closing(sqlite3.connect(snapshot)) as db, db:
+                # SQLite INTEGER affinity permits a REAL value when CHECKs allow it.
+                db.execute(
+                    "UPDATE gamma_scans SET page_size=100.5 WHERE scan_id=?",
+                    ("events:v1:closed=0:limit=100",),
+                )
+
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any(
+                "page_size must be a positive exact integer" in error
+                for partition in result["partitions"]
+                for error in partition["errors"]
+            ))
+
     def test_page_hash_tampering_is_rejected_even_when_reconciliation_looks_complete(self):
         def mutate(db):
             db.execute(
