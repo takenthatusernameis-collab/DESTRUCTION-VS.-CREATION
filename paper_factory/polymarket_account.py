@@ -26,7 +26,7 @@ _MARK_BASES = {"best_bid", "midpoint", "last_trade"}
 
 
 def _decimal(value: object, field_name: str) -> Decimal:
-    if not isinstance(value, str):
+    if type(value) is not str:
         raise PolymarketAccountIntegrityError(
             f"{field_name} must be an exact decimal string"
         )
@@ -43,7 +43,7 @@ def _decimal(value: object, field_name: str) -> Decimal:
 
 def _required_text(payload: dict, key: str) -> str:
     value = payload.get(key)
-    if not isinstance(value, str) or not value.strip():
+    if type(value) is not str or not value.strip():
         raise PolymarketAccountIntegrityError(
             f"{key} must be a non-empty string"
         )
@@ -146,10 +146,10 @@ class PolymarketPaperAccountProjection:
     _resolved_tokens: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.account_id, str) or not self.account_id.strip():
+        if type(self.account_id) is not str or not self.account_id.strip():
             raise ValueError("account_id must be a non-empty string")
         if (
-            not isinstance(self.account_currency, str)
+            type(self.account_currency) is not str
             or not self.account_currency.strip()
         ):
             raise ValueError("account_currency must be a non-empty string")
@@ -176,15 +176,14 @@ class PolymarketPaperAccountProjection:
         hashes may contain gaps caused by other accounts.
         """
         if (
-            isinstance(expected_final_sequence, bool)
-            or not isinstance(expected_final_sequence, int)
+            type(expected_final_sequence) is not int
             or expected_final_sequence < 0
         ):
             raise PolymarketAccountIntegrityError(
                 "expected final ledger sequence must be a non-negative integer"
             )
         if (
-            not isinstance(expected_final_hash, str)
+            type(expected_final_hash) is not str
             or len(expected_final_hash) != 64
             or any(character not in "0123456789abcdef" for character in expected_final_hash)
         ):
@@ -259,12 +258,18 @@ class PolymarketPaperAccountProjection:
                 "Polymarket account projection requires exact LedgerEvent records"
             )
         if (
-            isinstance(event.sequence, bool)
-            or not isinstance(event.sequence, int)
+            type(event.sequence) is not int
             or event.sequence < 1
         ):
             raise PolymarketAccountIntegrityError(
                 "ledger event sequence must be a positive integer"
+            )
+        if any(type(value) is not str for value in (
+            event.event_id, event.account_id, event.event_type,
+            event.occurred_at, event.previous_hash, event.event_hash,
+        )):
+            raise PolymarketAccountIntegrityError(
+                "ledger event text fields must be exact built-in strings"
             )
         try:
             payload_json = AppendOnlyLedger._canonical_payload(event.payload)
@@ -301,7 +306,7 @@ class PolymarketPaperAccountProjection:
             self._last_event_hash = event.event_hash
             return
         payload = event.payload
-        if not isinstance(payload, dict):
+        if type(payload) is not dict:
             raise PolymarketAccountIntegrityError(
                 "ledger event payload must be an object"
             )
