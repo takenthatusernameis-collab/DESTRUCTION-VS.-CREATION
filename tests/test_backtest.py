@@ -1650,7 +1650,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             ("equity_curve", ((dt(1), D("1")),),
              "equity_curve final value must equal ending_equity"),
             ("assumptions", {"nested": {"mutable": "value"}},
-             "assumptions must contain only string keys and values"),
+             "result assumptions must remain an immutable mapping snapshot"),
             ("fills", [object()], "result collections must remain immutable built-in tuples"),
         )
         for field, value, message in invalid_fields:
