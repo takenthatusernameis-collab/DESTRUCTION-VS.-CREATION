@@ -1868,6 +1868,52 @@ class ExecutionLedgerTests(unittest.TestCase):
                         f"create table {table_name} (unexpected text)",
                     )
 
+    def test_initialize_rejects_case_variant_core_views_before_wal(self):
+        # SQLite object names are case-insensitive. A view with the name of an
+        # owned ledger table must not be mistaken for an absent table during
+        # preflight, and rejection must precede the shared WAL-mode change.
+        for table_name in (
+            "executions",
+            "execution_config",
+            "execution_events",
+            "execution_operations",
+        ):
+            view_name = table_name.upper()
+            with self.subTest(view=view_name), tempfile.TemporaryDirectory() as tmp:
+                database = Path(tmp) / "execution.sqlite3"
+                with closing(sqlite3.connect(database)) as connection, connection:
+                    connection.execute(
+                        f"CREATE VIEW {view_name} AS SELECT 1 AS unexpected"
+                    )
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+
+                with self.assertRaisesRegex(
+                    ExecutionClaimError,
+                    f"execution-ledger table is invalid: {table_name}",
+                ):
+                    ExecutionLedger(database)
+
+                # Wrong-type, case-variant objects must remain intact after
+                # fail-closed preflight; initialization must not enter WAL.
+                with closing(sqlite3.connect(database)) as connection:
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+                    stored = connection.execute(
+                        "SELECT type, sql FROM sqlite_master "
+                        "WHERE name = ? COLLATE NOCASE",
+                        (table_name,),
+                    ).fetchone()
+                    self.assertEqual(stored[0], "view")
+                    self.assertEqual(
+                        " ".join(stored[1].split()).casefold(),
+                        f"create view {view_name.casefold()} as select 1 as unexpected",
+                    )
+
     def test_initialize_rejects_replaced_protection_triggers_before_wal(self):
         trigger_cases = (
             ("execution_events_no_update", "execution_events", "UPDATE"),
