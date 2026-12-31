@@ -9,10 +9,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-
-from .decimal_safety import MAX_DECIMAL_TEXT_LENGTH, is_supported_decimal
 from typing import Protocol, Sequence
 from zoneinfo import ZoneInfo
+
+from .decimal_safety import MAX_DECIMAL_TEXT_LENGTH, is_supported_decimal
 
 
 class MarketDataError(RuntimeError):
@@ -36,12 +36,14 @@ def _parse_decimal(value: Decimal | str, name: str) -> Decimal:
 
 def _positive_decimal(value: Decimal | str, name: str) -> Decimal:
     parsed = _parse_decimal(value, name)
-    if not parsed.is_finite() or parsed <= 0:
+    if not parsed.is_finite():
         raise MarketDataError(f"{name} must be finite and greater than zero")
     if not is_supported_decimal(parsed):
         raise MarketDataError(
             f"{name} exceeds supported decimal precision/exponent budget"
         )
+    if parsed <= 0:
+        raise MarketDataError(f"{name} must be finite and greater than zero")
     return parsed
 
 
@@ -167,12 +169,14 @@ class Candle:
         l = _positive_decimal(self.low, "low")
         c = _positive_decimal(self.close, "close")
         volume = _parse_decimal(self.volume, "volume")
-        if not volume.is_finite() or volume < 0:
+        if not volume.is_finite():
             raise MarketDataError("volume must be finite and nonnegative")
         if not is_supported_decimal(volume):
             raise MarketDataError(
                 "volume exceeds supported decimal precision/exponent budget"
             )
+        if volume < 0:
+            raise MarketDataError("volume must be finite and nonnegative")
         if h < max(o, c, l) or l > min(o, c, h):
             raise MarketDataError("OHLC invariants violated")
 
