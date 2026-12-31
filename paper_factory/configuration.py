@@ -12,9 +12,9 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from .decimal_safety import MAX_DECIMAL_TEXT_LENGTH, is_supported_decimal
-from urllib.parse import unquote, urlsplit
 
 
 class ConfigurationError(ValueError):
