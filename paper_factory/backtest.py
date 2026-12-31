@@ -47,21 +47,42 @@ def _bounded_input_snapshot(values, name: str):
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
-# Four times the accepted coefficient budget covers chained quantity × price ×
-# fee arithmetic plus bounded aggregation without inheriting the process-wide
-# Decimal context (whose default precision is only 28 digits).
-_FINANCIAL_PRECISION = MAX_DECIMAL_COEFFICIENT_DIGITS * 4 + 16
-
-
-_FINANCIAL_CONTEXT = Context(
-    prec=_FINANCIAL_PRECISION,
-    rounding=ROUND_HALF_EVEN,
-    Emin=-999_999,
-    Emax=999_999,
-    capitals=1,
-    clamp=0,
-    traps=[InvalidOperation, DivisionByZero, Overflow],
+# Raw positive quantities may reach 1e±1000; outcome prices and fee/slippage
+# rates are bounded to [0, 1] and may be as small as 1e-1000. Exact cash
+# reconciliation can therefore align a 1e1000 balance with 1e-3000 costs
+# (4,000 places). Four input coefficients cover chained products, and the
+# bounded observation × visible-token count contributes at most ten carry
+# digits. Ratio metrics retain a separate, smaller, deterministic precision.
+_RATIO_PRECISION = MAX_DECIMAL_COEFFICIENT_DIGITS * 4 + 16
+_MAX_FILL_AGGREGATION_DIGITS = len(str(MAX_RESEARCH_OBSERVATIONS ** 2)) - 1
+_FINANCIAL_PRECISION = (
+    MAX_DECIMAL_COEFFICIENT_DIGITS * 4
+    + MAX_DECIMAL_EXPONENT * 4
+    + _MAX_FILL_AGGREGATION_DIGITS
+    + 16
 )
+
+
+def _decimal_context(precision: int) -> Context:
+    return Context(
+        prec=precision,
+        rounding=ROUND_HALF_EVEN,
+        Emin=-999_999,
+        Emax=999_999,
+        capitals=1,
+        clamp=0,
+        traps=[InvalidOperation, DivisionByZero, Overflow],
+    )
+
+
+_FINANCIAL_CONTEXT = _decimal_context(_FINANCIAL_PRECISION)
+_RATIO_CONTEXT = _decimal_context(_RATIO_PRECISION)
+
+
+def _financial_ratio(numerator: Decimal, denominator: Decimal) -> Decimal:
+    """Compute a bounded display metric without inflating exact-ledger precision."""
+    with localcontext(_RATIO_CONTEXT):
+        return numerator / denominator
 
 
 def _financial_precision(function):
@@ -422,7 +443,7 @@ class BacktestResult:
 
         # Prefer the more specific ledger reconciliations below before the
         # aggregate equity identity, so tampering is reported at its source.
-        expected_return = self.ending_equity / self.initial_cash - _ONE
+        expected_return = _financial_ratio(self.ending_equity, self.initial_cash) - _ONE
         if self.net_return != expected_return:
             raise BacktestError("result net_return does not match ending_equity and initial_cash")
 
@@ -446,7 +467,7 @@ class BacktestResult:
             previous_timestamp = timestamp
             peak = max(peak, equity)
             if peak > _ZERO:
-                expected_drawdown = max(expected_drawdown, (peak - equity) / peak)
+                expected_drawdown = max(expected_drawdown, _financial_ratio(peak - equity, peak))
         if curve[-1][1] != self.ending_equity:
             raise BacktestError("equity_curve final value must equal ending_equity")
         if self.max_drawdown != expected_drawdown:
@@ -1180,7 +1201,7 @@ def run_backtest(
         peak = max(peak, equity)
         if peak > _ZERO:
             max_drawdown = max(max_drawdown, (peak - equity) / peak)
-    net_return = ending_equity / config.initial_cash - _ONE
+    net_return = _financial_ratio(ending_equity, config.initial_cash) - _ONE
     unrealized_total = sum(
         (lot_quantity * (latest[token_id].price - lot_price)
          for token_id, token_lots in lots.items()
@@ -1200,7 +1221,7 @@ def run_backtest(
     unresolved = {k: v for k, v in sorted(positions.items()) if v > _ZERO}
     maximum_exposure = max(exposure_values, default=_ZERO)
     average_exposure = (
-        sum(exposure_values, _ZERO) / Decimal(len(exposure_values))
+        _financial_ratio(sum(exposure_values, _ZERO), Decimal(len(exposure_values)))
         if exposure_values else _ZERO
     )
     classification = (
