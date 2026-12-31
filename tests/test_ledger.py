@@ -89,6 +89,76 @@ class LedgerTests(unittest.TestCase):
         self.assertFalse(Path(f"{malformed_db}-wal").exists())
         self.assertFalse(Path(f"{malformed_db}-shm").exists())
 
+    def test_integrity_boundaries_reject_schema_replacement_without_unique_guards(self):
+        self.ledger.append(
+            event_id="evt-schema-integrity",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "22.00"},
+        )
+
+        # Simulate a privileged offline table replacement that preserves every
+        # row and canonical trigger but removes event_id/event_hash uniqueness.
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute("DROP TRIGGER ledger_events_reject_delete")
+            connection.execute("ALTER TABLE ledger_events RENAME TO ledger_events_original")
+            connection.execute(
+                """
+                CREATE TABLE ledger_events (
+                    sequence INTEGER PRIMARY KEY,
+                    event_id TEXT NOT NULL,
+                    account_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO ledger_events SELECT * FROM ledger_events_original"
+            )
+            connection.execute("DROP TABLE ledger_events_original")
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_update
+                BEFORE UPDATE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_delete
+                BEFORE DELETE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+
+        expected_error = "ledger_events uniqueness constraints are incomplete"
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.events()
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.verify_integrity()
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.append(
+                event_id="evt-after-schema-tamper",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"price": "23.00"},
+            )
+
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0],
+                1,
+            )
+
     def test_append_and_verify_chain(self):
         first = self.ledger.append(
             event_id="evt-1", account_id="paper-1", event_type="capital_configured",
