@@ -378,16 +378,17 @@ class ProjectRegistryStore:
             rows = connection.execute(
                 "SELECT operation_id, request_hash, result_payload, result_version, "
                 "committed_at_utc, expected_version, request_schema_version "
-                "FROM registry_operations ORDER BY operation_id"
+                "FROM registry_operations ORDER BY rowid"
             )
         else:
             rows = connection.execute(
                 "SELECT operation_id, request_hash, result_payload, result_version, "
                 "committed_at_utc, expected_version, request_schema_version "
-                "FROM registry_operations WHERE operation_id != ? ORDER BY operation_id",
+                "FROM registry_operations WHERE operation_id != ? ORDER BY rowid",
                 (exclude_operation_id,),
             )
         digest = hashlib.sha256()
+        previous_result_version: str | None = None
         for row in rows:
             (
                 operation_id, request_hash, result_payload, result_version,
@@ -424,6 +425,13 @@ class ProjectRegistryStore:
                     or any(character not in "0123456789abcdef" for character in expected_version)
                 ):
                     raise RegistryStoreError("operation receipt expected version is malformed")
+                if (
+                    previous_result_version is not None
+                    and expected_version != previous_result_version
+                ):
+                    raise RegistryStoreError(
+                        "operation receipt expected version does not continue the prior receipt result"
+                    )
                 expected_request_hash = hashlib.sha256(
                     expected_version.encode("ascii") + bytes((0,)) + result_payload
                 ).hexdigest()
@@ -440,7 +448,27 @@ class ProjectRegistryStore:
                 )
                 digest.update(len(encoded).to_bytes(8, "big"))
                 digest.update(encoded)
+            previous_result_version = result_version
         return digest.hexdigest()
+
+    @staticmethod
+    def _validate_operation_ledger_state(
+        connection: sqlite3.Connection, state: sqlite3.Row | None
+    ) -> None:
+        """Keep the mutable registry head attached to the append-only receipt tail."""
+        latest = connection.execute(
+            "SELECT result_version FROM registry_operations ORDER BY rowid DESC LIMIT 1"
+        ).fetchone()
+        if state is None:
+            if latest is not None:
+                raise RegistryStoreError(
+                    "registry state is missing while operation receipts remain; refusing to reseed"
+                )
+            return
+        if latest is not None and latest["result_version"] != state["version"]:
+            raise RegistryStoreError(
+                "registry state does not match the latest operation receipt"
+            )
 
     def _atomic_snapshot(self, payload: bytes) -> None:
         self.snapshot_path.parent.mkdir(parents=True, exist_ok=True)
@@ -608,6 +636,7 @@ class ProjectRegistryStore:
                 payload, version = bytes(row["payload"]), row["version"]
                 if hashlib.sha256(payload).hexdigest() != version:
                     raise RegistryStoreError("stored registry version/hash mismatch")
+                self._validate_operation_ledger_state(connection, row)
                 self._decode(payload)
             if seeded:
                 # The initial SQLite state must be durable before snapshot I/O.
@@ -662,6 +691,23 @@ class ProjectRegistryStore:
             # Validate the complete pre-existing receipt ledger even for an
             # idempotent replay, before either replaying or extending history.
             prior_receipts_digest = self._operation_ledger_digest(connection)
+            current = connection.execute(
+                "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
+            ).fetchone()
+            if current is None:
+                self._validate_operation_ledger_state(connection, current)
+                current_payload = None
+                current_version = None
+            else:
+                if current["schema_version"] != self.SCHEMA_VERSION:
+                    raise RegistryStoreError(
+                        f"unsupported registry state schema version: {current['schema_version']}"
+                    )
+                current_payload = bytes(current["payload"])
+                current_version = hashlib.sha256(current_payload).hexdigest()
+                if current_version != current["version"]:
+                    raise RegistryStoreError("stored registry version/hash mismatch")
+                self._validate_operation_ledger_state(connection, current)
             prior = connection.execute(
                 "SELECT request_hash, result_payload, result_version, "
                 "expected_version, request_schema_version "
@@ -684,19 +730,8 @@ class ProjectRegistryStore:
                 self._decode(payload)
                 replayed = True
             else:
-                current = connection.execute(
-                    "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
-                ).fetchone()
                 if current is None:
                     raise RegistryNotInitializedError("call load(seed_registry) before apply")
-                if current["schema_version"] != self.SCHEMA_VERSION:
-                    raise RegistryStoreError(
-                        f"unsupported registry state schema version: {current['schema_version']}"
-                    )
-                current_payload = bytes(current["payload"])
-                current_version = hashlib.sha256(current_payload).hexdigest()
-                if current_version != current["version"]:
-                    raise RegistryStoreError("stored registry version/hash mismatch")
                 if current_version != expected_version:
                     raise RegistryConflictError(
                         f"stale registry version: expected {expected_version}, current {current_version}"
