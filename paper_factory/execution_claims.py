@@ -216,7 +216,7 @@ class ExecutionLedger:
             # database journal mode. ProjectRegistryStore uses the same
             # preflight-before-WAL rule for its independently versioned schema.
             metadata_object = connection.execute(
-                "SELECT type FROM sqlite_master WHERE name = 'execution_meta'"
+                "SELECT type FROM sqlite_master WHERE name = 'execution_meta' COLLATE NOCASE"
             ).fetchone()
             if metadata_object is not None:
                 if metadata_object["type"] != "table":
@@ -229,7 +229,7 @@ class ExecutionLedger:
                 }
                 metadata_definition = connection.execute(
                     "SELECT sql FROM sqlite_master "
-                    "WHERE type = 'table' AND name = 'execution_meta'"
+                    "WHERE type = 'table' AND name = 'execution_meta' COLLATE NOCASE"
                 ).fetchone()
                 singleton_column = metadata_info.get("singleton")
                 version_column = metadata_info.get("schema_version")
