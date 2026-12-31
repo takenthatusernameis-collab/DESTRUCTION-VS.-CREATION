@@ -652,6 +652,9 @@ class GammaStoreTests(unittest.TestCase):
             database = Path(tmp) / "gamma.sqlite"
             store = GammaDiscoveryStore(database)
             store.save_page(first)
+            legacy_checkpoint = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
             db = sqlite3.connect(database)
             try:
                 receipt = json.loads(db.execute(
@@ -666,7 +669,7 @@ class GammaStoreTests(unittest.TestCase):
                 # Simulate the legacy full JSON checkpoint accompanying those pages.
                 db.execute(
                     "UPDATE gamma_scans SET checkpoint_json=?",
-                    (first.checkpoint.to_json(),),
+                    (legacy_checkpoint.to_json(),),
                 )
                 db.commit()
             finally:
@@ -705,11 +708,14 @@ class GammaStoreTests(unittest.TestCase):
             database = Path(tmp) / "gamma.sqlite"
             store = GammaDiscoveryStore(database)
             store.save_page(first)
+            legacy_checkpoint = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
             db = sqlite3.connect(database)
             try:
                 db.execute(
                     "UPDATE gamma_scans SET checkpoint_json=?",
-                    (first.checkpoint.to_json(),),
+                    (legacy_checkpoint.to_json(),),
                 )
                 db.commit()
             finally:
