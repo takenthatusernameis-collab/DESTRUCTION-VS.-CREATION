@@ -630,11 +630,37 @@ class ProjectRegistryStore:
             after = proposed[project_id]
             if after["created_at_utc"] != before["created_at_utc"]:
                 raise RegistryStoreError(f"project creation identity changed: {project_id}")
-            for field in ("updated_at_utc", "last_progress_at_utc"):
-                previous_time = datetime.fromisoformat(before[field][:-1] + "+00:00")
-                proposed_time = datetime.fromisoformat(after[field][:-1] + "+00:00")
-                if proposed_time < previous_time:
-                    raise RegistryStoreError(f"{field} cannot move backwards for {project_id}")
+            previous_updated = datetime.fromisoformat(
+                before["updated_at_utc"][:-1] + "+00:00"
+            )
+            proposed_updated = datetime.fromisoformat(
+                after["updated_at_utc"][:-1] + "+00:00"
+            )
+            previous_progress = datetime.fromisoformat(
+                before["last_progress_at_utc"][:-1] + "+00:00"
+            )
+            proposed_progress = datetime.fromisoformat(
+                after["last_progress_at_utc"][:-1] + "+00:00"
+            )
+            if proposed_updated < previous_updated:
+                raise RegistryStoreError(
+                    f"updated_at_utc cannot move backwards for {project_id}"
+                )
+            if proposed_progress < previous_progress:
+                raise RegistryStoreError(
+                    f"last_progress_at_utc cannot move backwards for {project_id}"
+                )
+            if (
+                any(
+                    after[field] != before[field]
+                    for field in before
+                    if field != "updated_at_utc"
+                )
+                and proposed_updated <= previous_updated
+            ):
+                raise RegistryStoreError(
+                    f"updated_at_utc must advance when project fields change: {project_id}"
+                )
             old_status, new_status = before["status"], after["status"]
             if old_status != new_status:
                 from .project_registry import ALLOWED_TRANSITIONS
