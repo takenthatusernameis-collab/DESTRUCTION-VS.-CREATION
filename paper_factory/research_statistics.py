@@ -29,10 +29,27 @@ MAX_HYPOTHESIS_ID_LENGTH = 4_096
 MAX_TOTAL_HYPOTHESIS_ID_CHARS = 1_000_000
 # Bound exact harmonic-factor construction for Benjamini-Yekutieli.
 MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE = 10_000
-# Match Python's default integer-to-decimal digit limit explicitly. Do not rely
-# on the process-wide sys.set_int_max_str_digits setting for this resource gate.
+# Bound caller-supplied family size independently of interpreter integer-string settings.
 MAX_FAMILY_SIZE_DECIMAL_DIGITS = 4_300
 MAX_FAMILY_SIZE = 10 ** MAX_FAMILY_SIZE_DECIMAL_DIGITS - 1
+
+
+def _integer_decimal_digits(value: int) -> int:
+    """Return an exact base-10 digit count without integer string conversion."""
+    if value == 0:
+        return 1
+    # 0.30103 is a close rational approximation to log10(2). Correct the
+    # estimate with exact powers-of-ten comparisons; the loop is bounded by
+    # the explicit family-size digit cap enforced by the caller.
+    digits = ((value.bit_length() - 1) * 30_103) // 100_000 + 1
+    power = 10 ** (digits - 1)
+    while value < power:
+        digits -= 1
+        power //= 10
+    while value >= power * 10:
+        power *= 10
+        digits += 1
+    return digits
 
 
 def _guarded_iter(values: Iterable[object], name: str):
@@ -310,12 +327,7 @@ def adjust_p_values(
         raise ResearchStatisticsError(
             "family_size exceeds supported exact-arithmetic scale"
         ) from None
-    try:
-        family_size_digits = len(str(m))
-    except ValueError:
-        raise ResearchStatisticsError(
-            "family_size exceeds supported exact-arithmetic scale"
-        ) from None
+    family_size_digits = _integer_decimal_digits(m)
 
     # Keep correction arithmetic rational until the final display conversion.
     # Decimal's process-wide default precision (28) can otherwise round a value
