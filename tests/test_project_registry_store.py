@@ -1976,6 +1976,44 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
 
 
+    def test_registry_trigger_added_during_preflight_race_is_rejected(self):
+        original = ProjectRegistryStore._validate_registry_trigger_inventory
+        injected = False
+
+        def inject_between_preflight_and_lock(connection):
+            nonlocal injected
+            original(connection)
+            if not injected:
+                injected = True
+                with closing(sqlite3.connect(self.database)) as adversary, adversary:
+                    adversary.execute(
+                        "CREATE TRIGGER raced_registry_trigger "
+                        "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
+                    )
+
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute("PRAGMA journal_mode = DELETE")
+
+        with patch.object(
+            ProjectRegistryStore,
+            "_validate_registry_trigger_inventory",
+            side_effect=inject_between_preflight_and_lock,
+        ):
+            with self.assertRaisesRegex(
+                RegistryStoreError,
+                "unexpected triggers on registry-owned tables: raced_registry_trigger",
+            ):
+                ProjectRegistryStore(self.database, self.snapshot)
+
+        self.assertTrue(injected)
+        with closing(sqlite3.connect(self.database)) as connection:
+            trigger = connection.execute(
+                "SELECT tbl_name FROM sqlite_master "
+                "WHERE type='trigger' AND name='raced_registry_trigger'"
+            ).fetchone()
+            self.assertEqual(trigger[0], "registry_state")
+
+
     def test_unexpected_registry_triggers_are_rejected_before_wal_mutation(self):
         cases = (
             (
