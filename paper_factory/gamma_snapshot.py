@@ -65,7 +65,7 @@ def _data_version(connection: sqlite3.Connection) -> int:
 
 def _backup_database(source: sqlite3.Connection, destination: sqlite3.Connection) -> None:
     """Copy a stable SQLite database using the online backup API."""
-    _backup_database(source, destination)
+    source.backup(destination, pages=8192, sleep=0.01)
 
 
 def _source_components(database: Path) -> list[Path]:
@@ -388,7 +388,7 @@ def create_verified_snapshot(
 
         destination = sqlite3.connect(str(temporary_path), timeout=30)
         begin_phase("snapshot_backup")
-        source.backup(destination, pages=8192, sleep=0.01)
+        _backup_database(source, destination)
         destination.commit()
         finish_phase()
 
