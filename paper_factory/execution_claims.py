@@ -843,6 +843,10 @@ class ExecutionLedger:
             replacement_record = self._record_from_receipt(
                 replacement_receipt["result_json"], expected_execution_id=replacement_id
             )
+            if replacement_record.project_id != prior_record.project_id:
+                raise ExecutionClaimError(
+                    "recovery receipt project identity does not match predecessor"
+                )
             if (
                 replacement_record.status != self.ACTIVE
                 or replacement_record.recovered_from_execution_id != record.execution_id
@@ -1136,6 +1140,40 @@ class ExecutionLedger:
                 receipt["result_json"],
                 expected_execution_id=replacement_execution_id,
             )
+            expired_event = row if event_type == "EXPIRED_FOR_RECOVERY" else paired
+            predecessor = connection.execute(
+                "SELECT operation_id FROM execution_events WHERE execution_id = ? "
+                "AND sequence < ? ORDER BY sequence DESC LIMIT 1",
+                (previous_execution_id, expired_event["sequence"]),
+            ).fetchone()
+            if predecessor is None:
+                raise ExecutionClaimError(
+                    "execution recovery has no predecessor event receipt"
+                )
+            predecessor_receipt = connection.execute(
+                "SELECT execution_id, result_json FROM execution_operations "
+                "WHERE operation_id = ?",
+                (predecessor["operation_id"],),
+            ).fetchone()
+            if (
+                predecessor_receipt is None
+                or predecessor_receipt["execution_id"] != previous_execution_id
+            ):
+                raise ExecutionClaimError(
+                    "execution recovery predecessor receipt is missing or misbound"
+                )
+            predecessor_record = ExecutionLedger._record_from_receipt(
+                predecessor_receipt["result_json"],
+                expected_execution_id=previous_execution_id,
+            )
+            if predecessor_record.status != "ACTIVE":
+                raise ExecutionClaimError(
+                    "execution recovery predecessor receipt is not active"
+                )
+            if result.project_id != predecessor_record.project_id:
+                raise ExecutionClaimError(
+                    "recovery receipt project identity does not match predecessor"
+                )
             if (
                 result.status != "ACTIVE"
                 or result.recovered_from_execution_id != previous_execution_id
@@ -1332,6 +1370,17 @@ class ExecutionLedger:
             # reconciliation so established diagnostics remain deterministic.
             for row, payload in receipt_rows:
                 self._validate_event_receipt_binding(connection, row, execution_id, payload)
+            orphaned_receipt = connection.execute(
+                "SELECT operation_id FROM execution_operations AS receipt "
+                "WHERE receipt.execution_id = ? AND NOT EXISTS ("
+                "SELECT 1 FROM execution_events AS event "
+                "WHERE event.operation_id = receipt.operation_id) LIMIT 1",
+                (execution_id,),
+            ).fetchone()
+            if orphaned_receipt is not None:
+                raise ExecutionClaimError(
+                    "execution operation receipt has no matching event"
+                )
             current = connection.execute(
                 "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
             ).fetchone()
