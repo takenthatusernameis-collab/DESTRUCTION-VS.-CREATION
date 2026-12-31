@@ -965,10 +965,13 @@ def run_backtest(
             raise BacktestError("execution quote observed_at must precede resolved_at")
 
     timeline = sorted(
-        set(rows_by_available_at)
-        | set(resolutions_by_resolved_at)
-        | set(resolutions_by_available_at)
-        | {manifest.oos_end}
+        timestamp for timestamp in (
+            set(rows_by_available_at)
+            | set(resolutions_by_resolved_at)
+            | set(resolutions_by_available_at)
+            | {manifest.oos_end}
+        )
+        if timestamp <= manifest.oos_end
     )
     latest: dict[str, HistoricalObservation] = {}
     visible_history_by_token: dict[str, list[HistoricalObservation]] = {}
