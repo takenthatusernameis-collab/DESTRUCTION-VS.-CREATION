@@ -23,11 +23,15 @@ from .research import (
     ResearchValidationError, validate_observations,
 )
 from .decimal_safety import financial_precision, is_supported_decimal
-from .research_statistics import MAX_FAMILY_SIZE
 
 
 class WalkForwardError(ValueError):
     """Raised when a walk-forward protocol cannot be evaluated safely."""
+
+
+# Python's minimum enabled int-to-decimal conversion limit is 640 digits.
+# Keep every serialized hypothesis count below that interpreter-independent cap.
+MAX_WALK_FORWARD_HYPOTHESES = 10 ** 640 - 1
 
 
 def _strict_canonical_json_object(raw: object, field: str) -> dict:
@@ -179,7 +183,7 @@ class WalkForwardProtocol:
             if type(value) is not int or value < 1:
                 raise WalkForwardError(f"{name} must be a positive integer")
             maximum = (
-                MAX_FAMILY_SIZE if name == "hypotheses_tested"
+                MAX_WALK_FORWARD_HYPOTHESES if name == "hypotheses_tested"
                 else MAX_RESEARCH_OBSERVATIONS
             )
             if value > maximum:
@@ -395,7 +399,7 @@ class WalkForwardResult:
             raise WalkForwardError("result protocol_sha256 must be a lowercase SHA-256 digest")
         if type(self.hypotheses_tested) is not int or self.hypotheses_tested < 1:
             raise WalkForwardError("result hypotheses_tested must be a positive built-in integer")
-        if self.hypotheses_tested > MAX_FAMILY_SIZE:
+        if self.hypotheses_tested > MAX_WALK_FORWARD_HYPOTHESES:
             raise WalkForwardError(
                 "result hypotheses_tested exceeds the supported hypothesis-family budget"
             )
