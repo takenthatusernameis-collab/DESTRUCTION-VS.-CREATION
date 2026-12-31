@@ -513,6 +513,27 @@ class WalkForwardTests(unittest.TestCase):
             protocol(max_quote_age=hostile_age)
 
 
+    def test_store_rejects_hostile_fold_result_timestamp_subclass(self):
+        class HostileDateTime(datetime):
+            def utcoffset(self):
+                raise RuntimeError("untrusted timestamp override")
+
+        frozen = protocol()
+        result = run_walk_forward(
+            protocol=frozen, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        object.__setattr__(
+            result.folds[0], "oos_min_observed_at",
+            HostileDateTime(2026, 1, 2, tzinfo=UTC),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "result timestamps must be timezone-aware"):
+                store.save(frozen, result)
+            self.assertIsNone(store.load(frozen.experiment_id))
+
+
     def test_protocol_rejects_hostile_decimal_subclasses_before_overrides(self):
         class HostileDecimal(Decimal):
             def is_finite(self):
