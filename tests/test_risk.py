@@ -267,6 +267,20 @@ class RiskGateTests(unittest.TestCase):
         self.assertFalse(decision.allowed)
         self.assertIn("out-of-budget", decision.violations[0])
 
+    def test_boundary_magnitude_inputs_do_not_overflow_risk_arithmetic(self):
+        # The largest accepted magnitudes can be added and divided without
+        # overflowing the default Decimal context; policy limits still block.
+        result = evaluate(
+            account_equity=Decimal("1e-400"),
+            current_gross_notional=Decimal("1e400"),
+            current_instrument_notional=Decimal("1e400"),
+            proposed_additional_notional=Decimal("1e400"),
+        )
+        self.assertFalse(result.allowed)
+        self.assertTrue(result.violations)
+        self.assertFalse(evaluate(account_equity=Decimal("1e-401")).allowed)
+        self.assertFalse(evaluate(current_gross_notional=Decimal("1e401")).allowed)
+
     def test_invalid_policy_fails_closed(self):
         invalid = RiskPolicy(
             max_gross_leverage=Decimal("NaN"),
