@@ -734,6 +734,136 @@ class ExecutionLedger:
         finally:
             connection.close()
 
+    @staticmethod
+    def _validated_event_payload(row: sqlite3.Row, execution_id: str) -> dict[str, Any]:
+        """Fail closed when persisted append-only event evidence is malformed."""
+        sequence = row["sequence"]
+        operation_id = row["operation_id"]
+        event_type = row["event_type"]
+        occurred_at = row["occurred_at_utc"]
+        raw_payload = row["payload_json"]
+        if type(sequence) is not int or sequence < 1:
+            raise ExecutionClaimError("execution event sequence is invalid")
+        if (
+            type(operation_id) is not str
+            or not operation_id.strip()
+            or len(operation_id) > 128
+        ):
+            raise ExecutionClaimError("execution event operation identifier is invalid")
+        event_types = {
+            "CLAIMED", "HEARTBEAT", "COMPLETED", "FAILED", "BLOCKED",
+            "EXPIRED_FOR_RECOVERY", "RECOVERED",
+        }
+        if type(event_type) is not str or event_type not in event_types:
+            raise ExecutionClaimError("execution event type is invalid")
+        try:
+            _timestamp(occurred_at, "event occurred_at_utc")
+        except (TypeError, ValueError, OverflowError):
+            raise ExecutionClaimError("execution event timestamp is invalid") from None
+        if type(raw_payload) is not str:
+            raise ExecutionClaimError("execution event payload is invalid")
+        try:
+            payload = json.loads(raw_payload)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            raise ExecutionClaimError("execution event payload is invalid JSON") from None
+        # Canonical round-tripping rejects duplicate keys, non-canonical encodings
+        # and payloads that were not produced by this ledger's immutable writer.
+        if type(payload) is not dict or _json(payload) != raw_payload:
+            raise ExecutionClaimError(
+                "execution event payload must be a canonical JSON object"
+            )
+
+        def require_keys(expected: set[str]) -> None:
+            if set(payload) != expected:
+                raise ExecutionClaimError("execution event payload fields are invalid")
+
+        def require_text(name: str, *, non_empty: bool = True) -> str:
+            value = payload.get(name)
+            if type(value) is not str or (non_empty and not value.strip()):
+                raise ExecutionClaimError(
+                    f"execution event payload field {name} is invalid"
+                )
+            return value
+
+        def require_time_binding() -> None:
+            value = require_text("now_utc")
+            if value != occurred_at:
+                raise ExecutionClaimError(
+                    "execution event payload timestamp does not match event timestamp"
+                )
+            try:
+                _timestamp(value, "event payload now_utc")
+            except (TypeError, ValueError, OverflowError):
+                raise ExecutionClaimError(
+                    "execution event payload timestamp is invalid"
+                ) from None
+
+        def require_lease() -> None:
+            value = payload.get("lease_seconds")
+            if type(value) is not int or not 1 <= value <= 86400:
+                raise ExecutionClaimError("execution event lease duration is invalid")
+
+        if event_type == "CLAIMED":
+            require_keys({
+                "kind", "registry_version", "project_id", "owner_role",
+                "now_utc", "lease_seconds", "max_active_tasks",
+            })
+            if payload["kind"] != "claim":
+                raise ExecutionClaimError("execution claim event kind is invalid")
+            version = require_text("registry_version")
+            if len(version) != 64 or any(c not in "0123456789abcdef" for c in version):
+                raise ExecutionClaimError("execution claim registry version is invalid")
+            require_text("project_id")
+            require_text("owner_role")
+            require_time_binding()
+            require_lease()
+            maximum = payload["max_active_tasks"]
+            if type(maximum) is not int or maximum < 1:
+                raise ExecutionClaimError("execution claim task limit is invalid")
+        elif event_type == "HEARTBEAT":
+            require_keys({
+                "kind", "execution_id", "now_utc", "lease_seconds", "progress",
+            })
+            if payload["kind"] != "heartbeat" or payload["execution_id"] != execution_id:
+                raise ExecutionClaimError("execution heartbeat identity is invalid")
+            require_time_binding()
+            require_lease()
+            require_text("progress", non_empty=False)
+        elif event_type in {"COMPLETED", "FAILED", "BLOCKED"}:
+            require_keys({
+                "kind", "execution_id", "status", "now_utc",
+                "evidence_refs", "reason",
+            })
+            if (
+                payload["kind"] != "finish"
+                or payload["execution_id"] != execution_id
+                or payload["status"] != event_type
+            ):
+                raise ExecutionClaimError("execution terminal event identity is invalid")
+            require_time_binding()
+            evidence = payload["evidence_refs"]
+            if (
+                type(evidence) is not list
+                or any(type(item) is not str or not item.strip() for item in evidence)
+                or len(set(evidence)) != len(evidence)
+                or (event_type == "COMPLETED" and not evidence)
+            ):
+                raise ExecutionClaimError("execution terminal event evidence is invalid")
+            reason = require_text("reason", non_empty=False)
+            if event_type in {"FAILED", "BLOCKED"} and not reason.strip():
+                raise ExecutionClaimError("execution terminal event reason is invalid")
+        elif event_type == "EXPIRED_FOR_RECOVERY":
+            require_keys({"reason", "recovered_as"})
+            require_text("reason")
+            if require_text("recovered_as") == execution_id:
+                raise ExecutionClaimError("execution recovery event identity is invalid")
+        else:
+            require_keys({"reason", "recovered_from"})
+            require_text("reason")
+            if require_text("recovered_from") == execution_id:
+                raise ExecutionClaimError("execution recovery event identity is invalid")
+        return payload
+
     def events(self, execution_id: str) -> list[dict[str, Any]]:
         _require_text(execution_id, "execution_id", non_empty=True)
         connection = self._connect()
@@ -743,10 +873,27 @@ class ExecutionLedger:
                 "FROM execution_events WHERE execution_id=? ORDER BY sequence",
                 (execution_id,),
             ).fetchall()
-            return [{
-                "sequence": row["sequence"], "operation_id": row["operation_id"],
-                "event_type": row["event_type"], "occurred_at_utc": row["occurred_at_utc"],
-                "payload": json.loads(row["payload_json"]),
-            } for row in rows]
+            result = []
+            seen_operations: set[str] = set()
+            previous_sequence = 0
+            previous_event_time: datetime | None = None
+            for row in rows:
+                payload = self._validated_event_payload(row, execution_id)
+                if row["sequence"] <= previous_sequence:
+                    raise ExecutionClaimError("execution event sequence is not increasing")
+                if row["operation_id"] in seen_operations:
+                    raise ExecutionClaimError("execution event operation IDs are not unique")
+                event_time = _timestamp(row["occurred_at_utc"], "event occurred_at_utc")
+                if previous_event_time is not None and event_time < previous_event_time:
+                    raise ExecutionClaimError("execution event timestamps are not chronological")
+                previous_sequence = row["sequence"]
+                previous_event_time = event_time
+                seen_operations.add(row["operation_id"])
+                result.append({
+                    "sequence": row["sequence"], "operation_id": row["operation_id"],
+                    "event_type": row["event_type"], "occurred_at_utc": row["occurred_at_utc"],
+                    "payload": payload,
+                })
+            return result
         finally:
             connection.close()

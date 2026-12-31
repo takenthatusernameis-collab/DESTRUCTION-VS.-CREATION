@@ -489,6 +489,74 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_event_reader_rejects_corrupted_persisted_payloads(self):
+        execution = self.claim()
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            connection.execute(
+                "UPDATE execution_events SET payload_json=? WHERE execution_id=?",
+                ("[]", execution.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "canonical JSON object"
+        ):
+            self.ledger.events(execution.execution_id)
+
+    def test_event_reader_rejects_corrupted_event_type(self):
+        execution = self.claim(operation_id="event-integrity")
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            connection.execute(
+                "UPDATE execution_events SET event_type=? WHERE execution_id=?",
+                ("TAMPERED", execution.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(ExecutionClaimError, "event type is invalid"):
+            self.ledger.events(execution.execution_id)
+
+    def test_event_reader_rejects_non_chronological_persisted_timestamps(self):
+        execution = self.claim()
+        self.ledger.heartbeat(
+            execution.execution_id, operation_id="heartbeat-after-claim",
+            now_utc="2026-12-27T02:00:02Z",
+        )
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            row = connection.execute(
+                "SELECT payload_json FROM execution_events WHERE execution_id=? "
+                "ORDER BY sequence LIMIT 1",
+                (execution.execution_id,),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["now_utc"] = "2026-12-27T02:00:03Z"
+            connection.execute(
+                "UPDATE execution_events SET occurred_at_utc=?, payload_json=? "
+                "WHERE execution_id=? AND event_type='CLAIMED'",
+                (
+                    "2026-12-27T02:00:03Z",
+                    json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                    execution.execution_id,
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "timestamps are not chronological"
+        ):
+            self.ledger.events(execution.execution_id)
+
     def test_concurrent_claim_race_has_exactly_one_winner(self):
         barrier = threading.Barrier(2)
         outcomes = []
