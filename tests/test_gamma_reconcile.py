@@ -284,7 +284,8 @@ class GammaReconciliationTests(unittest.TestCase):
         )
         self.db.execute(
             """INSERT INTO gamma_markets
-            VALUES (?, ?, 'v2', ?, ?, ?)""",
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, 'v2', ?, ?, NULL, ?)""",
             (scan_id, "v2-market", "v2-condition", json.dumps(payload), "d" * 64),
         )
         for outcome, kind, value in _tokens_from_payload(payload, "v2"):
@@ -296,7 +297,8 @@ class GammaReconciliationTests(unittest.TestCase):
                      outcomes={"YES": {"positionId": "shared-position", "tokenId": None}})
         self.db.execute(
             """INSERT INTO gamma_markets
-            VALUES (?, ?, 'v2', ?, ?, ?)""",
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, 'v2', ?, ?, NULL, ?)""",
             (other_scan_id, "other-market", "other-condition", json.dumps(other), "e" * 64),
         )
         for outcome, kind, value in _tokens_from_payload(other, "v2"):
