@@ -1868,6 +1868,44 @@ class ExecutionLedgerTests(unittest.TestCase):
                     ).fetchone()[0]
                     self.assertTrue(stored_sql.endswith("BEGIN SELECT 1; END"))
 
+    def test_initialize_rejects_replaced_event_lookup_indexes_before_wal(self):
+        expected = {
+            "execution_events_by_execution_sequence": ("event_type",),
+            "execution_events_by_execution_type_sequence": ("sequence",),
+            "execution_events_by_execution_operation_type": ("operation_id",),
+        }
+        for index_name, replacement_columns in expected.items():
+            with self.subTest(index=index_name), tempfile.TemporaryDirectory() as tmp:
+                database = Path(tmp) / "execution.sqlite3"
+                ExecutionLedger(database)
+                with closing(sqlite3.connect(database)) as connection, connection:
+                    connection.execute("PRAGMA journal_mode = DELETE")
+                    connection.execute(f"DROP INDEX {index_name}")
+                    connection.execute(
+                        f"CREATE INDEX {index_name} ON execution_events "
+                        f"({', '.join(replacement_columns)})"
+                    )
+
+                with self.assertRaisesRegex(
+                    ExecutionClaimError,
+                    f"lookup index is invalid: {index_name}",
+                ):
+                    ExecutionLedger(database)
+
+                with closing(sqlite3.connect(database)) as connection:
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+                    stored = connection.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='index' AND name=?",
+                        (index_name,),
+                    ).fetchone()[0]
+                    self.assertIsNotNone(stored)
+                    self.assertIn(
+                        f"({', '.join(replacement_columns)})", stored
+                    )
+
     def test_initialize_rejects_replaced_active_execution_index_before_wal(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = Path(tmp) / "execution.sqlite3"
