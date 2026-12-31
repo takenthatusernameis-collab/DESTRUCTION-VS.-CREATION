@@ -875,6 +875,45 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             self.initial.registry,
         )
 
+    def test_trigger_cannot_corrupt_operation_receipt_timestamp_during_cas_commit(self):
+        committed_snapshot = self.snapshot.read_bytes()
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER corrupt_operation_timestamp_after_insert
+                AFTER INSERT ON registry_operations
+                BEGIN
+                    UPDATE registry_operations
+                    SET committed_at_utc = 'not-a-utc-timestamp'
+                    WHERE operation_id = NEW.operation_id;
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "operation receipt commit timestamp is malformed"
+        ):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="trigger-corrupts-receipt-timestamp",
+            )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("DROP TRIGGER corrupt_operation_timestamp_after_insert")
+            connection.commit()
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations WHERE operation_id = ?",
+                    ("trigger-corrupts-receipt-timestamp",),
+                ).fetchone()[0],
+                0,
+            )
+        current = self.store.load()
+        self.assertEqual(current.version, self.initial.version)
+        self.assertEqual(current.registry, self.initial.registry)
+        self.assertEqual(self.snapshot.read_bytes(), committed_snapshot)
+
     def test_trigger_cannot_corrupt_operation_receipt_during_cas_commit(self):
         with closing(sqlite3.connect(self.database)) as connection:
             connection.execute(
