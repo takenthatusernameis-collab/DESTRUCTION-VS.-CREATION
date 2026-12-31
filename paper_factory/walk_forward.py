@@ -23,6 +23,7 @@ from .research import (
     ResearchValidationError, validate_observations,
 )
 from .decimal_safety import financial_precision, is_supported_decimal
+from .research_statistics import MAX_FAMILY_SIZE
 
 
 class WalkForwardError(ValueError):
@@ -177,6 +178,13 @@ class WalkForwardProtocol:
             value = getattr(self, name)
             if type(value) is not int or value < 1:
                 raise WalkForwardError(f"{name} must be a positive integer")
+            maximum = (
+                MAX_FAMILY_SIZE if name == "hypotheses_tested"
+                else MAX_RESEARCH_OBSERVATIONS
+            )
+            if value > maximum:
+                budget = "hypothesis-family" if name == "hypotheses_tested" else "observation"
+                raise WalkForwardError(f"{name} exceeds the supported {budget} budget")
         if type(self.max_quote_age) is not timedelta or self.max_quote_age < timedelta(0):
             raise WalkForwardError("max_quote_age must be nonnegative")
         if type(self.require_executable) is not bool:
@@ -288,8 +296,10 @@ class FoldEvaluation:
             raise WalkForwardError("result fold_id must be non-empty")
         for name in ("training_observations", "oos_observations", "oos_late_arrivals"):
             value = getattr(self, name)
-            if type(value) is not int or value < 0:
-                raise WalkForwardError(f"result {name} must be a nonnegative integer")
+            if type(value) is not int or not 0 <= value <= MAX_RESEARCH_OBSERVATIONS:
+                raise WalkForwardError(
+                    f"result {name} must be a nonnegative integer within the observation budget"
+                )
         if self.oos_late_arrivals > self.oos_observations:
             raise WalkForwardError("result late-arrival count exceeds OOS observations")
         for name in (
@@ -385,6 +395,10 @@ class WalkForwardResult:
             raise WalkForwardError("result protocol_sha256 must be a lowercase SHA-256 digest")
         if type(self.hypotheses_tested) is not int or self.hypotheses_tested < 1:
             raise WalkForwardError("result hypotheses_tested must be a positive built-in integer")
+        if self.hypotheses_tested > MAX_FAMILY_SIZE:
+            raise WalkForwardError(
+                "result hypotheses_tested exceeds the supported hypothesis-family budget"
+            )
         for name in ("compounded_oos_return", "mean_fold_return"):
             value = getattr(self, name)
             if not is_supported_decimal(value):
