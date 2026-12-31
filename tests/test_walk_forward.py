@@ -478,6 +478,41 @@ class WalkForwardTests(unittest.TestCase):
                 store.save(frozen, result)
             self.assertIsNone(store.load(frozen.experiment_id))
 
+    def test_walk_forward_rejects_hostile_datetime_and_timedelta_subclasses(self):
+        class HostileDateTime(datetime):
+            def __lt__(self, other):
+                return False
+
+            def __le__(self, other):
+                return False
+
+            def __gt__(self, other):
+                return True
+
+            def __ge__(self, other):
+                return True
+
+        class HostileTimedelta(timedelta):
+            def __lt__(self, other):
+                return False
+
+        hostile_stamp = HostileDateTime(2026, 1, 2, tzinfo=UTC)
+        with self.assertRaisesRegex(WalkForwardError, "timezone-aware"):
+            WalkForwardFold(
+                "hostile", hostile_stamp, dt(2), dt(3), timedelta(0)
+            )
+
+        hostile_embargo = HostileTimedelta(seconds=-1)
+        with self.assertRaisesRegex(WalkForwardError, "nonnegative timedelta"):
+            WalkForwardFold(
+                "hostile", dt(1), dt(2), dt(3), hostile_embargo
+            )
+
+        hostile_age = HostileTimedelta(seconds=-1)
+        with self.assertRaisesRegex(WalkForwardError, "max_quote_age"):
+            protocol(max_quote_age=hostile_age)
+
+
     def test_protocol_rejects_non_fold_entries(self):
         with self.assertRaisesRegex(WalkForwardError, "only WalkForwardFold"):
             protocol(folds=[object()])
