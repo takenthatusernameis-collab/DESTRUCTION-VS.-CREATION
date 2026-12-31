@@ -74,8 +74,8 @@ class MultipleTestingTests(unittest.TestCase):
             method="benjamini-yekutieli", family_size=5,
         )
         rows = {row.hypothesis_id: row for row in result.results}
-        self.assertGreater(rows["a"].adjusted_p_value, D("0.11"))
-        self.assertGreater(rows["b"].adjusted_p_value, D("0.22"))
+        self.assertEqual(rows["a"].adjusted_p_value, D("0.11416666666666666666666666666666666666666666666667"))
+        self.assertEqual(rows["b"].adjusted_p_value, D("0.22833333333333333333333333333333333333333333333334"))
         self.assertEqual(result.unreported_count, 3)
 
         with patch("paper_factory.research_statistics.MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE", 3):
@@ -130,6 +130,18 @@ class MultipleTestingTests(unittest.TestCase):
                 row = result.results[0]
                 self.assertEqual(row.adjusted_p_value, D("0.10"))
                 self.assertTrue(row.reject_null)
+
+    def test_by_accounts_for_dependence_when_family_has_unreported_member(self):
+        result = adjust_p_values(
+            {"candidate": D("0.05")}, method="benjamini-yekutieli",
+            family_size=2, alpha=D("0.1"),
+        )
+        row = result.results[0]
+        # H_2 = 3/2, so BY is 0.05 * 2 * 3/2 = 0.15,
+        # unlike BH/Bonferroni at 0.10 for this one reported hypothesis.
+        self.assertEqual(row.adjusted_p_value, D("0.15"))
+        self.assertFalse(row.reject_null)
+        self.assertEqual(result.unreported_count, 1)
 
     def test_by_exact_alpha_boundary_remains_rejected(self):
         result = adjust_p_values(
