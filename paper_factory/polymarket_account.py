@@ -254,9 +254,9 @@ class PolymarketPaperAccountProjection:
     @staticmethod
     def _verify_event_digest(event: LedgerEvent) -> None:
         """Reject caller-mutated or malformed event snapshots before projection."""
-        if not isinstance(event, LedgerEvent):
+        if type(event) is not LedgerEvent:
             raise PolymarketAccountIntegrityError(
-                "Polymarket account projection requires LedgerEvent records"
+                "Polymarket account projection requires exact LedgerEvent records"
             )
         if (
             isinstance(event.sequence, bool)
