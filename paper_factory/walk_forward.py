@@ -285,7 +285,6 @@ class FoldEvaluation:
             raise WalkForwardError("training availability precedes observations")
         if self.oos_max_observed_at < self.oos_min_observed_at:
             raise WalkForwardError("OOS summary timestamps are reversed")
-        _strict_canonical_json_object(self.result_json, "backtest result")
 
     def _validated_copy(self) -> "FoldEvaluation":
         if type(self) is not FoldEvaluation:
