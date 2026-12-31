@@ -58,7 +58,7 @@ class AppendOnlyLedger:
     def _preflight_existing_schema(connection: sqlite3.Connection) -> None:
         """Reject an incompatible ledger object before changing database journal mode."""
         existing = connection.execute(
-            "SELECT type, sql FROM sqlite_master WHERE name = 'ledger_events'"
+            "SELECT type FROM sqlite_master WHERE name = 'ledger_events' COLLATE NOCASE"
         ).fetchone()
         if existing is None:
             return
@@ -125,6 +125,7 @@ class AppendOnlyLedger:
         if actual_sql != expected_sql:
             raise LedgerIntegrityError("ledger_events table definition is not canonical")
 
+
     @staticmethod
     def _verify_protection_triggers(
         connection: sqlite3.Connection, *, allow_missing: bool = False
@@ -144,7 +145,7 @@ class AppendOnlyLedger:
             row["name"]: " ".join(row["sql"].split()).casefold()
             for row in connection.execute(
                 "SELECT name, sql FROM sqlite_master "
-                "WHERE type = 'trigger' AND tbl_name = 'ledger_events'"
+                "WHERE type = 'trigger' AND tbl_name = 'ledger_events' COLLATE NOCASE"
             )
         }
         missing = sorted(set(expected) - set(actual))

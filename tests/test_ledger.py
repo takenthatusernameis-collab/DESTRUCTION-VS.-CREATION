@@ -924,6 +924,80 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(reopened.verify_integrity())
 
 
+    def test_integrity_discovers_case_variant_table_and_trigger_inventory(self):
+        # SQLite identifiers are case-insensitive, but sqlite_master text
+        # comparisons are not. Rebuild the table with a case-variant name to
+        # prove integrity preflights still discover its schema and triggers.
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute("DROP TRIGGER ledger_events_reject_delete")
+            connection.execute("DROP TABLE ledger_events")
+            connection.execute(
+                """
+                CREATE TABLE LEDGER_EVENTS (
+                    sequence INTEGER PRIMARY KEY,
+                    event_id TEXT NOT NULL UNIQUE,
+                    account_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL UNIQUE
+                )
+                """
+            )
+
+        missing_guards = (
+            "append-only protection triggers are missing: "
+            "ledger_events_reject_delete, ledger_events_reject_update"
+        )
+        with self.assertRaisesRegex(LedgerIntegrityError, missing_guards):
+            self.ledger.verify_integrity()
+        with self.assertRaisesRegex(LedgerIntegrityError, missing_guards):
+            self.ledger.events()
+        with self.assertRaisesRegex(LedgerIntegrityError, missing_guards):
+            self.ledger.append(
+                event_id="evt-case-variant-table",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"price": "24.00"},
+            )
+
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_update
+                BEFORE UPDATE ON LEDGER_EVENTS
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_delete
+                BEFORE DELETE ON LEDGER_EVENTS
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER unexpected_case_variant_trigger
+                AFTER INSERT ON LEDGER_EVENTS
+                BEGIN
+                    SELECT 1;
+                END
+                """
+            )
+
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "unexpected trigger attached to ledger_events"
+        ):
+            self.ledger.verify_integrity()
+
+
     def test_integrity_rejects_account_collation_schema_substitution(self):
         self.ledger.append(
             event_id="evt-account-collation",
@@ -940,7 +1014,7 @@ class LedgerTests(unittest.TestCase):
             connection.execute("ALTER TABLE ledger_events RENAME TO ledger_events_original")
             connection.execute(
                 """
-                CREATE TABLE ledger_events (
+                CREATE TABLE LEDGER_EVENTS (
                     sequence INTEGER PRIMARY KEY,
                     event_id TEXT NOT NULL UNIQUE,
                     account_id TEXT NOT NULL COLLATE NOCASE,
@@ -994,6 +1068,7 @@ class LedgerTests(unittest.TestCase):
                 event_type="observation",
                 payload={"price": "20.00"},
             )
+
 
     def test_integrity_rejects_hidden_generated_schema_columns(self):
         self.ledger.append(
