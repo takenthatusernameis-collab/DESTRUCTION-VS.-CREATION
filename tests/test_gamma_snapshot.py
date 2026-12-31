@@ -64,6 +64,54 @@ class GammaSnapshotTests(unittest.TestCase):
             ])
             self.assertTrue(all(item["elapsed_ms"] >= 0 for item in phase_events if "elapsed_ms" in item))
 
+    def test_disk_full_backup_uses_in_place_hard_link_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+                db.executemany(
+                    "INSERT INTO sample VALUES (?)",
+                    [(f"payload-{index}-" + "x" * 2048,) for index in range(20)],
+                )
+
+            telemetry = root / "phases.jsonl"
+            with mock.patch(
+                "paper_factory.gamma_snapshot._backup_database",
+                side_effect=sqlite3.OperationalError("database or disk is full"),
+            ):
+                result = create_verified_snapshot(source, snapshot, manifest, telemetry)
+
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertTrue(result["snapshot"]["standalone"])
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
+            self.assertEqual(verified["sqlite"]["foreign_key_violations"], [])
+            self.assertEqual(os.stat(source).st_ino, os.stat(snapshot).st_ino)
+            self.assertFalse(Path(str(snapshot) + "-wal").exists())
+            self.assertFalse(Path(str(snapshot) + "-shm").exists())
+            with closing(sqlite3.connect(snapshot)) as copied:
+                self.assertEqual(
+                    copied.execute("SELECT COUNT(*) FROM sample").fetchone()[0],
+                    20,
+                )
+            events = [
+                json.loads(line)
+                for line in telemetry.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertTrue(any(
+                item["phase"] == "snapshot_in_place_fallback"
+                and item["event"] == "complete"
+                for item in events
+            ))
+            self.assertEqual(
+                json.loads(manifest.read_text(encoding="utf-8"))["verification"][
+                    "snapshot_created_by_hard_link"
+                ],
+                True,
+            )
+
     def test_missing_source_fails_without_publishing_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
