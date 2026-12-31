@@ -212,6 +212,58 @@ class LedgerTests(unittest.TestCase):
                 1,
             )
 
+    def test_integrity_boundaries_reject_partial_composite_and_expression_unique_indexes(self):
+        self.ledger.append(
+            event_id="evt-noncanonical-unique-index",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "22.00"},
+        )
+        unexpected_indexes = (
+            (
+                "unexpected_partial_unique",
+                "CREATE UNIQUE INDEX unexpected_partial_unique "
+                "ON ledger_events(account_id) WHERE account_id = 'paper-1'",
+            ),
+            (
+                "unexpected_composite_unique",
+                "CREATE UNIQUE INDEX unexpected_composite_unique "
+                "ON ledger_events(account_id, event_type)",
+            ),
+            (
+                "unexpected_expression_unique",
+                "CREATE UNIQUE INDEX unexpected_expression_unique "
+                "ON ledger_events(lower(account_id))",
+            ),
+        )
+        expected_error = "ledger_events has unexpected unique indexes"
+
+        for index_name, statement in unexpected_indexes:
+            with self.subTest(index=index_name):
+                with closing(sqlite3.connect(self.db)) as connection, connection:
+                    connection.execute(statement)
+
+                with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+                    self.ledger.events()
+                with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+                    self.ledger.verify_integrity()
+                with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+                    self.ledger.append(
+                        event_id=f"evt-after-{index_name}",
+                        account_id="paper-1",
+                        event_type="observation",
+                        payload={"price": "23.00"},
+                    )
+
+                with closing(sqlite3.connect(self.db)) as connection, connection:
+                    connection.execute(f"DROP INDEX {index_name}")
+
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0],
+                1,
+            )
+
     def test_append_and_verify_chain(self):
         first = self.ledger.append(
             event_id="evt-1", account_id="paper-1", event_type="capital_configured",
