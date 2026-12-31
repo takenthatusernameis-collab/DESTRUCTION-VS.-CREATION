@@ -43,8 +43,8 @@ def evaluate_additive_exposure(
     expressed in the account's currency, after valid contract normalization.
     """
     violations: list[str] = []
-    if not isinstance(policy, RiskPolicy):
-        return RiskDecision(False, ("risk policy is missing or has an invalid type",))
+    if type(policy) is not RiskPolicy:
+        return RiskDecision(False, ("risk policy must be an exact RiskPolicy instance",))
     policy_values = (
         policy.max_gross_leverage,
         policy.max_gross_notional,
