@@ -449,7 +449,7 @@ class LedgerTests(unittest.TestCase):
         for field_name, invalid_value, diagnostic in (
             ("event_id", "", "invalid event_id value at sequence 1"),
             ("account_id", "  ", "invalid account_id value at sequence 1"),
-            ("event_type", "\\t", "invalid event_type value at sequence 1"),
+            ("event_type", "\t", "invalid event_type value at sequence 1"),
             ("occurred_at", "not-a-timestamp", "invalid occurred_at at sequence 1"),
             ("occurred_at", "2026-01-02T03:04:05+01:00", "invalid occurred_at at sequence 1"),
         ):
