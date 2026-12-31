@@ -2,6 +2,7 @@ import unittest
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from unittest.mock import patch
 
 from paper_factory.backtest import (
     BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, ExecutionQuote,
@@ -76,6 +77,69 @@ def resolution(day, payout="1", token="yes", available_day=None):
 
 
 class DeterministicBacktestTests(unittest.TestCase):
+    def test_run_backtest_bounds_observation_iterables_before_materialization(self):
+        consumed = []
+
+        def unbounded():
+            while True:
+                consumed.append(len(consumed))
+                yield observation(1)
+
+        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 2):
+            with self.assertRaisesRegex(BacktestError, "observations exceeds supported input budget"):
+                run_backtest(
+                    manifest=manifest(), observations=unbounded(),
+                    strategy=FixedTarget({}), config=config(),
+                )
+        self.assertEqual(len(consumed), 3)
+
+    def test_run_backtest_bounds_quote_iterables_before_materialization(self):
+        consumed = []
+        row = quote(2)
+
+        def unbounded():
+            while True:
+                consumed.append(len(consumed))
+                yield row
+
+        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 2):
+            with self.assertRaisesRegex(BacktestError, "execution quotes exceeds supported input budget"):
+                run_backtest(
+                    manifest=manifest(), observations=[observation(1)],
+                    strategy=FixedTarget({}), config=config(), quotes=unbounded(),
+                )
+        self.assertEqual(len(consumed), 3)
+
+    def test_run_backtest_bounds_resolution_iterables_before_materialization(self):
+        consumed = []
+        item = resolution(4)
+
+        def unbounded():
+            while True:
+                consumed.append(len(consumed))
+                yield item
+
+        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 2):
+            with self.assertRaisesRegex(BacktestError, "resolutions exceeds supported input budget"):
+                run_backtest(
+                    manifest=manifest(), observations=[observation(1)],
+                    strategy=FixedTarget({}), config=config(), resolutions=unbounded(),
+                )
+        self.assertEqual(len(consumed), 3)
+
+    def test_run_backtest_suppresses_untrusted_iterator_exception_context(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private iterator failure")
+
+        with self.assertRaisesRegex(BacktestError, "observations must be iterable") as raised:
+            run_backtest(
+                manifest=manifest(), observations=BrokenIterable(),
+                strategy=FixedTarget({}), config=config(),
+            )
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
     def test_run_backtest_revalidates_mutated_configuration(self):
         invalid_fields = (
             ("initial_cash", D("0")),
