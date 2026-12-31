@@ -389,6 +389,73 @@ class MultipleTestingTests(unittest.TestCase):
                     adjust_p_values([pair], method="holm")
 
 
+    def test_serialization_recomputes_multiple_testing_adjustments(self):
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.04")},
+            method="holm", family_size=5,
+        )
+        self.assertEqual(result.as_dict()["unreported_count"], 3)
+
+        row_b = next(row for row in result.results if row.hypothesis_id == "b")
+        object.__setattr__(row_b, "adjusted_p_value", D("0.01"))
+        with self.assertRaisesRegex(
+            ResearchStatisticsError, "does not match its declared correction"
+        ):
+            result.as_dict()
+
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.04")},
+            method="holm", family_size=5,
+        )
+        row_b = next(row for row in result.results if row.hypothesis_id == "b")
+        object.__setattr__(row_b, "reject_null", True)
+        with self.assertRaisesRegex(
+            ResearchStatisticsError, "does not match its declared correction"
+        ):
+            result.as_dict()
+
+    def test_serialization_rejects_mutated_multiple_testing_family_metadata(self):
+        corruptions = (
+            ("method", "bonferroni"),
+            ("family_size", 4),
+            ("alpha", D("0.2")),
+            ("tested_count", 1),
+            ("unreported_count", 0),
+        )
+        for field, value in corruptions:
+            with self.subTest(field=field):
+                result = adjust_p_values(
+                    {"a": D("0.01"), "b": D("0.04")},
+                    method="holm", family_size=5,
+                )
+                object.__setattr__(result, field, value)
+                with self.assertRaises(ResearchStatisticsError):
+                    result.as_dict()
+
+    def test_serialization_preflights_hostile_result_rows_and_containers(self):
+        class HostileString(str):
+            def __hash__(self):
+                raise AssertionError("hostile hypothesis ID hashing must not execute")
+
+            def isspace(self):
+                raise AssertionError("hostile hypothesis ID methods must not execute")
+
+        result = adjust_p_values({"a": D("0.01")}, method="holm")
+        object.__setattr__(result.results[0], "hypothesis_id", HostileString("a"))
+        with self.assertRaisesRegex(
+            ResearchStatisticsError, "hypothesis IDs are invalid"
+        ):
+            result.as_dict()
+
+        result = adjust_p_values({"a": D("0.01")}, method="holm")
+        object.__setattr__(result, "results", list(result.results))
+        with self.assertRaisesRegex(
+            ResearchStatisticsError, "counts or result container"
+        ):
+            result.as_dict()
+
+
+
 class OOSRobustnessTests(unittest.TestCase):
     def test_fold_consistency_and_leave_one_out_sensitivity(self):
         result = summarize_oos_robustness([D("0.10"), D("-0.05"), D("0.20")])
