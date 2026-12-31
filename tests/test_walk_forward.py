@@ -98,12 +98,20 @@ class WalkForwardTests(unittest.TestCase):
 
     def test_walk_forward_rejects_hostile_quote_and_resolution_subclasses_before_access(self):
         class HostileExecutionQuote(ExecutionQuote):
+            armed = False
+
             def __getattribute__(self, name):
-                raise AssertionError("caller-controlled quote attribute access must never execute")
+                if type(self).armed:
+                    raise AssertionError("caller-controlled quote attribute access must never execute")
+                return object.__getattribute__(self, name)
 
         class HostileResolution(Resolution):
+            armed = False
+
             def __getattribute__(self, name):
-                raise AssertionError("caller-controlled resolution attribute access must never execute")
+                if type(self).armed:
+                    raise AssertionError("caller-controlled resolution attribute access must never execute")
+                return object.__getattribute__(self, name)
 
         hostile_quote = HostileExecutionQuote(
             "m1", "yes", dt(2), dt(2), D("0.4"), D("0.5"),
@@ -113,6 +121,8 @@ class WalkForwardTests(unittest.TestCase):
             "m1", "yes", dt(3), dt(3), D("1"), "hostile-resolution",
             "fixture", "hostile-resolution-hash",
         )
+        HostileExecutionQuote.armed = True
+        HostileResolution.armed = True
         cases = (
             (
                 "execution quotes", {"quotes": [hostile_quote]},
