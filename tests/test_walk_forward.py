@@ -1016,6 +1016,47 @@ class WalkForwardTests(unittest.TestCase):
             ):
                 tampered_result.to_json()
 
+    def test_store_rejects_nested_backtest_assumptions_detached_from_protocol(self):
+        class NoTradeStrategy:
+            def decide(self, context):
+                return {}
+
+        frozen = protocol()
+        result = run_walk_forward(
+            protocol=frozen,
+            observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: NoTradeStrategy(),
+        )
+        self.assertEqual(result.folds[0].as_dict()["backtest"]["fills"], [])
+
+        altered_assumptions = {
+            "initial_cash": "101",
+            "fee_rate": "0.5",
+            "slippage_rate": "0.5",
+            "max_quote_age_seconds": "1",
+            "insufficient_liquidity_policy": "partial",
+            "require_executable": "true",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            for field, altered_value in altered_assumptions.items():
+                with self.subTest(field=field):
+                    nested = json.loads(result.folds[0].result_json)
+                    nested["assumptions"][field] = altered_value
+                    tampered_fold = replace(
+                        result.folds[0],
+                        result_json=json.dumps(
+                            nested, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                        ),
+                    )
+                    tampered_result = replace(result, folds=(tampered_fold,))
+                    with self.assertRaisesRegex(
+                        WalkForwardError,
+                        "backtest assumptions do not match frozen protocol",
+                    ):
+                        store.save(frozen, tampered_result)
+                    self.assertIsNone(store.load(frozen.experiment_id))
+
     def test_identical_replay_is_byte_identical_and_store_is_idempotent(self):
         p = protocol()
         kwargs = dict(protocol=p, observations=[obs(1), obs(2)],

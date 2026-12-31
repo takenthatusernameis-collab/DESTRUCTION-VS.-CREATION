@@ -738,6 +738,28 @@ def _validate_result_for_protocol(
                 or backtest.get("dataset_id") != protocol.dataset_id
                 or backtest.get("strategy_version") != protocol.strategy_family):
             raise WalkForwardError(f"fold {spec.fold_id}: backtest identity does not match the protocol")
+        expected_assumptions = {
+            "initial_cash": str(protocol.initial_cash),
+            "fee_rate": str(protocol.fee_rate),
+            "slippage_rate": str(protocol.slippage_rate),
+            "max_quote_age_seconds": str(
+                Decimal(str(protocol.max_quote_age.total_seconds()))
+            ),
+            "insufficient_liquidity_policy": protocol.insufficient_liquidity_policy,
+            "require_executable": str(protocol.require_executable).lower(),
+        }
+        assumptions = backtest.get("assumptions")
+        if (
+            type(assumptions) is not dict
+            or any(
+                type(assumptions.get(name)) is not str
+                or assumptions.get(name) != expected
+                for name, expected in expected_assumptions.items()
+            )
+        ):
+            raise WalkForwardError(
+                f"fold {spec.fold_id}: backtest assumptions do not match frozen protocol"
+            )
         if backtest.get("accounting_reconciled") is not True:
             raise WalkForwardError(f"fold {spec.fold_id}: backtest accounting is not reconciled")
         raw_return = backtest.get("net_return")
