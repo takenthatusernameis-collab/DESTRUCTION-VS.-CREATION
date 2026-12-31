@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
+from fractions import Fraction
 from .configuration import RiskPolicy
 from .decimal_safety import is_risk_safe_decimal
 
@@ -105,16 +106,21 @@ def evaluate_additive_exposure(
     if is_new_position and current_open_positions >= policy.max_positions:
         violations.append("maximum open positions reached")
 
-    projected_instrument = current_instrument_notional + proposed_additional_notional
-    projected_gross = current_gross_notional + proposed_additional_notional
-    if projected_instrument > policy.max_position_notional:
+    # Decimal's ambient context rounds at 28 significant digits. A positive
+    # increment smaller than one ULP can disappear and falsely approve an
+    # exposure exactly at a hard limit. Convert bounded, validated Decimals to
+    # exact rational values for all additive-limit comparisons instead.
+    additional = Fraction(proposed_additional_notional)
+    projected_instrument = Fraction(current_instrument_notional) + additional
+    projected_gross = Fraction(current_gross_notional) + additional
+    if projected_instrument > Fraction(policy.max_position_notional):
         violations.append("proposed exposure exceeds maximum per-position notional")
-    if projected_gross > policy.max_gross_notional:
+    if projected_gross > Fraction(policy.max_gross_notional):
         violations.append("proposed exposure exceeds maximum gross notional")
-    if account_equity > 0:
-        projected_leverage = projected_gross / account_equity
-        if projected_leverage > policy.max_gross_leverage:
-            violations.append("proposed exposure exceeds maximum gross leverage")
+    if account_equity > 0 and projected_gross > (
+        Fraction(account_equity) * Fraction(policy.max_gross_leverage)
+    ):
+        violations.append("proposed exposure exceeds maximum gross leverage")
 
     return RiskDecision(not violations, tuple(violations))
 
