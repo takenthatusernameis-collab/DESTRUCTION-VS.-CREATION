@@ -24,16 +24,16 @@ class ConfigurationError(ValueError):
 
 
 def _required_text(value: Any, name: str, blockers: list[str]) -> str:
-    if not isinstance(value, str) or not value.strip():
-        blockers.append(f"{name} must be explicitly configured")
+    if type(value) is not str or not value.strip():
+        blockers.append(f"{name} must be explicitly configured as a built-in string")
         return ""
     return value.strip()
 
 
 def _decimal(value: Any, name: str, blockers: list[str], *, positive: bool = False,
              nonnegative: bool = False, fraction: bool = False) -> Decimal:
-    if not isinstance(value, str) or not value.strip():
-        blockers.append(f"{name} must be explicitly configured as a decimal string")
+    if type(value) is not str or not value.strip():
+        blockers.append(f"{name} must be explicitly configured as a built-in decimal string")
         return Decimal("0")
     try:
         number = Decimal(value)
@@ -186,34 +186,47 @@ class PaperAccountConfig:
 
     def validate(self) -> None:
         blockers: list[str] = []
-        if self.mode != "paper":
-            blockers.append("account.mode must be exactly 'paper'; live trading is prohibited")
-        if (not isinstance(self.account_id, str)
+        if type(self.mode) is not str or self.mode != "paper":
+            blockers.append("account.mode must be exactly the built-in string 'paper'; live trading is prohibited")
+        if (type(self.account_id) is not str
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.account_id)):
             blockers.append("account.account_id must be an explicit stable identifier")
         if (type(self.initial_capital) is not Decimal
                 or not self.initial_capital.is_finite() or self.initial_capital <= 0):
             blockers.append("account.initial_capital must be a finite Decimal greater than zero")
-        if (not isinstance(self.account_currency, str)
+        if (type(self.account_currency) is not str
                 or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{1,19}", self.account_currency)):
             blockers.append("account.currency must be an explicit currency code")
-        if (not isinstance(self.venue_id, str)
+        if (type(self.venue_id) is not str
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.venue_id)):
             blockers.append("account.venue_id must be an explicit venue identifier")
-        if not self.product_scope or any(not isinstance(item, str) or not item.strip()
-                                         for item in self.product_scope):
-            blockers.append("account.product_scope must explicitly list at least one product type")
-        if len(set(self.product_scope)) != len(self.product_scope):
+        if (type(self.product_scope) is not tuple or not self.product_scope
+                or any(type(item) is not str or not item.strip() for item in self.product_scope)):
+            blockers.append("account.product_scope must be a tuple of non-empty built-in strings")
+        elif len(set(self.product_scope)) != len(self.product_scope):
             blockers.append("account.product_scope must not contain duplicates")
-        self.market_data.validate(blockers)
-        self.execution.validate(blockers)
-        self.risk.validate(blockers)
+        if type(self.market_data) is not MarketDataConfig:
+            blockers.append("market_data must be an exact MarketDataConfig record")
+        else:
+            self.market_data.validate(blockers)
+        if type(self.execution) is not ExecutionConfig:
+            blockers.append("execution must be an exact ExecutionConfig record")
+        else:
+            self.execution.validate(blockers)
+        if type(self.risk) is not RiskPolicy:
+            blockers.append("risk must be an exact RiskPolicy record")
+        else:
+            self.risk.validate(blockers)
         if blockers:
             raise ConfigurationError(blockers)
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any]) -> "PaperAccountConfig":
         blockers: list[str] = []
+        if type(raw) is not dict:
+            raise ConfigurationError(["configuration root must be a built-in table"])
+        if any(type(key) is not str for key in raw):
+            raise ConfigurationError(["top-level configuration keys must be built-in strings"])
         allowed_sections = {"account", "market_data", "execution", "risk"}
         for unexpected in sorted(set(raw) - allowed_sections):
             blockers.append(f"unknown top-level configuration section: {unexpected}")
@@ -223,8 +236,8 @@ class PaperAccountConfig:
         risk = raw.get("risk", {})
         for name, section in (("account", account), ("market_data", market),
                               ("execution", execution), ("risk", risk)):
-            if not isinstance(section, dict):
-                blockers.append(f"{name} section must be a table")
+            if type(section) is not dict:
+                blockers.append(f"{name} section must be a built-in table")
         if blockers:
             raise ConfigurationError(blockers)
         allowed_keys = {
@@ -237,6 +250,9 @@ class PaperAccountConfig:
         }
         for section_name, section in (("account", account), ("market_data", market),
                                       ("execution", execution), ("risk", risk)):
+            if any(type(key) is not str for key in section):
+                blockers.append(f"{section_name} configuration keys must be built-in strings")
+                continue
             for unexpected in sorted(set(section) - allowed_keys[section_name]):
                 blockers.append(f"unknown {section_name} configuration field: {unexpected}")
         if blockers:
@@ -249,16 +265,14 @@ class PaperAccountConfig:
         currency = _required_text(account.get("currency"), "account.currency", blockers).upper()
         venue_id = _required_text(account.get("venue_id"), "account.venue_id", blockers)
         product_scope_raw = account.get("product_scope")
-        if not isinstance(product_scope_raw, list) or not product_scope_raw:
-            blockers.append("account.product_scope must be a non-empty array of strings")
+        if type(product_scope_raw) is not list or not product_scope_raw:
+            blockers.append("account.product_scope must be a non-empty built-in array of strings")
             product_scope: tuple[str, ...] = ()
+        elif any(type(item) is not str or not item.strip() for item in product_scope_raw):
+            blockers.append("account.product_scope entries must be non-empty built-in strings")
+            product_scope = ()
         else:
-            product_scope = tuple(
-                item.strip() for item in product_scope_raw
-                if isinstance(item, str) and item.strip()
-            )
-            if len(product_scope) != len(product_scope_raw):
-                blockers.append("account.product_scope entries must be non-empty strings")
+            product_scope = tuple(item.strip() for item in product_scope_raw)
 
         md = MarketDataConfig(
             provider_id=_required_text(market.get("provider_id"), "market_data.provider_id", blockers),
