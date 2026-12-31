@@ -875,6 +875,52 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.fills[0].notional, D("0"))
         self.assertEqual(result.fills[0].fee, D("0"))
 
+    def test_backtest_result_rejects_hostile_decimal_subclasses_before_overrides(self):
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise AssertionError("caller-controlled is_finite must never execute")
+
+            def __lt__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+            def __le__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+            def __gt__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+            def __ge__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+
+        for field in ("unresolved_inventory", "settled_inventory"):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(BacktestError, "nonnegative finite Decimal"):
+                    replace(result, **{field: {"yes": HostileDecimal("1")}})
+
+        fill_fields = (
+            ("quantity", "1"),
+            ("price", "0.5"),
+            ("fee", "0"),
+            ("slippage_cost", "0"),
+            ("notional", "0.5"),
+            ("realized_pnl", "0"),
+        )
+        for field, value in fill_fields:
+            with self.subTest(fill_field=field):
+                forged_fill = replace(result.fills[0])
+                object.__setattr__(forged_fill, field, HostileDecimal(value))
+                with self.assertRaisesRegex(BacktestError, "fill numeric fields must be finite Decimals"):
+                    replace(result, fills=[forged_fill])
+
+
     def test_backtest_result_rejects_forged_summary_and_curve_invariants(self):
         result = run_backtest(
             manifest=manifest(),
