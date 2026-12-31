@@ -44,18 +44,26 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("--snapshot runtime/polymarket-gamma-snapshot.sqlite", snapshot_step)
         self.assertIn("--manifest runtime/polymarket-gamma-snapshot-manifest.json", snapshot_step)
 
-        cache_step = ingest[cache_at:upload_at]
+        artifact_paths_at = ingest.index("name: Select durable SQLite artifact inputs")
+        cache_step = ingest[cache_at:artifact_paths_at]
         self.assertIn("if: always()", cache_step)
         self.assertIn("runtime/polymarket-gamma-snapshot.sqlite", cache_step)
         self.assertIn("runtime/polymarket-gamma-snapshot-manifest.json", cache_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", cache_step)
 
+        artifact_paths_step = ingest[artifact_paths_at:upload_at]
+        for path in (
+            "runtime/polymarket-gamma-snapshot.sqlite",
+            "runtime/polymarket-gamma-snapshot-manifest.json",
+            "runtime/polymarket-gamma-report.json",
+            "runtime/polymarket-gamma-progress.json",
+            "runtime/polymarket-gamma-phase-telemetry.jsonl",
+            "runtime/polymarket-gamma.sqlite*",
+        ):
+            self.assertIn(path, artifact_paths_step)
+
         upload_step = ingest[upload_at:]
         self.assertIn("if: always()", upload_step)
-        self.assertIn("runtime/polymarket-gamma-snapshot.sqlite", upload_step)
-        self.assertIn("runtime/polymarket-gamma-snapshot-manifest.json", upload_step)
-        self.assertIn("runtime/polymarket-gamma-report.json", upload_step)
-        self.assertIn("runtime/polymarket-gamma-progress.json", upload_step)
         self.assertIn("steps.artifact_paths.outputs.paths", upload_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", upload_step)
         self.assertNotIn("gamma_audit", upload_step)
@@ -126,7 +134,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         timer_at = ingest.index("name: Preserve SQLite checkpoints and completed report")
         stage = ingest[stage_at:timer_at]
         self.assertIn("if [ ! -s runtime/polymarket-gamma-snapshot.sqlite ]", stage)
-        self.assertIn("if [ ! -s runtime/polymarket-gamma-snapshot-manifest.json ]", stage)
+        self.assertIn("|| [ ! -s runtime/polymarket-gamma-snapshot-manifest.json ]", stage)
         self.assertIn('echo "runtime/polymarket-gamma.sqlite*"', stage)
         self.assertIn('id: artifact_paths', stage)
         self.assertIn("GITHUB_OUTPUT", stage)
@@ -158,7 +166,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("--summary-only", summary_step)
 
         upload_step = ingest[upload_at:]
-        self.assertIn("runtime/polymarket-gamma-progress.json", upload_step)
+        self.assertIn("runtime/polymarket-gamma-progress.json", ingest)
 
     def test_schedule_concurrency_permissions_and_existing_time_caps_remain_unchanged(self):
         workflow, _, audit = self._workflow_sections()
