@@ -164,6 +164,18 @@ class WalkForwardTests(unittest.TestCase):
         ):
             protocol(folds=(hostile,))
 
+    def test_protocol_reconstructs_mutated_exact_fold_before_using_fields(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled fold string method must never execute")
+
+        mutated = WalkForwardFold(
+            "fold-1", dt(1), dt(2), dt(3), timedelta(0)
+        )
+        object.__setattr__(mutated, "fold_id", HostileString("fold-1"))
+        with self.assertRaisesRegex(WalkForwardError, "fold_id must be non-empty"):
+            protocol(folds=(mutated,))
+
     def test_observation_iterator_failures_are_normalized(self):
         class BrokenIterator:
             def __iter__(self):
