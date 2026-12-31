@@ -6,7 +6,7 @@ so the process-wide Decimal precision cannot silently erase small increments.
 """
 from __future__ import annotations
 
-from decimal import Decimal, localcontext
+from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN, localcontext
 from functools import wraps
 
 MAX_DECIMAL_COEFFICIENT_DIGITS = 128
@@ -23,12 +23,24 @@ MAX_DECIMAL_ARITHMETIC_PRECISION = (
 )
 
 
+_FINANCIAL_CONTEXT = Context(
+    prec=MAX_DECIMAL_ARITHMETIC_PRECISION,
+    rounding=ROUND_HALF_EVEN,
+    Emin=-999_999,
+    Emax=999_999,
+    capitals=1,
+    clamp=0,
+    traps=[InvalidOperation, DivisionByZero, Overflow],
+)
+
+
 def financial_precision(function):
-    """Run one financial calculation under a bounded, isolated Decimal context."""
+    """Run financial arithmetic in a fixed context isolated from caller settings."""
     @wraps(function)
     def wrapped(*args, **kwargs):
-        with localcontext() as context:
-            context.prec = MAX_DECIMAL_ARITHMETIC_PRECISION
+        # A bare localcontext() inherits caller-controlled rounding, traps and
+        # exponent bounds. Copy the fixed context for deterministic calculations.
+        with localcontext(_FINANCIAL_CONTEXT):
             return function(*args, **kwargs)
     return wrapped
 
