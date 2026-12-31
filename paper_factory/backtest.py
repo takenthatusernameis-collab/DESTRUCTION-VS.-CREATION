@@ -50,6 +50,45 @@ class BacktestExecutionError(BacktestError):
     """Raised when the requested execution-evidence standard is unavailable."""
 
 
+def _snapshot_strategy_targets(
+    targets: Mapping[str, Decimal],
+    visible_latest: Mapping[str, HistoricalObservation],
+) -> tuple[tuple[str, Decimal], ...]:
+    """Bound and detach untrusted strategy output before sorting or execution."""
+    if not isinstance(targets, Mapping):
+        raise BacktestError("strategy.decide must return a token_id to Decimal mapping")
+    try:
+        iterator = iter(targets)
+    except Exception:
+        raise BacktestError("strategy target mapping keys must be iterable") from None
+
+    pairs: list[tuple[str, Decimal]] = []
+    seen: set[str] = set()
+    maximum = len(visible_latest)
+    while len(pairs) <= maximum:
+        try:
+            token_id = next(iterator)
+        except StopIteration:
+            break
+        except Exception:
+            raise BacktestError("strategy target mapping iteration failed") from None
+        if len(pairs) == maximum:
+            raise BacktestError("strategy target mapping exceeds visible token budget")
+        if type(token_id) is not str:
+            raise BacktestError("strategy target token IDs must be strings")
+        if token_id not in visible_latest:
+            raise BacktestError("strategy requested a token without point-in-time observations")
+        if token_id in seen:
+            raise BacktestError("strategy target mapping contains duplicate token IDs")
+        seen.add(token_id)
+        try:
+            value = targets[token_id]
+        except Exception:
+            raise BacktestError("strategy target mapping lookup failed") from None
+        pairs.append((token_id, value))
+    return tuple(sorted(pairs, key=lambda item: item[0]))
+
+
 def _aware(value: datetime, field_name: str) -> None:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise BacktestError(f"{field_name} must be a timezone-aware datetime")
@@ -57,7 +96,7 @@ def _aware(value: datetime, field_name: str) -> None:
 
 def _decimal(value: object, field_name: str, *, minimum: Decimal | None = None,
              maximum: Decimal | None = None) -> Decimal:
-    if not isinstance(value, Decimal) or not value.is_finite():
+    if type(value) is not Decimal or not value.is_finite():
         raise BacktestError(f"{field_name} must be an exact finite Decimal")
     if minimum is not None and value < minimum:
         raise BacktestError(f"{field_name} must be at least {minimum}")
@@ -1056,12 +1095,8 @@ def run_backtest(
                 cash=cash,
             )
             targets = strategy.decide(context)
-            if not isinstance(targets, Mapping):
-                raise BacktestError("strategy.decide must return a token_id to Decimal mapping")
-            for token_id in sorted(targets):
-                if not isinstance(token_id, str) or token_id not in visible_latest:
-                    raise BacktestError("strategy requested a token without point-in-time observations")
-                target = _decimal(targets[token_id], f"target quantity for {token_id}", minimum=_ZERO)
+            for token_id, raw_target in _snapshot_strategy_targets(targets, visible_latest):
+                target = _decimal(raw_target, f"target quantity for {token_id}", minimum=_ZERO)
                 execute(token_id, target, timestamp, visible_latest[token_id])
 
         marked_value = _ZERO
