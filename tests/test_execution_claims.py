@@ -858,6 +858,78 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(replacement.execution_id)
 
+    def test_get_rejects_recovery_pair_reason_substitution(self):
+        old = self.claim(
+            operation_id="recovery-get-reason-claim", lease_seconds=5,
+        )
+        self.ledger.recover(
+            old.execution_id, operation_id="recovery-get-reason-operation",
+            owner_role="recovery", now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30, reason="Lease expired; resume safely.",
+        )
+
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            row = connection.execute(
+                "SELECT payload_json FROM execution_events "
+                "WHERE event_type='RECOVERED' AND operation_id=?",
+                ("recovery-get-reason-operation",),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["reason"] = "Substituted recovery reason."
+            connection.execute(
+                "UPDATE execution_events SET payload_json=? "
+                "WHERE event_type='RECOVERED' AND operation_id=?",
+                (
+                    json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                    "recovery-get-reason-operation",
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "execution recovery event pair is inconsistent"
+        ):
+            self.ledger.get(old.execution_id)
+
+    def test_get_rejects_recovery_receipt_lease_mismatch(self):
+        old = self.claim(
+            operation_id="recovery-get-lease-claim", lease_seconds=5,
+        )
+        self.ledger.recover(
+            old.execution_id, operation_id="recovery-get-lease-operation",
+            owner_role="recovery", now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30, reason="Lease expired; resume safely.",
+        )
+
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id=?",
+                ("recovery-get-lease-operation",),
+            ).fetchone()
+            receipt = json.loads(row[0])
+            receipt["lease_expires_at_utc"] = "2026-12-27T02:00:36Z"
+            connection.execute(
+                "UPDATE execution_operations SET result_json=? WHERE operation_id=?",
+                (
+                    json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                    "recovery-get-lease-operation",
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "recovery operation receipt does not match its event"
+        ):
+            self.ledger.get(old.execution_id)
+
     def test_event_reader_rejects_recovered_project_identity_substitution(self):
         old = self.claim(
             operation_id="recovery-project-identity-claim", lease_seconds=5,
