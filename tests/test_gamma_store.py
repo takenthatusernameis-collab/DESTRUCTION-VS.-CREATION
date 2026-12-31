@@ -77,6 +77,20 @@ class GammaStoreTests(unittest.TestCase):
         self.assertEqual(restored.page_hashes, ())
         self.assertEqual(restored.cursor_history, ())
 
+    def test_compact_encoder_still_validates_scalar_checkpoint_fields(self):
+        checkpoint = GammaCheckpoint(
+            collection="markets",
+            protocol_version="v1",
+            closed=False,
+            page_size=0,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(
+                GammaStoreError, "checkpoint page_size must be a positive integer"
+            ):
+                store._encode_checkpoint_head(checkpoint)
+
     def test_atomic_page_storage_and_checkpoint_resume(self):
         page = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {
