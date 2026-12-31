@@ -941,6 +941,11 @@ class ExecutionLedger:
                     "execution heartbeat lease expiry does not match its immutable event"
                 )
         elif event_type == "RECOVERED":
+            # Current-projection reads must validate the paired recovery event
+            # and the predecessor's immutable receipt, not just this receipt.
+            self._validate_event_receipt_binding(
+                connection, latest, record.execution_id, payload
+            )
             expected_lease_expiry = _format(
                 _timestamp(event_time, "event occurred_at_utc")
                 + timedelta(seconds=payload["lease_seconds"])
