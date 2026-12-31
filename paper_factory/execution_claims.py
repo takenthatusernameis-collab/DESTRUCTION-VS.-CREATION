@@ -90,13 +90,12 @@ class ExecutionLedger:
         max_active_tasks: int = 1,
     ) -> None:
         if (
-            isinstance(timeout_seconds, bool)
-            or not isinstance(timeout_seconds, (int, float))
+            type(timeout_seconds) not in (int, float)
             or not math.isfinite(timeout_seconds)
             or timeout_seconds <= 0
         ):
             raise ValueError("timeout_seconds must be a finite positive number")
-        if isinstance(max_active_tasks, bool) or not isinstance(max_active_tasks, int) or max_active_tasks < 1:
+        if type(max_active_tasks) is not int or max_active_tasks < 1:
             raise ValueError("max_active_tasks must be a positive integer")
         self.max_active_tasks = max_active_tasks
         self.database_path = Path(database_path)
@@ -290,7 +289,7 @@ class ExecutionLedger:
 
     @staticmethod
     def _lease_seconds(value: int) -> None:
-        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 86400:
+        if type(value) is not int or not 1 <= value <= 86400:
             raise ValueError("lease_seconds must be an integer from 1 to 86400")
 
     def _append(
