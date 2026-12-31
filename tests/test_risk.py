@@ -268,7 +268,7 @@ class RiskGateTests(unittest.TestCase):
         self.assertIn("out-of-budget", decision.violations[0])
 
     def test_boundary_magnitude_inputs_do_not_overflow_risk_arithmetic(self):
-        # The largest accepted magnitudes can be added and divided without
+        # The largest accepted magnitudes can be added and cross-multiplied without
         # overflowing the default Decimal context; policy limits still block.
         result = evaluate(
             account_equity=Decimal("1e-400"),
