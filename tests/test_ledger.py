@@ -177,6 +177,41 @@ class LedgerTests(unittest.TestCase):
                 1,
             )
 
+    def test_integrity_boundaries_reject_unexpected_unique_indexes(self):
+        self.ledger.append(
+            event_id="evt-extra-unique-index",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "22.00"},
+        )
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            # This extra constraint silently narrows the accepted ledger schema:
+            # only one event per account could be inserted, although the canonical
+            # table definition and its two required unique indexes remain intact.
+            connection.execute(
+                "CREATE UNIQUE INDEX unexpected_account_unique "
+                "ON ledger_events(account_id)"
+            )
+
+        expected_error = "ledger_events has unexpected unique indexes"
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.events()
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.verify_integrity()
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.append(
+                event_id="evt-extra-unique-index-successor",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"price": "23.00"},
+            )
+
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0],
+                1,
+            )
+
     def test_append_and_verify_chain(self):
         first = self.ledger.append(
             event_id="evt-1", account_id="paper-1", event_type="capital_configured",
