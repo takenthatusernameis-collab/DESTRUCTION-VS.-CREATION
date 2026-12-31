@@ -654,11 +654,15 @@ class GammaDiscoveryStore:
         if type(checkpoint) is not GammaCheckpoint:
             raise GammaStoreError("adaptive checkpoint has the wrong type")
         self._validate_checkpoint_scalar_types(checkpoint)
-        if not checkpoint.compact_storage:
-            if any(type(value) is not tuple for value in (
-                checkpoint.seen_fingerprints, checkpoint.page_hashes, checkpoint.cursor_history
-            )):
-                raise GammaStoreError("checkpoint history containers must be exact tuples")
+        history_fields = (
+            checkpoint.seen_fingerprints, checkpoint.page_hashes, checkpoint.cursor_history
+        )
+        if any(type(value) is not tuple for value in history_fields):
+            raise GammaStoreError("checkpoint history containers must be exact tuples")
+        if checkpoint.compact_storage:
+            if any(len(value) != 0 for value in history_fields):
+                raise GammaStoreError("compact checkpoint history arrays must be empty")
+        else:
             if any(
                 type(pair) is not tuple or len(pair) != 2
                 or type(pair[0]) is not str or type(pair[1]) is not str

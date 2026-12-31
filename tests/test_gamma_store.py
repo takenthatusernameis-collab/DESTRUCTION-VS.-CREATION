@@ -361,6 +361,27 @@ class GammaStoreTests(unittest.TestCase):
                 store.counts("markets", "v1", closed=False, page_size=2)["pages"], 0
             )
 
+    def test_save_checkpoint_rejects_hostile_compact_history_before_truthiness(self):
+        checkpoint = GammaCheckpoint(
+            collection="markets", protocol_version="v1", closed=False, page_size=2,
+            compact_storage=True,
+        )
+
+        class ExplodingHistory:
+            def __bool__(self):
+                raise AssertionError("hostile compact history truthiness must not execute")
+
+        object.__setattr__(checkpoint, "seen_fingerprints", ExplodingHistory())
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(
+                GammaStoreError, "history containers must be exact tuples"
+            ):
+                store.save_checkpoint(checkpoint)
+            self.assertIsNone(
+                store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+            )
+
     def test_save_page_rejects_hostile_mutated_checkpoint_scalar_before_comparison(self):
         page = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {

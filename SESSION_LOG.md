@@ -5891,3 +5891,11 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - Exact PR-head Foundation run [#53003131558](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53003131558) compiled successfully and ran **769 tests**, with two failures. One was the remaining stale adapter-history assertion corrected in the next commit; the other expected the previous generic page-size validation wording after the new exact-type guard intentionally returned a more precise error.
 - Updated the scalar validation assertion to match the precise exact-integer rejection. The adapter compatibility assertions now verify the full default checkpoint history while persisted schema-v4 storage remains compact. The new hostile-field regressions passed in this run.
 - **Verification remains pending:** the run above is failed; the corrected head requires a new exact-head Foundation result. No merge or scan dispatch is performed.
+
+
+## 2026-12-31 16:54 UTC — destruction follow-through: reject hostile compact history in adaptive checkpoint writes
+
+- **Additional red-team finding:** the first exact-type hardening guarded legacy history before comparison, but `save_checkpoint()` still evaluated history-container truthiness for a compact checkpoint in its initial-row path. A caller could mutate an exact compact `GammaCheckpoint` object's supposedly-empty history field to a hostile container and execute its `__bool__` before the compact encoder discarded it.
+- **Repair:** require all three history containers to be exact tuples before any adaptive-checkpoint truthiness or equality operations; compact checkpoints must contain empty tuples, while legacy full checkpoints additionally validate exact string-pair/hash/cursor contents. Added a regression proving a hostile compact history container is rejected before a database row is created.
+- **Verification:** exact-head Foundation CI for the preceding head remains pending/failed as recorded above; the additional repair and regression are queued for fresh full-suite verification. No source test result is claimed for this newest commit.
+- **Next action:** inspect exact-head CI for this commit and red-team the full compact save/restore path before merge. No Gamma workflow dispatch or rerun.
