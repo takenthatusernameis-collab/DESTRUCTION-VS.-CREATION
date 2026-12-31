@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from paper_factory.configuration import (
-    ConfigurationError, ExecutionConfig, PaperAccountConfig, RiskPolicy,
+    ConfigurationError, PaperAccountConfig, RiskPolicy,
 )
 
 
