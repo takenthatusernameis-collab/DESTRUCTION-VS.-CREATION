@@ -753,8 +753,8 @@ class ProjectRegistryStore:
                 payload, version = bytes(row["payload"]), row["version"]
                 if hashlib.sha256(payload).hexdigest() != version:
                     raise RegistryStoreError("stored registry version/hash mismatch")
-                self._validate_operation_ledger_state(connection, row)
                 self._decode(payload)
+                self._validate_operation_ledger_state(connection, row)
             if seeded:
                 # The initial SQLite state must be durable before snapshot I/O.
                 # Otherwise a snapshot failure rolls back the seed and leaves
@@ -826,6 +826,7 @@ class ProjectRegistryStore:
                 current_version = hashlib.sha256(current_payload).hexdigest()
                 if current_version != current["version"]:
                     raise RegistryStoreError("stored registry version/hash mismatch")
+                self._decode(current_payload)
                 self._validate_operation_ledger_state(connection, current)
             prior = connection.execute(
                 "SELECT request_hash, result_payload, result_version, "
