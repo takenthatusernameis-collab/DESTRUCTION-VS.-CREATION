@@ -5,7 +5,13 @@ import re
 import unittest
 from copy import deepcopy
 
-from paper_factory.project_registry import RegistryValidationError, validate_registry
+from paper_factory.project_registry import (
+    InvalidTransitionError,
+    RegistryValidationError,
+    select_next_project,
+    transition_project,
+    validate_registry,
+)
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -339,6 +345,30 @@ class ProjectRegistryContractTests(unittest.TestCase):
             candidate["projects"][0]["resource_budget"] = {"limit": value}
             with self.assertRaises(RegistryValidationError):
                 validate_registry(candidate)
+
+    def test_public_lifecycle_inputs_reject_hostile_subclasses(self):
+        active = next(project for project in self.projects if project["status"] == "ACTIVE")
+        with self.assertRaises(InvalidTransitionError):
+            transition_project(
+                self.registry, HostileString(active["project_id"]), "BLOCKED",
+                at_utc=self.registry["generated_at_utc"],
+                blocker="A verified blocker.", independent_work="Continue independent work.",
+            )
+        with self.assertRaises(InvalidTransitionError):
+            transition_project(
+                self.registry, active["project_id"], HostileString("BLOCKED"),
+                at_utc=self.registry["generated_at_utc"],
+                blocker="A verified blocker.", independent_work="Continue independent work.",
+            )
+        with self.assertRaises(InvalidTransitionError):
+            transition_project(
+                self.registry, active["project_id"], "BLOCKED",
+                at_utc=self.registry["generated_at_utc"],
+                blocker=HostileString("A verified blocker."),
+                independent_work="Continue independent work.",
+            )
+        with self.assertRaises(ValueError):
+            select_next_project(self.registry, max_active_projects=HostileInt(1))
 
     def test_archived_projects_require_a_reason(self):
         for project in self.projects:
