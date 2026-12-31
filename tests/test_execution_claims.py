@@ -738,6 +738,83 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_event_reader_binds_historical_payloads_to_immutable_receipts(self):
+        execution = self.claim(operation_id="history-receipt-claim")
+        self.ledger.heartbeat(
+            execution.execution_id, operation_id="history-receipt-heartbeat",
+            now_utc="2026-12-27T02:00:02Z",
+        )
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            row = connection.execute(
+                "SELECT payload_json FROM execution_events "
+                "WHERE execution_id=? AND event_type='CLAIMED'",
+                (execution.execution_id,),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["project_id"] = "different-but-well-formed-project"
+            connection.execute(
+                "UPDATE execution_events SET payload_json=? "
+                "WHERE execution_id=? AND event_type='CLAIMED'",
+                (
+                    json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                    execution.execution_id,
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        # The current heartbeat projection remains valid, but the historical
+        # claim must not be allowed to detach from its immutable request receipt.
+        self.assertEqual(self.ledger.get(execution.execution_id).status, "ACTIVE")
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "request hash does not match its immutable operation receipt",
+        ):
+            self.ledger.events(execution.execution_id)
+
+    def test_event_reader_binds_recovery_pair_to_immutable_receipt(self):
+        old = self.claim(
+            operation_id="recovery-history-claim", lease_seconds=5,
+        )
+        replacement = self.ledger.recover(
+            old.execution_id, operation_id="recovery-history-operation",
+            owner_role="recovery", now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30, reason="Lease expired; resume safely.",
+        )
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            row = connection.execute(
+                "SELECT payload_json FROM execution_events "
+                "WHERE execution_id=? AND event_type='EXPIRED_FOR_RECOVERY'",
+                (old.execution_id,),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["reason"] = "Substituted recovery reason."
+            connection.execute(
+                "UPDATE execution_events SET payload_json=? "
+                "WHERE execution_id=? AND event_type='EXPIRED_FOR_RECOVERY'",
+                (
+                    json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                    old.execution_id,
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "recovery event pair is inconsistent"
+        ):
+            self.ledger.events(old.execution_id)
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "recovery event pair is inconsistent"
+        ):
+            self.ledger.events(replacement.execution_id)
+
     def test_event_reader_rejects_corrupted_persisted_payloads(self):
         execution = self.claim()
         connection = sqlite3.connect(self.database)
