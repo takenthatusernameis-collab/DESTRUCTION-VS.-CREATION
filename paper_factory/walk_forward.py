@@ -943,7 +943,7 @@ class ImmutableExperimentStore:
                 payload_fields == allowed
                 for allowed in (transitional_fields, current_fields)
             ))
-            or (schema_version == 3 and payload_fields != current_fields)
+            or (schema_version in {3, 4} and payload_fields != current_fields)
         ):
             raise WalkForwardError("stored nested backtest schema is malformed")
 
