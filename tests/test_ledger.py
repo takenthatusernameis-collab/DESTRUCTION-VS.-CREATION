@@ -611,7 +611,8 @@ class LedgerTests(unittest.TestCase):
             )
 
         with self.assertRaisesRegex(
-            LedgerIntegrityError, "append-only protection triggers are missing"
+            LedgerIntegrityError,
+            "unexpected trigger attached to ledger_events: substitute_inserted_event",
         ):
             self.ledger.append(
                 event_id="evt-trigger-substitution",
