@@ -785,6 +785,23 @@ class ExecutionLedger:
         ).fetchone()
         if latest is None:
             raise ExecutionClaimError("execution record has no immutable event history")
+        if record.recovered_from_execution_id is not None:
+            recovery = connection.execute(
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? AND event_type = 'RECOVERED' "
+                "ORDER BY sequence LIMIT 1",
+                (record.execution_id,),
+            ).fetchone()
+            if recovery is None:
+                raise ExecutionClaimError(
+                    "recovered execution has no immutable recovery event"
+                )
+            recovery_payload = self._validated_event_payload(
+                recovery, record.execution_id
+            )
+            self._validate_event_receipt_binding(
+                connection, recovery, record.execution_id, recovery_payload
+            )
         payload = self._validated_event_payload(latest, record.execution_id)
         event_type = latest["event_type"]
         event_time = latest["occurred_at_utc"]
