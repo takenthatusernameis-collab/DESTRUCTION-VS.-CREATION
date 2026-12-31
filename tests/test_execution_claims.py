@@ -1073,10 +1073,14 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
-        # The replacement projection and its own receipt are internally
-        # consistent; only predecessor-bound recovery validation detects the
-        # cross-attempt identity substitution.
-        self.assertEqual(self.ledger.get(replacement.execution_id).project_id, project_b)
+        # The replacement's own receipt is internally consistent, but its
+        # predecessor-bound recovery evidence detects the cross-attempt identity
+        # substitution on both current-projection and history read paths.
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "recovery receipt project identity does not match predecessor",
+        ):
+            self.ledger.get(replacement.execution_id)
         with self.assertRaisesRegex(
             ExecutionClaimError,
             "recovery receipt project identity does not match predecessor",
