@@ -440,8 +440,13 @@ def audit_polymarket_database(
     actual_sha256 = _sha256_file(path)
     if actual_sha256 != expected_database_sha256:
         raise PolymarketAuditError("database snapshot SHA-256 does not match the external manifest")
+    sidecars = (Path(str(path) + "-wal"), Path(str(path) + "-shm"))
+    if any(item.exists() for item in sidecars):
+        raise PolymarketAuditError(
+            "database must be a standalone snapshot without WAL/SHM sidecars"
+        )
 
-    uri = path.resolve().as_uri() + "?mode=ro"
+    uri = path.resolve().as_uri() + "?mode=ro&immutable=1"
     try:
         connection = sqlite3.connect(uri, uri=True, timeout=10)
         connection.row_factory = sqlite3.Row
@@ -562,6 +567,11 @@ def audit_polymarket_database(
         raise PolymarketAuditError(
             "independently reconstructed account does not match the primary-run snapshot"
         )
+
+    # Re-hash after the read-only audit to detect a concurrent snapshot mutation
+    # between the initial digest check and the final database read.
+    if _sha256_file(path) != actual_sha256 or any(item.exists() for item in sidecars):
+        raise PolymarketAuditError("database snapshot changed during independent reconciliation")
 
     return PolymarketAuditReport(
         account_id=account_id,
