@@ -57,7 +57,7 @@ class HistoricalObservation:
             ("market_id", self.market_id), ("token_id", self.token_id),
             ("source", self.source), ("source_hash", self.source_hash),
         ):
-            if not isinstance(value, str) or not value.strip():
+            if type(value) is not str or not value.strip():
                 raise ResearchValidationError(f"{field_name} must be a non-empty string")
         for field_name, value in (("observed_at", self.observed_at), ("available_at", self.available_at)):
             if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
@@ -88,7 +88,7 @@ class ExperimentManifest:
     def __post_init__(self) -> None:
         for name in ("experiment_id", "hypothesis", "strategy_version", "dataset_id"):
             value = getattr(self, name)
-            if not isinstance(value, str) or not value.strip():
+            if type(value) is not str or not value.strip():
                 raise ResearchValidationError(f"{name} must be a non-empty string")
         for name, value in (("decision_cutoff", self.decision_cutoff), ("oos_start", self.oos_start), ("oos_end", self.oos_end)):
             if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:

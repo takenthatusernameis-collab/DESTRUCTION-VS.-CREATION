@@ -455,5 +455,27 @@ class HistoricalResearchContractTests(unittest.TestCase):
         ).eligible_for_forward_testing())
 
 
+
+    def test_observation_and_manifest_reject_hostile_string_subclasses(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled strip must never execute")
+
+        observation = obs(1)
+        for field in ("market_id", "token_id", "source", "source_hash"):
+            with self.subTest(observation_field=field):
+                with self.assertRaisesRegex(
+                    ResearchValidationError, rf"{field} must be a non-empty string"
+                ):
+                    replace(observation, **{field: HostileString("hostile")})
+
+        for field in ("experiment_id", "hypothesis", "strategy_version", "dataset_id"):
+            with self.subTest(manifest_field=field):
+                with self.assertRaisesRegex(
+                    ResearchValidationError, rf"{field} must be a non-empty string"
+                ):
+                    replace(manifest(), **{field: HostileString("hostile")})
+
+
 if __name__ == "__main__":
     unittest.main()
