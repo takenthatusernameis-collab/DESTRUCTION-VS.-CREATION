@@ -106,6 +106,25 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
         self.assertEqual(consumed, ["yes", "no", "unbounded-extra"])
 
+    def test_quote_resolution_and_policy_reject_hostile_string_subclasses(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled strip must never execute")
+
+            def __hash__(self):
+                raise AssertionError("caller-controlled hash must never execute")
+
+        with self.assertRaisesRegex(BacktestError, "source must be a non-empty string"):
+            replace(quote(1), source=HostileString("fixture-quote"))
+
+        with self.assertRaisesRegex(BacktestError, "source must be a non-empty string"):
+            replace(resolution(4), source=HostileString("fixture-resolution"))
+
+        with self.assertRaisesRegex(
+            BacktestError, "insufficient_liquidity_policy must be reject or partial"
+        ):
+            config(insufficient_liquidity_policy=HostileString("reject"))
+
     def test_strategy_target_decimal_rejects_hostile_subclasses(self):
         class HostileDecimal(Decimal):
             def is_finite(self):
