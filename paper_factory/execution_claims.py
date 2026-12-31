@@ -773,6 +773,35 @@ class ExecutionLedger:
             connection.close()
         return result_record
 
+    def _validate_event_history(
+        self, connection: sqlite3.Connection, execution_id: str
+    ) -> None:
+        """Authenticate every event/receipt pair backing a current projection."""
+        history = connection.execute(
+            "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+            "FROM execution_events WHERE execution_id = ? ORDER BY sequence",
+            (execution_id,),
+        ).fetchall()
+        for historical in history:
+            historical_payload = self._validated_event_payload(
+                historical, execution_id
+            )
+            self._validate_event_receipt_binding(
+                connection, historical, execution_id, historical_payload
+            )
+        orphaned_receipt = connection.execute(
+            "SELECT operation_id FROM execution_operations AS receipt "
+            "WHERE receipt.execution_id = ? AND NOT EXISTS ("
+            "SELECT 1 FROM execution_events AS event "
+            "WHERE event.operation_id = receipt.operation_id "
+            "AND event.execution_id = receipt.execution_id) LIMIT 1",
+            (execution_id,),
+        ).fetchone()
+        if orphaned_receipt is not None:
+            raise ExecutionClaimError(
+                "execution operation receipt has no matching event"
+            )
+
     def _validated_current_record(
         self, connection: sqlite3.Connection, row: sqlite3.Row
     ) -> ExecutionRecord:
@@ -888,6 +917,7 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution event request hash does not match its immutable operation receipt"
                 )
+            self._validate_event_history(connection, record.execution_id)
             return record
 
         receipt = connection.execute(
@@ -987,34 +1017,7 @@ class ExecutionLedger:
                     connection, recovery, record.execution_id, recovery_payload
                 )
 
-        # Current projections are accepted only when the complete event/receipt
-        # chain is authenticated. Checking the latest receipt and comparing its
-        # predecessor's result is insufficient: a historical request_hash can
-        # be altered while leaving that result and every later projection intact.
-        history = connection.execute(
-            "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
-            "FROM execution_events WHERE execution_id = ? ORDER BY sequence",
-            (record.execution_id,),
-        ).fetchall()
-        for historical in history:
-            historical_payload = self._validated_event_payload(
-                historical, record.execution_id
-            )
-            self._validate_event_receipt_binding(
-                connection, historical, record.execution_id, historical_payload
-            )
-        orphaned_receipt = connection.execute(
-            "SELECT operation_id FROM execution_operations AS receipt "
-            "WHERE receipt.execution_id = ? AND NOT EXISTS ("
-            "SELECT 1 FROM execution_events AS event "
-            "WHERE event.operation_id = receipt.operation_id "
-            "AND event.execution_id = receipt.execution_id) LIMIT 1",
-            (record.execution_id,),
-        ).fetchone()
-        if orphaned_receipt is not None:
-            raise ExecutionClaimError(
-                "execution operation receipt has no matching event"
-            )
+        self._validate_event_history(connection, record.execution_id)
         return record
 
     def get(self, execution_id: str) -> ExecutionRecord:
