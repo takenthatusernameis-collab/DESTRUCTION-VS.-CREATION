@@ -22,7 +22,7 @@ from .research import (
     MAX_RESEARCH_OBSERVATIONS, ExperimentManifest, HistoricalObservation,
     ResearchValidationError, validate_observations,
 )
-from .decimal_safety import financial_precision
+from .decimal_safety import financial_precision, is_supported_decimal
 
 
 class WalkForwardError(ValueError):
@@ -387,8 +387,10 @@ class WalkForwardResult:
             raise WalkForwardError("result hypotheses_tested must be a positive built-in integer")
         for name in ("compounded_oos_return", "mean_fold_return"):
             value = getattr(self, name)
-            if type(value) is not Decimal or not value.is_finite():
-                raise WalkForwardError(f"result {name} must be a finite exact Decimal")
+            if not is_supported_decimal(value):
+                raise WalkForwardError(
+                    f"result {name} must be a finite exact Decimal within the precision/exponent budget"
+                )
         if (
             type(self.execution_classification) is not str
             or not self.execution_classification.strip()
