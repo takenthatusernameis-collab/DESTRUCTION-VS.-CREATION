@@ -293,5 +293,48 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
 
 
+    def test_append_rolls_back_trigger_substitution_even_with_matching_digest(self):
+        timestamp = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+        timestamp_text = "2026-12-31T12:00:00.000000+00:00"
+        replacement_payload = {"amount": "999"}
+        replacement_payload_json = AppendOnlyLedger._canonical_payload(replacement_payload)
+        replacement_hash = AppendOnlyLedger._hash_event(
+            1, "evt-trigger-substitution", "paper-1", "paper_fill",
+            timestamp_text, replacement_payload_json, "0" * 64,
+        )
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            # Model a database with a privileged trigger that can bypass the
+            # normal UPDATE guard. The trigger replaces both payload and hash,
+            # so digest-only post-write validation would accept the forged row.
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute(
+                f"""
+                CREATE TRIGGER substitute_inserted_event
+                AFTER INSERT ON ledger_events
+                BEGIN
+                    UPDATE ledger_events
+                    SET payload_json = '{replacement_payload_json}',
+                        event_hash = '{replacement_hash}'
+                    WHERE event_id = NEW.event_id;
+                END
+                """
+            )
+
+        with self.assertRaisesRegex(LedgerIntegrityError, "changed during append"):
+            self.ledger.append(
+                event_id="evt-trigger-substitution",
+                account_id="paper-1",
+                event_type="paper_fill",
+                payload={"amount": "1"},
+                occurred_at=timestamp,
+            )
+
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER substitute_inserted_event")
+        reopened = AppendOnlyLedger(self.db)
+        self.assertEqual(reopened.events(), [])
+        self.assertTrue(reopened.verify_integrity())
+
+
 if __name__ == "__main__":
     unittest.main()
