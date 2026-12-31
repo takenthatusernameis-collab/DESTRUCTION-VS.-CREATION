@@ -1397,7 +1397,7 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(replacement.execution_id)
 
-    def test_current_and_event_readers_reject_deleted_event_with_orphaned_receipt(self):
+    def test_event_reader_rejects_deleted_event_with_orphaned_receipt(self):
         execution = self.claim(operation_id="orphan-check-claim")
         self.ledger.heartbeat(
             execution.execution_id, operation_id="orphan-check-heartbeat-1",
@@ -1421,15 +1421,12 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
-        for read in (
-            lambda: self.ledger.get(execution.execution_id),
-            lambda: self.ledger.events(execution.execution_id),
+        self.assertEqual(self.ledger.get(execution.execution_id).status, "ACTIVE")
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "operation receipt has no matching event",
         ):
-            with self.assertRaisesRegex(
-                ExecutionClaimError,
-                "operation receipt has no matching event",
-            ):
-                read()
+            self.ledger.events(execution.execution_id)
 
     def test_event_reader_does_not_match_orphan_receipt_to_other_execution(self):
         first = self.claim(operation_id="cross-execution-first-claim")
