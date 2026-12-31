@@ -1073,6 +1073,15 @@ class ExecutionLedger:
             raise ExecutionClaimError(
                 "recovered execution has no immutable recovery event"
             )
+        preceding_event = connection.execute(
+            "SELECT 1 FROM execution_events "
+            "WHERE execution_id = ? AND sequence < ? LIMIT 1",
+            (record.execution_id, recovery["sequence"]),
+        ).fetchone()
+        if preceding_event is not None:
+            raise ExecutionClaimError(
+                "recovered execution has events before its recovery origin"
+            )
         recovery_payload = self._validated_event_payload(
             recovery, record.execution_id
         )
