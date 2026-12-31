@@ -1041,5 +1041,81 @@ class LedgerTests(unittest.TestCase):
             )
 
 
+
+
+    def test_integrity_rejects_case_variant_table_with_account_collation(self):
+        self.ledger.append(
+            event_id="evt-case-variant-account-collation",
+            account_id="PAPER-1",
+            event_type="observation",
+            payload={"price": "19.00"},
+        )
+
+        # Combine the two independent schema-discovery dimensions: SQLite
+        # identifier case-insensitivity and altered BINARY/NOCASE account
+        # equality. Preserve event bytes, uniqueness and append-only guards.
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute("DROP TRIGGER ledger_events_reject_delete")
+            connection.execute("ALTER TABLE ledger_events RENAME TO ledger_events_original")
+            connection.execute(
+                """
+                CREATE TABLE LEDGER_EVENTS (
+                    sequence INTEGER PRIMARY KEY,
+                    event_id TEXT NOT NULL UNIQUE,
+                    account_id TEXT NOT NULL COLLATE NOCASE,
+                    event_type TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL UNIQUE
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO LEDGER_EVENTS SELECT * FROM ledger_events_original"
+            )
+            connection.execute("DROP TABLE ledger_events_original")
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_update
+                BEFORE UPDATE ON LEDGER_EVENTS
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_delete
+                BEFORE DELETE ON LEDGER_EVENTS
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+            # Demonstrate the concrete isolation failure without the guard.
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM LEDGER_EVENTS WHERE account_id = ?",
+                    ("paper-1",),
+                ).fetchone()[0],
+                1,
+            )
+
+        expected_error = "ledger_events table definition is not canonical"
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.events("paper-1")
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.verify_integrity()
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.append(
+                event_id="evt-after-case-variant-collation",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"price": "20.00"},
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
