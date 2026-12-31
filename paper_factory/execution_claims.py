@@ -543,17 +543,32 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution ledger SQLite foreign-key check failed"
                 )
-            # BEGIN IMMEDIATE alone holds only a RESERVED lock. Rewriting the
-            # existing user_version value (owned by ProjectRegistryStore) is a
-            # semantic no-op that forces the EXCLUSIVE lock needed to retain
-            # writer exclusion across COMMIT and the WAL journal transition.
-            shared_user_version = connection.execute(
-                "PRAGMA user_version"
+            journal_mode = connection.execute(
+                "PRAGMA journal_mode"
             ).fetchone()[0]
-            connection.execute(f"PRAGMA user_version = {shared_user_version}")
-            connection.commit()
-            self._enable_wal(connection)
-            connection.execute("BEGIN IMMEDIATE")
+            if type(journal_mode) is not str:
+                raise ExecutionClaimError(
+                    "execution-ledger SQLite journal mode is invalid"
+                )
+            if journal_mode.lower() == "wal":
+                # In WAL mode BEGIN IMMEDIATE already serializes writers.
+                # Keep this same transaction open through bootstrap; journal
+                # mode is already correct and no commit-to-WAL gap exists.
+                self._enable_wal(connection)
+            else:
+                # In rollback-journal mode BEGIN IMMEDIATE holds only RESERVED.
+                # Rewriting the existing user_version value (owned by
+                # ProjectRegistryStore) is a semantic no-op that forces the
+                # EXCLUSIVE lock needed across COMMIT and WAL conversion.
+                shared_user_version = connection.execute(
+                    "PRAGMA user_version"
+                ).fetchone()[0]
+                connection.execute(
+                    f"PRAGMA user_version = {shared_user_version}"
+                )
+                connection.commit()
+                self._enable_wal(connection)
+                connection.execute("BEGIN IMMEDIATE")
             # Keep this ledger's schema version separate from PRAGMA user_version,
             # which is owned by ProjectRegistryStore in the shared database.
             connection.execute("""
