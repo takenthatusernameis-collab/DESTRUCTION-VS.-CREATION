@@ -489,6 +489,11 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.fill("buy", "1e-1000", "0.5")
         self.mark("0.5")
 
+        with localcontext() as exact:
+            exact.prec = MAX_DECIMAL_ARITHMETIC_PRECISION
+            debit = Decimal("1e-1000") * Decimal("0.5")
+            expected_cash = Decimal("1000") - debit
+
         with localcontext() as ambient:
             ambient.prec = 9
             ambient.rounding = ROUND_UP
@@ -496,20 +501,22 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             ambient.Emax = 99
             ambient.traps[Inexact] = True
             account = self.projection()
+            # Exercise each public arithmetic getter directly, not only snapshot().
+            self.assertEqual(account.positions["token-yes"].cost_basis, debit)
+            self.assertEqual(account.positions["token-yes"].market_value, debit)
+            self.assertEqual(account.market_value, debit)
+            self.assertEqual(account.unrealized_pnl, Decimal("0"))
+            self.assertEqual(account.realized_pnl, Decimal("0"))
+            self.assertEqual(account.fees, Decimal("0"))
+            self.assertEqual(account.equity, Decimal("1000"))
+            self.assertEqual(account.net_pnl, Decimal("0"))
             self.assertEqual(ambient.prec, 9)
             self.assertEqual(ambient.rounding, ROUND_UP)
             self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
             self.assertTrue(ambient.traps[Inexact])
 
-        with localcontext() as exact:
-            exact.prec = 4544
-            debit = Decimal("1e-1000") * Decimal("0.5")
-            expected_cash = Decimal("1000") - debit
-            self.assertEqual(account.cash, expected_cash)
-            self.assertNotEqual(account.cash, Decimal("1000"))
-            self.assertEqual(account.positions["token-yes"].cost_basis, debit)
-            self.assertEqual(account.market_value, debit)
-            self.assertEqual(account.equity, Decimal("1000"))
+        self.assertEqual(account.cash, expected_cash)
+        self.assertNotEqual(account.cash, Decimal("1000"))
 
     def test_shared_financial_context_ignores_ambient_rounding_traps_and_exponents(self):
         @financial_precision
