@@ -218,6 +218,22 @@ class MultipleTestingTests(unittest.TestCase):
         self.assertIsNone(caught.exception.__cause__)
         self.assertTrue(caught.exception.__suppress_context__)
 
+    def test_family_size_digit_count_ignores_lower_interpreter_conversion_limit(self):
+        # A valid 700-digit family size remains supported even when unrelated
+        # code lowers Python's process-wide integer-to-string limit to 640.
+        family_size = 10 ** 700 - 1
+        previous_limit = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(640)
+        try:
+            result = adjust_p_values(
+                {"candidate": D("0.1")}, method="holm", family_size=family_size
+            )
+        finally:
+            sys.set_int_max_str_digits(previous_limit)
+
+        self.assertEqual(result.results[0].adjusted_p_value, D("1"))
+        self.assertEqual(result.unreported_count, family_size - 1)
+
     def test_mapping_items_override_cannot_bypass_observation_budget(self):
         consumed = []
 
