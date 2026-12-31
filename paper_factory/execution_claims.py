@@ -59,7 +59,7 @@ def _require_text(value: Any, field: str, *, non_empty: bool = False) -> str:
 
 
 def _timestamp(value: str, field: str) -> datetime:
-    if type(value) is not str or not value.endswith("Z"): 
+    if type(value) is not str or not value.endswith("Z"):
         raise ValueError(f"{field} must be a UTC timestamp ending in Z")
     try:
         parsed = datetime.fromisoformat(value[:-1] + "+00:00")
@@ -450,12 +450,12 @@ class ExecutionLedger:
         _require_text(reason, "reason")
         if status in {"FAILED", "BLOCKED"} and not reason.strip():
             raise ValueError(f"{status} requires a non-empty reason")
-        if status == "COMPLETED" and not evidence_refs:
-            raise ValueError("COMPLETED requires at least one evidence reference")
         if type(evidence_refs) not in (tuple, list) or not all(
             type(item) is str and item.strip() for item in evidence_refs
-        ): 
-            raise ValueError("evidence_refs must contain non-empty strings")
+        ):
+            raise ValueError("evidence_refs must contain non-empty built-in strings")
+        if status == "COMPLETED" and not evidence_refs:
+            raise ValueError("COMPLETED requires at least one evidence reference")
         if len(set(evidence_refs)) != len(evidence_refs):
             raise ValueError("evidence_refs must be unique")
         _timestamp(now_utc, "now_utc")
