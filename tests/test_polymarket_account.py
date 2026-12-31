@@ -7,6 +7,8 @@ from paper_factory.ledger import AppendOnlyLedger, LedgerEvent
 from paper_factory.polymarket_account import (
     PolymarketAccountIntegrityError,
     PolymarketPaperAccountProjection,
+    _decimal,
+    _required_text,
 )
 
 
@@ -479,6 +481,20 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             projection.apply(event)
         self.assertFalse(projection.account_initialized)
         self.assertEqual(projection.cash, Decimal("0"))
+
+
+    def test_decimal_and_required_text_reject_hostile_string_subclasses(self):
+        class HostileString(str):
+            def strip(self):
+                raise AssertionError("hostile strip must not run")
+
+            def __str__(self):
+                raise AssertionError("hostile string conversion must not run")
+
+        with self.assertRaisesRegex(PolymarketAccountIntegrityError, "exact decimal string"):
+            _decimal(HostileString("100"), "capital")
+        with self.assertRaisesRegex(PolymarketAccountIntegrityError, "non-empty string"):
+            _required_text({"field": HostileString("value")}, "field")
 
 if __name__ == "__main__":
     unittest.main()
