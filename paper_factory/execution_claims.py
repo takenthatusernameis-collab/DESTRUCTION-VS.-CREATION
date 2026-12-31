@@ -50,8 +50,16 @@ class ExecutionRecord:
     evidence_refs: tuple[str, ...]
 
 
+def _require_text(value: Any, field: str, *, non_empty: bool = False) -> str:
+    """Reject caller-controlled str subclasses before invoking string methods."""
+    if type(value) is not str or (non_empty and not value.strip()):
+        qualifier = "a non-empty built-in string" if non_empty else "a built-in string"
+        raise ValueError(f"{field} must be {qualifier}")
+    return value
+
+
 def _timestamp(value: str, field: str) -> datetime:
-    if not isinstance(value, str) or not value.endswith("Z"):
+    if type(value) is not str or not value.endswith("Z"):
         raise ValueError(f"{field} must be a UTC timestamp ending in Z")
     try:
         parsed = datetime.fromisoformat(value[:-1] + "+00:00")
@@ -284,7 +292,8 @@ class ExecutionLedger:
 
     @staticmethod
     def _validate_operation(operation_id: str) -> None:
-        if not isinstance(operation_id, str) or not operation_id.strip() or len(operation_id) > 128:
+        _require_text(operation_id, "operation_id", non_empty=True)
+        if len(operation_id) > 128:
             raise ValueError("operation_id must be non-empty and at most 128 characters")
 
     @staticmethod
@@ -330,10 +339,9 @@ class ExecutionLedger:
         """Atomically claim an eligible task against the exact registry snapshot."""
         self._validate_operation(operation_id)
         self._lease_seconds(lease_seconds)
-        if not isinstance(project_id, str) or not project_id.strip():
-            raise ValueError("project_id must be non-empty")
-        if not isinstance(owner_role, str) or not owner_role.strip():
-            raise ValueError("owner_role must be non-empty")
+        _require_text(expected_registry_version, "expected_registry_version", non_empty=True)
+        _require_text(project_id, "project_id", non_empty=True)
+        _require_text(owner_role, "owner_role", non_empty=True)
         now = _timestamp(now_utc, "now_utc")
         validate_registry(registry)
         actual_version = registry_version(registry)
@@ -418,8 +426,8 @@ class ExecutionLedger:
     ) -> ExecutionRecord:
         self._validate_operation(operation_id)
         self._lease_seconds(lease_seconds)
-        if not isinstance(progress, str):
-            raise ValueError("progress must be a string")
+        _require_text(execution_id, "execution_id", non_empty=True)
+        _require_text(progress, "progress")
         now = _timestamp(now_utc, "now_utc")
         request = {"kind": "heartbeat", "execution_id": execution_id,
                    "now_utc": now_utc, "lease_seconds": lease_seconds, "progress": progress}
@@ -435,18 +443,19 @@ class ExecutionLedger:
         reason: str = "",
     ) -> ExecutionRecord:
         self._validate_operation(operation_id)
-        if not isinstance(status, str) or status not in {"COMPLETED", "FAILED", "BLOCKED"}:
+        _require_text(execution_id, "execution_id", non_empty=True)
+        _require_text(status, "status")
+        if status not in {"COMPLETED", "FAILED", "BLOCKED"}:
             raise ValueError("status must be COMPLETED, FAILED or BLOCKED")
-        if not isinstance(reason, str):
-            raise ValueError("reason must be a string")
+        _require_text(reason, "reason")
         if status in {"FAILED", "BLOCKED"} and not reason.strip():
             raise ValueError(f"{status} requires a non-empty reason")
+        if type(evidence_refs) not in (tuple, list) or not all(
+            type(item) is str and item.strip() for item in evidence_refs
+        ):
+            raise ValueError("evidence_refs must contain non-empty built-in strings")
         if status == "COMPLETED" and not evidence_refs:
             raise ValueError("COMPLETED requires at least one evidence reference")
-        if not isinstance(evidence_refs, (tuple, list)) or not all(
-            isinstance(item, str) and item.strip() for item in evidence_refs
-        ):
-            raise ValueError("evidence_refs must contain non-empty strings")
         if len(set(evidence_refs)) != len(evidence_refs):
             raise ValueError("evidence_refs must be unique")
         _timestamp(now_utc, "now_utc")
@@ -513,10 +522,9 @@ class ExecutionLedger:
         """Expire an overdue attempt and create a linked new attempt atomically."""
         self._validate_operation(operation_id)
         self._lease_seconds(lease_seconds)
-        if not isinstance(owner_role, str) or not owner_role.strip():
-            raise ValueError("owner_role must be non-empty")
-        if not isinstance(reason, str) or not reason.strip():
-            raise ValueError("recovery reason must be non-empty")
+        _require_text(execution_id, "execution_id", non_empty=True)
+        _require_text(owner_role, "owner_role", non_empty=True)
+        _require_text(reason, "recovery reason", non_empty=True)
         now = _timestamp(now_utc, "now_utc")
         request = {"kind": "recover", "execution_id": execution_id, "owner_role": owner_role,
                    "now_utc": now_utc, "lease_seconds": lease_seconds, "reason": reason}
@@ -602,6 +610,7 @@ class ExecutionLedger:
         return result_record
 
     def get(self, execution_id: str) -> ExecutionRecord:
+        _require_text(execution_id, "execution_id", non_empty=True)
         connection = self._connect()
         try:
             row = connection.execute(
@@ -614,6 +623,7 @@ class ExecutionLedger:
             connection.close()
 
     def events(self, execution_id: str) -> list[dict[str, Any]]:
+        _require_text(execution_id, "execution_id", non_empty=True)
         connection = self._connect()
         try:
             rows = connection.execute(
