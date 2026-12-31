@@ -102,8 +102,10 @@ class WalkForwardFold:
             raise WalkForwardError("fold_id must be non-empty")
         for name in ("training_cutoff", "oos_start", "oos_end"):
             value = getattr(self, name)
-            if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
-                raise WalkForwardError(f"{name} must be timezone-aware")
+            if not _trusted_aware_datetime(value):
+                raise WalkForwardError(
+                    f"{name} must be timezone-aware with a trusted timezone"
+                )
         if self.oos_start <= self.training_cutoff or self.oos_end <= self.oos_start:
             raise WalkForwardError("fold windows must be strictly chronological")
         if type(self.embargo) is not timedelta or self.embargo < timedelta(0):
