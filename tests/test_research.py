@@ -355,6 +355,37 @@ class HistoricalResearchContractTests(unittest.TestCase):
             evidence, oos_max_drawdown=HostileDecimal("0.1")
         ).eligible_for_forward_testing())
 
+    def test_hostile_decimal_comparisons_cannot_bypass_research_gates(self):
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                return True
+
+            def __lt__(self, other):
+                return True
+
+            def __le__(self, other):
+                return True
+
+            def __gt__(self, other):
+                return True
+
+            def __ge__(self, other):
+                return True
+
+        hostile = HostileDecimal("2")
+        with self.assertRaisesRegex(ResearchValidationError, "exact finite Decimal"):
+            obs(1, price=hostile)
+        with self.assertRaisesRegex(ResearchValidationError, "fee_rate"):
+            manifest(fee_rate=hostile)
+        with self.assertRaisesRegex(ResearchValidationError, "slippage_rate"):
+            manifest(slippage_rate=hostile)
+
+        evidence = PromotionEvidence(
+            "exp", True, True, True, True, True, True, 50,
+            HostileDecimal("-1"), HostileDecimal("2")
+        )
+        self.assertFalse(evidence.eligible_for_forward_testing())
+
     def test_malformed_promotion_metrics_fail_closed(self):
         evidence = PromotionEvidence(
             "exp", True, True, True, True, True, True, 50,
