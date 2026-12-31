@@ -981,7 +981,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         original_snapshot = self.snapshot.read_bytes()
         with self.assertRaisesRegex(
             RegistryStoreError,
-            "registry state changed during receipt insertion; refusing commit",
+            "registry state changed during write; refusing commit",
         ):
             self.store.apply(
                 self.candidate,
