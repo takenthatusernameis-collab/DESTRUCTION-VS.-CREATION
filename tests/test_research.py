@@ -19,6 +19,25 @@ from paper_factory.research import (
 UTC = timezone.utc
 
 
+class HostileDecimal(Decimal):
+    """Decimal subclass whose overrides can falsify the research acceptance gate."""
+
+    def is_finite(self):
+        return True
+
+    def __gt__(self, other):
+        return True
+
+    def __lt__(self, other):
+        return True
+
+    def __ge__(self, other):
+        return True
+
+    def __le__(self, other):
+        return True
+
+
 def dt(day):
     return datetime(2026, 1, day, tzinfo=UTC)
 
@@ -237,6 +256,15 @@ class HistoricalResearchContractTests(unittest.TestCase):
             obs(1).__class__("m", "t", datetime(2026, 1, 1), dt(1),
                              Decimal("0.5"), "source", "hash")
 
+    def test_decimal_subclasses_are_rejected_at_observation_and_manifest_boundaries(self):
+        hostile = HostileDecimal("2")
+        with self.assertRaisesRegex(ResearchValidationError, "exact finite Decimal"):
+            obs(1, price=hostile)
+        for field in ("fee_rate", "slippage_rate"):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(ResearchValidationError, "exact finite Decimal"):
+                    manifest(**{field: hostile})
+
     def test_outcome_price_must_be_bounded(self):
         with self.assertRaisesRegex(ResearchValidationError, r"\[0, 1\]"):
             obs(1, price="1.01")
@@ -290,6 +318,13 @@ class HistoricalResearchContractTests(unittest.TestCase):
         self.assertTrue(evidence.eligible_for_forward_testing())
         blocked = replace(evidence, leakage_checks_passed=False)
         self.assertFalse(blocked.eligible_for_forward_testing())
+
+    def test_hostile_decimal_subclasses_cannot_bypass_promotion_gate(self):
+        evidence = PromotionEvidence(
+            "exp", True, True, True, True, True, True, 50,
+            HostileDecimal("-1"), HostileDecimal("2")
+        )
+        self.assertFalse(evidence.eligible_for_forward_testing())
 
     def test_negative_net_oos_return_blocks_promotion(self):
         evidence = PromotionEvidence(
