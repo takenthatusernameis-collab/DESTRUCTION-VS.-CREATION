@@ -11,7 +11,8 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -228,6 +229,19 @@ def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
         raise WalkForwardError("protocol fields violate the frozen walk-forward contract") from exc
 
 
+def _trusted_aware_datetime(value: object) -> bool:
+    """Accept only exact datetimes backed by non-overridable standard timezones.
+
+    A datetime subclass check alone is insufficient: an exact datetime can
+    carry a caller-defined tzinfo whose utcoffset() executes arbitrary code.
+    """
+    return (
+        type(value) is datetime
+        and type(value.tzinfo) in (timezone, ZoneInfo)
+        and value.utcoffset() is not None
+    )
+
+
 def _stamp(value: datetime) -> str:
     return value.isoformat()
 
@@ -281,8 +295,10 @@ class FoldEvaluation:
             "oos_min_observed_at", "oos_max_observed_at",
         ):
             stamp = getattr(self, name)
-            if type(stamp) is not datetime or stamp.tzinfo is None or stamp.utcoffset() is None:
-                raise WalkForwardError("result timestamps must be timezone-aware")
+            if not _trusted_aware_datetime(stamp):
+                raise WalkForwardError(
+                    "result timestamps must be timezone-aware with a trusted timezone"
+                )
         if self.training_max_available_at < self.training_max_observed_at:
             raise WalkForwardError("training availability precedes observations")
         if self.oos_max_observed_at < self.oos_min_observed_at:
