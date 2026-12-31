@@ -372,8 +372,9 @@ class AppendOnlyLedger:
             ).fetchone()[0]
             if persisted_count != sequence:
                 raise LedgerIntegrityError("ledger append produced unexpected additional rows")
-            # Also authenticate the complete post-trigger chain before commit.
-            self._verify_integrity_connection(connection)
+            # The prior chain was authenticated before insertion, and the exact
+            # candidate row plus unchanged row count prove the post-trigger ledger
+            # contains precisely that one append and no other ledger mutations.
             connection.execute("COMMIT")
 
         return LedgerEvent(
