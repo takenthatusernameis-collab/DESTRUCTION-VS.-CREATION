@@ -1618,5 +1618,45 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(len(strategy.contexts[0].observations), 1)
 
 
+    def test_backtest_result_serialization_revalidates_mutated_outer_fields(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled strip must never execute")
+
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise AssertionError("caller-controlled is_finite must never execute")
+
+            def __str__(self):
+                raise AssertionError("caller-controlled __str__ must never execute")
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        invalid_fields = (
+            ("experiment_id", HostileString("tampered"),
+             "experiment_id must be a non-empty string"),
+            ("ending_cash", HostileDecimal("10"),
+             "result ending_cash must be an exact finite Decimal"),
+            ("accounting_reconciled", 1,
+             "accounting_reconciled must be true"),
+            ("equity_curve", ((dt(1), D("1")),),
+             "equity_curve final value must equal ending_equity"),
+            ("assumptions", {"nested": {"mutable": "value"}},
+             "assumptions must contain only string keys and values"),
+            ("fills", [object()], "fills must contain only BacktestFill values"),
+        )
+        for field, value, message in invalid_fields:
+            with self.subTest(field=field):
+                corrupted = replace(result)
+                object.__setattr__(corrupted, field, value)
+                with self.assertRaisesRegex(BacktestError, message):
+                    corrupted.to_json()
+
+
 if __name__ == "__main__":
     unittest.main()
