@@ -1205,5 +1205,43 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result, fills=(result.fills[0], ambiguous_sell))
 
 
+    def test_backtest_result_inventory_rejects_hostile_decimal_subclasses(self):
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise RuntimeError("untrusted Decimal override")
+
+            def __lt__(self, other):
+                raise RuntimeError("untrusted Decimal comparison override")
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        with self.assertRaisesRegex(BacktestError, "nonnegative finite Decimal"):
+            replace(result, unresolved_inventory={"yes": HostileDecimal("10")})
+
+    def test_backtest_result_fill_rejects_hostile_decimal_subclasses(self):
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise RuntimeError("untrusted Decimal override")
+
+            def __lt__(self, other):
+                raise RuntimeError("untrusted Decimal comparison override")
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        object.__setattr__(result.fills[0], "quantity", HostileDecimal("10"))
+        with self.assertRaisesRegex(BacktestError, "fill numeric fields must be finite Decimals"):
+            replace(result)
+
+
 if __name__ == "__main__":
     unittest.main()
