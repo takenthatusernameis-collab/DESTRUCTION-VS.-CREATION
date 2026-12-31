@@ -1442,5 +1442,77 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(result.registry["projects"][-1]["status"], "PROPOSED")
 
 
+    def test_trigger_cannot_replace_registry_payload_with_matching_digest(self):
+        # A digest-only check would accept this coordinated payload+hash rewrite.
+        replacement_hash = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                f"""
+                CREATE TRIGGER replace_registry_state_after_update
+                AFTER UPDATE OF payload ON registry_state
+                BEGIN
+                    UPDATE registry_state
+                    SET payload = X'7B7D', version = '{replacement_hash}'
+                    WHERE singleton = 1;
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(RegistryStoreError, "registry state changed during write"):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="trigger-replaces-state-payload",
+            )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("DROP TRIGGER replace_registry_state_after_update")
+            connection.commit()
+        current = self.store.load()
+        self.assertEqual(current.version, self.initial.version)
+        self.assertEqual(current.registry, self.initial.registry)
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), self.initial.registry)
+        self.assertNotEqual(b"{}", canonical_registry_bytes(current.registry))
+
+    def test_trigger_cannot_replace_receipt_payload_with_matching_digest(self):
+        # The receipt must bind to the exact candidate, not merely any self-consistent JSON.
+        replacement_hash = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                f"""
+                CREATE TRIGGER replace_operation_receipt_after_insert
+                AFTER INSERT ON registry_operations
+                BEGIN
+                    UPDATE registry_operations
+                    SET result_payload = X'7B7D', result_version = '{replacement_hash}'
+                    WHERE operation_id = NEW.operation_id;
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(RegistryStoreError, "operation receipt changed during write"):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="trigger-replaces-receipt-payload",
+            )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("DROP TRIGGER replace_operation_receipt_after_insert")
+            connection.commit()
+        current = self.store.load()
+        self.assertEqual(current.version, self.initial.version)
+        self.assertEqual(current.registry, self.initial.registry)
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), self.initial.registry)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations WHERE operation_id = ?",
+                    ("trigger-replaces-receipt-payload",),
+                ).fetchone()[0],
+                0,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
