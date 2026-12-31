@@ -811,35 +811,6 @@ class ExecutionLedger:
             connection, recovery, record.execution_id, recovery_payload
         )
 
-    def _validate_event_history(
-        self, connection: sqlite3.Connection, execution_id: str
-    ) -> None:
-        """Authenticate every event/receipt pair backing a current projection."""
-        history = connection.execute(
-            "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
-            "FROM execution_events WHERE execution_id = ? ORDER BY sequence",
-            (execution_id,),
-        ).fetchall()
-        for historical in history:
-            historical_payload = self._validated_event_payload(
-                historical, execution_id
-            )
-            self._validate_event_receipt_binding(
-                connection, historical, execution_id, historical_payload
-            )
-        orphaned_receipt = connection.execute(
-            "SELECT operation_id FROM execution_operations AS receipt "
-            "WHERE receipt.execution_id = ? AND NOT EXISTS ("
-            "SELECT 1 FROM execution_events AS event "
-            "WHERE event.operation_id = receipt.operation_id "
-            "AND event.execution_id = receipt.execution_id) LIMIT 1",
-            (execution_id,),
-        ).fetchone()
-        if orphaned_receipt is not None:
-            raise ExecutionClaimError(
-                "execution operation receipt has no matching event"
-            )
-
     def _validated_current_record(
         self, connection: sqlite3.Connection, row: sqlite3.Row
     ) -> ExecutionRecord:
@@ -958,7 +929,6 @@ class ExecutionLedger:
             # This expired execution may itself be a recovered replacement.
             # Validate its origin before the EXPIRED_FOR_RECOVERY early return.
             self._validate_recovery_origin(connection, record)
-            self._validate_event_history(connection, record.execution_id)
             return record
 
         receipt = connection.execute(
@@ -1045,7 +1015,12 @@ class ExecutionLedger:
         ):
             self._validate_recovery_origin(connection, record)
 
-        self._validate_event_history(connection, record.execution_id)
+        if event_type not in {"RECOVERED", "EXPIRED_FOR_RECOVERY"}:
+            # Preserve event-specific projection diagnostics before checking
+            # the latest event's immutable request and predecessor transition.
+            self._validate_event_receipt_binding(
+                connection, latest, record.execution_id, payload
+            )
         return record
 
     def get(self, execution_id: str) -> ExecutionRecord:
@@ -1365,8 +1340,8 @@ class ExecutionLedger:
         )
         if event_type in {"HEARTBEAT", "COMPLETED", "FAILED", "BLOCKED"}:
             previous = connection.execute(
-                "SELECT operation_id FROM execution_events "
-                "WHERE execution_id = ? AND sequence < ? "
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? AND sequence < ? "
                 "ORDER BY sequence DESC LIMIT 1",
                 (execution_id, row["sequence"]),
             ).fetchone()
@@ -1374,8 +1349,11 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution transition event has no predecessor receipt"
                 )
+            previous_payload = self._validated_event_payload(
+                previous, execution_id
+            )
             previous_receipt = connection.execute(
-                "SELECT execution_id, result_json FROM execution_operations "
+                "SELECT request_hash, execution_id, result_json FROM execution_operations "
                 "WHERE operation_id = ?",
                 (previous["operation_id"],),
             ).fetchone()
@@ -1386,6 +1364,14 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution transition predecessor receipt is missing or misbound"
                 )
+            if previous["event_type"] not in {"RECOVERED", "EXPIRED_FOR_RECOVERY"}:
+                expected_previous_hash = hashlib.sha256(
+                    _json(dict(previous_payload)).encode("utf-8")
+                ).hexdigest()
+                if previous_receipt["request_hash"] != expected_previous_hash:
+                    raise ExecutionClaimError(
+                        "execution event request hash does not match its immutable operation receipt"
+                    )
             prior = ExecutionLedger._record_from_receipt(
                 previous_receipt["result_json"],
                 expected_execution_id=execution_id,
