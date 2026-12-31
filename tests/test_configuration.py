@@ -302,6 +302,11 @@ class ConfigurationTests(unittest.TestCase):
                 config,
                 risk=replace(config.risk, max_gross_notional=Decimal("1e1001")),
             ).validate()
+        for field in ("max_daily_loss_fraction", "max_drawdown_fraction"):
+            with self.subTest(field=field):
+                invalid_risk = replace(config.risk, **{field: Decimal("1e-1001")})
+                with self.assertRaises(ConfigurationError):
+                    replace(config, risk=invalid_risk).validate()
 
     def test_decimal_resource_budget_accepts_inclusive_boundaries(self):
         self.assertTrue(is_supported_decimal(Decimal("1e1000")))
