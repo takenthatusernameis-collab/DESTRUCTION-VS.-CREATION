@@ -1827,6 +1827,47 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "EXECUTION_META",
                 )
 
+    def test_initialize_rejects_malformed_ledger_tables_before_wal(self):
+        for table_name in (
+            "executions",
+            "execution_config",
+            "execution_events",
+            "execution_operations",
+        ):
+            with self.subTest(table=table_name), tempfile.TemporaryDirectory() as tmp:
+                database = Path(tmp) / "execution.sqlite3"
+                with closing(sqlite3.connect(database)) as connection, connection:
+                    connection.execute(
+                        f"CREATE TABLE {table_name} (unexpected TEXT)"
+                    )
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+
+                with self.assertRaisesRegex(
+                    ExecutionClaimError,
+                    f"execution-ledger table is invalid: {table_name}",
+                ):
+                    ExecutionLedger(database)
+
+                # A malformed pre-existing table must be rejected before the
+                # shared registry/ledger database is switched to WAL.
+                with closing(sqlite3.connect(database)) as connection:
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+                    stored = connection.execute(
+                        "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE",
+                        (table_name,),
+                    ).fetchone()
+                    self.assertEqual(stored["type"], "table")
+                    self.assertEqual(
+                        " ".join(stored["sql"].split()).casefold(),
+                        f"create table {table_name} (unexpected text)",
+                    )
+
     def test_initialize_rejects_replaced_protection_triggers_before_wal(self):
         trigger_cases = (
             ("execution_events_no_update", "execution_events", "UPDATE"),
