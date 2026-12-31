@@ -42,6 +42,41 @@ class GammaStoreTests(unittest.TestCase):
         )
         return next(adapter.iter_keyset("markets", "v1", closed=False))
 
+    def test_compact_encoder_does_not_traverse_normalized_history_arrays(self):
+        class ExplodingHistory:
+            def __iter__(self):
+                raise AssertionError("normalized history must not be traversed per page")
+
+            def __len__(self):
+                raise AssertionError("normalized history must not be measured per page")
+
+            def __bool__(self):
+                raise AssertionError("normalized history must not be inspected per page")
+
+        history = ExplodingHistory()
+        checkpoint = GammaCheckpoint(
+            collection="markets",
+            protocol_version="v1",
+            closed=False,
+            page_size=2,
+            pages_completed=1,
+            records_seen=1,
+            seen_fingerprints=history,
+            page_hashes=history,
+            cursor_history=history,
+            effective_page_size=2,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            encoded = store._encode_checkpoint_head(checkpoint)
+        restored = GammaCheckpoint.from_json(encoded)
+        self.assertTrue(restored.compact_storage)
+        self.assertEqual(restored.pages_completed, 1)
+        self.assertEqual(restored.records_seen, 1)
+        self.assertEqual(restored.seen_fingerprints, ())
+        self.assertEqual(restored.page_hashes, ())
+        self.assertEqual(restored.cursor_history, ())
+
     def test_atomic_page_storage_and_checkpoint_resume(self):
         page = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {

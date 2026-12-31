@@ -194,11 +194,18 @@ class GammaDiscoveryStore:
         if type(checkpoint) is not GammaCheckpoint:
             raise GammaStoreError("checkpoint has the wrong type")
         try:
-            checkpoint.validate()
-            compact = checkpoint if checkpoint.compact_storage else replace(
+            # The full history arrays are deliberately normalized into the
+            # page/identity ledgers. Revalidating every historical ID, page
+            # hash and cursor here would traverse the entire scan on every
+            # page write (quadratic cumulative work). Validate only the scalar
+            # checkpoint head at this boundary; save_page separately verifies
+            # the current page and scalar continuity, while compact restore
+            # replays and validates the complete normalized history.
+            compact = replace(
                 checkpoint, seen_fingerprints=(), page_hashes=(),
                 cursor_history=(), compact_storage=True,
             )
+            compact.validate()
             return compact.to_json()
         except GammaDiscoveryError as exc:
             raise GammaStoreError(str(exc)) from exc
