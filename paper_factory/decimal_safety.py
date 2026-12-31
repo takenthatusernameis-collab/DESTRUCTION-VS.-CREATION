@@ -13,6 +13,8 @@ MAX_DECIMAL_TEXT_LENGTH = 128
 # one carry digit from addition. ±1,000 allowed overflow in risk arithmetic.
 MAX_DECIMAL_EXPONENT = 1_000
 MAX_RISK_DECIMAL_EXPONENT = 400
+# Exact addition can align accepted values across an 800-place exponent span.
+MAX_RISK_ARITHMETIC_PRECISION = 802
 
 
 def is_risk_safe_decimal(value: object) -> bool:
