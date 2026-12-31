@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
+from .decimal_safety import financial_precision
 from .ledger import AppendOnlyLedger, LedgerEvent
 
 
@@ -26,9 +27,8 @@ _MARK_BASES = {"best_bid", "midpoint", "last_trade"}
 
 
 # Bound untrusted ledger decimal text and exponent range before arithmetic.
-# The ±1000 adjusted-exponent envelope is deliberately much wider than any
-# plausible paper-account amount while keeping products far inside Decimal's
-# default context range (including the product of two smallest accepted values).
+# All combining operations run under financial_precision so a valid small debit
+# cannot disappear when added to a much larger cash balance.
 _MAX_DECIMAL_TEXT_LENGTH = 128
 _MAX_DECIMAL_EXPONENT = 1000
 
@@ -313,6 +313,7 @@ class PolymarketPaperAccountProjection:
         if expected_hash != event.event_hash:
             raise PolymarketAccountIntegrityError("ledger event digest mismatch")
 
+    @financial_precision
     def apply(self, event: LedgerEvent) -> None:
         self._verify_event_digest(event)
         expected_sequence = self._last_sequence + 1
@@ -575,6 +576,7 @@ class PolymarketPaperAccountProjection:
         """Net account P&L after all fees; requires complete marks."""
         return self.equity - self.initial_capital
 
+    @financial_precision
     def snapshot(self) -> dict[str, str | int | bool | None | dict | list]:
         marks_complete = self.mark_coverage_complete
         return {
