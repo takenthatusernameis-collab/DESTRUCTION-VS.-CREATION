@@ -40,7 +40,7 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
     def _rewrite_manifest_with_new_identity(self, dataset_id, manifest):
         manifest_json = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
         replacement_id = hashlib.sha256(manifest_json.encode("utf-8")).hexdigest()
-        with self.store._connect() as db:
+        with closing(self.store._connect()) as db:
             db.execute("PRAGMA defer_foreign_keys = ON")
             db.execute("BEGIN")
             db.execute(
@@ -171,7 +171,7 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
 
     def test_load_points_rejects_in_range_price_tampering(self):
         dataset_id = self.store.save(self.points, self.coverage)
-        with self.store._connect() as db:
+        with closing(self.store._connect()) as db:
             db.execute(
                 "UPDATE price_observations SET price=? WHERE dataset_id=? AND timestamp=?",
                 ("0.9", dataset_id, 100),
@@ -183,7 +183,7 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
 
     def test_load_manifest_rejects_manifest_tampering(self):
         dataset_id = self.store.save(self.points, self.coverage)
-        with self.store._connect() as db:
+        with closing(self.store._connect()) as db:
             row = db.execute(
                 "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
                 (dataset_id,),
@@ -199,7 +199,7 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
 
     def test_load_manifest_rejects_missing_required_coverage_metadata(self):
         dataset_id = self.store.save(self.points, self.coverage)
-        with self.store._connect() as db:
+        with closing(self.store._connect()) as db:
             row = db.execute(
                 "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
                 (dataset_id,),
@@ -214,7 +214,7 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
 
     def test_load_manifest_rejects_null_observation_digest(self):
         dataset_id = self.store.save(self.points, self.coverage)
-        with self.store._connect() as db:
+        with closing(self.store._connect()) as db:
             row = db.execute(
                 "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
                 (dataset_id,),
@@ -260,7 +260,7 @@ class PriceHistoryDatasetStoreTests(unittest.TestCase):
 
     def test_load_rejects_rehashed_manifest_with_invalid_request_contract(self):
         dataset_id = self.store.save(self.points, self.coverage)
-        with self.store._connect() as db:
+        with closing(self.store._connect()) as db:
             row = db.execute(
                 "SELECT manifest_json FROM price_datasets WHERE dataset_id=?",
                 (dataset_id,),
