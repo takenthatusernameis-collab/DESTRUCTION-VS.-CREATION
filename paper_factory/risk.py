@@ -114,6 +114,22 @@ def evaluate_additive_exposure(
 
 
 def require_allowed(decision: RiskDecision) -> None:
-    """Raise rather than proceed when a deterministic risk decision blocks."""
-    if not decision.allowed:
-        raise PermissionError("paper order blocked by risk policy: " + "; ".join(decision.violations))
+    """Raise rather than proceed when a deterministic risk decision blocks.
+
+    Revalidate the decision at this trust boundary: frozen dataclasses can be
+    subclassed or deliberately mutated after construction, and callers must
+    not be able to turn a malformed or contradictory result into approval.
+    """
+    if type(decision) is not RiskDecision:
+        raise PermissionError("risk decision must be an exact RiskDecision instance")
+    if (type(decision.allowed) is not bool
+            or type(decision.violations) is not tuple
+            or any(type(reason) is not str or not reason for reason in decision.violations)):
+        raise PermissionError("risk decision is malformed; proposal blocked")
+    if decision.allowed:
+        if decision.violations:
+            raise PermissionError("risk decision is inconsistent; proposal blocked")
+        return
+    if not decision.violations:
+        raise PermissionError("risk decision is inconsistent; proposal blocked")
+    raise PermissionError("paper order blocked by risk policy: " + "; ".join(decision.violations))
