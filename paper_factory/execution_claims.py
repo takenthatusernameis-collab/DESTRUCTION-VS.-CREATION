@@ -50,6 +50,76 @@ class ExecutionRecord:
     recovered_from_execution_id: str | None
     evidence_refs: tuple[str, ...]
 
+    def __post_init__(self) -> None:
+        """Fail closed when persisted execution evidence is malformed or corrupted."""
+        for name in ("execution_id", "project_id", "owner_role"):
+            _require_text(getattr(self, name), name, non_empty=True)
+        if type(self.status) is not str or self.status not in {
+            "ACTIVE", "COMPLETED", "FAILED", "BLOCKED", "EXPIRED"
+        }:
+            raise ExecutionClaimError("execution record status is invalid")
+        try:
+            started = _timestamp(self.started_at_utc, "started_at_utc")
+            expires = _timestamp(self.lease_expires_at_utc, "lease_expires_at_utc")
+            heartbeat = _timestamp(
+                self.last_heartbeat_at_utc, "last_heartbeat_at_utc"
+            )
+            completed = (
+                None if self.completed_at_utc is None
+                else _timestamp(self.completed_at_utc, "completed_at_utc")
+            )
+        except (TypeError, ValueError, OverflowError):
+            raise ExecutionClaimError(
+                "execution record timestamps are invalid"
+            ) from None
+        if not started <= heartbeat < expires:
+            raise ExecutionClaimError(
+                "execution record start, heartbeat and lease timestamps are inconsistent"
+            )
+        if (self.status == "ACTIVE") != (completed is None):
+            raise ExecutionClaimError(
+                "execution record terminal status and completion timestamp are inconsistent"
+            )
+        if completed is not None:
+            if completed < heartbeat:
+                raise ExecutionClaimError(
+                    "execution record completion precedes its last heartbeat"
+                )
+            if self.status == "EXPIRED":
+                if completed < expires:
+                    raise ExecutionClaimError(
+                        "expired execution completion precedes lease expiry"
+                    )
+            elif completed >= expires:
+                raise ExecutionClaimError(
+                    "terminal execution completion must precede lease expiry"
+                )
+        if self.recovered_from_execution_id is not None:
+            _require_text(
+                self.recovered_from_execution_id,
+                "recovered_from_execution_id",
+                non_empty=True,
+            )
+            if self.recovered_from_execution_id == self.execution_id:
+                raise ExecutionClaimError(
+                    "execution record cannot recover from itself"
+                )
+        if type(self.evidence_refs) is not tuple or any(
+            type(item) is not str or not item.strip()
+            for item in self.evidence_refs
+        ):
+            raise ExecutionClaimError(
+                "execution record evidence references must be a tuple of non-empty strings"
+            )
+        if len(set(self.evidence_refs)) != len(self.evidence_refs):
+            raise ExecutionClaimError(
+                "execution record evidence references must be unique"
+            )
+        if self.status == "COMPLETED" and not self.evidence_refs:
+            raise ExecutionClaimError(
+                "completed execution record requires evidence references"
+            )
+
 
 def _require_text(value: Any, field: str, *, non_empty: bool = False) -> str:
     """Reject caller-controlled str subclasses before invoking string methods."""
@@ -248,6 +318,25 @@ class ExecutionLedger:
             connection.close()
 
     @staticmethod
+    def _evidence_refs(raw: str) -> tuple[str, ...]:
+        try:
+            values = json.loads(raw)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            raise ExecutionClaimError(
+                "execution evidence references are invalid JSON"
+            ) from None
+        if type(values) is not list:
+            raise ExecutionClaimError(
+                "execution evidence references must be a JSON array"
+            )
+        try:
+            return tuple(values)
+        except Exception:
+            raise ExecutionClaimError(
+                "execution evidence references are invalid"
+            ) from None
+
+    @staticmethod
     def _record(row: sqlite3.Row) -> ExecutionRecord:
         return ExecutionRecord(
             execution_id=row["execution_id"],
@@ -259,13 +348,20 @@ class ExecutionLedger:
             last_heartbeat_at_utc=row["last_heartbeat_at_utc"],
             completed_at_utc=row["completed_at_utc"],
             recovered_from_execution_id=row["recovered_from_execution_id"],
-            evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
+            evidence_refs=ExecutionLedger._evidence_refs(row["evidence_refs_json"]),
         )
 
     @staticmethod
     def _record_from_receipt(result_json: str) -> ExecutionRecord:
         try:
             row = json.loads(result_json)
+            if type(row) is not dict:
+                raise ExecutionClaimError(
+                    "operation receipt payload must be a JSON object"
+                )
+            evidence_refs = ExecutionLedger._evidence_refs(
+                row["evidence_refs_json"]
+            )
             return ExecutionRecord(
                 execution_id=row["execution_id"],
                 project_id=row["project_id"],
@@ -276,8 +372,10 @@ class ExecutionLedger:
                 last_heartbeat_at_utc=row["last_heartbeat_at_utc"],
                 completed_at_utc=row["completed_at_utc"],
                 recovered_from_execution_id=row["recovered_from_execution_id"],
-                evidence_refs=tuple(json.loads(row["evidence_refs_json"])),
+                evidence_refs=evidence_refs,
             )
+        except ExecutionClaimError:
+            raise
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise ExecutionClaimError("operation receipt payload is invalid") from exc
 
