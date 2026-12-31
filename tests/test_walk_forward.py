@@ -1038,6 +1038,54 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(len(detached.folds), 1)
         self.assertEqual(detached.to_json(), original_json)
 
+    def test_walk_forward_result_bounds_caller_owned_fold_iterables(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        consumed = []
+
+        def unbounded():
+            while True:
+                consumed.append(len(consumed))
+                yield result.folds[0]
+
+        with patch("paper_factory.walk_forward.MAX_RESEARCH_OBSERVATIONS", 1):
+            with self.assertRaisesRegex(
+                WalkForwardError, "result folds exceeds supported input budget"
+            ):
+                replace(result, folds=unbounded())
+        self.assertEqual(len(consumed), 2)
+
+    def test_walk_forward_result_suppresses_hostile_iterator_exceptions(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private iterator construction failure")
+
+        class BrokenIterator:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise RuntimeError("private iterator advancement failure")
+
+        for supplied, message in (
+            (BrokenIterable(), "result folds must be iterable"),
+            (BrokenIterator(), "result folds iteration failed"),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(WalkForwardError, message) as raised:
+                    replace(result, folds=supplied)
+                self.assertIsNone(raised.exception.__cause__)
+                self.assertTrue(raised.exception.__suppress_context__)
+
     def test_walk_forward_result_rejects_non_fold_entries(self):
         p = protocol()
         result = run_walk_forward(
