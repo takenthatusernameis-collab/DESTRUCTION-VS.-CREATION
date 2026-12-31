@@ -330,6 +330,31 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, "nonnegative timedelta"):
             manifest(embargo=1)
 
+    def test_decimal_subclasses_are_rejected_without_invoking_overridden_methods(self):
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise AssertionError("caller-controlled is_finite must never execute")
+
+        with self.assertRaisesRegex(ResearchValidationError, "exact finite Decimal"):
+            obs(1, price=HostileDecimal("0.5"))
+
+        with self.assertRaisesRegex(ResearchValidationError, "fee_rate"):
+            manifest(fee_rate=HostileDecimal("0.01"))
+
+        with self.assertRaisesRegex(ResearchValidationError, "slippage_rate"):
+            manifest(slippage_rate=HostileDecimal("0.01"))
+
+        evidence = PromotionEvidence(
+            "exp", True, True, True, True, True, True, 50,
+            Decimal("0.05"), Decimal("0.1")
+        )
+        self.assertFalse(replace(
+            evidence, oos_net_return=HostileDecimal("0.05")
+        ).eligible_for_forward_testing())
+        self.assertFalse(replace(
+            evidence, oos_max_drawdown=HostileDecimal("0.1")
+        ).eligible_for_forward_testing())
+
     def test_malformed_promotion_metrics_fail_closed(self):
         evidence = PromotionEvidence(
             "exp", True, True, True, True, True, True, 50,
