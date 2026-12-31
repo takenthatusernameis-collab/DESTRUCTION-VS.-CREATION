@@ -410,7 +410,9 @@ class MarketDataTests(unittest.TestCase):
             2026, 12, 23, 12, 0, tzinfo=timezone.utc
         )
         with self.assertRaisesRegex(MarketDataError, "built-in datetime"):
-            _aware(hostile_now, "now")
+            Quote("BTC-USDT", Decimal("99"), Decimal("100"), NOW).validate(
+                now=hostile_now, max_age_seconds=30
+            )
 
     def test_gateway_rejects_hostile_model_subclasses_and_numeric_limits(self):
         class HostileQuote(Quote):
@@ -450,7 +452,9 @@ class MarketDataTests(unittest.TestCase):
 
         value = datetime(2026, 12, 23, 12, 0, tzinfo=HostileTimezone())
         with self.assertRaisesRegex(MarketDataError, "standard timezone"):
-            _aware(value, "now")
+            Quote("BTC-USDT", Decimal("99"), Decimal("100"), value).validate(
+                now=NOW, max_age_seconds=30
+            )
 
 
 if __name__ == "__main__":
