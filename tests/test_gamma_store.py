@@ -338,6 +338,49 @@ class GammaStoreTests(unittest.TestCase):
                 store.save_page(replace(page, receipt=bad_receipt))
 
 
+    def test_save_page_rejects_hostile_mutated_checkpoint_history_before_callbacks(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+
+        class ExplodingHistory:
+            def __bool__(self):
+                raise AssertionError("hostile history truthiness must not execute")
+
+            def __getitem__(self, _index):
+                raise AssertionError("hostile history indexing must not execute")
+
+        object.__setattr__(page.checkpoint, "page_hashes", ExplodingHistory())
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(GammaStoreError, "page_hashes must be an exact tuple"):
+                store.save_page(page)
+            self.assertEqual(
+                store.counts("markets", "v1", closed=False, page_size=2)["pages"], 0
+            )
+
+    def test_save_page_rejects_hostile_mutated_checkpoint_scalar_before_comparison(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+
+        class HostileInt(int):
+            def __le__(self, _other):
+                raise AssertionError("hostile scalar comparison must not execute")
+
+        object.__setattr__(page.checkpoint, "page_size", HostileInt(2))
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(GammaStoreError, "page_size must be a positive exact integer"):
+                store.save_page(page)
+            self.assertEqual(
+                store.counts("markets", "v1", closed=False, page_size=2)["pages"], 0
+            )
+
     def test_rejects_mutated_identity_hash_before_persisting_page(self):
         page = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {

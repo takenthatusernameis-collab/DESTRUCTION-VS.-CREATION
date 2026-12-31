@@ -189,10 +189,38 @@ class GammaDiscoveryStore:
             raise GammaStoreError("page raw_json is not canonical")
         return hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def _validate_checkpoint_scalar_types(checkpoint) -> None:
+        """Reject hostile scalar subclasses before comparisons or serialization."""
+        if type(checkpoint.collection) is not str:
+            raise GammaStoreError("checkpoint collection must be an exact string")
+        if type(checkpoint.protocol_version) is not str:
+            raise GammaStoreError("checkpoint protocol_version must be an exact string")
+        if type(checkpoint.closed) is not bool or type(checkpoint.complete) is not bool:
+            raise GammaStoreError("checkpoint boolean fields must be exact booleans")
+        if type(checkpoint.compact_storage) is not bool:
+            raise GammaStoreError("checkpoint compact_storage must be an exact boolean")
+        if type(checkpoint.page_size) is not int or checkpoint.page_size <= 0:
+            raise GammaStoreError("checkpoint page_size must be a positive exact integer")
+        for value, name in (
+            (checkpoint.pages_completed, "pages_completed"),
+            (checkpoint.records_seen, "records_seen"),
+            (checkpoint.duplicate_records, "duplicate_records"),
+            (checkpoint.rejected_records, "rejected_records"),
+        ):
+            if type(value) is not int or value < 0:
+                raise GammaStoreError(f"checkpoint {name} must be a nonnegative exact integer")
+        if checkpoint.after_cursor is not None and type(checkpoint.after_cursor) is not str:
+            raise GammaStoreError("checkpoint after_cursor must be an exact string or None")
+        if (checkpoint.effective_page_size is not None
+                and type(checkpoint.effective_page_size) is not int):
+            raise GammaStoreError("checkpoint effective_page_size must be an exact integer or None")
+
     def _encode_checkpoint_head(self, checkpoint) -> str:
         from .polymarket import GammaCheckpoint
         if type(checkpoint) is not GammaCheckpoint:
             raise GammaStoreError("checkpoint has the wrong type")
+        self._validate_checkpoint_scalar_types(checkpoint)
         try:
             # The full history arrays are deliberately normalized into the
             # page/identity ledgers. Revalidating every historical ID, page
@@ -625,6 +653,24 @@ class GammaDiscoveryStore:
         from .polymarket import GammaCheckpoint
         if type(checkpoint) is not GammaCheckpoint:
             raise GammaStoreError("adaptive checkpoint has the wrong type")
+        self._validate_checkpoint_scalar_types(checkpoint)
+        if not checkpoint.compact_storage:
+            if any(type(value) is not tuple for value in (
+                checkpoint.seen_fingerprints, checkpoint.page_hashes, checkpoint.cursor_history
+            )):
+                raise GammaStoreError("checkpoint history containers must be exact tuples")
+            if any(
+                type(pair) is not tuple or len(pair) != 2
+                or type(pair[0]) is not str or type(pair[1]) is not str
+                for pair in checkpoint.seen_fingerprints
+            ):
+                raise GammaStoreError("checkpoint fingerprints must contain exact string pairs")
+            if any(type(value) is not str for value in checkpoint.page_hashes + checkpoint.cursor_history):
+                raise GammaStoreError("checkpoint hashes and cursors must be exact strings")
+            try:
+                checkpoint.validate()
+            except GammaDiscoveryError as exc:
+                raise GammaStoreError(str(exc)) from exc
         encoded = self._encode_checkpoint_head(checkpoint)
         scan_id = self.scan_id(
             checkpoint.collection, checkpoint.protocol_version,
@@ -703,11 +749,47 @@ class GammaDiscoveryStore:
 
     def save_page(self, page: GammaScanPage) -> dict[str, float]:
         """Atomically persist one page and its compact scalar checkpoint head."""
-        from .polymarket import GammaCheckpoint
+        from .polymarket import (
+            GammaCheckpoint, GammaPageReceipt, GammaRejectedRecord, GammaScanPage,
+        )
+        if type(page) is not GammaScanPage:
+            raise GammaStoreError("page has the wrong type")
         receipt = page.receipt
         checkpoint = page.checkpoint
+        if type(receipt) is not GammaPageReceipt:
+            raise GammaStoreError("page receipt has the wrong type")
         if type(checkpoint) is not GammaCheckpoint:
             raise GammaStoreError("page checkpoint has the wrong type")
+        self._validate_checkpoint_scalar_types(checkpoint)
+        if (type(page.raw_json) is not str or type(page.records) is not tuple
+                or type(page.rejected_records) is not tuple):
+            raise GammaStoreError("page payload and record collections must use exact built-in types")
+        if any(
+            type(item) is not GammaRejectedRecord
+            or type(item.item_index) is not int or item.item_index < 0
+            or type(item.raw_json) is not str or type(item.reason) is not str
+            for item in page.rejected_records
+        ):
+            raise GammaStoreError("page rejected-record evidence has invalid exact types")
+        if (type(receipt.source_host) is not str or type(receipt.endpoint) is not str
+                or type(receipt.protocol_version) is not str or type(receipt.retrieved_at) is not str
+                or type(receipt.page_sha256) is not str
+                or type(receipt.closed) is not bool or type(receipt.scan_complete) is not bool
+                or (receipt.request_cursor is not None and type(receipt.request_cursor) is not str)
+                or (receipt.next_cursor is not None and type(receipt.next_cursor) is not str)
+                or any(type(value) is not int for value in (
+                    receipt.request_limit, receipt.item_count, receipt.unique_count,
+                    receipt.duplicate_count, receipt.rejected_count, receipt.size_limit_failures,
+                ))
+                or type(receipt.request_attempts) is not tuple
+                or any(type(value) is not int for value in receipt.request_attempts)):
+            raise GammaStoreError("page receipt fields must use exact built-in types")
+        if not checkpoint.compact_storage:
+            if type(checkpoint.page_hashes) is not tuple:
+                raise GammaStoreError("checkpoint page_hashes must be an exact tuple")
+            if (not checkpoint.page_hashes
+                    or type(checkpoint.page_hashes[-1]) is not str):
+                raise GammaStoreError("checkpoint page hash history is malformed")
         try:
             digest = self._canonical_hash(page.raw_json)
         except GammaStoreError as exc:
