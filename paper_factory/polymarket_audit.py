@@ -16,6 +16,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from .decimal_safety import financial_precision
 from .ledger import LedgerEvent
 
 _GENESIS = "0" * 64
@@ -168,6 +169,7 @@ def _audit_decimal(payload: dict[str, Any], key: str) -> Decimal:
     return result
 
 
+@financial_precision
 def _independent_account_snapshot(
     account_id: str,
     account_currency: str,
