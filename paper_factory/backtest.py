@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
+from functools import wraps
 from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
@@ -17,7 +18,9 @@ from .research import (
     MAX_RESEARCH_OBSERVATIONS, HistoricalObservation, ResearchValidationError,
     validate_manifest, validate_observations,
 )
-from .decimal_safety import is_supported_decimal
+from .decimal_safety import (
+    MAX_DECIMAL_COEFFICIENT_DIGITS, is_supported_decimal,
+)
 
 
 def _bounded_input_snapshot(values, name: str):
@@ -41,6 +44,19 @@ def _bounded_input_snapshot(values, name: str):
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
+# Four times the accepted coefficient budget covers chained quantity × price ×
+# fee arithmetic plus bounded aggregation without inheriting the process-wide
+# Decimal context (whose default precision is only 28 digits).
+_FINANCIAL_PRECISION = MAX_DECIMAL_COEFFICIENT_DIGITS * 4 + 16
+
+
+def _financial_precision(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with localcontext() as context:
+            context.prec = _FINANCIAL_PRECISION
+            return function(*args, **kwargs)
+    return wrapped
 
 
 class BacktestError(ValueError):
@@ -199,10 +215,12 @@ class BacktestSettlement:
         _decimal(self.cost_basis, "settlement cost_basis", minimum=_ZERO, maximum=self.quantity)
 
     @property
+    @_financial_precision
     def settlement_cash(self) -> Decimal:
         return self.quantity * self.payout_per_token
 
     @property
+    @_financial_precision
     def realized_pnl(self) -> Decimal:
         return self.settlement_cash - self.cost_basis
 
@@ -277,6 +295,7 @@ class BacktestFill:
     realized_pnl: Decimal
     execution_basis: str
 
+    @_financial_precision
     def __post_init__(self) -> None:
         _aware(self.timestamp, "fill timestamp")
         for name in ("market_id", "token_id"):
@@ -326,6 +345,7 @@ class BacktestFill:
 
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
+    @_financial_precision
     def __post_init__(self) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
         for name in ("experiment_id", "strategy_version", "dataset_id"):
@@ -744,6 +764,7 @@ class BacktestResult:
         return json.dumps(self.as_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+@_financial_precision
 def run_backtest(
     *,
     manifest,
