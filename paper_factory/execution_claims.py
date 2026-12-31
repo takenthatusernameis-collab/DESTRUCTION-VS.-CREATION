@@ -868,22 +868,43 @@ class ExecutionLedger:
         if expected_status is None or record.status != expected_status:
             raise ExecutionClaimError("execution projection status does not match its latest event")
         if event_type == "CLAIMED":
+            expected_lease_expiry = _format(
+                _timestamp(event_time, "event occurred_at_utc")
+                + timedelta(seconds=payload["lease_seconds"])
+            )
             if (
                 payload["project_id"] != record.project_id
                 or payload["owner_role"] != record.owner_role
                 or record.started_at_utc != event_time
+                or record.last_heartbeat_at_utc != event_time
+                or record.lease_expires_at_utc != expected_lease_expiry
+                or record.completed_at_utc is not None
+                or record.recovered_from_execution_id is not None
+                or record.evidence_refs
             ):
                 raise ExecutionClaimError("execution claim event does not match its projection")
         elif event_type == "HEARTBEAT":
-            if record.last_heartbeat_at_utc != event_time:
-                raise ExecutionClaimError("execution heartbeat event does not match its projection")
+            expected_lease_expiry = _format(
+                _timestamp(event_time, "event occurred_at_utc")
+                + timedelta(seconds=payload["lease_seconds"])
+            )
+            if (
+                record.last_heartbeat_at_utc != event_time
+                or record.lease_expires_at_utc != expected_lease_expiry
+            ):
+                raise ExecutionClaimError(
+                    "execution heartbeat lease expiry does not match its immutable event"
+                )
         elif event_type == "RECOVERED":
             if (
                 payload["recovered_from"] != record.recovered_from_execution_id
                 or record.started_at_utc != event_time
             ):
                 raise ExecutionClaimError("execution recovery event does not match its projection")
-        elif record.completed_at_utc != event_time:
+        elif (
+            record.completed_at_utc != event_time
+            or record.evidence_refs != tuple(payload["evidence_refs"])
+        ):
             raise ExecutionClaimError("execution terminal event does not match its projection")
         return record
 

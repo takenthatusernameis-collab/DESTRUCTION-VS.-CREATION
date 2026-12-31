@@ -147,6 +147,49 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.get(claimed.execution_id)
 
+    def test_get_rejects_coordinated_projection_and_receipt_lease_tampering(self):
+        claimed = self.claim()
+        heartbeat = self.ledger.heartbeat(
+            claimed.execution_id,
+            operation_id="heartbeat-1",
+            now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=10,
+        )
+        self.assertEqual(heartbeat.lease_expires_at_utc, "2026-12-27T02:00:15Z")
+
+        # Simulate a database-level attacker who bypasses the receipt trigger and
+        # changes both mutable copies consistently. Only the immutable heartbeat
+        # request still proves the lease must expire at 02:00:15Z.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id=?",
+                ("heartbeat-1",),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["lease_expires_at_utc"] = "2026-12-27T02:05:00Z"
+            corrupted = json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+            connection.execute(
+                "UPDATE execution_operations SET result_json=? WHERE operation_id=?",
+                (corrupted, "heartbeat-1"),
+            )
+            connection.execute(
+                "UPDATE executions SET lease_expires_at_utc=? WHERE execution_id=?",
+                ("2026-12-27T02:05:00Z", claimed.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "heartbeat lease expiry does not match its immutable event",
+        ):
+            self.ledger.get(claimed.execution_id)
+
     def test_transition_rejects_projection_tampering_before_appending_event(self):
         claimed = self.claim()
         connection = sqlite3.connect(self.database)
