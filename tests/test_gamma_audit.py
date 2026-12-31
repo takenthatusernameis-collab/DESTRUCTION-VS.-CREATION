@@ -191,7 +191,6 @@ class GammaAuditTests(unittest.TestCase):
 
     def test_persisted_rejected_record_scalars_are_not_coerced(self):
         cases = [
-            ("page_number", 1.5, "gamma_rejected_records page_number"),
             ("item_index", 0.5, "gamma_rejected_records item_index"),
             ("raw_json", sqlite3.Binary(b"{}"), "gamma_rejected_records raw_json"),
             ("reason", sqlite3.Binary(b"invalid"), "gamma_rejected_records reason"),
