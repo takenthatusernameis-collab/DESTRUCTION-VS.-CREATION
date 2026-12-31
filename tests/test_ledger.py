@@ -5,6 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from paper_factory.ledger import AppendOnlyLedger, LedgerIntegrityError
 
@@ -192,6 +193,40 @@ class LedgerTests(unittest.TestCase):
                 event_type="observation", payload={}, occurred_at=hostile,
             )
         self.assertEqual(self.ledger.events(), [])
+        self.assertTrue(self.ledger.verify_integrity())
+
+    def test_rejects_custom_timezone_callbacks_before_they_run(self):
+        calls = []
+
+        class HostileTimezone(__import__("datetime").tzinfo):
+            def utcoffset(self, dt):
+                calls.append("utcoffset")
+                raise AssertionError("hostile utcoffset must not execute")
+
+            def dst(self, dt):
+                calls.append("dst")
+                raise AssertionError("hostile dst must not execute")
+
+            def tzname(self, dt):
+                calls.append("tzname")
+                raise AssertionError("hostile tzname must not execute")
+
+        hostile = datetime(2026, 12, 31, tzinfo=HostileTimezone())
+        with self.assertRaisesRegex(ValueError, "trusted timezone-aware"):
+            self.ledger.append(
+                event_id="evt-hostile-tzinfo", account_id="paper-1",
+                event_type="observation", payload={}, occurred_at=hostile,
+            )
+        self.assertEqual(calls, [])
+        self.assertEqual(self.ledger.events(), [])
+        self.assertTrue(self.ledger.verify_integrity())
+
+    def test_accepts_standard_zoneinfo_event_timestamp(self):
+        event = self.ledger.append(
+            event_id="evt-zoneinfo", account_id="paper-1", event_type="observation",
+            payload={}, occurred_at=datetime(2026, 12, 31, 12, tzinfo=ZoneInfo("Europe/Bucharest")),
+        )
+        self.assertTrue(event.occurred_at.endswith("+00:00"))
         self.assertTrue(self.ledger.verify_integrity())
 
     def test_rejects_naive_event_timestamp(self):

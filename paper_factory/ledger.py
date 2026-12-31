@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 _GENESIS = "0" * 64
 
@@ -97,8 +98,10 @@ class AppendOnlyLedger:
         if value is not None and type(value) is not datetime:
             raise ValueError("occurred_at must be an exact datetime")
         timestamp = value if value is not None else datetime.now(timezone.utc)
-        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
-            raise ValueError("occurred_at must be timezone-aware")
+        # An exact datetime can still carry caller-defined tzinfo. Reject it
+        # before invoking utcoffset()/astimezone() callbacks at the ledger boundary.
+        if type(timestamp.tzinfo) not in (timezone, ZoneInfo) or timestamp.utcoffset() is None:
+            raise ValueError("occurred_at must use a trusted timezone-aware datetime")
         return timestamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
     @staticmethod
