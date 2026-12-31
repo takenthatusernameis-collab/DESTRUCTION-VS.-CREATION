@@ -1,5 +1,5 @@
-import hashlib
 from contextlib import closing
+import hashlib
 import json
 import tempfile
 import unittest
