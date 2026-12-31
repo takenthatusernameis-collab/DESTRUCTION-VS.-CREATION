@@ -17,6 +17,7 @@ from .research import (
     MAX_RESEARCH_OBSERVATIONS, HistoricalObservation, ResearchValidationError,
     validate_manifest, validate_observations,
 )
+from .decimal_safety import is_supported_decimal
 
 
 def _bounded_input_snapshot(values, name: str):
@@ -96,8 +97,10 @@ def _aware(value: datetime, field_name: str) -> None:
 
 def _decimal(value: object, field_name: str, *, minimum: Decimal | None = None,
              maximum: Decimal | None = None) -> Decimal:
-    if type(value) is not Decimal or not value.is_finite():
-        raise BacktestError(f"{field_name} must be an exact finite Decimal")
+    if not is_supported_decimal(value):
+        raise BacktestError(
+            f"{field_name} must be an exact finite Decimal within the precision/exponent budget"
+        )
     if minimum is not None and value < minimum:
         raise BacktestError(f"{field_name} must be at least {minimum}")
     if maximum is not None and value > maximum:
