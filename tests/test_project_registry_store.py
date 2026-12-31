@@ -1603,6 +1603,80 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
 
 
+    def test_load_and_apply_reject_valid_registry_state_detached_from_latest_receipt(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="state-receipt-binding",
+        )
+        seed_payload = canonical_registry_bytes(SEED)
+        seed_version = registry_version(SEED)
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "UPDATE registry_state SET payload = ?, version = ? WHERE singleton = 1",
+                (seed_payload, seed_version),
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "registry state does not match the latest operation receipt",
+        ):
+            self.store.load()
+
+        # A valid, self-hashed but detached state must not become the base for
+        # a later CAS write or extend an idempotency history.
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "registry state does not match the latest operation receipt",
+        ):
+            self.store.apply(
+                self.candidate, expected_version=seed_version,
+                operation_id="must-not-extend-detached-state",
+            )
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations WHERE operation_id = ?",
+                    ("must-not-extend-detached-state",),
+                ).fetchone()[0],
+                0,
+            )
+        self.assertEqual(
+            self.snapshot.read_bytes(), canonical_registry_bytes(first.registry)
+        )
+
+    def test_v2_receipt_cas_chain_rejects_recomputed_but_disconnected_expected_version(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="cas-chain-first",
+        )
+        later = copy.deepcopy(first.registry)
+        later["generated_at_utc"] = LATER_TIME
+        later["projects"][0]["updated_at_utc"] = LATER_TIME
+        later["projects"][0]["last_progress_at_utc"] = LATER_TIME
+        later["projects"][0]["next_action"] = "Verify the prior CAS version is linked."
+        second = self.store.apply(
+            later, expected_version=first.version,
+            operation_id="cas-chain-second",
+        )
+        substituted_expected = "0" * 64
+        substituted_request_hash = hashlib.sha256(
+            substituted_expected.encode("ascii") + b"\0" + canonical_registry_bytes(second.registry)
+        ).hexdigest()
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "UPDATE registry_operations SET expected_version = ?, request_hash = ? "
+                "WHERE operation_id = ?",
+                (substituted_expected, substituted_request_hash, "cas-chain-second"),
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "operation receipt expected version does not continue the prior receipt result",
+        ):
+            self.store.load()
+
     def test_v1_incomplete_schema_is_rejected_before_migration(self):
         with closing(sqlite3.connect(self.database)) as connection:
             connection.execute("DROP TABLE registry_operations")
