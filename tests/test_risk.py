@@ -281,6 +281,41 @@ class RiskGateTests(unittest.TestCase):
         self.assertFalse(evaluate(account_equity=Decimal("1e-401")).allowed)
         self.assertFalse(evaluate(current_gross_notional=Decimal("1e401")).allowed)
 
+    def test_exact_additive_comparisons_reject_sub_ulp_limit_breaches(self):
+        policy = RiskPolicy(
+            max_gross_leverage=Decimal("1"),
+            max_gross_notional=Decimal("1"),
+            max_position_notional=Decimal("1"),
+            max_positions=3,
+            max_daily_loss_fraction=Decimal("0.05"),
+            max_drawdown_fraction=Decimal("0.15"),
+        )
+        result = evaluate_additive_exposure(
+            policy,
+            account_equity=Decimal("1"),
+            current_gross_notional=Decimal("1"),
+            current_instrument_notional=Decimal("1"),
+            proposed_additional_notional=Decimal("1e-28"),
+            current_open_positions=1,
+            is_new_position=False,
+            daily_loss_fraction=Decimal("0.01"),
+            drawdown_fraction=Decimal("0.02"),
+        )
+
+        self.assertFalse(result.allowed)
+        self.assertIn(
+            "proposed exposure exceeds maximum per-position notional",
+            result.violations,
+        )
+        self.assertIn(
+            "proposed exposure exceeds maximum gross notional",
+            result.violations,
+        )
+        self.assertIn(
+            "proposed exposure exceeds maximum gross leverage",
+            result.violations,
+        )
+
     def test_invalid_policy_fails_closed(self):
         invalid = RiskPolicy(
             max_gross_leverage=Decimal("NaN"),
