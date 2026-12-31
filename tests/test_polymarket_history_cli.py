@@ -46,11 +46,15 @@ class HistoryCliTests(unittest.TestCase):
             }
             event = {"id": "event-1", "slug": "event", "title": "Event",
                      "markets": [{"id": "market-1"}]}
-            db.execute("INSERT INTO gamma_events VALUES(?,?,?,?)",
+            db.execute("""INSERT INTO gamma_events
+                (scan_id,event_id,raw_json,raw_json_zlib,raw_sha256)
+                VALUES(?,?,?,NULL,?)""",
                        ("events:v1:closed=0:limit=100", "event-1",
                         json.dumps(event, sort_keys=True, separators=(",", ":")), "1"*64))
             raw = json.dumps(market, sort_keys=True, separators=(",", ":"))
-            db.execute("INSERT INTO gamma_markets VALUES(?,?,?,?,?,?)",
+            db.execute("""INSERT INTO gamma_markets
+                (scan_id,market_id,protocol_version,condition_id,raw_json,raw_json_zlib,raw_sha256)
+                VALUES(?,?,?,?,?,NULL,?)""",
                        ("markets:v1:closed=0:limit=100", "market-1", "v1",
                         "condition-1", raw, "2"*64))
             db.executemany("""INSERT INTO gamma_tokens
@@ -73,7 +77,9 @@ class HistoryCliTests(unittest.TestCase):
 
     def test_v2_position_id_is_not_accepted_as_history_token_id(self):
         with closing(sqlite3.connect(self.catalogue)) as db, db:
-            db.execute("""INSERT INTO gamma_markets VALUES(?,?,?,?,?,?)""", (
+            db.execute("""INSERT INTO gamma_markets
+                (scan_id,market_id,protocol_version,condition_id,raw_json,raw_json_zlib,raw_sha256)
+                VALUES(?,?,?,?,?,NULL,?)""", (
                 "markets:v2:closed=0:limit=100", "v2-market", "v2", "v2-condition",
                 json.dumps({"id":"v2-market","version":"v2","conditionId":"v2-condition",
                            "outcomes":["Yes"],"positionIds":["position-77"]}), "3"*64))

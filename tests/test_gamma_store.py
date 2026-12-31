@@ -212,7 +212,9 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(
                 set(metrics),
                 {"checkpoint_serialization_ms", "checkpoint_json_bytes",
-                 "receipt_serialization_ms", "receipt_json_bytes", "sqlite_transaction_ms"},
+                 "receipt_serialization_ms", "receipt_json_bytes", "sqlite_transaction_ms",
+                 "payload_compression_ms", "raw_payload_bytes",
+                 "stored_payload_bytes", "payload_compression_ratio"},
             )
             self.assertTrue(all(isinstance(value, (int, float)) and value >= 0
                                 for value in metrics.values()))
@@ -772,7 +774,7 @@ class GammaStoreTests(unittest.TestCase):
                 db.commit()
             finally:
                 db.close()
-            with self.assertRaisesRegex(GammaStoreError, "raw pages do not reconcile with normalized identity ledger"):
+            with self.assertRaisesRegex(GammaStoreError, "compact checkpoint identity hash mismatch: m1"):
                 store.load_checkpoint("markets", "v1", closed=False, page_size=2)
 
     def test_compact_restore_rejects_rehashed_raw_page_detached_from_identity_ledger(self):

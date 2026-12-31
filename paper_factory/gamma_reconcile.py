@@ -148,7 +148,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         event_identity_conflicts = tuple(
             row["event_id"]
             for row in db.execute(
-                """SELECT event_id
+                f"""SELECT event_id
                    FROM (
                        SELECT event_id,
                               json_array(
@@ -244,7 +244,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         # against the distinct market identity ledger without materializing
         # the reference graph in Python.
         for row in db.execute(
-            """SELECT DISTINCT e.event_id, json_extract(ref.value, '$.id') AS market_id
+            f"""SELECT DISTINCT e.event_id, json_extract(ref.value, '$.id') AS market_id
                FROM gamma_events AS e,
                     json_each({event_raw_json_e_sql}, '$.markets') AS ref
                WHERE json_type(ref.value, '$.id')='text'
@@ -260,7 +260,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         # Market payloads embed event references. Use the value itself for
         # string references and $.id for object references.
         for row in db.execute(
-            """SELECT DISTINCT m.market_id,
+            f"""SELECT DISTINCT m.market_id,
                       CASE
                         WHEN json_type(ref.value)='object'
                           THEN json_extract(ref.value, '$.id')
@@ -294,7 +294,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         # the prior in-memory set union across protocol partitions).
         event_market_links = int(
             db.execute(
-                """SELECT COUNT(*) FROM (
+                f"""SELECT COUNT(*) FROM (
                        SELECT DISTINCT m.market_id,
                               CASE
                                 WHEN json_type(ref.value)='object'

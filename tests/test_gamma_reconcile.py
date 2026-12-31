@@ -42,7 +42,9 @@ class GammaReconciliationTests(unittest.TestCase):
         payload = {"id": event_id, "slug": slug, "title": "Event",
                    "markets": [{"id": x} for x in (markets or [])]}
         self.db.execute(
-            "INSERT INTO gamma_events VALUES (?, ?, ?, ?)",
+            """INSERT INTO gamma_events
+            (scan_id, event_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, ?, NULL, ?)""",
             (scan_id, event_id, json.dumps(payload), "a" * 64),
         )
 
@@ -57,7 +59,8 @@ class GammaReconciliationTests(unittest.TestCase):
         }
         self.db.execute(
             """INSERT INTO gamma_markets
-            VALUES (?, ?, 'v1', ?, ?, ?)""",
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, 'v1', ?, ?, NULL, ?)""",
             (scan_id, market_id, condition, json.dumps(payload), "b" * 64),
         )
         for outcome, identifier_kind, identifier_value in _tokens_from_payload(payload, "v1"):
@@ -147,7 +150,9 @@ class GammaReconciliationTests(unittest.TestCase):
         scan_id = "events:v1:closed=0:limit=2"
         self.db.execute(
             """INSERT INTO gamma_pages
-            VALUES (?, 1, NULL, NULL, '{}', ?, '{}', '2026-12-23T00:00:00+00:00')""",
+            (scan_id, page_number, request_cursor, next_cursor, raw_json,
+             raw_json_zlib, raw_sha256, receipt_json, retrieved_at)
+            VALUES (?, 1, NULL, NULL, '{}', NULL, ?, '{}', '2026-12-23T00:00:00+00:00')""",
             (scan_id, "a" * 64),
         )
         self.db.execute(
@@ -234,16 +239,18 @@ class GammaReconciliationTests(unittest.TestCase):
               "clobTokenIds": '["shared-value"]'}
         v2 = {"id": "v2-m", "conditionId": "v2-c", "version": "v2",
               "outcomes": '["Yes"]', "positionIds": ["shared-value"]}
-        self.db.execute("""INSERT INTO gamma_markets VALUES
-            ('markets:v1:closed=0:limit=2','ctf-m','v1','ctf-c',?,?)""",
+        self.db.execute("""INSERT INTO gamma_markets
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES ('markets:v1:closed=0:limit=2','ctf-m','v1','ctf-c',?,NULL,?)""",
             (json.dumps(v1), "f"*64))
         for outcome, kind, value in _tokens_from_payload(v1, "v1"):
             self.db.execute(
                 "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
                 ("markets:v1:closed=0:limit=2", "ctf-m", outcome, kind, value, value),
             )
-        self.db.execute("""INSERT INTO gamma_markets VALUES
-            ('markets:v2:closed=0:limit=2','v2-m','v2','v2-c',?,?)""",
+        self.db.execute("""INSERT INTO gamma_markets
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES ('markets:v2:closed=0:limit=2','v2-m','v2','v2-c',?,NULL,?)""",
             (json.dumps(v2), "g"*64))
         for outcome, kind, value in _tokens_from_payload(v2, "v2"):
             self.db.execute(
@@ -268,7 +275,9 @@ class GammaReconciliationTests(unittest.TestCase):
             },
         }
         self.db.execute(
-            "INSERT INTO gamma_events VALUES (?, ?, ?, ?)",
+            """INSERT INTO gamma_events
+            (scan_id, event_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, ?, NULL, ?)""",
             ("events:v2:closed=0:limit=2", "v2-event",
              json.dumps({"id": "v2-event", "slug": "v2", "title": "V2", "markets": []}),
              "c" * 64),
