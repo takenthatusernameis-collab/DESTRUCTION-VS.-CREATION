@@ -487,6 +487,21 @@ class DeterministicBacktestTests(unittest.TestCase):
         # Quote availability alone does not add an artificial equity sample.
         self.assertNotIn(dt(1, 3), [timestamp for timestamp, _ in result.equity_curve])
 
+    def test_quote_arriving_after_decision_is_not_used_retroactively(self):
+        delayed = quote(1, available_hour=3)
+        strategy = FixedTarget({"yes": D("1")})
+        with self.assertRaisesRegex(BacktestExecutionError, "no fresh side-aware"):
+            run_backtest(
+                manifest=manifest(),
+                observations=[observation(1)],
+                strategy=strategy,
+                config=config(
+                    require_executable=True,
+                    max_quote_age=timedelta(days=2),
+                ),
+                quotes=[delayed],
+            )
+
     def test_late_arriving_observation_is_not_visible_before_available_at(self):
         late = observation(1, "0.5", available_day=3)
         strategy = FixedTarget(lambda c: {"yes": D("1")})
