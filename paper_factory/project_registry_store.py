@@ -261,6 +261,8 @@ class ProjectRegistryStore:
             validate_registry(registry)
         except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
             raise RegistryStoreError("stored registry payload is invalid") from exc
+        if canonical_registry_bytes(registry) != payload:
+            raise RegistryStoreError("stored registry payload is not canonical JSON")
         return registry
 
     @staticmethod
