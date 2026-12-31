@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .gamma_reconcile import reconcile_gamma_catalogue
+from .gamma_payload import decode_payload
 from .polymarket import (
     EventIdentity,
     GammaCheckpoint,
@@ -136,8 +137,15 @@ def _audit_partition(
     page_count = int(db.execute(
         "SELECT COUNT(*) FROM gamma_pages WHERE scan_id=?", (scan_id,)
     ).fetchone()[0])
+    page_columns = {
+        row["name"] for row in db.execute("PRAGMA table_info(gamma_pages)")
+    }
+    page_payload_column = (
+        "raw_json_zlib" if "raw_json_zlib" in page_columns else "NULL"
+    )
     pages = db.execute(
-        """SELECT page_number, request_cursor, next_cursor, raw_json,
+        f"""SELECT page_number, request_cursor, next_cursor, raw_json,
+                  {page_payload_column} AS raw_json_zlib,
                   raw_sha256, receipt_json, retrieved_at
            FROM gamma_pages WHERE scan_id=? ORDER BY page_number""",
         (scan_id,),
@@ -271,11 +279,14 @@ def _audit_partition(
             )
 
         try:
-            raw_page = json.loads(str(page["raw_json"]))
+            raw_page_text = decode_payload(
+                page["raw_json"], page["raw_json_zlib"]
+            )
+            raw_page = json.loads(raw_page_text)
             canonical = _canonical_json(raw_page)
-            if canonical != page["raw_json"]:
+            if canonical != raw_page_text:
                 errors.append(f"page {page_number} raw JSON is not canonical")
-            digest = _sha256_text(str(page["raw_json"]))
+            digest = _sha256_text(raw_page_text)
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             errors.append(f"page {page_number} raw JSON invalid: {exc}")
             continue
@@ -540,15 +551,27 @@ def _audit_partition(
     if collection == "events":
         observed_count = 0
         identity_rows_match = True
+        event_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(gamma_events)")
+        }
+        event_payload_column = (
+            "raw_json_zlib" if "raw_json_zlib" in event_columns else "NULL"
+        )
         rows = db.execute(
-            """SELECT event_id, raw_json, raw_sha256 FROM gamma_events
-               WHERE scan_id=? ORDER BY event_id""",
+            f"""SELECT event_id, raw_json, {event_payload_column} AS raw_json_zlib,
+                       raw_sha256 FROM gamma_events
+                WHERE scan_id=? ORDER BY event_id""",
             (scan_id,),
         )
         for row in rows:
             observed_count += 1
             event_id = str(row["event_id"])
-            raw_json = str(row["raw_json"])
+            try:
+                raw_json = decode_payload(row["raw_json"], row["raw_json_zlib"])
+            except (TypeError, ValueError) as exc:
+                errors.append(f"event {event_id} stored raw payload is invalid: {exc}")
+                identity_rows_match = False
+                continue
             digest = _sha256_text(raw_json)
             if digest != row["raw_sha256"]:
                 errors.append(f"event {event_id} stored raw SHA-256 mismatch")
@@ -571,15 +594,27 @@ def _audit_partition(
     else:
         observed_market_count = 0
         identity_rows_match = True
+        market_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(gamma_markets)")
+        }
+        market_payload_column = (
+            "raw_json_zlib" if "raw_json_zlib" in market_columns else "NULL"
+        )
         rows = db.execute(
-            """SELECT market_id, protocol_version, condition_id, raw_json, raw_sha256
-               FROM gamma_markets WHERE scan_id=? ORDER BY market_id""",
+            f"""SELECT market_id, protocol_version, condition_id, raw_json,
+                       {market_payload_column} AS raw_json_zlib, raw_sha256
+                FROM gamma_markets WHERE scan_id=? ORDER BY market_id""",
             (scan_id,),
         )
         for row in rows:
             observed_market_count += 1
             market_id = str(row["market_id"])
-            raw_json = str(row["raw_json"])
+            try:
+                raw_json = decode_payload(row["raw_json"], row["raw_json_zlib"])
+            except (TypeError, ValueError) as exc:
+                errors.append(f"market {market_id} stored raw payload is invalid: {exc}")
+                identity_rows_match = False
+                continue
             digest = _sha256_text(raw_json)
             if digest != row["raw_sha256"]:
                 errors.append(f"market {market_id} stored raw SHA-256 mismatch")
