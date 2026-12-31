@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Iterable, Sequence
 
+from .decimal_safety import is_supported_decimal
+
 
 class ResearchValidationError(ValueError):
     """Raised when a research dataset or experiment violates its contract."""
@@ -66,8 +68,10 @@ class HistoricalObservation:
             raise ResearchValidationError("observation availability precedes observation")
         if type(self.resolved) is not bool:
             raise ResearchValidationError("resolved must be a boolean")
-        if type(self.price) is not Decimal or not self.price.is_finite():
-            raise ResearchValidationError("outcome-token price must be an exact finite Decimal")
+        if not is_supported_decimal(self.price):
+            raise ResearchValidationError(
+                "outcome-token price must be an exact finite Decimal within the precision/exponent budget"
+            )
         if not Decimal("0") <= self.price <= Decimal("1"):
             raise ResearchValidationError("outcome-token price must be finite and within [0, 1]")
 
@@ -100,8 +104,10 @@ class ExperimentManifest:
         if type(self.embargo) is not timedelta or self.embargo < timedelta(0):
             raise ResearchValidationError("embargo must be a nonnegative timedelta")
         for name, value in (("fee_rate", self.fee_rate), ("slippage_rate", self.slippage_rate)):
-            if type(value) is not Decimal or not value.is_finite():
-                raise ResearchValidationError(f"{name} must be an exact finite Decimal")
+            if not is_supported_decimal(value):
+                raise ResearchValidationError(
+                    f"{name} must be an exact finite Decimal within the precision/exponent budget"
+                )
             if not Decimal("0") <= value < Decimal("1"):
                 raise ResearchValidationError(f"{name} must be finite and in [0, 1)")
 
@@ -332,10 +338,8 @@ class PromotionEvidence:
                 return False
         if type(self.oos_observations) is not int:
             return False
-        if (type(self.oos_net_return) is not Decimal
-                or type(self.oos_max_drawdown) is not Decimal
-                or not self.oos_net_return.is_finite()
-                or not self.oos_max_drawdown.is_finite()):
+        if (not is_supported_decimal(self.oos_net_return)
+                or not is_supported_decimal(self.oos_max_drawdown)):
             return False
         return all((
             self.training_complete, self.oos_complete, self.costs_included,
