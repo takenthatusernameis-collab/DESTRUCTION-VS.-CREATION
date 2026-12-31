@@ -116,7 +116,7 @@ class WalkForwardProtocol:
                 raise WalkForwardError(f"{name} must be an exact Decimal in [0, 1)")
         for name in ("min_training_observations", "min_oos_observations", "hypotheses_tested"):
             value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            if type(value) is not int or value < 1:
                 raise WalkForwardError(f"{name} must be a positive integer")
         if type(self.max_quote_age) is not timedelta or self.max_quote_age < timedelta(0):
             raise WalkForwardError("max_quote_age must be nonnegative")
@@ -460,10 +460,23 @@ def _validate_result_for_protocol(
     protocol: WalkForwardProtocol, result: WalkForwardResult
 ) -> None:
     """Reject incomplete or internally inconsistent results before persistence."""
+    if type(result) is not WalkForwardResult:
+        raise WalkForwardError("result must be a WalkForwardResult instance")
+    if (
+        type(result.experiment_id) is not str
+        or type(result.protocol_sha256) is not str
+        or type(result.hypotheses_tested) is not int
+        or type(result.execution_classification) is not str
+        or type(result.folds) is not tuple
+        or any(type(fold) is not FoldEvaluation for fold in result.folds)
+    ):
+        raise WalkForwardError("result fields must use validated built-in types")
     if result.hypotheses_tested != protocol.hypotheses_tested:
         raise WalkForwardError("result hypothesis count does not match the frozen protocol")
     if result.promotion_eligible is not False:
         raise WalkForwardError("walk-forward results cannot assert promotion eligibility")
+    if any(type(fold.fold_id) is not str for fold in result.folds):
+        raise WalkForwardError("result fold IDs must be built-in strings")
     expected_ids = tuple(fold.fold_id for fold in protocol.folds)
     actual_ids = tuple(fold.fold_id for fold in result.folds)
     if actual_ids != expected_ids:
@@ -474,7 +487,7 @@ def _validate_result_for_protocol(
     for spec, evaluation in zip(protocol.folds, result.folds):
         for name in ("training_observations", "oos_observations", "oos_late_arrivals"):
             value = getattr(evaluation, name)
-            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            if type(value) is not int or value < 0:
                 raise WalkForwardError(f"fold {spec.fold_id}: {name} must be a nonnegative integer")
         if (evaluation.training_observations < protocol.min_training_observations
                 or evaluation.oos_observations < protocol.min_oos_observations):
@@ -534,7 +547,7 @@ def _validate_result_for_protocol(
         ("compounded_oos_return", result.compounded_oos_return, expected_compounded),
         ("mean_fold_return", result.mean_fold_return, expected_mean),
     ):
-        if not isinstance(actual, Decimal) or not actual.is_finite() or actual != expected:
+        if type(actual) is not Decimal or not actual.is_finite() or actual != expected:
             raise WalkForwardError(f"result {name} does not reconcile to its fold backtests")
     expected_classification = (
         next(iter(classifications)) if len(classifications) == 1
@@ -566,6 +579,7 @@ class ImmutableExperimentStore:
 
     def save(self, protocol: WalkForwardProtocol, result: WalkForwardResult) -> bool:
         protocol = _validated_protocol(protocol)
+        _validate_result_for_protocol(protocol, result)
         if result.experiment_id != protocol.experiment_id:
             raise WalkForwardError("result/protocol experiment identity mismatch")
         pjson = json.dumps(protocol_dict(protocol), sort_keys=True, separators=(",", ":"))
@@ -573,7 +587,6 @@ class ImmutableExperimentStore:
         digest = hashlib.sha256(pjson.encode("utf-8")).hexdigest()
         if digest != result.protocol_sha256:
             raise WalkForwardError("result does not match the frozen protocol")
-        _validate_result_for_protocol(protocol, result)
         # Saving is a trust boundary just like loading. The outer walk-forward
         # summary reconciles fold returns and identities, but it does not prove
         # the nested fill, inventory, settlement and equity-ledger invariants.
@@ -972,7 +985,7 @@ class ImmutableExperimentStore:
         return {"protocol": protocol_dict(protocol), "result": result.as_dict()}
 
     def load(self, experiment_id: str) -> dict | None:
-        if not isinstance(experiment_id, str) or not experiment_id.strip():
+        if type(experiment_id) is not str or not experiment_id.strip():
             raise WalkForwardError("experiment_id must be a non-empty string")
         with self._connect() as db:
             row = db.execute(

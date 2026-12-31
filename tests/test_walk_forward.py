@@ -1289,5 +1289,60 @@ class WalkForwardTests(unittest.TestCase):
                         factory(**{field: hostile})
 
 
+    def test_walk_forward_protocol_rejects_hostile_integer_subclasses(self):
+        class HostileInt(int):
+            def __lt__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+        for field in ("min_training_observations", "min_oos_observations", "hypotheses_tested"):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(WalkForwardError, "must be a positive integer"):
+                    protocol(**{field: HostileInt(1)})
+
+    def test_walk_forward_store_rejects_hostile_result_scalars_before_use(self):
+        class HostileInt(int):
+            def __lt__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+            def __eq__(self, other):
+                raise AssertionError("caller-controlled equality must never execute")
+
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise AssertionError("caller-controlled Decimal method must never execute")
+
+            def __eq__(self, other):
+                raise AssertionError("caller-controlled Decimal equality must never execute")
+
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            for field in ("hypotheses_tested",):
+                with self.subTest(field=field):
+                    with self.assertRaisesRegex(WalkForwardError, "built-in types"):
+                        store.save(p, replace(result, **{field: HostileInt(1)}))
+            hostile_fold = replace(result.folds[0], training_observations=HostileInt(2))
+            with self.assertRaisesRegex(WalkForwardError, "nonnegative integer"):
+                store.save(p, replace(result, folds=(hostile_fold,)))
+            for field in ("compounded_oos_return", "mean_fold_return"):
+                with self.subTest(field=field):
+                    with self.assertRaisesRegex(WalkForwardError, "does not reconcile"):
+                        store.save(p, replace(result, **{field: HostileDecimal("0")}))
+
+    def test_walk_forward_store_load_rejects_hostile_experiment_id_before_strip(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled strip must never execute")
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(WalkForwardError, "experiment_id must be a non-empty string"):
+                store.load(HostileString("wf-001"))
+
+
 if __name__ == "__main__":
     unittest.main()
