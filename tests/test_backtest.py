@@ -1376,11 +1376,11 @@ class DeterministicBacktestTests(unittest.TestCase):
     def test_backtest_arithmetic_ignores_ambient_rounding_traps_and_exponent_bounds(self):
         from decimal import Context, Inexact, ROUND_HALF_EVEN, ROUND_UP, localcontext
 
-        # The timeline also includes the OOS horizon (day 5), carrying
-        # forward the latest mark. These three exposures sum to 1.6.
         observations = [
-            observation(1, price="0.4"),
-            observation(2, price="0.6"),
+            observation(1, price="0.5"),
+            observation(2, price="0.5"),
+            observation(3, price="0.5"),
+            observation(4, price="0.6"),
         ]
         arguments = {
             "manifest": manifest(),
@@ -1388,11 +1388,10 @@ class DeterministicBacktestTests(unittest.TestCase):
             "strategy": FixedTarget({"yes": D("1")}),
             "config": config(fee_rate=D("0"), slippage_rate=D("0")),
         }
-        # Derive the reference from the same engine under a clean, explicitly
-        # specified context rather than assuming a hand-calculated exposure
-        # sampling convention.
+        # Derive a full-result reference using a clean, explicitly specified
+        # context. This avoids encoding assumptions about exposure sampling.
         with localcontext(Context(prec=528, rounding=ROUND_HALF_EVEN)):
-            expected_average = run_backtest(**arguments).average_exposure
+            expected = run_backtest(**arguments)
 
         with localcontext() as ambient:
             ambient.prec = 9
@@ -1400,13 +1399,13 @@ class DeterministicBacktestTests(unittest.TestCase):
             ambient.Emin = -99
             ambient.Emax = 99
             ambient.traps[Inexact] = True
-            result = run_backtest(**arguments)
+            actual = run_backtest(**arguments)
             self.assertEqual(ambient.prec, 9)
             self.assertEqual(ambient.rounding, ROUND_UP)
             self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
             self.assertTrue(ambient.traps[Inexact])
 
-        self.assertEqual(result.average_exposure, expected_average)
+        self.assertEqual(actual.to_json(), expected.to_json())
 
 
 if __name__ == "__main__":
