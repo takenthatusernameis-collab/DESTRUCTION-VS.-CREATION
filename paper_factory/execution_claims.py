@@ -876,13 +876,18 @@ class ExecutionLedger:
             result = []
             seen_operations: set[str] = set()
             previous_sequence = 0
+            previous_event_time: datetime | None = None
             for row in rows:
                 payload = self._validated_event_payload(row, execution_id)
                 if row["sequence"] <= previous_sequence:
                     raise ExecutionClaimError("execution event sequence is not increasing")
                 if row["operation_id"] in seen_operations:
                     raise ExecutionClaimError("execution event operation IDs are not unique")
+                event_time = _timestamp(row["occurred_at_utc"], "event occurred_at_utc")
+                if previous_event_time is not None and event_time < previous_event_time:
+                    raise ExecutionClaimError("execution event timestamps are not chronological")
                 previous_sequence = row["sequence"]
+                previous_event_time = event_time
                 seen_operations.add(row["operation_id"])
                 result.append({
                     "sequence": row["sequence"], "operation_id": row["operation_id"],
