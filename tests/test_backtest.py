@@ -659,6 +659,34 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.settled_inventory, {})
         self.assertTrue(result.accounting_reconciled)
 
+    def test_delayed_resolution_lock_does_not_leak_future_status_or_timestamp(self):
+        strategy = FixedTarget(
+            lambda c: {"yes": D("1")} if c.decision_at == dt(1) else {"yes": D("0")}
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[
+                observation(1, "0.5"),
+                observation(3, "0.5", available_day=5),
+            ],
+            strategy=strategy,
+            config=config(slippage_rate=D("0")),
+            resolutions=[resolution(4, available_day=6)],
+        )
+
+        # The simulator conservatively blocks impossible post-resolution
+        # execution, but the delayed public resolution must not leak its event
+        # time or identity/status into the OOS result.
+        curve_times = {timestamp for timestamp, _ in result.equity_curve}
+        self.assertNotIn(dt(4), curve_times)
+        self.assertEqual(len(result.unfilled_orders), 1)
+        self.assertEqual(result.unfilled_orders[0]["reason"], "execution_unavailable")
+        self.assertNotIn("market_resolved", repr(result.unfilled_orders))
+        self.assertNotIn("resolution-4-yes", repr(result.provenance))
+        self.assertNotIn("resolution-hash-4-yes", repr(result.provenance))
+        self.assertEqual(result.unresolved_inventory, {"yes": D("1")})
+        self.assertTrue(result.accounting_reconciled)
+
     def test_observations_before_oos_start_are_rejected(self):
         before_start = dt(1) - timedelta(seconds=1)
         pre_oos = replace(
