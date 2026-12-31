@@ -464,6 +464,19 @@ class ProjectRegistryStore:
                         "registry state changed during seed initialization"
                     )
                 self._decode(bytes(persisted["payload"]))
+                # Seed initialization must leave the idempotency ledger empty.
+                # An AFTER INSERT trigger can create receipts even when the
+                # ledger was empty before the state row was inserted; accepting
+                # those receipts would bind a fresh state to an unrelated
+                # operation history.
+                seeded_operations = connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations"
+                ).fetchone()[0]
+                if seeded_operations:
+                    raise RegistryStoreError(
+                        "operation receipts appeared during registry seed initialization; "
+                        "refusing to seed"
+                    )
                 seeded = True
             else:
                 if row["schema_version"] != self.SCHEMA_VERSION:
