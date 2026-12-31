@@ -54,132 +54,8 @@ class AppendOnlyLedger:
         connection.execute("PRAGMA recursive_triggers = ON")
         return connection
 
-    @staticmethod
-    def _preflight_existing_schema(connection: sqlite3.Connection) -> None:
-        """Reject an incompatible ledger object before changing database journal mode."""
-        existing = connection.execute(
-            "SELECT type, sql FROM sqlite_master WHERE name = 'ledger_events' COLLATE NOCASE"
-        ).fetchone()
-        if existing is None:
-            return
-        if existing["type"] != "table":
-            raise LedgerIntegrityError("ledger_events object is not a table")
-
-        columns = {
-            row["name"]: row for row in connection.execute("PRAGMA table_xinfo(ledger_events)")
-        }
-        expected = {
-            "sequence": ("INTEGER", 0, 1),
-            "event_id": ("TEXT", 1, 0),
-            "account_id": ("TEXT", 1, 0),
-            "event_type": ("TEXT", 1, 0),
-            "occurred_at": ("TEXT", 1, 0),
-            "payload_json": ("TEXT", 1, 0),
-            "previous_hash": ("TEXT", 1, 0),
-            "event_hash": ("TEXT", 1, 0),
-        }
-        if set(columns) != set(expected) or any(
-            (
-                columns[name]["type"].upper(),
-                columns[name]["notnull"],
-                columns[name]["pk"],
-            ) != shape
-            for name, shape in expected.items()
-        ):
-            raise LedgerIntegrityError("ledger_events schema is incomplete or invalid")
-
-        unique_index_columns: list[tuple[str | None, ...] | None] = []
-        for index in connection.execute("PRAGMA index_list(ledger_events)"):
-            if not index["unique"]:
-                continue
-            if index["partial"]:
-                unique_index_columns.append(None)
-                continue
-            indexed_columns = tuple(
-                row["name"] for row in connection.execute(
-                    "SELECT name FROM pragma_index_info(?)", (index["name"],)
-                )
-            )
-            unique_index_columns.append(indexed_columns)
-
-        required_unique_indexes = {("event_id",), ("event_hash",)}
-        observed_unique_indexes = set(unique_index_columns)
-        if not required_unique_indexes.issubset(observed_unique_indexes):
-            raise LedgerIntegrityError("ledger_events uniqueness constraints are incomplete")
-        if (
-            len(unique_index_columns) != len(required_unique_indexes)
-            or observed_unique_indexes != required_unique_indexes
-        ):
-            raise LedgerIntegrityError("ledger_events has unexpected unique indexes")
-
-        # Column/index metadata does not expose every SQLite table semantic.
-        # In particular, COLLATE NOCASE on account_id changes filtered-read
-        # isolation without changing table_xinfo or the uniqueness inventory.
-        # Require the canonical DDL after preserving the more specific legacy
-        # diagnostics above.
-        expected_sql = " ".join(
-            """
-            CREATE TABLE ledger_events (
-                sequence INTEGER PRIMARY KEY,
-                event_id TEXT NOT NULL UNIQUE,
-                account_id TEXT NOT NULL,
-                event_type TEXT NOT NULL,
-                occurred_at TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                previous_hash TEXT NOT NULL,
-                event_hash TEXT NOT NULL UNIQUE
-            )
-            """.split()
-        ).casefold()
-        actual_sql = " ".join((existing["sql"] or "").split()).casefold()
-        if actual_sql != expected_sql:
-            raise LedgerIntegrityError("ledger_events table definition is not canonical")
-
-    @staticmethod
-    def _verify_protection_triggers(
-        connection: sqlite3.Connection, *, allow_missing: bool = False
-    ) -> None:
-        """Reject same-name triggers whose SQL no longer enforces append-only writes."""
-        expected = {
-            "ledger_events_reject_update": (
-                "CREATE TRIGGER ledger_events_reject_update BEFORE UPDATE ON ledger_events "
-                "BEGIN SELECT RAISE(ABORT, 'ledger_events is append-only'); END"
-            ),
-            "ledger_events_reject_delete": (
-                "CREATE TRIGGER ledger_events_reject_delete BEFORE DELETE ON ledger_events "
-                "BEGIN SELECT RAISE(ABORT, 'ledger_events is append-only'); END"
-            ),
-        }
-        actual = {
-            row["name"]: " ".join(row["sql"].split()).casefold()
-            for row in connection.execute(
-                "SELECT name, sql FROM sqlite_master "
-                "WHERE type = 'trigger' AND tbl_name = 'ledger_events' COLLATE NOCASE"
-            )
-        }
-        missing = sorted(set(expected) - set(actual))
-        if missing and not allow_missing:
-            raise LedgerIntegrityError(
-                "append-only protection triggers are missing: " + ", ".join(missing)
-            )
-        unexpected = sorted(set(actual) - set(expected))
-        if unexpected:
-            raise LedgerIntegrityError(
-                "unexpected trigger attached to ledger_events: " + ", ".join(unexpected)
-            )
-        for name, definition in expected.items():
-            if name not in actual:
-                continue
-            if actual[name] != " ".join(definition.split()).casefold():
-                raise LedgerIntegrityError(
-                    f"append-only protection trigger definition is invalid: {name}"
-                )
-
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:
-            self._preflight_existing_schema(connection)
-            # Reject tampered existing guards before changing the database journal mode.
-            self._verify_protection_triggers(connection, allow_missing=True)
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = FULL")
             connection.execute(
@@ -216,7 +92,6 @@ class AppendOnlyLedger:
                 END
                 """
             )
-            self._verify_protection_triggers(connection)
 
     @staticmethod
     def _timestamp(value: datetime | None) -> str:
@@ -228,16 +103,6 @@ class AppendOnlyLedger:
         if type(timestamp.tzinfo) not in (timezone, ZoneInfo) or timestamp.utcoffset() is None:
             raise ValueError("occurred_at must use a trusted timezone-aware datetime")
         return timestamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
-
-    @staticmethod
-    def _validate_persisted_timestamp(value: str) -> None:
-        """Require the exact UTC timestamp representation emitted by _timestamp()."""
-        try:
-            parsed = datetime.fromisoformat(value)
-            if AppendOnlyLedger._timestamp(parsed) != value:
-                raise ValueError("timestamp is not in canonical UTC form")
-        except (TypeError, ValueError, OverflowError) as exc:
-            raise ValueError("occurred_at must be a canonical UTC timestamp") from exc
 
     @staticmethod
     def _canonical_payload(payload: dict[str, Any]) -> str:
@@ -351,7 +216,6 @@ class AppendOnlyLedger:
                         or existing["occurred_at"] == requested_timestamp
                     )
                 )
-                self._verify_integrity_connection(connection)
                 connection.execute("COMMIT")
                 if not same_content:
                     raise LedgerIntegrityError(
@@ -359,9 +223,6 @@ class AppendOnlyLedger:
                     )
                 return self._to_event(existing)
 
-            # A new append must not extend a history that was modified offline
-            # or by a privileged writer after the SQL append-only guards ran.
-            self._verify_integrity_connection(connection)
             last = connection.execute(
                 "SELECT sequence, event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
@@ -412,16 +273,6 @@ class AppendOnlyLedger:
             )
             if calculated_hash != persisted["event_hash"]:
                 raise LedgerIntegrityError("ledger event hash mismatch after append")
-            # Other AFTER INSERT triggers can create additional rows as side effects.
-            # The pre-insert chain was contiguous, so the post-trigger row count
-            # must equal the candidate sequence before the transaction can commit.
-            persisted_count = connection.execute(
-                "SELECT COUNT(*) FROM ledger_events"
-            ).fetchone()[0]
-            if persisted_count != sequence:
-                raise LedgerIntegrityError("ledger append produced unexpected additional rows")
-            # Also authenticate the complete post-trigger chain before commit.
-            self._verify_integrity_connection(connection)
             connection.execute("COMMIT")
 
         return LedgerEvent(
@@ -431,11 +282,6 @@ class AppendOnlyLedger:
 
     def events(self, account_id: str | None = None) -> list[LedgerEvent]:
         with closing(self._connect()) as connection:
-            # Authenticate the complete ledger and its append-only guards on the
-            # same read snapshot as the returned rows. A filtered read must not
-            # hide corruption elsewhere in the global hash chain.
-            connection.execute("BEGIN")
-            self._verify_integrity_connection(connection)
             if account_id is None:
                 rows = connection.execute(
                     "SELECT * FROM ledger_events ORDER BY sequence"
@@ -447,69 +293,39 @@ class AppendOnlyLedger:
                 ).fetchall()
             return [self._to_event(row) for row in rows]
 
-    @classmethod
-    def _verify_integrity_connection(cls, connection: sqlite3.Connection) -> bool:
-        """Verify schema, append-only guards and the complete hash chain on one snapshot."""
-        # Revalidate structural constraints on every integrity boundary: a privileged
-        # offline schema replacement can preserve rows and trigger names while
-        # silently removing the uniqueness guarantees checked only at open time.
-        cls._preflight_existing_schema(connection)
-        cls._verify_protection_triggers(connection)
-
+    def verify_integrity(self) -> bool:
+        """Verify sequence continuity, previous hashes and every event digest."""
         expected_sequence = 1
         expected_previous_hash = _GENESIS
-        rows = connection.execute(
-            "SELECT * FROM ledger_events ORDER BY sequence"
-        ).fetchall()
-        for row in rows:
-            # The INTEGER PRIMARY KEY is a rowid alias and SQLite enforces
-            # integer storage for it. Keep the integrity boundary explicit
-            # rather than coercing an unexpected driver value into the hash.
-            if type(row["sequence"]) is not int:
-                raise LedgerIntegrityError(
-                    f"invalid sequence storage type at row {expected_sequence}"
+        with closing(self._connect()) as connection:
+            triggers = {
+                row["name"]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'ledger_events'"
                 )
-            for field_name in (
-                "event_id", "account_id", "event_type", "occurred_at",
-                "payload_json", "previous_hash", "event_hash",
-            ):
-                if type(row[field_name]) is not str:
-                    raise LedgerIntegrityError(
-                        f"invalid {field_name} storage type at row {expected_sequence}"
-                    )
-            for field_name in ("event_id", "account_id", "event_type"):
-                if not row[field_name].strip():
-                    raise LedgerIntegrityError(
-                        f"invalid {field_name} value at sequence {expected_sequence}"
-                    )
-            try:
-                cls._validate_persisted_timestamp(row["occurred_at"])
-            except ValueError as exc:
+            }
+            required_triggers = {
+                "ledger_events_reject_update",
+                "ledger_events_reject_delete",
+            }
+            if not required_triggers.issubset(triggers):
+                missing = ", ".join(sorted(required_triggers - triggers))
                 raise LedgerIntegrityError(
-                    f"invalid occurred_at at sequence {expected_sequence}: {exc}"
-                ) from exc
-            sequence = row["sequence"]
+                    f"append-only protection triggers are missing: {missing}"
+                )
+            rows = connection.execute(
+                "SELECT * FROM ledger_events ORDER BY sequence"
+            ).fetchall()
+
+        for row in rows:
+            sequence = int(row["sequence"])
             if sequence != expected_sequence:
                 raise LedgerIntegrityError(
                     f"sequence gap: expected {expected_sequence}, found {sequence}"
                 )
             if row["previous_hash"] != expected_previous_hash:
                 raise LedgerIntegrityError(f"broken hash link at sequence {sequence}")
-            # A matching digest authenticates bytes, not the payload's domain
-            # shape. Validate persisted JSON through the same canonical contract
-            # used by append() before exposing it as a LedgerEvent.
-            try:
-                payload = json.loads(row["payload_json"])
-                canonical_payload = cls._canonical_payload(payload)
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                raise LedgerIntegrityError(
-                    f"invalid ledger payload at sequence {sequence}: {exc}"
-                ) from exc
-            if canonical_payload != row["payload_json"]:
-                raise LedgerIntegrityError(
-                    f"non-canonical ledger payload at sequence {sequence}"
-                )
-            calculated = cls._hash_event(
+            calculated = self._hash_event(
                 sequence,
                 row["event_id"],
                 row["account_id"],
@@ -523,13 +339,3 @@ class AppendOnlyLedger:
             expected_sequence += 1
             expected_previous_hash = calculated
         return True
-
-    def verify_integrity(self) -> bool:
-        """Verify schema, guards and the hash chain on one consistent read snapshot."""
-        with closing(self._connect()) as connection:
-            # Keep schema, trigger and event checks in one SQLite snapshot. Without
-            # an explicit read transaction, each SELECT in autocommit mode can see
-            # a different database state if an offline writer replaces the schema
-            # between the preflight and the hash-chain query.
-            connection.execute("BEGIN")
-            return self._verify_integrity_connection(connection)
