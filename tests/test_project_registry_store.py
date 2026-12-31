@@ -1,6 +1,7 @@
 """Regression tests for conflict-safe project-registry persistence."""
 
 import copy
+import errno
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -360,6 +361,33 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         recovered = store.load()
         self.assertEqual(recovered.registry, SEED)
         self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
+
+    def test_directory_fsync_io_error_is_not_silently_reported_as_success(self):
+        original_payload = self.snapshot.read_bytes()
+        replacement_payload = b'{"snapshot":"new"}\\n'
+
+        with patch(
+            "paper_factory.project_registry_store.os.fsync",
+            side_effect=[None, OSError(errno.EIO, "simulated directory I/O failure")],
+        ):
+            with self.assertRaises(SnapshotRecoveryError):
+                self.store._refresh_snapshot(replacement_payload)
+
+        # The atomic rename happened, but directory-entry durability was not
+        # established. Report recovery rather than claiming a durable refresh.
+        self.assertEqual(self.snapshot.read_bytes(), replacement_payload)
+        self.assertNotEqual(self.snapshot.read_bytes(), original_payload)
+
+    def test_unsupported_directory_fsync_is_the_only_ignored_error(self):
+        replacement_payload = b'{"snapshot":"portable"}\\n'
+
+        with patch(
+            "paper_factory.project_registry_store.os.fsync",
+            side_effect=[None, OSError(errno.EINVAL, "directory fsync unsupported")],
+        ):
+            self.store._refresh_snapshot(replacement_payload)
+
+        self.assertEqual(self.snapshot.read_bytes(), replacement_payload)
 
     def test_snapshot_refresh_preserves_registry_integrity_errors(self):
         with closing(sqlite3.connect(self.database)) as connection, connection:
