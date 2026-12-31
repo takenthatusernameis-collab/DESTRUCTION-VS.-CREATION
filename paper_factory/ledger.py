@@ -175,13 +175,50 @@ class AppendOnlyLedger:
                     f"append-only protection trigger definition is invalid: {name}"
                 )
 
+    @staticmethod
+    def _enable_wal(connection: sqlite3.Connection) -> None:
+        mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        if type(mode) is not str or mode.lower() != "wal":
+            raise LedgerIntegrityError("ledger SQLite WAL mode could not be enabled")
+
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:
-            self._preflight_existing_schema(connection)
-            # Reject tampered existing guards before changing the database journal mode.
-            self._verify_protection_triggers(connection, allow_missing=True)
-            connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = FULL")
+            # Reserve the writer before reading schema. This prevents a competing
+            # schema writer from changing the objects between preflight and WAL.
+            connection.execute("BEGIN IMMEDIATE")
+            locking_mode = connection.execute(
+                "PRAGMA locking_mode = EXCLUSIVE"
+            ).fetchone()[0]
+            if type(locking_mode) is not str or locking_mode.lower() != "exclusive":
+                raise LedgerIntegrityError(
+                    "ledger SQLite exclusive initialization lock unavailable"
+                )
+            self._preflight_existing_schema(connection)
+            self._verify_protection_triggers(connection, allow_missing=True)
+            journal_mode = connection.execute(
+                "PRAGMA journal_mode"
+            ).fetchone()[0]
+            if type(journal_mode) is not str:
+                raise LedgerIntegrityError("ledger SQLite journal mode is invalid")
+            if journal_mode.lower() == "wal":
+                # Keep the existing WAL write transaction open through bootstrap.
+                self._enable_wal(connection)
+            else:
+                # BEGIN IMMEDIATE holds only RESERVED in rollback-journal mode.
+                # A no-op user_version write forces EXCLUSIVE; exclusive locking
+                # mode retains that file lock across COMMIT and WAL conversion.
+                user_version = connection.execute(
+                    "PRAGMA user_version"
+                ).fetchone()[0]
+                connection.execute(f"PRAGMA user_version = {user_version}")
+                connection.commit()
+                self._enable_wal(connection)
+                connection.execute("BEGIN IMMEDIATE")
+
+            # Revalidate under the post-transition write transaction before DDL.
+            self._preflight_existing_schema(connection)
+            self._verify_protection_triggers(connection, allow_missing=True)
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS ledger_events (
@@ -217,6 +254,7 @@ class AppendOnlyLedger:
                 """
             )
             self._verify_protection_triggers(connection)
+            connection.commit()
 
     @staticmethod
     def _timestamp(value: datetime | None) -> str:
