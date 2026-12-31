@@ -636,6 +636,45 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertFalse(Path(f"{future_db}-wal").exists())
         self.assertFalse(Path(f"{future_db}-shm").exists())
 
+    def test_malformed_execution_metadata_schema_is_rejected_before_wal_mutation(self):
+        malformed_db = Path(self.temp.name) / "malformed-execution-metadata.sqlite3"
+        with closing(sqlite3.connect(malformed_db)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE execution_meta (singleton INTEGER, schema_version INTEGER NOT NULL)"
+            )
+            connection.executemany(
+                "INSERT INTO execution_meta(singleton, schema_version) VALUES (?, ?)",
+                [(1, 1), (2, 1)],
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
+            )
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "execution-ledger metadata schema is incomplete or invalid"
+        ):
+            ExecutionLedger(malformed_db)
+
+        with closing(sqlite3.connect(malformed_db)) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT singleton, schema_version FROM execution_meta ORDER BY rowid"
+                ).fetchall(),
+                [(1, 1), (2, 1)],
+            )
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"execution_meta"})
+        self.assertFalse(Path(f"{malformed_db}-wal").exists())
+        self.assertFalse(Path(f"{malformed_db}-shm").exists())
+
     def test_active_task_limit_is_persisted_and_cannot_drift_between_workers(self):
         with self.assertRaisesRegex(ExecutionClaimError, "already configured as 1"):
             ExecutionLedger(self.database, max_active_tasks=2)
