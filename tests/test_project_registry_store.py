@@ -875,6 +875,31 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             self.initial.registry,
         )
 
+    def test_operation_receipt_timestamps_require_canonical_rfc3339_utc(self):
+        valid = (
+            "2026-12-31T03:29:54Z",
+            "2026-12-31T03:29:54.1Z",
+            "2026-12-31T03:29:54.123456Z",
+        )
+        invalid = (
+            "2026-12-31 03:29:54Z",
+            "2026-12-31T03:29:54,123Z",
+            "20261231T032954Z",
+            "2026-12-31T03:29:54.1234567Z",
+            "2026-12-31T03:29:54+00:00",
+            "2026-02-30T03:29:54Z",
+        )
+        for timestamp in valid:
+            with self.subTest(timestamp=timestamp):
+                ProjectRegistryStore._validate_operation_commit_timestamp(timestamp)
+        for timestamp in invalid:
+            with self.subTest(timestamp=timestamp):
+                with self.assertRaisesRegex(
+                    RegistryStoreError,
+                    "operation receipt commit timestamp is malformed",
+                ):
+                    ProjectRegistryStore._validate_operation_commit_timestamp(timestamp)
+
     def test_trigger_cannot_corrupt_operation_receipt_timestamp_during_cas_commit(self):
         committed_snapshot = self.snapshot.read_bytes()
         with closing(sqlite3.connect(self.database)) as connection:
