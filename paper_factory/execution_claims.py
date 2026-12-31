@@ -212,8 +212,39 @@ class ExecutionLedger:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
-            # Set WAL before taking the writer lock. The transaction then
-            # serializes every schema/bootstrap step across first-time workers.
+            # Reject an incompatible existing ledger before changing the shared
+            # database journal mode. ProjectRegistryStore uses the same
+            # preflight-before-WAL rule for its independently versioned schema.
+            metadata_object = connection.execute(
+                "SELECT type FROM sqlite_master WHERE name = 'execution_meta'"
+            ).fetchone()
+            if metadata_object is not None:
+                if metadata_object["type"] != "table":
+                    raise ExecutionClaimError(
+                        "execution-ledger metadata object is not a table"
+                    )
+                metadata_columns = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(execution_meta)")
+                }
+                if metadata_columns != {"singleton", "schema_version"}:
+                    raise ExecutionClaimError(
+                        "execution-ledger metadata schema is incomplete or invalid"
+                    )
+                existing_meta = connection.execute(
+                    "SELECT schema_version FROM execution_meta WHERE singleton = 1"
+                ).fetchone()
+                if (
+                    existing_meta is not None
+                    and existing_meta["schema_version"] != self.SCHEMA_VERSION
+                ):
+                    raise ExecutionClaimError(
+                        "unsupported execution-ledger schema version: "
+                        f"{existing_meta['schema_version']}"
+                    )
+
+            # The transaction serializes every schema/bootstrap step across
+            # first-time workers; metadata is re-read under this writer lock.
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("BEGIN IMMEDIATE")
             # Keep this ledger's schema version separate from PRAGMA user_version,
