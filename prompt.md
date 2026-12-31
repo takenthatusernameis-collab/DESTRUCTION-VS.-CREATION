@@ -546,7 +546,7 @@ Validate timestamps, OHLCV invariants, contract metadata, precision, tick/lot si
 
 Reject stale, future-dated, inconsistent or unavailable inputs for decisions that depend on them. Never use information before it would have been observable at the decision timestamp. Do not treat a market's close time, estimated resolution date or displayed outcome price as proof that its resolution outcome was known or final at that timestamp.
 
-Use point-in-time universe membership and instrument lifecycle information where the hypothesis depends on historical eligibility. Today's surviving catalogue is not proof of the historical universe.
+Use point-in-time universe membership and instrument lifecycle information where the hypothesis depends on historical eligibility. Today's surviving catalogue is not proof of the historical universe. Do not silently filter historical observations using a market's current resolved flag: that conditions sample membership on future-known status and can create survivorship/selection bias. Require point-in-time resolution-availability evidence; if it is absent, fail closed rather than silently dropping resolved rows.
 
 ### Polymarket-specific data and instrument contract (mandatory)
 

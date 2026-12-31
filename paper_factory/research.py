@@ -290,22 +290,28 @@ def chronological_split(
     available at that cutoff. OOS rows must be observed inside [oos_start,
     oos_end] and available by the OOS horizon. Resolved rows are excluded from
     both partitions because current resolution status is not point-in-time
-    evidence and can leak terminal outcomes. Consumers must use available_at
-    as the decision time rather than backdating delayed observations.
+    evidence. Silently dropping them would make sample membership depend on
+    future-known status and introduce survivorship/selection bias. Without a
+    point-in-time resolution-availability timestamp, fail closed instead.
+    Consumers must use available_at as the decision time rather than backdating
+    delayed observations.
     """
     manifest = validate_manifest(manifest)
     rows = validate_observations(observations, dataset_as_of=manifest.oos_end)
+    if any(row.resolved for row in rows):
+        raise ResearchValidationError(
+            "resolved observations lack point-in-time resolution availability; "
+            "refusing survivorship-biased sample exclusion"
+        )
     embargo_start = manifest.decision_cutoff + manifest.embargo
     training = tuple(
         row for row in rows
-        if not row.resolved
-        and row.observed_at <= manifest.decision_cutoff
+        if row.observed_at <= manifest.decision_cutoff
         and row.available_at <= manifest.decision_cutoff
     )
     oos = tuple(
         row for row in rows
-        if not row.resolved
-        and row.observed_at >= manifest.oos_start
+        if row.observed_at >= manifest.oos_start
         and row.observed_at <= manifest.oos_end
         and row.observed_at >= embargo_start
     )

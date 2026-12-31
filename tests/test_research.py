@@ -189,15 +189,24 @@ class HistoricalResearchContractTests(unittest.TestCase):
         self.assertLess(max(x.observed_at for x in split.training),
                         min(x.observed_at for x in split.out_of_sample))
 
-    def test_chronological_split_excludes_resolved_rows_from_both_partitions(self):
+    def test_chronological_split_rejects_resolved_status_without_point_in_time_provenance(self):
+        # Silently filtering these rows would condition both samples on which
+        # markets happen to be unresolved in the current snapshot.
         rows = [
             obs(1), replace(obs(2), resolved=True), obs(3),
             obs(5), replace(obs(6), resolved=True), obs(8),
         ]
+        with self.assertRaisesRegex(
+            ResearchValidationError,
+            "resolved observations lack point-in-time resolution availability",
+        ):
+            chronological_split(rows, manifest())
+
+    def test_chronological_split_accepts_unresolved_point_in_time_rows(self):
+        rows = [obs(1), obs(2), obs(3), obs(5), obs(6), obs(8)]
         split = chronological_split(rows, manifest())
-        self.assertEqual([row.observed_at.day for row in split.training], [1, 3])
-        self.assertEqual([row.observed_at.day for row in split.out_of_sample], [5, 8])
-        self.assertTrue(all(not row.resolved for row in split.training + split.out_of_sample))
+        self.assertEqual([row.observed_at.day for row in split.training], [1, 2, 3])
+        self.assertEqual([row.observed_at.day for row in split.out_of_sample], [5, 6, 8])
 
     def test_research_split_rejects_resolved_rows_at_partition_boundary(self):
         with self.assertRaisesRegex(ResearchValidationError, "training must not contain resolved"):
