@@ -879,13 +879,22 @@ class BacktestResult:
                 "settlement resolution identity does not match result provenance ledger"
             )
         quote_provenance = {
-            (item.get("source"), item.get("source_hash"))
+            (
+                item.get("source"), item.get("source_hash"), item.get("market_id"),
+                item.get("token_id"), item.get("observed_at"), item.get("available_at"),
+                item.get("bid"), item.get("ask"), item.get("bid_size"), item.get("ask_size"),
+            )
             for item in provenance_snapshots
+            if item.get("record_type") == "execution_quote"
         }
         for fill in fill_snapshots:
             quote = fill.execution_quote
-            if quote is not None and (quote.source, quote.source_hash) not in quote_provenance:
-                raise BacktestError("fill executable quote is missing from result provenance")
+            if quote is not None and (
+                quote.source, quote.source_hash, quote.market_id, quote.token_id,
+                quote.observed_at.isoformat(), quote.available_at.isoformat(),
+                str(quote.bid), str(quote.ask), str(quote.bid_size), str(quote.ask_size),
+            ) not in quote_provenance:
+                raise BacktestError("fill executable quote is missing or differs from result provenance")
         object.__setattr__(self, "provenance", provenance_snapshots)
         object.__setattr__(self, "assumptions", assumptions_snapshot)
         object.__setattr__(self, "settlements", tuple(settlement_snapshots))
@@ -1526,14 +1535,21 @@ def run_backtest(
         else "mark_based_exploratory"
     )
     provenance = {
-        (row.source, row.source_hash, None)
+        ("observation", row.source, row.source_hash, None)
         for row in rows
     } | {
-        (quote.source, quote.source_hash, None)
+        (
+            "execution_quote", quote.source, quote.source_hash,
+            (
+                quote.market_id, quote.token_id, quote.observed_at.isoformat(),
+                quote.available_at.isoformat(), str(quote.bid), str(quote.ask),
+                str(quote.bid_size), str(quote.ask_size),
+            ),
+        )
         for quote in quote_rows
     } | {
         (
-            item.source, item.source_hash,
+            "resolution", item.source, item.source_hash,
             (
                 item.market_id, item.token_id, item.resolution_id,
                 item.resolved_at.isoformat(), item.available_at.isoformat(),
@@ -1571,22 +1587,32 @@ def run_backtest(
         execution_classification=classification,
         provenance=tuple(
             (
-                {"source": src, "source_hash": digest}
-                if resolution is None
-                else {
-                    "record_type": "resolution",
-                    "source": src,
-                    "source_hash": digest,
-                    "market_id": resolution[0],
-                    "token_id": resolution[1],
-                    "resolution_id": resolution[2],
-                    "resolved_at": resolution[3],
-                    "available_at": resolution[4],
-                    "payout_per_token": resolution[5],
-                }
+                (
+                    {"source": src, "source_hash": digest}
+                    if record_type == "observation"
+                    else {
+                        "record_type": record_type,
+                        "source": src,
+                        "source_hash": digest,
+                        **(
+                            {
+                                "market_id": evidence[0], "token_id": evidence[1],
+                                "observed_at": evidence[2], "available_at": evidence[3],
+                                "bid": evidence[4], "ask": evidence[5],
+                                "bid_size": evidence[6], "ask_size": evidence[7],
+                            }
+                            if record_type == "execution_quote"
+                            else {
+                                "market_id": evidence[0], "token_id": evidence[1],
+                                "resolution_id": evidence[2], "resolved_at": evidence[3],
+                                "available_at": evidence[4], "payout_per_token": evidence[5],
+                            }
+                        ),
+                    }
+                )
             )
-            for src, digest, resolution in sorted(
-                provenance, key=lambda item: (item[0], item[1], repr(item[2]))
+            for record_type, src, digest, evidence in sorted(
+                provenance, key=lambda item: (item[0], item[1], item[2], repr(item[3]))
             )
         ),
         assumptions={
