@@ -1065,6 +1065,46 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.get(replacement.execution_id)
 
+    def test_get_rejects_historical_heartbeat_request_hash_tampering(self):
+        execution = self.claim(
+            operation_id="get-historical-heartbeat-hash-claim", lease_seconds=10,
+        )
+        self.ledger.heartbeat(
+            execution.execution_id,
+            operation_id="get-historical-heartbeat-hash-first",
+            now_utc="2026-12-27T02:00:02Z",
+            lease_seconds=10,
+        )
+        self.ledger.heartbeat(
+            execution.execution_id,
+            operation_id="get-historical-heartbeat-hash-second",
+            now_utc="2026-12-27T02:00:04Z",
+            lease_seconds=10,
+        )
+
+        # Keep the historical event and result intact; corrupt only its
+        # immutable request hash. The latest transition still appears valid.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            connection.execute(
+                "UPDATE execution_operations SET request_hash=? WHERE operation_id=?",
+                ("0" * 64, "get-historical-heartbeat-hash-first"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        for read in (
+            lambda: self.ledger.get(execution.execution_id),
+            lambda: self.ledger.events(execution.execution_id),
+        ):
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "execution event request hash does not match its immutable operation receipt",
+            ):
+                read()
+
     def test_recovery_readers_reject_predecessor_request_hash_tampering(self):
         old = self.claim(
             operation_id="recovery-predecessor-hash-claim", lease_seconds=5,
