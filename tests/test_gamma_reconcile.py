@@ -2,6 +2,9 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
+
+from _gamma_streaming_test_helpers import NoFetchAllConnection
 from pathlib import Path
 
 from paper_factory.gamma_store import GammaDiscoveryStore
@@ -57,6 +60,28 @@ class GammaReconciliationTests(unittest.TestCase):
             VALUES (?, ?, 'v1', ?, ?, ?)""",
             (scan_id, market_id, condition, json.dumps(payload), "b" * 64),
         )
+
+    def test_reconciliation_streams_event_and_market_rows(self):
+        self.add_event(0, markets=["m1"])
+        self.add_market(0, events=["e1"])
+        self.db.commit()
+
+        real_connect = sqlite3.connect
+        def guarded_connect(*args, **kwargs):
+            return NoFetchAllConnection(
+                real_connect(*args, **kwargs),
+                guarded_tables=("gamma_events", "gamma_markets"),
+            )
+
+        with mock.patch(
+            "paper_factory.gamma_reconcile.sqlite3.connect",
+            side_effect=guarded_connect,
+        ):
+            result = reconcile_gamma_catalogue(self.path)
+
+        self.assertTrue(result.ingestion_complete)
+        self.assertEqual(result.events, 1)
+        self.assertEqual(result.markets, 1)
 
     def test_reconciles_cross_partition_links_and_duplicate_observations(self):
         self.add_event(0, markets=["m1"])

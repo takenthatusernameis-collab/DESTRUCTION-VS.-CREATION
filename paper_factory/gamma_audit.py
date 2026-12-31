@@ -127,66 +127,60 @@ def _audit_partition(
     ):
         errors.append("checkpoint identity does not match gamma_scans row")
 
+    page_count = int(db.execute(
+        "SELECT COUNT(*) FROM gamma_pages WHERE scan_id=?", (scan_id,)
+    ).fetchone()[0])
     pages = db.execute(
         """SELECT page_number, request_cursor, next_cursor, raw_json,
                   raw_sha256, receipt_json, retrieved_at
            FROM gamma_pages WHERE scan_id=? ORDER BY page_number""",
         (scan_id,),
-    ).fetchall()
-    result["pages"] = len(pages)
-    if not pages:
+    )
+    result["pages"] = page_count
+    if page_count == 0:
         errors.append("partition has no persisted source pages")
 
+    reason_rows = db.execute(
+        """SELECT reason, COUNT(*) AS count
+           FROM gamma_rejected_records
+           WHERE scan_id=? AND typeof(reason)='text'
+           GROUP BY reason ORDER BY count DESC, reason""",
+        (scan_id,),
+    )
+    result["rejection_reason_counts"] = [
+        {"reason": row["reason"], "count": int(row["count"])}
+        for row in reason_rows
+    ]
+    valid_reason_rows = sum(item["count"] for item in result["rejection_reason_counts"])
+    sample_rows = db.execute(
+        """SELECT page_number, item_index, raw_json, reason
+           FROM gamma_rejected_records
+           WHERE scan_id=? AND typeof(reason)='text'
+           ORDER BY page_number, item_index LIMIT 5""",
+        (scan_id,),
+    )
+    result["rejection_samples"] = [
+        {
+            "page_number": row["page_number"] if type(row["page_number"]) is int else None,
+            "item_index": row["item_index"] if type(row["item_index"]) is int else None,
+            "reason": row["reason"],
+            "raw_sha256": _sha256_text(row["raw_json"]) if type(row["raw_json"]) is str else None,
+        }
+        for row in sample_rows
+    ]
+    result["rejection_samples_omitted"] = max(
+        0, valid_reason_rows - len(result["rejection_samples"])
+    )
+
+    # Keep one ordered rejection row pending; only one page's rejected items
+    # are materialized while that page is checked against its raw JSON.
     rejected_rows = db.execute(
         """SELECT page_number, item_index, raw_json, reason
            FROM gamma_rejected_records WHERE scan_id=?
            ORDER BY page_number, item_index""",
         (scan_id,),
-    ).fetchall()
-    reason_counts: dict[str, int] = defaultdict(int)
-    rejection_samples: list[dict[str, Any]] = []
-    valid_reason_rows = 0
-    for rejected in rejected_rows:
-        reason = rejected["reason"]
-        raw_json = rejected["raw_json"]
-        if type(reason) is str:
-            reason_counts[reason] += 1
-            valid_reason_rows += 1
-            if len(rejection_samples) < 5:
-                rejection_samples.append({
-                    "page_number": rejected["page_number"] if type(rejected["page_number"]) is int else None,
-                    "item_index": rejected["item_index"] if type(rejected["item_index"]) is int else None,
-                    "reason": reason,
-                    "raw_sha256": _sha256_text(raw_json) if type(raw_json) is str else None,
-                })
-    result["rejection_reason_counts"] = [
-        {"reason": reason, "count": count}
-        for reason, count in sorted(reason_counts.items(), key=lambda item: (-item[1], item[0]))
-    ]
-    result["rejection_samples"] = rejection_samples
-    result["rejection_samples_omitted"] = max(0, valid_reason_rows - len(rejection_samples))
-
-    rejected_by_page: dict[int, list[sqlite3.Row]] = defaultdict(list)
-    for rejected in rejected_rows:
-        rejected_page = rejected["page_number"]
-        if type(rejected_page) is not int or rejected_page < 1:
-            errors.append(
-                "gamma_rejected_records page_number must be a positive exact integer"
-            )
-            continue
-        rejected_index = rejected["item_index"]
-        if type(rejected_index) is not int or rejected_index < 0:
-            errors.append(
-                "gamma_rejected_records item_index must be a nonnegative exact integer"
-            )
-            continue
-        if type(rejected["raw_json"]) is not str:
-            errors.append("gamma_rejected_records raw_json must be exact text")
-            continue
-        if type(rejected["reason"]) is not str:
-            errors.append("gamma_rejected_records reason must be exact text")
-            continue
-        rejected_by_page[rejected_page].append(rejected)
+    )
+    pending_rejected = next(iter(rejected_rows), None)
 
     seen: dict[str, str] = {}
     page_hashes: list[str] = []
@@ -200,8 +194,8 @@ def _audit_partition(
     attempt_history_seen = False
     previous_request_limit: int | None = None
 
-    expected_event_rows: dict[str, tuple[str, str]] = {}
-    expected_market_rows: dict[str, tuple[str, str, str | None, str]] = {}
+    # Only IDs and hashes are retained for accepted source identities. Raw
+    # payloads are streamed and discarded rather than kept in Python maps.
     expected_tokens: set[tuple[str, str, str, str, str | None]] = set()
 
     for expected_page_number, page in enumerate(pages, start=1):
@@ -291,28 +285,46 @@ def _audit_partition(
 
             seen[record_id] = record_hash
             page_unique += 1
-            if isinstance(record, EventIdentity):
-                expected_event_rows[record_id] = (record.raw_json, record_hash)
-            else:
-                expected_market_rows[record_id] = (
-                    record.protocol_version, record.raw_json,
-                    record.condition_id, record_hash,
-                )
+            if isinstance(record, MarketIdentity):
                 for token in record.outcome_tokens:
                     expected_tokens.add((
                         record_id, token.outcome, token.identifier_kind,
                         token.identifier_value, token.token_id,
                     ))
 
-        persisted_rejected = rejected_by_page.pop(page_number, [])
         persisted_by_index: dict[int, tuple[str, str]] = {}
-        for item in persisted_rejected:
-            # Scalar types were checked before rows entered rejected_by_page.
-            # Preserve those exact SQLite values; do not normalize evidence here.
-            item_index = item["item_index"]
-            if item_index in persisted_by_index:
+        while pending_rejected is not None:
+            rejected_page = pending_rejected["page_number"]
+            if type(rejected_page) is not int or rejected_page < 1:
+                errors.append(
+                    "gamma_rejected_records page_number must be a positive exact integer"
+                )
+                pending_rejected = next(iter(rejected_rows), None)
+                continue
+            if rejected_page < page_number:
+                errors.append("rejected records reference pages absent from gamma_pages")
+                pending_rejected = next(iter(rejected_rows), None)
+                continue
+            if rejected_page > page_number:
+                break
+
+            item_index = pending_rejected["item_index"]
+            raw_item = pending_rejected["raw_json"]
+            reason = pending_rejected["reason"]
+            if type(item_index) is not int or item_index < 0:
+                errors.append(
+                    "gamma_rejected_records item_index must be a nonnegative exact integer"
+                )
+            elif type(raw_item) is not str:
+                errors.append("gamma_rejected_records raw_json must be exact text")
+            elif type(reason) is not str:
+                errors.append("gamma_rejected_records reason must be exact text")
+            elif item_index in persisted_by_index:
                 errors.append(f"page {page_number} has duplicate rejected item index {item_index}")
-            persisted_by_index[item_index] = (item["raw_json"], item["reason"])
+            else:
+                persisted_by_index[item_index] = (raw_item, reason)
+            pending_rejected = next(iter(rejected_rows), None)
+
         if persisted_by_index != expected_rejected:
             errors.append(f"page {page_number} rejected-record rows do not match raw response validation")
 
@@ -424,37 +436,34 @@ def _audit_partition(
 
         request_cursor = next_cursor
 
-    if rejected_by_page:
-        errors.append("rejected records reference pages absent from gamma_pages")
-    if checkpoint.compact_storage:
-        # Independent audit reconstruction: schema-v4 stores only scalar heads;
-        # raw pages and typed identity rows above are re-parsed independently.
-        checkpoint = GammaCheckpoint(
-            collection=checkpoint.collection,
-            protocol_version=checkpoint.protocol_version,
-            closed=checkpoint.closed,
-            page_size=checkpoint.page_size,
-            after_cursor=checkpoint.after_cursor,
-            pages_completed=checkpoint.pages_completed,
-            records_seen=checkpoint.records_seen,
-            duplicate_records=checkpoint.duplicate_records,
-            seen_fingerprints=tuple(seen.items()),
-            page_hashes=tuple(page_hashes),
-            cursor_history=tuple(sorted(cursor_history)),
-            complete=checkpoint.complete,
-            rejected_records=checkpoint.rejected_records,
-            effective_page_size=checkpoint.effective_page_size,
-        )
-    if len(pages) != checkpoint.pages_completed:
+    while pending_rejected is not None:
+        rejected_page = pending_rejected["page_number"]
+        if type(rejected_page) is not int or rejected_page < 1:
+            errors.append(
+                "gamma_rejected_records page_number must be a positive exact integer"
+            )
+        else:
+            errors.append("rejected records reference pages absent from gamma_pages")
+        pending_rejected = next(iter(rejected_rows), None)
+    if page_count != checkpoint.pages_completed:
         errors.append("gamma_pages count differs from checkpoint pages_completed")
-    if tuple(page_hashes) != checkpoint.page_hashes:
-        errors.append("ordered raw page hashes differ from checkpoint")
+    if checkpoint.compact_storage:
+        # Compact schema-v4 heads intentionally externalize page hashes, cursor
+        # history and identity fingerprints into normalized SQLite ledgers.
+        if checkpoint.seen_fingerprints or checkpoint.page_hashes or checkpoint.cursor_history:
+            errors.append("compact checkpoint unexpectedly contains inline history arrays")
+    else:
+        if tuple(page_hashes) != checkpoint.page_hashes:
+            errors.append("ordered raw page hashes differ from checkpoint")
+        if tuple(sorted(cursor_history)) != checkpoint.cursor_history:
+            errors.append("page cursor chain differs from checkpoint cursor_history")
+        if len(checkpoint.seen_fingerprints) != len(seen) or any(
+            seen.get(record_id) != record_hash
+            for record_id, record_hash in checkpoint.seen_fingerprints
+        ):
+            errors.append("recomputed record ID/SHA-256 fingerprints differ from checkpoint")
     if request_cursor != checkpoint.after_cursor:
         errors.append("final page cursor differs from checkpoint after_cursor")
-    if tuple(sorted(cursor_history)) != checkpoint.cursor_history:
-        errors.append("page cursor chain differs from checkpoint cursor_history")
-    if tuple(seen.items()) != checkpoint.seen_fingerprints:
-        errors.append("recomputed record ID/SHA-256 fingerprints differ from checkpoint")
     if request_limits:
         if request_limits[-1] != checkpoint.effective_page_size:
             errors.append("final page request_limit differs from checkpoint effective_page_size")
@@ -474,70 +483,100 @@ def _audit_partition(
         errors.append("partition contains rejected records and is not acceptable")
 
     if collection == "events":
+        observed_count = 0
+        identity_rows_match = True
         rows = db.execute(
-            "SELECT event_id, raw_json, raw_sha256 FROM gamma_events WHERE scan_id=?",
+            """SELECT event_id, raw_json, raw_sha256 FROM gamma_events
+               WHERE scan_id=? ORDER BY event_id""",
             (scan_id,),
-        ).fetchall()
-        observed: dict[str, tuple[str, str]] = {}
+        )
         for row in rows:
+            observed_count += 1
             event_id = str(row["event_id"])
             raw_json = str(row["raw_json"])
             digest = _sha256_text(raw_json)
             if digest != row["raw_sha256"]:
                 errors.append(f"event {event_id} stored raw SHA-256 mismatch")
+                identity_rows_match = False
+            if seen.get(event_id) != digest:
+                identity_rows_match = False
             try:
                 payload = json.loads(raw_json)
                 if _canonical_json(payload) != raw_json or payload.get("id") != event_id:
                     errors.append(f"event {event_id} stored raw record identity/canonical form mismatch")
+                    identity_rows_match = False
             except (TypeError, ValueError, json.JSONDecodeError):
                 errors.append(f"event {event_id} stored raw JSON is invalid")
-            observed[event_id] = (raw_json, digest)
-        if observed != expected_event_rows:
+                identity_rows_match = False
+        if observed_count != len(seen):
+            identity_rows_match = False
+        if not identity_rows_match:
             errors.append("persisted event identity rows differ from accepted raw page records")
-        result["unique_events"] = len(observed)
+        result["unique_events"] = observed_count
     else:
+        observed_market_count = 0
+        identity_rows_match = True
         rows = db.execute(
             """SELECT market_id, protocol_version, condition_id, raw_json, raw_sha256
-               FROM gamma_markets WHERE scan_id=?""",
+               FROM gamma_markets WHERE scan_id=? ORDER BY market_id""",
             (scan_id,),
-        ).fetchall()
-        observed_markets: dict[str, tuple[str, str, str | None, str]] = {}
+        )
         for row in rows:
+            observed_market_count += 1
             market_id = str(row["market_id"])
             raw_json = str(row["raw_json"])
             digest = _sha256_text(raw_json)
             if digest != row["raw_sha256"]:
                 errors.append(f"market {market_id} stored raw SHA-256 mismatch")
+                identity_rows_match = False
+            if seen.get(market_id) != digest:
+                identity_rows_match = False
             try:
-                parsed = MarketIdentity.from_payload(json.loads(raw_json), requested_version=version)
-                if parsed.raw_json != raw_json or parsed.market_id != market_id:
-                    errors.append(f"market {market_id} stored raw identity/canonical form mismatch")
-                observed_markets[market_id] = (
-                    str(row["protocol_version"]), raw_json,
-                    row["condition_id"], digest,
+                parsed = MarketIdentity.from_payload(
+                    json.loads(raw_json), requested_version=version
                 )
+                if (
+                    parsed.raw_json != raw_json
+                    or parsed.market_id != market_id
+                    or row["protocol_version"] != parsed.protocol_version
+                    or row["condition_id"] != parsed.condition_id
+                ):
+                    errors.append(f"market {market_id} stored raw identity/canonical form mismatch")
+                    identity_rows_match = False
             except (GammaDiscoveryError, TypeError, ValueError, json.JSONDecodeError) as exc:
                 errors.append(f"market {market_id} stored record invalid: {exc}")
-        if observed_markets != expected_market_rows:
+                identity_rows_match = False
+        if observed_market_count != len(seen):
+            identity_rows_match = False
+        if not identity_rows_match:
             errors.append("persisted market identity rows differ from accepted raw page records")
 
+        observed_token_count = 0
+        token_rows_match = True
         token_rows = db.execute(
             """SELECT market_id, outcome, identifier_kind, identifier_value, token_id
-               FROM gamma_tokens WHERE scan_id=?""",
+               FROM gamma_tokens WHERE scan_id=?
+               ORDER BY market_id, outcome""",
             (scan_id,),
-        ).fetchall()
-        observed_tokens = {
-            (
+        )
+        remaining_expected_tokens = set(expected_tokens)
+        for row in token_rows:
+            observed_token_count += 1
+            token = (
                 str(row["market_id"]), str(row["outcome"]),
                 str(row["identifier_kind"]), str(row["identifier_value"]),
                 row["token_id"],
             )
-            for row in token_rows
-        }
-        if observed_tokens != expected_tokens:
+            if token not in remaining_expected_tokens:
+                token_rows_match = False
+            else:
+                remaining_expected_tokens.remove(token)
+        if remaining_expected_tokens:
+            token_rows_match = False
+        if not token_rows_match:
             errors.append("persisted typed outcome-token rows differ from market records")
-        result["unique_markets"] = len(observed_markets)
-        result["unique_tokens"] = len(observed_tokens)
+        result["unique_markets"] = observed_market_count
+        result["unique_tokens"] = observed_token_count
 
     result["records_seen"] = checkpoint.records_seen
     result["duplicate_records"] = checkpoint.duplicate_records

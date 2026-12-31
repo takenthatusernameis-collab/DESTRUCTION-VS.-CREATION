@@ -7,7 +7,8 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from paper_factory.gamma_audit import audit_gamma_database
+from paper_factory.gamma_audit import _audit_partition, audit_gamma_database
+from _gamma_streaming_test_helpers import NoFetchAllConnection
 from paper_factory.gamma_scan import run_gamma_catalogue
 from paper_factory.gamma_snapshot import create_verified_snapshot
 from paper_factory.gamma_store import GammaDiscoveryStore
@@ -128,6 +129,26 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(result["reconciliation"]["markets"], 1)
             self.assertEqual(result["integrity_check"], ["ok"])
             self.assertEqual(result["foreign_key_violations"], [])
+
+    def test_partition_audit_streams_large_sqlite_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            del manifest  # Partition-level verification deliberately tests row streaming.
+            uri = snapshot.resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as connection:
+                connection.row_factory = sqlite3.Row
+                scan = connection.execute(
+                    """SELECT scan_id, collection, protocol_version, closed,
+                              page_size, checkpoint_json
+                       FROM gamma_scans
+                       WHERE collection='events' AND protocol_version='v1' AND closed=0"""
+                ).fetchone()
+                guarded = NoFetchAllConnection(connection)
+                partition = _audit_partition(guarded, scan)
+
+            self.assertTrue(partition["complete"], partition["errors"])
+            self.assertEqual(partition["pages"], 1)
+            self.assertEqual(partition["unique_events"], 1)
 
     def test_rejection_reason_diagnostics_are_reported_without_raw_payload(self):
         responses_override = {
