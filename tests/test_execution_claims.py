@@ -196,19 +196,78 @@ class ExecutionLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ExecutionClaimError, "must be a JSON array"
         ):
-            ExecutionLedger._record_from_receipt(json.dumps(payload))
+            ExecutionLedger._record_from_receipt(json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ))
 
         payload["evidence_refs_json"] = "[]"
         payload["lease_expires_at_utc"] = T0
         with self.assertRaisesRegex(
             ExecutionClaimError, "timestamps are inconsistent"
         ):
-            ExecutionLedger._record_from_receipt(json.dumps(payload))
+            ExecutionLedger._record_from_receipt(json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ))
+
+        valid_payload = {
+            "execution_id": "execution-1",
+            "project_id": PROJECT_ID,
+            "owner_role": "research",
+            "status": "ACTIVE",
+            "started_at_utc": T0,
+            "lease_expires_at_utc": "2026-12-27T02:00:10Z",
+            "last_heartbeat_at_utc": T0,
+            "completed_at_utc": None,
+            "recovered_from_execution_id": None,
+            "evidence_refs_json": "[]",
+        }
+        canonical = json.dumps(
+            valid_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        )
+        duplicate_key_payload = canonical.replace(
+            '"status":"ACTIVE"', '"status":"FAILED","status":"ACTIVE"', 1
+        )
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "duplicate JSON keys"
+        ):
+            ExecutionLedger._record_from_receipt(duplicate_key_payload)
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "not canonical JSON"
+        ):
+            ExecutionLedger._record_from_receipt(" " + canonical)
 
         with self.assertRaisesRegex(
             ExecutionClaimError, "must be a JSON object"
         ):
             ExecutionLedger._record_from_receipt("[]")
+
+    def test_operation_receipt_replay_rejects_mismatched_execution_identity(self):
+        claimed = self.claim()
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id = ?",
+                ("claim-1",),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["execution_id"] = "different-valid-looking-execution"
+            corrupted = json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+            connection.execute(
+                "UPDATE execution_operations SET result_json = ? WHERE operation_id = ?",
+                (corrupted, "claim-1"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "execution identity mismatch"
+        ):
+            self.claim()
+        self.assertEqual(self.ledger.get(claimed.execution_id).status, "ACTIVE")
 
     def test_operation_receipts_are_immutable(self):
         claimed = self.claim()
