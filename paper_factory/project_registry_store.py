@@ -313,8 +313,9 @@ class ProjectRegistryStore:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
-            # Acquire EXCLUSIVE before any schema read. Concurrent first-time
-            # initializers must not hold shared preflight locks while upgrading.
+            # Reserve the writer before reading schema. This serializes
+            # concurrent initializers without shared-lock upgrade deadlocks.
+            connection.execute("BEGIN IMMEDIATE")
             locking_mode = connection.execute(
                 "PRAGMA locking_mode = EXCLUSIVE"
             ).fetchone()[0]
@@ -322,15 +323,18 @@ class ProjectRegistryStore:
                 raise RegistryStoreError(
                     "registry exclusive initialization lock unavailable"
                 )
-            connection.execute("BEGIN EXCLUSIVE")
             # Validate the owned schema and trigger inventory while the
-            # exclusive transaction excludes competing schema writers.
+            # writer reservation excludes competing schema writers.
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, self.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
             self._validate_existing_schema(connection, version)
             self._validate_registry_trigger_inventory(connection)
-            # Retain the exclusive file lock across COMMIT and WAL conversion.
+            # BEGIN IMMEDIATE holds only a RESERVED lock. Rewriting the exact
+            # user_version value forces EXCLUSIVE locking without changing the
+            # registry's schema version, retaining writer exclusion across
+            # COMMIT and the WAL journal transition.
+            connection.execute(f"PRAGMA user_version = {version}")
             connection.commit()
             self._enable_wal(connection)
             connection.execute("BEGIN IMMEDIATE")
