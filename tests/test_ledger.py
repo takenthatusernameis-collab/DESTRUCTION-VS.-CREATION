@@ -322,11 +322,11 @@ class LedgerTests(unittest.TestCase):
                 ('{"price":"999.00"}', first.event_id),
             )
 
-        with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
+        with self.assertRaisesRegex(LedgerIntegrityError, "append-only protection triggers are missing"):
             self.ledger.events()
         # Filtering must not let corruption in another account's row escape
         # validation of the shared, global hash chain.
-        with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
+        with self.assertRaisesRegex(LedgerIntegrityError, "append-only protection triggers are missing"):
             self.ledger.events(account_id="paper-2")
 
     def test_rejects_noop_replacement_of_update_guard(self):
