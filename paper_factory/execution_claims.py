@@ -770,10 +770,29 @@ class ExecutionLedger:
         return result_record
 
     def _validated_current_record(
-        self, connection: sqlite3.Connection, row: sqlite3.Row
+        self, connection: sqlite3.Connection, row: sqlite3.Row, *,
+        validate_recovery_ancestry: bool = True,
     ) -> ExecutionRecord:
         """Bind the mutable execution projection to its immutable event/receipt tail."""
         record = self._record(row)
+        if validate_recovery_ancestry:
+            visited = {record.execution_id}
+            predecessor_id = record.recovered_from_execution_id
+            while predecessor_id is not None:
+                if predecessor_id in visited:
+                    raise ExecutionClaimError("execution recovery ancestry contains a cycle")
+                visited.add(predecessor_id)
+                predecessor_row = connection.execute(
+                    "SELECT * FROM executions WHERE execution_id = ?", (predecessor_id,)
+                ).fetchone()
+                if predecessor_row is None:
+                    raise ExecutionClaimError("execution recovery predecessor is missing")
+                predecessor_record = self._validated_current_record(
+                    connection, predecessor_row, validate_recovery_ancestry=False
+                )
+                if predecessor_record.status != self.EXPIRED:
+                    raise ExecutionClaimError("execution recovery predecessor is not expired")
+                predecessor_id = predecessor_record.recovered_from_execution_id
         latest = connection.execute(
             "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
             "FROM execution_events WHERE execution_id = ? ORDER BY sequence DESC LIMIT 1",
