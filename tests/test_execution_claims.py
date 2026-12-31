@@ -190,6 +190,88 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.get(claimed.execution_id)
 
+    def test_get_rejects_coordinated_projection_and_receipt_recovery_lease_tampering(self):
+        claimed = self.claim(lease_seconds=5)
+        recovered = self.ledger.recover(
+            claimed.execution_id,
+            operation_id="recover-1",
+            owner_role="recovery",
+            now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30,
+            reason="Resume after the prior lease expired.",
+        )
+        self.assertEqual(recovered.lease_expires_at_utc, "2026-12-27T02:00:35Z")
+
+        # A coordinated change to the mutable projection and receipt must not
+        # override the lease duration recorded by the immutable RECOVERED event.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id=?",
+                ("recover-1",),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["lease_expires_at_utc"] = "2026-12-27T02:05:00Z"
+            corrupted = json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+            connection.execute(
+                "UPDATE execution_operations SET result_json=? WHERE operation_id=?",
+                (corrupted, "recover-1"),
+            )
+            connection.execute(
+                "UPDATE executions SET lease_expires_at_utc=? WHERE execution_id=?",
+                ("2026-12-27T02:05:00Z", recovered.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "execution recovery lease expiry does not match its immutable event",
+        ):
+            self.ledger.get(recovered.execution_id)
+
+    def test_get_fails_closed_for_legacy_recovery_event_without_lease_evidence(self):
+        claimed = self.claim(lease_seconds=5)
+        recovered = self.ledger.recover(
+            claimed.execution_id,
+            operation_id="recover-legacy",
+            owner_role="recovery",
+            now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30,
+            reason="Resume after the prior lease expired.",
+        )
+
+        # A pre-fix RECOVERED event has no immutable lease duration. Its
+        # projection/receipt cannot establish the expiry independently.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            legacy_payload = json.dumps(
+                {
+                    "reason": "Legacy recovery event without lease evidence.",
+                    "recovered_from": claimed.execution_id,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            )
+            connection.execute(
+                "UPDATE execution_events SET payload_json=? WHERE execution_id=?",
+                (legacy_payload, recovered.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "execution event payload fields are invalid"
+        ):
+            self.ledger.get(recovered.execution_id)
+
     def test_transition_rejects_projection_tampering_before_appending_event(self):
         claimed = self.claim()
         connection = sqlite3.connect(self.database)
