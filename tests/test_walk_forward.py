@@ -513,6 +513,34 @@ class WalkForwardTests(unittest.TestCase):
             protocol(max_quote_age=hostile_age)
 
 
+    def test_protocol_rejects_hostile_decimal_subclasses_before_overrides(self):
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise AssertionError("caller-controlled is_finite must never execute")
+
+            def __lt__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+            def __le__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+            def __gt__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+            def __ge__(self, other):
+                raise AssertionError("caller-controlled comparison must never execute")
+
+        cases = (
+            ("initial_cash", HostileDecimal("100"), "positive exact Decimal"),
+            ("fee_rate", HostileDecimal("0.01"), "exact Decimal in [0, 1)"),
+            ("slippage_rate", HostileDecimal("0.02"), "exact Decimal in [0, 1)"),
+        )
+        for field, hostile_value, message in cases:
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(WalkForwardError, message):
+                    protocol(**{field: hostile_value})
+
+
     def test_protocol_rejects_non_fold_entries(self):
         with self.assertRaisesRegex(WalkForwardError, "only WalkForwardFold"):
             protocol(folds=[object()])
