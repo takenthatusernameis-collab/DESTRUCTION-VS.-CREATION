@@ -162,6 +162,24 @@ class ExecutionLedgerTests(unittest.TestCase):
         }
         ExecutionRecord(**completed)
 
+    def test_persisted_row_normalizes_invalid_identifiers_to_domain_error(self):
+        row = {
+            "execution_id": "execution-1",
+            "project_id": PROJECT_ID,
+            "owner_role": "",
+            "status": "ACTIVE",
+            "started_at_utc": T0,
+            "lease_expires_at_utc": "2026-12-27T02:00:10Z",
+            "last_heartbeat_at_utc": T0,
+            "completed_at_utc": None,
+            "recovered_from_execution_id": None,
+            "evidence_refs_json": "[]",
+        }
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "execution record identifiers are invalid"
+        ):
+            ExecutionLedger._record(row)
+
     def test_receipt_reconstruction_rejects_non_array_evidence_and_bad_state(self):
         payload = {
             "execution_id": "execution-1",
