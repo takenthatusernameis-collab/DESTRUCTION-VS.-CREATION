@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import sqlite3
+import tracemalloc
 from contextlib import closing
 import tempfile
 import unittest
@@ -14,6 +15,9 @@ from paper_factory.gamma_snapshot import (
     create_verified_snapshot,
     restore_verified_snapshot,
 )
+
+
+tracemalloc.start(5)
 
 
 class GammaSnapshotTests(unittest.TestCase):
