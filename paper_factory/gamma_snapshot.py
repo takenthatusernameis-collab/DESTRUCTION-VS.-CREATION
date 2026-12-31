@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -140,7 +141,7 @@ def _create_in_place_snapshot_after_disk_full(
     try:
         # The scanner has exited before this CLI is invoked. Open the source
         # read/write only to checkpoint committed WAL frames and remove sidecars.
-        with sqlite3.connect(str(source_path), timeout=30) as source_rw:
+        with closing(sqlite3.connect(str(source_path), timeout=30)) as source_rw, source_rw:
             source_rw.execute("PRAGMA busy_timeout = 30000")
             journal_mode = str(
                 source_rw.execute("PRAGMA journal_mode").fetchone()[0]
