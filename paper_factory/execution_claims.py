@@ -288,6 +288,50 @@ class ExecutionLedger:
                 f"execution-ledger protection index is invalid: {name}"
             )
 
+    @staticmethod
+    def _preflight_event_lookup_indexes(connection: sqlite3.Connection) -> None:
+        """Reject replaced lookup indexes that would restore unbounded history scans."""
+        expected = {
+            "execution_events_by_execution_sequence": (
+                "execution_events",
+                "CREATE INDEX execution_events_by_execution_sequence "
+                "ON execution_events(execution_id, sequence)",
+            ),
+            "execution_events_by_execution_type_sequence": (
+                "execution_events",
+                "CREATE INDEX execution_events_by_execution_type_sequence "
+                "ON execution_events(execution_id, event_type, sequence)",
+            ),
+            "execution_events_by_execution_operation_type": (
+                "execution_events",
+                "CREATE INDEX execution_events_by_execution_operation_type "
+                "ON execution_events(execution_id, operation_id, event_type)",
+            ),
+        }
+        for name, (table_name, definition) in expected.items():
+            rows = connection.execute(
+                "SELECT tbl_name, sql FROM sqlite_master "
+                "WHERE type = 'index' AND name = ? COLLATE NOCASE",
+                (name,),
+            ).fetchall()
+            if len(rows) > 1:
+                raise ExecutionClaimError(
+                    f"execution-ledger lookup index is ambiguous: {name}"
+                )
+            if not rows:
+                # Missing indexes are recreated by the normal bootstrap below.
+                continue
+            row = rows[0]
+            actual_sql = " ".join((row["sql"] or "").split()).casefold()
+            expected_sql = " ".join(definition.split()).casefold()
+            if (
+                row["tbl_name"].casefold() != table_name.casefold()
+                or actual_sql != expected_sql
+            ):
+                raise ExecutionClaimError(
+                    f"execution-ledger lookup index is invalid: {name}"
+                )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
@@ -355,6 +399,7 @@ class ExecutionLedger:
             # would otherwise preserve a same-name trigger whose body was replaced.
             self._preflight_protection_triggers(connection)
             self._preflight_active_execution_index(connection)
+            self._preflight_event_lookup_indexes(connection)
 
             # The transaction serializes every schema/bootstrap step across
             # first-time workers; metadata is re-read under this writer lock.

@@ -1907,5 +1907,50 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "create index one_active_execution_per_project on executions(project_id)",
                 )
 
+    def test_initialize_rejects_replaced_event_lookup_indexes_before_wal(self):
+        index_names = (
+            "execution_events_by_execution_sequence",
+            "execution_events_by_execution_type_sequence",
+            "execution_events_by_execution_operation_type",
+        )
+        for index_name in index_names:
+            with self.subTest(index=index_name), tempfile.TemporaryDirectory() as tmp:
+                database = Path(tmp) / "execution.sqlite3"
+                ExecutionLedger(database)
+                with closing(sqlite3.connect(database)) as connection, connection:
+                    connection.execute("PRAGMA journal_mode = DELETE")
+                    connection.execute(f"DROP INDEX {index_name}")
+                    connection.execute(
+                        f"CREATE INDEX {index_name} ON execution_events(sequence)"
+                    )
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+
+                with self.assertRaisesRegex(
+                    ExecutionClaimError,
+                    f"lookup index is invalid: {index_name}",
+                ):
+                    ExecutionLedger(database)
+
+                # Rejection must preserve the shared DB journal mode and the
+                # malformed same-name index; bootstrap must not silently repair it.
+                with closing(sqlite3.connect(database)) as connection:
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+                    stored_sql = connection.execute(
+                        "SELECT sql FROM sqlite_master "
+                        "WHERE type='index' AND name=? COLLATE NOCASE",
+                        (index_name,),
+                    ).fetchone()[0]
+                    self.assertEqual(
+                        " ".join(stored_sql.split()).casefold(),
+                        f"create index {index_name} on execution_events(sequence)",
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()
