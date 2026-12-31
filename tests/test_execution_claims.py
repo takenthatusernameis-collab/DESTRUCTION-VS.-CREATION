@@ -25,6 +25,35 @@ PROJECT_ID = next(p["project_id"] for p in REGISTRY["projects"] if p["status"] =
 T0 = "2026-12-27T02:00:00Z"
 
 
+class HostileInt(int):
+    """Integer subclass whose comparisons must never run during validation."""
+
+    def __lt__(self, other):
+        raise AssertionError("hostile integer comparison executed")
+
+    def __le__(self, other):
+        raise AssertionError("hostile integer comparison executed")
+
+    def __ge__(self, other):
+        raise AssertionError("hostile integer comparison executed")
+
+    def __gt__(self, other):
+        raise AssertionError("hostile integer comparison executed")
+
+
+class HostileFloat(float):
+    """Float subclass whose conversion/comparisons must never run during validation."""
+
+    def __float__(self):
+        raise AssertionError("hostile float conversion executed")
+
+    def __le__(self, other):
+        raise AssertionError("hostile float comparison executed")
+
+    def __gt__(self, other):
+        raise AssertionError("hostile float comparison executed")
+
+
 class ExecutionLedgerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -394,6 +423,22 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertTrue(all(not thread.is_alive() for thread in threads))
         self.assertEqual(sorted(item[0] for item in outcomes), ["conflict", "success"])
         self.assertEqual(len({item[1] for item in outcomes if item[0] == "success"}), 1)
+
+    def test_constructor_rejects_hostile_numeric_subclasses_before_numeric_operations(self):
+        with self.assertRaisesRegex(ValueError, "timeout_seconds must be a finite positive number"):
+            ExecutionLedger(
+                self.database.parent / "hostile-timeout.sqlite3",
+                timeout_seconds=HostileFloat(30.0),
+            )
+        with self.assertRaisesRegex(ValueError, "max_active_tasks must be a positive integer"):
+            ExecutionLedger(
+                self.database.parent / "hostile-limit.sqlite3",
+                max_active_tasks=HostileInt(1),
+            )
+
+    def test_lease_validation_rejects_hostile_integer_subclass_before_comparison(self):
+        with self.assertRaisesRegex(ValueError, "lease_seconds must be an integer"):
+            self.claim(operation_id="hostile-lease", lease_seconds=HostileInt(10))
 
     def test_invalid_lease_values_are_rejected(self):
         for value in (True, 0, -1, 86401, 1.5):
