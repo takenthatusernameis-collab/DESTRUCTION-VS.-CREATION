@@ -969,6 +969,10 @@ def run_backtest(
     visible_timeline = (
         set(rows_by_available_at)
         | set(resolutions_by_available_at)
+        | {
+            item.resolved_at for item in resolution_rows
+            if item.available_at <= manifest.oos_end
+        }
         | {manifest.oos_end}
     )
     timeline = sorted(
@@ -1033,7 +1037,8 @@ def run_backtest(
             unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
                              "side": "buy" if delta > _ZERO else "sell",
                              "reason": (
-                                 "market_resolved" if token_id in resolution_known
+                                 "market_resolved"
+                                 if resolution_by_token[token_id].available_at <= manifest.oos_end
                                  else "execution_unavailable"
                              )})
             return
