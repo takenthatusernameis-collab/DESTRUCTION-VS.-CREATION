@@ -143,6 +143,31 @@ class WalkForwardTests(unittest.TestCase):
                         **supplied,
                     )
 
+    def test_fold_rejects_hostile_timezone_without_invoking_callbacks(self):
+        calls = []
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, value):
+                calls.append("utcoffset")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+            def dst(self, value):
+                calls.append("dst")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+        hostile = datetime(2026, 1, 1, tzinfo=HostileTimezone())
+        for field in ("training_cutoff", "oos_start", "oos_end"):
+            with self.subTest(field=field):
+                values = {
+                    "training_cutoff": dt(1), "oos_start": dt(2), "oos_end": dt(3),
+                }
+                values[field] = hostile
+                with self.assertRaisesRegex(
+                    WalkForwardError, f"{field} must be timezone-aware with a trusted timezone"
+                ):
+                    WalkForwardFold("fold-1", **values)
+        self.assertEqual(calls, [])
+
     def test_protocol_rejects_hostile_fold_subclasses_before_attribute_access(self):
         class HostileFold(WalkForwardFold):
             armed = False
