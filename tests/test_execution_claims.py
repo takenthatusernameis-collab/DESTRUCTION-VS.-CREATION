@@ -499,7 +499,7 @@ class ExecutionLedgerTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "owner_role must be"):
             self.claim(operation_id="hostile-owner", owner_role=hostile)
-        with self.assertRaisesRegex(ValueError, "now_utc must be a UTC timestamp"):
+        with self.assertRaisesRegex(ValueError, "RFC3339 UTC timestamp"):
             self.ledger.claim(
                 REGISTRY, expected_registry_version=self.version, project_id=PROJECT_ID,
                 operation_id="hostile-time", owner_role="research", now_utc=hostile,
