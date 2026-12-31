@@ -973,6 +973,14 @@ def run_backtest(
         )
         if timestamp <= manifest.oos_end
     )
+    # Quotes are consumed in availability order; keep the latest eligible
+    # observation per token so each fill does not rescan the entire quote set.
+    quotes_by_available_at = tuple(sorted(
+        quote_rows,
+        key=lambda q: (q.available_at, q.token_id, q.observed_at, q.source_hash),
+    ))
+    quote_cursor = 0
+    latest_quote_by_token: dict[str, ExecutionQuote] = {}
     latest: dict[str, HistoricalObservation] = {}
     visible_history_by_token: dict[str, list[HistoricalObservation]] = {}
     visible_history_count = 0
@@ -998,14 +1006,10 @@ def run_backtest(
     any_fill = False
 
     def best_quote(token_id: str, timestamp: datetime) -> ExecutionQuote | None:
-        eligible = [
-            q for q in quote_rows
-            if q.token_id == token_id
-            and q.available_at <= timestamp
-            and q.observed_at <= timestamp
-            and timestamp - q.observed_at <= config.max_quote_age
-        ]
-        return eligible[-1] if eligible else None
+        quote = latest_quote_by_token.get(token_id)
+        if quote is None or timestamp - quote.observed_at > config.max_quote_age:
+            return None
+        return quote
 
     def execute(token_id: str, target: Decimal, timestamp: datetime,
                 observation: HistoricalObservation) -> None:
@@ -1097,6 +1101,20 @@ def run_backtest(
         ))
 
     for timestamp in timeline:
+        # Advance only quotes that have become public by this decision time.
+        while (quote_cursor < len(quotes_by_available_at)
+               and quotes_by_available_at[quote_cursor].available_at <= timestamp):
+            candidate = quotes_by_available_at[quote_cursor]
+            previous_quote = latest_quote_by_token.get(candidate.token_id)
+            if previous_quote is None or (
+                candidate.observed_at, candidate.available_at, candidate.source_hash
+            ) > (
+                previous_quote.observed_at, previous_quote.available_at,
+                previous_quote.source_hash
+            ):
+                latest_quote_by_token[candidate.token_id] = candidate
+            quote_cursor += 1
+
         # Enforce the actual terminal time for execution, but do not reveal
         # resolution status to the strategy until the record is available.
         trading_locked.update(
