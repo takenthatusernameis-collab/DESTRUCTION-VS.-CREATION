@@ -117,11 +117,34 @@ jobs:
         run: |
           if [ -n "$STARTED_AT_NS" ]; then
             EVENT=complete
-            if [ "$OUTCOME" != "success" ]; then EVENT=failure; fi
+            if [ ! -s runtime/polymarket-gamma-snapshot.sqlite ] || [ ! -s runtime/polymarket-gamma-snapshot-manifest.json ]; then
+              EVENT=failure
+              OUTCOME=missing_snapshot_or_manifest
+            elif [ "$OUTCOME" != "success" ]; then
+              EVENT=failure
+            fi
             PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase cache_save --event "$EVENT" --started-at-ns "$STARTED_AT_NS" --outcome "$OUTCOME"
           else
             echo "Cache-save telemetry start timestamp unavailable; action outcome=$OUTCOME"
           fi
+
+      - name: Select durable SQLite artifact inputs
+        id: artifact_paths
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "paths<<EOF"
+            echo "runtime/polymarket-gamma-snapshot.sqlite"
+            echo "runtime/polymarket-gamma-snapshot-manifest.json"
+            echo "runtime/polymarket-gamma-report.json"
+            echo "runtime/polymarket-gamma-progress.json"
+            echo "runtime/polymarket-gamma-phase-telemetry.jsonl"
+            if [ ! -s runtime/polymarket-gamma-snapshot.sqlite ] || [ ! -s runtime/polymarket-gamma-snapshot-manifest.json ]; then
+              echo "runtime/polymarket-gamma.sqlite*"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Start artifact-upload telemetry
         id: artifact_upload_timer
@@ -138,12 +161,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            runtime/polymarket-gamma-snapshot.sqlite
-            runtime/polymarket-gamma-snapshot-manifest.json
-            runtime/polymarket-gamma-report.json
-            runtime/polymarket-gamma-progress.json
-            runtime/polymarket-gamma-phase-telemetry.jsonl
+          path: ${{ steps.artifact_paths.outputs.paths }}
           if-no-files-found: warn
           retention-days: 30
 
@@ -185,6 +203,22 @@ jobs:
         with:
           name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
           path: runtime/audit-input
+
+      - name: Recover standalone snapshot from preserved source database when needed
+        if: always()
+        shell: bash
+        run: |
+          if [ -s runtime/audit-input/polymarket-gamma-snapshot.sqlite ] && [ -s runtime/audit-input/polymarket-gamma-snapshot-manifest.json ]; then
+            echo "Primary artifact contains a standalone snapshot and manifest."
+          elif [ -s runtime/audit-input/polymarket-gamma.sqlite ]; then
+            PYTHONPATH=. python -m paper_factory.gamma_snapshot \
+              --database runtime/audit-input/polymarket-gamma.sqlite \
+              --snapshot runtime/audit-input/polymarket-gamma-snapshot.sqlite \
+              --manifest runtime/audit-input/polymarket-gamma-snapshot-manifest.json
+          else
+            echo "Primary artifact contains neither a standalone snapshot/manifest nor a source SQLite fallback."
+            exit 2
+          fi
 
       - name: Independently audit standalone Gamma snapshot
         if: always()

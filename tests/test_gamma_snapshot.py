@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 import tempfile
 import unittest
@@ -63,6 +65,124 @@ class GammaSnapshotTests(unittest.TestCase):
                 "manifest_publication",
             ])
             self.assertTrue(all(item["elapsed_ms"] >= 0 for item in phase_events if "elapsed_ms" in item))
+
+    def test_disk_full_backup_uses_in_place_hard_link_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+                db.executemany(
+                    "INSERT INTO sample VALUES (?)",
+                    [(f"payload-{index}-" + "x" * 2048,) for index in range(20)],
+                )
+
+            telemetry = root / "phases.jsonl"
+            with mock.patch(
+                "paper_factory.gamma_snapshot._backup_database",
+                side_effect=sqlite3.OperationalError("database or disk is full"),
+            ):
+                result = create_verified_snapshot(source, snapshot, manifest, telemetry)
+
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertTrue(result["snapshot"]["standalone"])
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
+            self.assertEqual(verified["sqlite"]["foreign_key_violations"], [])
+            self.assertEqual(os.stat(source).st_ino, os.stat(snapshot).st_ino)
+            self.assertFalse(Path(str(snapshot) + "-wal").exists())
+            self.assertFalse(Path(str(snapshot) + "-shm").exists())
+            with closing(sqlite3.connect(snapshot)) as copied:
+                self.assertEqual(
+                    copied.execute("SELECT COUNT(*) FROM sample").fetchone()[0],
+                    20,
+                )
+            events = [
+                json.loads(line)
+                for line in telemetry.read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertTrue(any(
+                item["phase"] == "snapshot_in_place_fallback"
+                and item["event"] == "complete"
+                for item in events
+            ))
+            self.assertEqual(
+                json.loads(manifest.read_text(encoding="utf-8"))["verification"][
+                    "snapshot_created_by_hard_link"
+                ],
+                True,
+            )
+
+    def test_non_disk_full_backup_error_does_not_mutate_source_or_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value INTEGER NOT NULL)")
+                db.execute("INSERT INTO sample VALUES (7)")
+            original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+
+            with mock.patch(
+                "paper_factory.gamma_snapshot._backup_database",
+                side_effect=sqlite3.OperationalError("simulated backup I/O failure"),
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "snapshot/export failed"):
+                    create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertEqual(
+                hashlib.sha256(source.read_bytes()).hexdigest(),
+                original_hash,
+            )
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+            with closing(sqlite3.connect(source)) as db:
+                self.assertEqual(
+                    db.execute("SELECT value FROM sample").fetchone()[0],
+                    7,
+                )
+
+    def test_disk_full_fallback_checkpoints_orphaned_wal_before_hard_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            # Simulate the scanner process being terminated after a committed
+            # WAL transaction: the OS closes its handles without SQLite's
+            # normal last-connection checkpoint/sidecar cleanup.
+            script = (
+                "import os, sqlite3, sys; "
+                "db = sqlite3.connect(sys.argv[1]); "
+                "db.execute('PRAGMA journal_mode=WAL'); "
+                "db.execute('CREATE TABLE sample (value TEXT NOT NULL)'); "
+                "db.execute(\"INSERT INTO sample VALUES ('committed-in-wal')\"); "
+                "db.commit(); os._exit(0)"
+            )
+            subprocess.run([sys.executable, "-c", script, str(source)], check=True)
+            self.assertTrue(Path(str(source) + "-wal").exists())
+            self.assertTrue(Path(str(source) + "-shm").exists())
+
+            with mock.patch(
+                "paper_factory.gamma_snapshot._backup_database",
+                side_effect=sqlite3.OperationalError("database or disk is full"),
+            ):
+                result = create_verified_snapshot(source, snapshot, manifest)
+
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertTrue(result["verification"]["snapshot_created_by_hard_link"])
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
+            self.assertEqual(verified["sqlite"]["foreign_key_violations"], [])
+            self.assertEqual(os.stat(source).st_ino, os.stat(snapshot).st_ino)
+            self.assertFalse(Path(str(source) + "-wal").exists())
+            self.assertFalse(Path(str(source) + "-shm").exists())
+            with closing(sqlite3.connect(snapshot)) as copied:
+                self.assertEqual(
+                    copied.execute("SELECT value FROM sample").fetchall(),
+                    [("committed-in-wal",)],
+                )
 
     def test_missing_source_fails_without_publishing_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:

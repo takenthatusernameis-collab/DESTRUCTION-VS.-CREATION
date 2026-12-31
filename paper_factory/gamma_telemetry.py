@@ -12,6 +12,7 @@ from typing import Any
 _ALLOWED_PHASES = {
     "snapshot_preflight",
     "snapshot_backup",
+    "snapshot_in_place_fallback",
     "snapshot_integrity_check",
     "source_component_hashing",
     "snapshot_hashing",

@@ -124,6 +124,128 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(result["integrity_check"], ["ok"])
             self.assertEqual(result["foreign_key_violations"], [])
 
+    def test_non_boolean_closed_partition_value_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            with closing(sqlite3.connect(snapshot)) as db, db:
+                # Simulate a legacy/corrupted schema without the writer-side CHECK.
+                db.execute("PRAGMA writable_schema=ON")
+                db.execute(
+                    """UPDATE sqlite_master
+                       SET sql=replace(sql, 'closed INTEGER NOT NULL CHECK(closed IN (0,1))',
+                                          'closed INTEGER NOT NULL')
+                       WHERE type='table' AND name='gamma_scans'"""
+                )
+                db.execute("PRAGMA writable_schema=OFF")
+                version = db.execute("PRAGMA schema_version").fetchone()[0]
+                db.execute(f"PRAGMA schema_version={int(version) + 1}")
+
+            # Reopen so SQLite reparses the altered schema before injecting the row.
+            with closing(sqlite3.connect(snapshot)) as db, db:
+                db.execute(
+                    "UPDATE gamma_scans SET closed=2 WHERE scan_id=?",
+                    ("events:v1:closed=1:limit=100",),
+                )
+
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any(
+                "closed must be the integer 0 or 1" in error
+                for partition in result["partitions"]
+                for error in partition["errors"]
+            ))
+
+    def test_non_integral_partition_page_size_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            with closing(sqlite3.connect(snapshot)) as db, db:
+                # SQLite INTEGER affinity permits a REAL value when CHECKs allow it.
+                db.execute(
+                    "UPDATE gamma_scans SET page_size=100.5 WHERE scan_id=?",
+                    ("events:v1:closed=0:limit=100",),
+                )
+
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any(
+                "page_size must be a positive exact integer" in error
+                for partition in result["partitions"]
+                for error in partition["errors"]
+            ))
+
+    def test_persisted_page_number_must_be_an_exact_integer(self):
+        def mutate(db):
+            db.execute(
+                "UPDATE gamma_pages SET page_number=1.5 WHERE scan_id=?",
+                ("events:v1:closed=0:limit=100",),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any(
+                "gamma_pages page_number must be a positive exact integer" in error
+                for partition in result["partitions"]
+                for error in partition["errors"]
+            ))
+
+    def test_persisted_rejected_record_page_number_must_be_an_exact_integer(self):
+        def mutate(db):
+            scan_id = "events:v1:closed=0:limit=100"
+            # Keep the composite foreign key valid while injecting a REAL
+            # coordinate into both sides of the page/rejection relationship.
+            db.execute(
+                "UPDATE gamma_pages SET page_number=1.5 WHERE scan_id=? AND page_number=1",
+                (scan_id,),
+            )
+            db.execute(
+                "INSERT INTO gamma_rejected_records "
+                "(scan_id, page_number, item_index, raw_json, reason) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (scan_id, 1.5, 0, "{}", "corrupt fixture row"),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any(
+                "gamma_rejected_records page_number must be a positive exact integer" in error
+                for partition in result["partitions"]
+                for error in partition["errors"]
+            ), result["errors"])
+
+    def test_persisted_rejected_record_scalars_are_not_coerced(self):
+        cases = [
+            ("item_index", 0.5, "gamma_rejected_records item_index"),
+            ("raw_json", sqlite3.Binary(b"{}"), "gamma_rejected_records raw_json"),
+            ("reason", sqlite3.Binary(b"invalid"), "gamma_rejected_records reason"),
+        ]
+        for field, value, expected_error in cases:
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                def mutate(db):
+                    columns = {
+                        "page_number": 1,
+                        "item_index": 0,
+                        "raw_json": "{}",
+                        "reason": "corrupt fixture row",
+                    }
+                    columns[field] = value
+                    db.execute(
+                        "INSERT INTO gamma_rejected_records "
+                        "(scan_id, page_number, item_index, raw_json, reason) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        ("events:v1:closed=0:limit=100", columns["page_number"],
+                         columns["item_index"], columns["raw_json"], columns["reason"]),
+                    )
+                snapshot, manifest = make_snapshot(Path(tmp), mutate)
+                result = audit_gamma_database(snapshot, manifest_path=manifest)
+                self.assertFalse(result["accepted"])
+                self.assertTrue(any(
+                    expected_error in error
+                    for partition in result["partitions"]
+                    for error in partition["errors"]
+                ), result["errors"])
+
     def test_page_hash_tampering_is_rejected_even_when_reconciliation_looks_complete(self):
         def mutate(db):
             db.execute(
