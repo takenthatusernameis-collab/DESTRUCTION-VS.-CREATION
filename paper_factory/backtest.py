@@ -105,6 +105,63 @@ class Resolution:
 
 
 @dataclass(frozen=True, slots=True)
+class BacktestSettlement:
+    """Immutable resolution and FIFO-cost evidence for one settled token."""
+
+    market_id: str
+    token_id: str
+    resolved_at: datetime
+    available_at: datetime
+    settled_at: datetime
+    payout_per_token: Decimal
+    quantity: Decimal
+    cost_basis: Decimal
+    resolution_id: str
+    source: str
+    source_hash: str
+
+    def __post_init__(self) -> None:
+        for name in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
+            value = getattr(self, name)
+            if type(value) is not str or not value.strip():
+                raise BacktestError(f"{name} must be a non-empty string")
+        for name in ("resolved_at", "available_at", "settled_at"):
+            _aware(getattr(self, name), name)
+        if self.available_at < self.resolved_at:
+            raise BacktestError("settlement available_at cannot precede resolved_at")
+        if self.settled_at != self.available_at:
+            raise BacktestError("settlement must be recorded when its evidence becomes available")
+        _decimal(self.quantity, "settlement quantity", minimum=_ZERO)
+        _decimal(self.payout_per_token, "settlement payout_per_token", minimum=_ZERO, maximum=_ONE)
+        if self.payout_per_token not in {_ZERO, _ONE}:
+            raise BacktestError("settlement payout must be exactly zero or one")
+        _decimal(self.cost_basis, "settlement cost_basis", minimum=_ZERO, maximum=self.quantity)
+
+    @property
+    def settlement_cash(self) -> Decimal:
+        return self.quantity * self.payout_per_token
+
+    @property
+    def realized_pnl(self) -> Decimal:
+        return self.settlement_cash - self.cost_basis
+
+    def as_dict(self) -> dict:
+        return {
+            "market_id": self.market_id,
+            "token_id": self.token_id,
+            "resolved_at": self.resolved_at.isoformat(),
+            "available_at": self.available_at.isoformat(),
+            "settled_at": self.settled_at.isoformat(),
+            "payout_per_token": str(self.payout_per_token),
+            "quantity": str(self.quantity),
+            "cost_basis": str(self.cost_basis),
+            "resolution_id": self.resolution_id,
+            "source": self.source,
+            "source_hash": self.source_hash,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class BacktestConfig:
     initial_cash: Decimal
     fee_rate: Decimal
@@ -333,6 +390,29 @@ class BacktestResult:
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
             ))
         object.__setattr__(self, "fills", tuple(fill_snapshots))
+        try:
+            supplied_settlements = tuple(self.settlements)
+        except TypeError as exc:
+            raise BacktestError("settlements must be an iterable of BacktestSettlement values") from exc
+        settlement_snapshots = []
+        for settlement in supplied_settlements:
+            if type(settlement) is not BacktestSettlement:
+                raise BacktestError("settlements must contain only BacktestSettlement values")
+            settlement_snapshots.append(BacktestSettlement(
+                market_id=settlement.market_id,
+                token_id=settlement.token_id,
+                resolved_at=settlement.resolved_at,
+                available_at=settlement.available_at,
+                settled_at=settlement.settled_at,
+                payout_per_token=settlement.payout_per_token,
+                quantity=settlement.quantity,
+                cost_basis=settlement.cost_basis,
+                resolution_id=settlement.resolution_id,
+                source=settlement.source,
+                source_hash=settlement.source_hash,
+            ))
+        settlement_snapshots.sort(key=lambda item: (item.settled_at, item.token_id))
+        object.__setattr__(self, "settlements", tuple(settlement_snapshots))
         curve_timestamps = {point[0] for point in curve}
         if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
             raise BacktestError("fill timestamps must be represented in equity_curve")
@@ -353,12 +433,79 @@ class BacktestResult:
                 )
             fill_events.add(event_key)
 
-        # Reconstruct the engine's FIFO lot accounting at the immutable result
-        # boundary. Aggregate cash/inventory identities alone can accept a
-        # fabricated sell before acquisition or a forged realized-P&L value.
-        fifo_lots: dict[str, list[list[Decimal]]] = {}
+        unresolved_inventory = freeze_decimal_mapping(
+            self.unresolved_inventory, "unresolved_inventory"
+        )
+        settled_inventory = freeze_decimal_mapping(
+            self.settled_inventory, "settled_inventory"
+        )
+        token_markets: dict[str, str] = {}
         for fill in fill_snapshots:
-            token_lots = fifo_lots.setdefault(fill.token_id, [])
+            previous_market = token_markets.setdefault(fill.token_id, fill.market_id)
+            if previous_market != fill.market_id:
+                raise BacktestError(
+                    "fill token_id is reused across different markets"
+                )
+
+        settlement_by_token: dict[str, BacktestSettlement] = {}
+        for settlement in settlement_snapshots:
+            if settlement.token_id in settlement_by_token:
+                raise BacktestError("duplicate token settlement evidence")
+            previous_market = token_markets.get(settlement.token_id)
+            if previous_market is not None and previous_market != settlement.market_id:
+                raise BacktestError("settlement token identity conflicts with fills")
+            if settlement.settled_at not in curve_timestamps:
+                raise BacktestError("settlement timestamps must be represented in equity_curve")
+            settlement_by_token[settlement.token_id] = settlement
+
+        # Replay fills and settlement evidence together. Resolution locks take
+        # effect at resolved_at, while cash/inventory settlement occurs only
+        # when the resolution becomes available. This preserves the engine's
+        # no-lookahead boundary and makes FIFO cost basis independently auditable.
+        ledger_events = []
+        for settlement in settlement_snapshots:
+            ledger_events.append((settlement.resolved_at, 0, settlement.token_id, "lock", settlement))
+            ledger_events.append((settlement.settled_at, 1, settlement.token_id, "settle", settlement))
+        for fill in fill_snapshots:
+            ledger_events.append((fill.timestamp, 2, fill.token_id, "fill", fill))
+
+        fifo_lots: dict[str, list[list[Decimal]]] = {}
+        locked_tokens: set[str] = set()
+        settled_tokens: set[str] = set()
+        evidenced_settled_inventory: dict[str, Decimal] = {}
+        settlement_cash_from_evidence = _ZERO
+        settlement_realized_from_evidence = _ZERO
+
+        for _, _, token_id, event_type, record in sorted(
+            ledger_events, key=lambda event: (event[0], event[1], event[2])
+        ):
+            if event_type == "lock":
+                locked_tokens.add(token_id)
+                continue
+            if event_type == "settle":
+                if token_id in settled_tokens:
+                    raise BacktestError("duplicate token settlement evidence")
+                token_lots = fifo_lots.get(token_id, [])
+                expected_quantity = sum((quantity for quantity, _ in token_lots), _ZERO)
+                expected_cost_basis = sum(
+                    (quantity * price for quantity, price in token_lots), _ZERO
+                )
+                if record.quantity != expected_quantity:
+                    raise BacktestError("settlement quantity does not match FIFO inventory")
+                if record.cost_basis != expected_cost_basis:
+                    raise BacktestError("settlement cost_basis does not match FIFO inventory")
+                if expected_quantity > _ZERO:
+                    evidenced_settled_inventory[token_id] = expected_quantity
+                settlement_cash_from_evidence += record.settlement_cash
+                settlement_realized_from_evidence += record.realized_pnl
+                fifo_lots[token_id] = []
+                settled_tokens.add(token_id)
+                continue
+
+            fill = record
+            if token_id in locked_tokens or token_id in settled_tokens:
+                raise BacktestError("fill occurs at or after the token resolution time")
+            token_lots = fifo_lots.setdefault(token_id, [])
             if fill.side == "buy":
                 token_lots.append([fill.quantity, fill.price])
                 continue
@@ -376,7 +523,26 @@ class BacktestResult:
                 raise BacktestError("sell fill exceeds prior FIFO inventory")
             if fill.realized_pnl != realized_from_lots:
                 raise BacktestError("fill realized_pnl does not match FIFO lot accounting")
-            fifo_lots[fill.token_id] = remaining_lots
+            fifo_lots[token_id] = remaining_lots
+
+        if self.settlement_cash != settlement_cash_from_evidence:
+            raise BacktestError("result settlement_cash does not match settlement evidence")
+        if self.settlement_realized_pnl != settlement_realized_from_evidence:
+            raise BacktestError("result settlement_realized_pnl does not match settlement evidence")
+
+        def positive_entries(values: Mapping[str, Decimal]) -> dict[str, Decimal]:
+            return {key: value for key, value in values.items() if value > _ZERO}
+
+        expected_unresolved = {
+            token_id: sum((quantity for quantity, _ in token_lots), _ZERO)
+            for token_id, token_lots in fifo_lots.items()
+            if sum((quantity for quantity, _ in token_lots), _ZERO) > _ZERO
+        }
+        if positive_entries(unresolved_inventory) != expected_unresolved:
+            raise BacktestError("result unresolved and settled inventory do not reconcile to fill quantities or FIFO lots")
+        if positive_entries(settled_inventory) != evidenced_settled_inventory:
+            raise BacktestError("result settled inventory does not reconcile to settlement evidence; unresolved and settled inventory do not reconcile to fill quantities")
+
         if sum((fill.fee for fill in fill_snapshots), _ZERO) != self.total_fees:
             raise BacktestError("result total_fees does not match fills")
         if sum((fill.slippage_cost for fill in fill_snapshots), _ZERO) != self.total_slippage_cost:
@@ -386,14 +552,14 @@ class BacktestResult:
         if self.ending_cash != (
             self.initial_cash
             + sum((fill.notional if fill.side == "sell" else -fill.notional
-                   for fill in self.fills), _ZERO)
+                   for fill in fill_snapshots), _ZERO)
             - self.total_fees
-            + self.settlement_cash
+            + settlement_cash_from_evidence
         ):
             raise BacktestError("result ending_cash does not reconcile to fills and settlements")
         if self.realized_pnl != (
-            sum((fill.realized_pnl for fill in self.fills), _ZERO)
-            + self.settlement_realized_pnl
+            sum((fill.realized_pnl for fill in fill_snapshots), _ZERO)
+            + settlement_realized_from_evidence
         ):
             raise BacktestError("result realized_pnl does not reconcile to fills and settlements")
 
@@ -403,51 +569,51 @@ class BacktestResult:
         )
         if reconciliation_difference != _ZERO:
             raise BacktestError("result summary accounting does not reconcile")
-        unresolved_inventory = freeze_decimal_mapping(
-            self.unresolved_inventory, "unresolved_inventory"
-        )
-        settled_inventory = freeze_decimal_mapping(
-            self.settled_inventory, "settled_inventory"
-        )
-        token_markets: dict[str, str] = {}
-        for fill in fill_snapshots:
-            previous_market = token_markets.setdefault(fill.token_id, fill.market_id)
-            if previous_market != fill.market_id:
-                raise BacktestError(
-                    "fill token_id is reused across different markets"
-                )
-
-        fill_net_quantity: dict[str, Decimal] = {}
-        for fill in fill_snapshots:
-            signed_quantity = fill.quantity if fill.side == "buy" else -fill.quantity
-            fill_net_quantity[fill.token_id] = (
-                fill_net_quantity.get(fill.token_id, _ZERO) + signed_quantity
-            )
-        inventory_tokens = (
-            set(fill_net_quantity) | set(unresolved_inventory) | set(settled_inventory)
-        )
-        for token_id in inventory_tokens:
-            ledger_quantity = fill_net_quantity.get(token_id, _ZERO)
-            reported_quantity = (
-                unresolved_inventory.get(token_id, _ZERO)
-                + settled_inventory.get(token_id, _ZERO)
-            )
-            if ledger_quantity != reported_quantity:
-                raise BacktestError(
-                    "result unresolved and settled inventory do not reconcile to fill quantities"
-                )
-
         object.__setattr__(self, "equity_curve", curve)
         object.__setattr__(self, "unresolved_inventory", unresolved_inventory)
         object.__setattr__(self, "settled_inventory", settled_inventory)
         object.__setattr__(self, "unfilled_orders", tuple(
             freeze_string_mapping(item, "unfilled_orders") for item in self.unfilled_orders
         ))
-        object.__setattr__(self, "provenance", tuple(
+        provenance_snapshots = tuple(
             freeze_string_mapping(item, "provenance") for item in self.provenance
-        ))
+        )
+        provenance_pairs = {
+            (item.get("source"), item.get("source_hash"))
+            for item in provenance_snapshots
+        }
+        if any(
+            (settlement.source, settlement.source_hash) not in provenance_pairs
+            for settlement in settlement_snapshots
+        ):
+            raise BacktestError(
+                "settlement provenance does not match result provenance ledger"
+            )
+        resolution_provenance = {
+            (
+                item.get("source"), item.get("source_hash"), item.get("market_id"),
+                item.get("token_id"), item.get("resolution_id"), item.get("resolved_at"),
+                item.get("available_at"), item.get("payout_per_token"),
+            )
+            for item in provenance_snapshots
+            if item.get("record_type") == "resolution"
+        }
+        if any(
+            (
+                settlement.source, settlement.source_hash, settlement.market_id,
+                settlement.token_id, settlement.resolution_id,
+                settlement.resolved_at.isoformat(), settlement.available_at.isoformat(),
+                str(settlement.payout_per_token),
+            ) not in resolution_provenance
+            for settlement in settlement_snapshots
+        ):
+            raise BacktestError(
+                "settlement resolution identity does not match result provenance ledger"
+            )
+        object.__setattr__(self, "provenance", provenance_snapshots)
         object.__setattr__(self, "assumptions",
                            freeze_string_mapping(self.assumptions, "assumptions"))
+        object.__setattr__(self, "settlements", tuple(settlement_snapshots))
 
     experiment_id: str
     strategy_version: str
@@ -475,10 +641,11 @@ class BacktestResult:
     execution_classification: str
     provenance: tuple[Mapping[str, str], ...]
     assumptions: Mapping[str, str]
+    settlements: tuple[BacktestSettlement, ...] = ()
 
     def as_dict(self) -> dict:
         return {
-            "schema_version": 2,
+            "schema_version": 3,
             "experiment_id": self.experiment_id,
             "strategy_version": self.strategy_version,
             "dataset_id": self.dataset_id,
@@ -504,6 +671,7 @@ class BacktestResult:
             "settled_inventory": {k: str(v) for k, v in sorted(self.settled_inventory.items())},
             "settlement_cash": str(self.settlement_cash),
             "settlement_realized_pnl": str(self.settlement_realized_pnl),
+            "settlements": [item.as_dict() for item in self.settlements],
             "unfilled_orders": [dict(item) for item in self.unfilled_orders],
             "execution_classification": self.execution_classification,
             "provenance": [dict(item) for item in self.provenance],
@@ -672,6 +840,7 @@ def run_backtest(
     curve: list[tuple[datetime, Decimal]] = []
     unfilled: list[Mapping[str, str]] = []
     settled: dict[str, Decimal] = {}
+    settlement_records: list[BacktestSettlement] = []
     settlement_cash_total = _ZERO
     settlement_realized_total = _ZERO
     resolution_known: set[str] = set()
@@ -789,17 +958,31 @@ def run_backtest(
         for item in (r for r in resolution_rows if r.available_at == timestamp):
             resolution_known.add(item.token_id)
             quantity = positions.get(item.token_id, _ZERO)
+            settlement_lots = lots.get(item.token_id, [])
+            settlement_cost_basis = sum(
+                (lot_quantity * lot_price for lot_quantity, lot_price in settlement_lots),
+                _ZERO,
+            )
+            settlement_cash = quantity * item.payout_per_token
+            settlement_pnl = settlement_cash - settlement_cost_basis
+            cash += settlement_cash
+            settlement_cash_total += settlement_cash
+            realized_total += settlement_pnl
+            settlement_realized_total += settlement_pnl
+            settlement_records.append(BacktestSettlement(
+                market_id=item.market_id,
+                token_id=item.token_id,
+                resolved_at=item.resolved_at,
+                available_at=item.available_at,
+                settled_at=timestamp,
+                payout_per_token=item.payout_per_token,
+                quantity=quantity,
+                cost_basis=settlement_cost_basis,
+                resolution_id=item.resolution_id,
+                source=item.source,
+                source_hash=item.source_hash,
+            ))
             if quantity > _ZERO:
-                settlement_cash = quantity * item.payout_per_token
-                cash += settlement_cash
-                settlement_cash_total += settlement_cash
-                settlement_pnl = sum(
-                    (lot_quantity * (item.payout_per_token - lot_price)
-                     for lot_quantity, lot_price in lots.get(item.token_id, [])),
-                    _ZERO,
-                )
-                realized_total += settlement_pnl
-                settlement_realized_total += settlement_pnl
                 lots[item.token_id] = []
                 settled[item.token_id] = settled.get(item.token_id, _ZERO) + quantity
                 positions[item.token_id] = _ZERO
@@ -910,13 +1093,20 @@ def run_backtest(
         else "mark_based_exploratory"
     )
     provenance = {
-        (row.source, row.source_hash)
+        (row.source, row.source_hash, None)
         for row in rows
     } | {
-        (quote.source, quote.source_hash)
+        (quote.source, quote.source_hash, None)
         for quote in quote_rows
     } | {
-        (item.source, item.source_hash)
+        (
+            item.source, item.source_hash,
+            (
+                item.market_id, item.token_id, item.resolution_id,
+                item.resolved_at.isoformat(), item.available_at.isoformat(),
+                str(item.payout_per_token),
+            ),
+        )
         for item in resolution_rows
     }
     return BacktestResult(
@@ -942,11 +1132,28 @@ def run_backtest(
         settled_inventory=dict(sorted(settled.items())),
         settlement_cash=settlement_cash_total,
         settlement_realized_pnl=settlement_realized_total,
+        settlements=tuple(settlement_records),
         unfilled_orders=tuple(unfilled),
         execution_classification=classification,
         provenance=tuple(
-            {"source": src, "source_hash": digest}
-            for src, digest in sorted(provenance)
+            (
+                {"source": src, "source_hash": digest}
+                if resolution is None
+                else {
+                    "record_type": "resolution",
+                    "source": src,
+                    "source_hash": digest,
+                    "market_id": resolution[0],
+                    "token_id": resolution[1],
+                    "resolution_id": resolution[2],
+                    "resolved_at": resolution[3],
+                    "available_at": resolution[4],
+                    "payout_per_token": resolution[5],
+                }
+            )
+            for src, digest, resolution in sorted(
+                provenance, key=lambda item: (item[0], item[1], repr(item[2]))
+            )
         ),
         assumptions={
             "initial_cash": str(config.initial_cash),

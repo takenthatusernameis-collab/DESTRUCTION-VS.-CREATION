@@ -15,7 +15,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-from .backtest import BacktestConfig, BacktestError, BacktestFill, BacktestResult, ExecutionQuote, Resolution, run_backtest
+from .backtest import BacktestConfig, BacktestError, BacktestFill, BacktestResult, BacktestSettlement, ExecutionQuote, Resolution, run_backtest
 from .research import (
     MAX_RESEARCH_OBSERVATIONS, ExperimentManifest, HistoricalObservation,
     ResearchValidationError, validate_observations,
@@ -696,16 +696,23 @@ class ImmutableExperimentStore:
             "execution_classification", "provenance", "assumptions",
         }
         settlement_fields = {"settlement_cash", "settlement_realized_pnl"}
+        transitional_fields = legacy_expected | settlement_fields
+        current_fields = transitional_fields | {"settlements"}
         schema_version = payload.get("schema_version") if isinstance(payload, dict) else None
         payload_fields = set(payload) if isinstance(payload, dict) else set()
-        has_legacy_fields = payload_fields == legacy_expected
-        has_settlement_fields = payload_fields == (legacy_expected | settlement_fields)
         if (
             not isinstance(payload, dict)
             or type(schema_version) is not int
-            or schema_version not in {1, 2}
-            or (schema_version == 1 and not (has_legacy_fields or has_settlement_fields))
-            or (schema_version == 2 and not has_settlement_fields)
+            or schema_version not in {1, 2, 3}
+            or (schema_version == 1 and not any(
+                payload_fields == allowed
+                for allowed in (legacy_expected, transitional_fields, current_fields)
+            ))
+            or (schema_version == 2 and not any(
+                payload_fields == allowed
+                for allowed in (transitional_fields, current_fields)
+            ))
+            or (schema_version == 3 and payload_fields != current_fields)
         ):
             raise WalkForwardError("stored nested backtest schema is malformed")
 
@@ -764,15 +771,9 @@ class ImmutableExperimentStore:
         realized_pnl = decimal_field(payload["realized_pnl"], "realized_pnl")
         total_fees = decimal_field(payload["total_fees"], "total_fees")
         settled_inventory = decimal_mapping(payload["settled_inventory"], "settled_inventory")
+        has_settlement_fields = settlement_fields.issubset(payload_fields)
+        has_settlement_records = "settlements" in payload_fields
         if not has_settlement_fields:
-            # Legacy v1 omitted settlement evidence. Only a result with no
-            # settled inventory can be safely normalized to zero settlement
-            # totals. Never infer authoritative settlement evidence from
-            # aggregate cash or realized-P&L summaries.
-            if any(quantity > Decimal("0") for quantity in settled_inventory.values()):
-                raise WalkForwardError(
-                    "legacy nested backtest with settled inventory lacks settlement evidence"
-                )
             settlement_cash = Decimal("0")
             settlement_realized_pnl = Decimal("0")
         else:
@@ -780,6 +781,49 @@ class ImmutableExperimentStore:
             settlement_realized_pnl = decimal_field(
                 payload["settlement_realized_pnl"], "settlement_realized_pnl"
             )
+
+        if has_settlement_records:
+            raw_settlements = payload["settlements"]
+            if not isinstance(raw_settlements, list):
+                raise WalkForwardError("stored backtest settlements must be a list")
+            settlement_record_fields = {
+                "market_id", "token_id", "resolved_at", "available_at", "settled_at",
+                "payout_per_token", "quantity", "cost_basis", "resolution_id",
+                "source", "source_hash",
+            }
+            settlements = []
+            for raw in raw_settlements:
+                if not isinstance(raw, dict) or set(raw) != settlement_record_fields:
+                    raise WalkForwardError("stored backtest settlement schema is malformed")
+                try:
+                    settlements.append(BacktestSettlement(
+                        market_id=raw["market_id"],
+                        token_id=raw["token_id"],
+                        resolved_at=cls._parse_timestamp(raw["resolved_at"], "settlement resolved_at"),
+                        available_at=cls._parse_timestamp(raw["available_at"], "settlement available_at"),
+                        settled_at=cls._parse_timestamp(raw["settled_at"], "settlement settled_at"),
+                        payout_per_token=decimal_field(raw["payout_per_token"], "settlement payout_per_token"),
+                        quantity=decimal_field(raw["quantity"], "settlement quantity"),
+                        cost_basis=decimal_field(raw["cost_basis"], "settlement cost_basis"),
+                        resolution_id=raw["resolution_id"],
+                        source=raw["source"],
+                        source_hash=raw["source_hash"],
+                    ))
+                except BacktestError as exc:
+                    raise WalkForwardError(f"stored settlement evidence is invalid: {exc}") from exc
+        else:
+            settlements = []
+            # Older result schemas retained only aggregate settlement totals.
+            # Such totals cannot be independently verified against a resolution
+            # or FIFO cost basis, so preserve only genuinely unsettled history.
+            if (
+                any(quantity > Decimal("0") for quantity in settled_inventory.values())
+                or settlement_cash != Decimal("0")
+                or settlement_realized_pnl != Decimal("0")
+            ):
+                raise WalkForwardError(
+                    "legacy nested backtest with settlement activity lacks settlement ledger evidence"
+                )
 
         raw_curve = payload["equity_curve"]
         if not isinstance(raw_curve, list):
@@ -816,6 +860,7 @@ class ImmutableExperimentStore:
                 fills=tuple(fills), equity_curve=tuple(curve),
                 unresolved_inventory=decimal_mapping(payload["unresolved_inventory"], "unresolved_inventory"),
                 settled_inventory=settled_inventory,
+                settlements=tuple(settlements),
                 unfilled_orders=string_mappings(payload["unfilled_orders"], "unfilled_orders"),
                 execution_classification=payload["execution_classification"],
                 provenance=string_mappings(payload["provenance"], "provenance"),
