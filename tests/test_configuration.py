@@ -7,6 +7,7 @@ from pathlib import Path
 from paper_factory.configuration import (
     ConfigurationError, MarketDataConfig, PaperAccountConfig, RiskPolicy,
 )
+from paper_factory.decimal_safety import is_supported_decimal
 
 
 def valid_config():
@@ -301,6 +302,14 @@ class ConfigurationTests(unittest.TestCase):
                 config,
                 risk=replace(config.risk, max_gross_notional=Decimal("1e1001")),
             ).validate()
+
+    def test_decimal_resource_budget_accepts_inclusive_boundaries(self):
+        self.assertTrue(is_supported_decimal(Decimal("1e1000")))
+        self.assertTrue(is_supported_decimal(Decimal("1e-1000")))
+        self.assertTrue(is_supported_decimal(Decimal("9" * 128)))
+        self.assertFalse(is_supported_decimal(Decimal("1e1001")))
+        self.assertFalse(is_supported_decimal(Decimal("1e-1001")))
+        self.assertFalse(is_supported_decimal(Decimal("9" * 129)))
 
     def test_toml_parse_errors_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
