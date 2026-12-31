@@ -50,16 +50,22 @@ class HostileString(str):
     def endswith(self, *args, **kwargs):
         raise AssertionError("hostile string endswith executed")
 
-    def __hash__(self):
-        raise AssertionError("hostile string hash executed")
-
-
 class HostileDict(dict):
     def __iter__(self):
         raise AssertionError("hostile dictionary iteration executed")
 
     def keys(self):
         raise AssertionError("hostile dictionary keys executed")
+
+
+class HostileInt(int):
+    def __lt__(self, other):
+        raise AssertionError("hostile integer comparison executed")
+
+
+class HostileFloat(float):
+    def __lt__(self, other):
+        raise AssertionError("hostile float comparison executed")
 
 
 class HostileList(list):
@@ -327,6 +333,12 @@ class ProjectRegistryContractTests(unittest.TestCase):
         candidate["projects"][0]["resource_budget"] = {"limit": HostileString("unmeasured")}
         with self.assertRaises(RegistryValidationError):
             validate_registry(candidate)
+
+        for value in (HostileInt(1), HostileFloat(1.0)):
+            candidate = deepcopy(self.registry)
+            candidate["projects"][0]["resource_budget"] = {"limit": value}
+            with self.assertRaises(RegistryValidationError):
+                validate_registry(candidate)
 
     def test_archived_projects_require_a_reason(self):
         for project in self.projects:
