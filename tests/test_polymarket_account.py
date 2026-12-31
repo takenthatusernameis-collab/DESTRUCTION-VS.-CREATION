@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from decimal import Decimal, localcontext
+from decimal import Decimal, Inexact, ROUND_UP, localcontext
 from pathlib import Path
 
 from paper_factory.ledger import AppendOnlyLedger, LedgerEvent
@@ -490,8 +490,15 @@ class PolymarketPaperAccountTests(unittest.TestCase):
 
         with localcontext() as ambient:
             ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
             account = self.projection()
             self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
 
         with localcontext() as exact:
             exact.prec = 4544
