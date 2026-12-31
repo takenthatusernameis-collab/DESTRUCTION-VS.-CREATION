@@ -93,3 +93,8 @@ For ingestion workflows that preserve an independent audit report even after pri
 - Distinguish primary-artifact absence, download failure, snapshot-creation failure, audit-input validation failure and substantive catalogue rejection. Never collapse them into a generic “audit failed.”
 - If the primary artifact is absent or unavailable, preserve the last durable checkpoint and continue independent diagnosis. Do not rerun or dispatch ingestion merely to obtain an artifact unless explicitly authorized.
 - A queued/pending same-workflow run with no jobs remains a concurrency reservation. Keep scanner-path merge/push gates closed until every equivalent run is terminal and its final artifact/audit state has been reconciled.
+
+
+### Terminal failure-cause attribution
+
+A terminal job or step conclusion identifies the outcome, not necessarily its cause. Attribute a failure to timeout, cancellation request, transport reset, exception, runner loss or another mechanism only when an explicit terminal log line, structured error field or authoritative workflow event supports that attribution. Do not infer timeout solely from elapsed runtime or a configured timeout cap. If the final cause is absent from the available logs, record `terminal_cause=unknown_from_available_evidence`, preserve the last durable page/checkpoint and newest log-event timestamp, and state exactly which evidence source was unavailable. A missing terminal log line is an observability gap; it is not evidence that cleanup, snapshot creation, cache save or artifact upload ran. Keep run conclusion, job conclusion, step conclusion and inferred cause as separate fields in the handoff.
