@@ -423,5 +423,62 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertFalse(account.account_initialized)
         self.assertEqual(account.cash, Decimal("0"))
 
+
+    def test_account_projection_rejects_hostile_scalar_subclasses_before_methods_run(self):
+        class HostileString(str):
+            def strip(self):
+                raise AssertionError("hostile strip must not run")
+
+            def upper(self):
+                raise AssertionError("hostile upper must not run")
+
+        class HostileInt(int):
+            def __lt__(self, other):
+                raise AssertionError("hostile comparison must not run")
+
+        with self.assertRaisesRegex(ValueError, "account_id"):
+            PolymarketPaperAccountProjection(HostileString("pm-paper"), "USDC")
+        with self.assertRaisesRegex(ValueError, "account_currency"):
+            PolymarketPaperAccountProjection("pm-paper", HostileString("USDC"))
+
+        self.initialize()
+        events = self.ledger.events()
+        with self.assertRaisesRegex(PolymarketAccountIntegrityError, "final ledger sequence"):
+            PolymarketPaperAccountProjection.from_events(
+                "pm-paper", "USDC", events,
+                expected_final_sequence=HostileInt(1),
+                expected_final_hash=events[-1].event_hash,
+            )
+        with self.assertRaisesRegex(PolymarketAccountIntegrityError, "final ledger hash"):
+            PolymarketPaperAccountProjection.from_events(
+                "pm-paper", "USDC", events,
+                expected_final_sequence=1,
+                expected_final_hash=HostileString(events[-1].event_hash),
+            )
+
+        hostile_event = events[0]
+        object.__setattr__(hostile_event, "sequence", HostileInt(1))
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
+        with self.assertRaisesRegex(PolymarketAccountIntegrityError, "positive integer"):
+            projection.apply(hostile_event)
+        self.assertFalse(projection.account_initialized)
+        self.assertEqual(projection.cash, Decimal("0"))
+
+    def test_account_projection_rejects_hostile_event_text_fields_before_hashing(self):
+        class HostileString(str):
+            def __str__(self):
+                raise AssertionError("hostile string conversion must not run")
+
+        event = self.add(
+            "polymarket_paper_account_initialized",
+            {"initial_capital": "100", "account_currency": "USDC"},
+        )
+        object.__setattr__(event, "event_type", HostileString(event.event_type))
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
+        with self.assertRaisesRegex(PolymarketAccountIntegrityError, "exact built-in strings"):
+            projection.apply(event)
+        self.assertFalse(projection.account_initialized)
+        self.assertEqual(projection.cash, Decimal("0"))
+
 if __name__ == "__main__":
     unittest.main()
