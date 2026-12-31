@@ -102,6 +102,37 @@ class AppendOnlyLedger:
         if not {"event_id", "event_hash"}.issubset(unique_single_columns):
             raise LedgerIntegrityError("ledger_events uniqueness constraints are incomplete")
 
+    @staticmethod
+    def _verify_protection_triggers(connection: sqlite3.Connection) -> None:
+        """Reject same-name triggers whose SQL no longer enforces append-only writes."""
+        expected = {
+            "ledger_events_reject_update": (
+                "CREATE TRIGGER ledger_events_reject_update BEFORE UPDATE ON ledger_events "
+                "BEGIN SELECT RAISE(ABORT, 'ledger_events is append-only'); END"
+            ),
+            "ledger_events_reject_delete": (
+                "CREATE TRIGGER ledger_events_reject_delete BEFORE DELETE ON ledger_events "
+                "BEGIN SELECT RAISE(ABORT, 'ledger_events is append-only'); END"
+            ),
+        }
+        actual = {
+            row["name"]: " ".join(row["sql"].split()).casefold()
+            for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master "
+                "WHERE type = 'trigger' AND tbl_name = 'ledger_events'"
+            )
+        }
+        missing = sorted(set(expected) - set(actual))
+        if missing:
+            raise LedgerIntegrityError(
+                "append-only protection triggers are missing: " + ", ".join(missing)
+            )
+        for name, definition in expected.items():
+            if actual[name] != " ".join(definition.split()).casefold():
+                raise LedgerIntegrityError(
+                    f"append-only protection trigger definition is invalid: {name}"
+                )
+
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:
             self._preflight_existing_schema(connection)
@@ -141,6 +172,7 @@ class AppendOnlyLedger:
                 END
                 """
             )
+            self._verify_protection_triggers(connection)
 
     @staticmethod
     def _timestamp(value: datetime | None) -> str:
@@ -349,21 +381,7 @@ class AppendOnlyLedger:
     @classmethod
     def _verify_integrity_connection(cls, connection: sqlite3.Connection) -> bool:
         """Verify append-only guards and the complete hash chain on one snapshot."""
-        triggers = {
-            row["name"]
-            for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'ledger_events'"
-            )
-        }
-        required_triggers = {
-            "ledger_events_reject_update",
-            "ledger_events_reject_delete",
-        }
-        if not required_triggers.issubset(triggers):
-            missing = ", ".join(sorted(required_triggers - triggers))
-            raise LedgerIntegrityError(
-                f"append-only protection triggers are missing: {missing}"
-            )
+        cls._verify_protection_triggers(connection)
 
         expected_sequence = 1
         expected_previous_hash = _GENESIS
