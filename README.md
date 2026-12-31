@@ -30,6 +30,18 @@ The permitted venue integration is public and read-only. No wallet, authenticate
 ### Gamma payload identity hardening (2026-12-30)
 
 
+### Gamma execution checkpoint — 2026-12-31 22:42 UTC
+
+The exact active Gamma run is [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711), head `5da94f634367ac309c778c64085a58c40a44c63c97eb7b69fc50d47cafbf0b08`, ingest job `164212802870`. At this observation the run and scan step 7 remain `in_progress`; setup, checkpoint restore, standalone-snapshot verification/restore and compilation succeeded. Snapshot, progress-report, cache-save and primary artifact steps remain pending. The run artifact inventory is empty. Run metadata's `updated_at` remains 20:23:04Z and is stale relative to job-log events; the job endpoint still reports it active.
+
+A fresh authorized job-log retrieval contains 30,066 lines and 16,177 page events. It evidences only two partitions:
+- `events/v1/open`: pages 1–40, 40 page events, 3,975 cumulative unique records, 11 rejects, zero duplicates; partition checkpoint complete.
+- `events/v1/closed`: page events 1–16,138 except page-event number **2,448**, 16,137 page events, 16,138 cumulative pages, 1,336,059 cumulative unique records, 316 rejects, zero duplicates; effective request limit 25; partition checkpoint incomplete.
+
+The missing page-event number is a telemetry gap only. It is not proof of a missing durable SQLite page; reconcile it against persisted page receipts and cursor continuity when the artifact becomes available. The latest durable event is 2026-12-31T22:41:23.3489876Z. Relative to the prior event at 22:34:52.9774674Z (page 14,890; 1,304,859 unique records), the same partition advanced **1,248 pages and 31,200 unique records in 6m30.372s**. This measured interval is not a completion forecast.
+
+The catalogue remains **NOT_ESTABLISHED**: six partitions are not evidenced, the closed-events partition is incomplete, and no primary snapshot or independent audit is available. Issue #11 remains open. Do not dispatch, rerun or cancel the scan; do not edit scanner-watched paths or workflow controls. Keep CLOB integration and paper exposure disabled until the full eight-partition and independent SQLite acceptance gates pass.
+
 ### Gamma execution checkpoint — 2026-12-31 19:03 UTC
 
 The latest scheduled Gamma run [#52950152607](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52950152607) is terminal/cancelled. Primary ingest job `163937536567` reports scan step 7 failed and snapshot step 8 anomalously still `in_progress`; no primary database/snapshot artifact was listed. The separate audit job `164109786963` failed to download the primary artifact and failed its independent audit. Its only artifact, [audit report #18344554496](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52950152607/artifacts/18344554496), was downloaded and inspected: ZIP size **285 bytes**, SHA-256 `efe380ddf812771810b4107715655b731a60f51759c1c2d915ea1ee03be1a19b`; the report says `accepted=false` and `GammaAuditError: database is missing or empty`. The primary job's last available page event was 2026-12-31 15:55:27 UTC: events/v1/closed page 8,625, 861,288 cumulative unique records, 312 cumulative rejects and zero duplicates. The final scan error is not present in the retrieved job log; its cause remains unverified.
