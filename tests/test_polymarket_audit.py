@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
+from decimal import Decimal, Inexact, ROUND_UP, localcontext
 from pathlib import Path
 
 from paper_factory.ledger import AppendOnlyLedger
@@ -91,6 +92,66 @@ class PolymarketAuditTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_independent_replay_preserves_sub_ulp_cash_debits(self):
+        source = self.root / "tiny-writer.sqlite"
+        snapshot = self.root / "tiny-snapshot.sqlite"
+        ledger = AppendOnlyLedger(source)
+        ledger.append(
+            event_id="tiny-init", account_id=ACCOUNT,
+            event_type="polymarket_paper_account_initialized",
+            payload={"initial_capital": "1000", "account_currency": CURRENCY},
+            occurred_at=datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc),
+        )
+        ledger.append(
+            event_id="tiny-fill", account_id=ACCOUNT,
+            event_type="polymarket_token_fill",
+            payload={
+                "market_id": "market-1", "token_id": "token-tiny",
+                "outcome": "Yes", "side": "buy", "quantity": "1e-1000",
+                "price": "0.5", "fee": "0", "fee_currency": CURRENCY,
+            },
+            occurred_at=datetime(2026, 12, 31, 12, 1, tzinfo=timezone.utc),
+        )
+        ledger.append(
+            event_id="tiny-mark", account_id=ACCOUNT,
+            event_type="polymarket_token_mark",
+            payload={
+                "market_id": "market-1", "token_id": "token-tiny",
+                "outcome": "Yes", "mark_price": "0.5", "mark_basis": "best_bid",
+            },
+            occurred_at=datetime(2026, 12, 31, 12, 2, tzinfo=timezone.utc),
+        )
+        events = ledger.events()
+        projection = PolymarketPaperAccountProjection.from_ledger(
+            ACCOUNT, CURRENCY, ledger,
+        )
+        expected_snapshot = projection.snapshot()
+        snapshot_database(source, snapshot)
+        digest = file_hash(snapshot)
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            report = audit_polymarket_database(
+                snapshot,
+                account_id=ACCOUNT,
+                account_currency=CURRENCY,
+                expected_database_sha256=digest,
+                expected_final_sequence=events[-1].sequence,
+                expected_final_hash=events[-1].event_hash,
+                expected_account_snapshot=expected_snapshot,
+            )
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        self.assertEqual(report.account_snapshot, expected_snapshot)
+        self.assertNotEqual(report.account_snapshot["cash"], "1000")
 
     def audit(self, path=None, **overrides):
         args = {
