@@ -545,7 +545,7 @@ class ProjectRegistryStore:
             # idempotent replay, before either replaying or extending history.
             prior_receipts_digest = self._operation_ledger_digest(connection)
             prior = connection.execute(
-                "SELECT request_hash, result_payload, result_version, committed_at_utc "
+                "SELECT request_hash, result_payload, result_version "
                 "FROM registry_operations WHERE operation_id = ?",
                 (operation_id,),
             ).fetchone()
@@ -631,7 +631,7 @@ class ProjectRegistryStore:
                 self._decode(bytes(persisted["payload"]))
 
                 receipt = connection.execute(
-                    "SELECT request_hash, result_payload, result_version "
+                    "SELECT request_hash, result_payload, result_version, committed_at_utc "
                     "FROM registry_operations WHERE operation_id = ?",
                     (operation_id,),
                 ).fetchone()
