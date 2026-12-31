@@ -707,6 +707,37 @@ class WalkForwardTests(unittest.TestCase):
         ):
             original.to_json()
 
+    def test_store_rejects_hostile_tzinfo_without_invoking_callback(self):
+        calls = []
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, value):
+                calls.append("utcoffset")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+            def dst(self, value):
+                calls.append("dst")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+        frozen = protocol()
+        result = run_walk_forward(
+            protocol=frozen, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        object.__setattr__(
+            result.folds[0], "oos_min_observed_at",
+            datetime(2026, 1, 2, tzinfo=HostileTimezone()),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(
+                WalkForwardError, "result timestamps must be timezone-aware"
+            ):
+                store.save(frozen, result)
+            self.assertEqual(calls, [])
+            self.assertIsNone(store.load(frozen.experiment_id))
+
+
     def test_store_rejects_hostile_fold_result_timestamp_subclass(self):
         class HostileDateTime(datetime):
             def utcoffset(self):
