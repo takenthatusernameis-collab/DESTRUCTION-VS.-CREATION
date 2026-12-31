@@ -117,11 +117,38 @@ jobs:
         run: |
           if [ -n "$STARTED_AT_NS" ]; then
             EVENT=complete
-            if [ "$OUTCOME" != "success" ]; then EVENT=failure; fi
+            if [ ! -s runtime/polymarket-gamma-snapshot.sqlite ] || [ ! -s runtime/polymarket-gamma-snapshot-manifest.json ]; then
+              EVENT=failure
+              OUTCOME=missing_snapshot_or_manifest
+            elif [ "$OUTCOME" != "success" ]; then
+              EVENT=failure
+            fi
             PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase cache_save --event "$EVENT" --started-at-ns "$STARTED_AT_NS" --outcome "$OUTCOME"
           else
             echo "Cache-save telemetry start timestamp unavailable; action outcome=$OUTCOME"
           fi
+
+      - name: Preserve source SQLite fallback without copying
+        if: always()
+        shell: bash
+        run: |
+          if [ -s runtime/polymarket-gamma-snapshot.sqlite ] && [ -s runtime/polymarket-gamma-snapshot-manifest.json ]; then
+            echo "Verified standalone snapshot exists; source fallback is unnecessary."
+            exit 0
+          fi
+          if [ ! -s runtime/polymarket-gamma.sqlite ]; then
+            echo "Source SQLite database is unavailable; no source fallback can be staged."
+            exit 0
+          fi
+          mkdir -p runtime/gamma-source-fallback
+          ln runtime/polymarket-gamma.sqlite runtime/gamma-source-fallback/polymarket-gamma.sqlite
+          for suffix in -wal -shm; do
+            source="runtime/polymarket-gamma.sqlite${suffix}"
+            if [ -f "$source" ]; then
+              ln "$source" "runtime/gamma-source-fallback/polymarket-gamma.sqlite${suffix}"
+            fi
+          done
+          echo "Staged the source database and available SQLite sidecars as hard links; no database copy was made."
 
       - name: Start artifact-upload telemetry
         id: artifact_upload_timer
@@ -144,6 +171,7 @@ jobs:
             runtime/polymarket-gamma-report.json
             runtime/polymarket-gamma-progress.json
             runtime/polymarket-gamma-phase-telemetry.jsonl
+            runtime/gamma-source-fallback/
           if-no-files-found: warn
           retention-days: 30
 
@@ -185,6 +213,22 @@ jobs:
         with:
           name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
           path: runtime/audit-input
+
+      - name: Recover standalone snapshot from preserved source database when needed
+        if: always()
+        shell: bash
+        run: |
+          if [ -s runtime/audit-input/polymarket-gamma-snapshot.sqlite ] && [ -s runtime/audit-input/polymarket-gamma-snapshot-manifest.json ]; then
+            echo "Primary artifact contains a standalone snapshot and manifest."
+          elif [ -s runtime/audit-input/gamma-source-fallback/polymarket-gamma.sqlite ]; then
+            PYTHONPATH=. python -m paper_factory.gamma_snapshot \
+              --database runtime/audit-input/gamma-source-fallback/polymarket-gamma.sqlite \
+              --snapshot runtime/audit-input/polymarket-gamma-snapshot.sqlite \
+              --manifest runtime/audit-input/polymarket-gamma-snapshot-manifest.json
+          else
+            echo "Primary artifact contains neither a standalone snapshot/manifest nor a source SQLite fallback."
+            exit 2
+          fi
 
       - name: Independently audit standalone Gamma snapshot
         if: always()
