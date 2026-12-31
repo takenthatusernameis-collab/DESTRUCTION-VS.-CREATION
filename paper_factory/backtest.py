@@ -984,6 +984,7 @@ def run_backtest(
     latest: dict[str, HistoricalObservation] = {}
     visible_history_by_token: dict[str, list[HistoricalObservation]] = {}
     visible_history_count = 0
+    visible_latest_count = 0
     callback_observation_work = 0
     positions: dict[str, Decimal] = {}
     lots: dict[str, list[tuple[Decimal, Decimal]]] = {}
@@ -1124,6 +1125,8 @@ def run_backtest(
             resolution_known.add(item.token_id)
             removed_history = visible_history_by_token.pop(item.token_id, ())
             visible_history_count -= len(removed_history)
+            if item.token_id in latest:
+                visible_latest_count -= 1
             quantity = positions.get(item.token_id, _ZERO)
             settlement_lots = lots.get(item.token_id, [])
             settlement_cost_basis = sum(
@@ -1160,7 +1163,10 @@ def run_backtest(
             if row.token_id in resolution_known:
                 continue
             previous = latest.get(row.token_id)
-            if previous is None or (row.observed_at, row.available_at, row.source_hash) > (
+            if previous is None:
+                latest[row.token_id] = row
+                visible_latest_count += 1
+            elif (row.observed_at, row.available_at, row.source_hash) > (
                 previous.observed_at, previous.available_at, previous.source_hash
             ):
                 latest[row.token_id] = row
@@ -1169,10 +1175,15 @@ def run_backtest(
             active_new_rows = True
 
         if active_new_rows:
-            callback_observation_work += visible_history_count
+            # Count every observation-shaped materialization before allocating
+            # callback snapshots: the flattened history references, detached
+            # history objects, and detached latest-by-token objects.
+            callback_observation_work += (
+                visible_history_count * 2 + visible_latest_count
+            )
             if callback_observation_work > MAX_BACKTEST_CALLBACK_OBSERVATIONS:
                 raise BacktestError(
-                    "aggregate strategy callback history exceeds supported observation budget "
+                    "aggregate strategy callback materialization exceeds supported observation budget "
                     f"({MAX_BACKTEST_CALLBACK_OBSERVATIONS})"
                 )
             visible_history = tuple(sorted(
