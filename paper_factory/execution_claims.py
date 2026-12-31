@@ -510,21 +510,13 @@ class ExecutionLedger:
                     f"{existing_meta['schema_version']}"
                 )
 
-    @staticmethod
-    def _enable_wal(connection: sqlite3.Connection) -> None:
-        mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
-        if type(mode) is not str or mode.lower() != "wal":
-            raise ExecutionClaimError(
-                "execution-ledger SQLite WAL mode could not be enabled"
-            )
-
     def _initialize(self) -> None:
         connection = self._connect()
         try:
-            # Set connection-local EXCLUSIVE locking before the first schema read.
-            # SQLite retains the acquired file lock across COMMIT and WAL conversion;
-            # setting it after BEGIN IMMEDIATE can deadlock concurrent initializers
-            # that already hold shared preflight locks.
+            # Acquire EXCLUSIVE before any schema read. Concurrent first-time
+            # initializers must not each hold shared preflight locks while
+            # attempting to upgrade them; SQLite's busy timeout serializes
+            # acquisition of this transaction.
             locking_mode = connection.execute(
                 "PRAGMA locking_mode = EXCLUSIVE"
             ).fetchone()[0]
@@ -532,29 +524,9 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution-ledger exclusive initialization lock unavailable"
                 )
-            # Reject an incompatible existing ledger before changing the shared
-            # database journal mode. ProjectRegistryStore uses the same
-            # preflight-before-WAL rule for its independently versioned schema.
-            self._preflight_execution_metadata(connection)
-            # Validate existing tables and guards before journal-mode mutation.
-            self._preflight_ledger_tables(connection)
-            # IF NOT EXISTS would otherwise preserve a same-name trigger whose body was replaced.
-            self._preflight_protection_triggers(connection)
-            self._preflight_active_execution_index(connection)
-            self._preflight_event_lookup_indexes(connection)
-            self._preflight_execution_origin_index(connection)
-            # Existing orphan rows must be rejected before the shared database's
-            # journal mode changes. Keep the post-bootstrap check below as well:
-            # it validates the locked state after schema creation and any race.
-            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
-                raise ExecutionClaimError(
-                    "execution ledger SQLite foreign-key check failed"
-                )
-
-            # Revalidate every owned object under the retained EXCLUSIVE lock
-            # before WAL mode changes, then keep the writer transaction through
-            # bootstrap. EXCLUSIVE mode retains the file lock across COMMIT.
-            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("BEGIN EXCLUSIVE")
+            # Validate every owned object and foreign-key invariant while the
+            # exclusive transaction excludes competing schema writers.
             self._preflight_execution_metadata(connection)
             self._preflight_ledger_tables(connection)
             self._preflight_protection_triggers(connection)
@@ -565,10 +537,11 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution ledger SQLite foreign-key check failed"
                 )
+            # Exclusive locking mode retains the file lock across COMMIT,
+            # closing the pre-WAL validation-to-journal-transition race.
             connection.commit()
             self._enable_wal(connection)
             connection.execute("BEGIN IMMEDIATE")
-            # Keep the locked checks adjacent to bootstrap as defense in depth.
             # Keep this ledger's schema version separate from PRAGMA user_version,
             # which is owned by ProjectRegistryStore in the shared database.
             connection.execute("""
