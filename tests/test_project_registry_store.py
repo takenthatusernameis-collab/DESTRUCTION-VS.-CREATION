@@ -366,6 +366,15 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         loaded = self.store.load(SEED)
         self.assertEqual(loaded.version, self.initial.version)
         self.assertEqual(json.loads(self.snapshot.read_text()), SEED)
+        with closing(sqlite3.connect(self.database)) as connection:
+            anchor = connection.execute(
+                "SELECT operation_id, result_version, request_schema_version "
+                "FROM registry_operations"
+            ).fetchone()
+        self.assertEqual(
+            tuple(anchor),
+            (ProjectRegistryStore.GENESIS_OPERATION_ID, self.initial.version, 0),
+        )
 
     def test_trigger_cannot_replace_seed_during_initialization(self):
         fresh_database = self.database.parent / "seed-trigger" / "registry.sqlite3"
@@ -489,7 +498,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 connection.execute(
                     "SELECT COUNT(*) FROM registry_operations"
                 ).fetchone()[0],
-                1,
+                2,
             )
         self.assertEqual(self.snapshot.read_bytes(), snapshot_before)
 
@@ -1556,6 +1565,10 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             operation_id="legacy-before-v2",
         )
         with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "DELETE FROM registry_operations WHERE operation_id = ?",
+                (ProjectRegistryStore.GENESIS_OPERATION_ID,),
+            )
             connection.execute("ALTER TABLE registry_operations DROP COLUMN request_schema_version")
             connection.execute("ALTER TABLE registry_operations DROP COLUMN expected_version")
             connection.execute(
@@ -1575,7 +1588,10 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertTrue(replay.replayed)
         self.assertEqual(replay.registry, first.registry)
         with closing(sqlite3.connect(self.database)) as connection:
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone()[0],
+                ProjectRegistryStore.SCHEMA_VERSION,
+            )
             receipt = connection.execute(
                 "SELECT expected_version, request_schema_version FROM registry_operations "
                 "WHERE operation_id = ?",
@@ -1602,6 +1618,111 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             self.assertEqual(tuple(receipt), (first.version, 2))
 
 
+
+    def test_v2_store_migration_anchors_the_verified_current_head(self):
+        first = self.store.apply(
+            self.candidate,
+            expected_version=self.initial.version,
+            operation_id="v2-before-genesis-migration",
+        )
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "DELETE FROM registry_operations WHERE operation_id = ?",
+                (ProjectRegistryStore.GENESIS_OPERATION_ID,),
+            )
+            connection.execute(
+                "UPDATE registry_state SET schema_version = 2 WHERE singleton = 1"
+            )
+            connection.execute("PRAGMA user_version = 2")
+            connection.commit()
+
+        migrated = ProjectRegistryStore(self.database, self.snapshot)
+        self.assertEqual(migrated.load().version, first.version)
+        with closing(sqlite3.connect(self.database)) as connection:
+            anchor = connection.execute(
+                "SELECT expected_version, result_version, request_schema_version "
+                "FROM registry_operations WHERE operation_id = ?",
+                (ProjectRegistryStore.GENESIS_OPERATION_ID,),
+            ).fetchone()
+            self.assertEqual(
+                tuple(anchor), (first.version, first.version, 0)
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone()[0],
+                ProjectRegistryStore.SCHEMA_VERSION,
+            )
+
+        later = copy.deepcopy(first.registry)
+        later["generated_at_utc"] = LATER_TIME
+        later["projects"][0]["updated_at_utc"] = LATER_TIME
+        later["projects"][0]["last_progress_at_utc"] = LATER_TIME
+        later["projects"][0]["next_action"] = "Continue from the migrated registry anchor."
+        self.assertEqual(
+            migrated.apply(
+                later,
+                expected_version=first.version,
+                operation_id="v2-migrated-followup",
+            ).registry,
+            later,
+        )
+
+    def test_valid_self_hashed_seed_substitution_is_rejected_before_first_cas(self):
+        substituted = copy.deepcopy(self.initial.registry)
+        substituted["projects"][0]["next_action"] = "Substitute the seed before any user CAS."
+        payload = canonical_registry_bytes(substituted)
+        version = registry_version(substituted)
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "UPDATE registry_state SET payload = ?, version = ? WHERE singleton = 1",
+                (payload, version),
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "registry state does not match the latest operation receipt"
+        ):
+            self.store.load()
+        with self.assertRaisesRegex(
+            RegistryStoreError, "registry state does not match the latest operation receipt"
+        ):
+            self.store.apply(
+                self.candidate,
+                expected_version=version,
+                operation_id="must-not-extend-substituted-genesis",
+            )
+        self.assertEqual(
+            self.snapshot.read_bytes(), canonical_registry_bytes(self.initial.registry)
+        )
+
+    def test_missing_genesis_anchor_fails_closed_even_before_first_user_operation(self):
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "DELETE FROM registry_operations WHERE operation_id = ?",
+                (ProjectRegistryStore.GENESIS_OPERATION_ID,),
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "registry initialization anchor is missing or duplicated"
+        ):
+            self.store.load()
+        with self.assertRaisesRegex(
+            RegistryStoreError, "registry initialization anchor is missing or duplicated"
+        ):
+            self.store.apply(
+                self.candidate,
+                expected_version=self.initial.version,
+                operation_id="must-not-replace-missing-genesis",
+            )
+
+    def test_genesis_operation_identity_is_reserved(self):
+        with self.assertRaisesRegex(ValueError, "reserved for the registry initialization anchor"):
+            self.store.apply(
+                self.candidate,
+                expected_version=self.initial.version,
+                operation_id=ProjectRegistryStore.GENESIS_OPERATION_ID,
+            )
+        self.assertEqual(self.store.load().version, self.initial.version)
 
     def test_load_and_apply_reject_valid_registry_state_detached_from_latest_receipt(self):
         first = self.store.apply(

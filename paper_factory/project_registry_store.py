@@ -142,7 +142,8 @@ class ProjectRegistryStore:
     on the next load/retry and is never used to arbitrate concurrent writers.
     """
 
-    SCHEMA_VERSION = 2
+    SCHEMA_VERSION = 3
+    GENESIS_OPERATION_ID = "__registry_genesis__"
     MAX_BUSY_TIMEOUT_MILLISECONDS = 2_147_483_647
 
     def __init__(
@@ -272,7 +273,7 @@ class ProjectRegistryStore:
                     f"registry table schema mismatch for {name!r}; refusing implicit migration"
                 )
         missing = expected - set(found)
-        if version in (1, cls.SCHEMA_VERSION) and missing:
+        if version in (1, 2, cls.SCHEMA_VERSION) and missing:
             raise RegistryStoreError(
                 "versioned registry schema is incomplete; missing tables: "
                 + ", ".join(sorted(missing))
@@ -285,7 +286,7 @@ class ProjectRegistryStore:
             # Preflight the on-disk schema before changing journal mode. user_version
             # alone is not proof that existing tables have the shape this client uses.
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, self.SCHEMA_VERSION):
+            if version not in (0, 1, 2, self.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
             self._validate_existing_schema(connection, version)
 
@@ -294,7 +295,7 @@ class ProjectRegistryStore:
             # leave a partially created registry schema marked as version 2.
             connection.execute("BEGIN IMMEDIATE")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, self.SCHEMA_VERSION):
+            if version not in (0, 1, 2, self.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
             existing = self._validate_existing_schema(connection, version)
             if version == 1:
@@ -316,8 +317,7 @@ class ProjectRegistryStore:
                         f"unsupported registry state schema version: {state['schema_version']}"
                     )
                 connection.execute(
-                    "UPDATE registry_state SET schema_version = ? WHERE singleton = 1",
-                    (self.SCHEMA_VERSION,),
+                    "UPDATE registry_state SET schema_version = 2 WHERE singleton = 1"
                 )
                 existing = self._validate_existing_schema(
                     connection, self.SCHEMA_VERSION
@@ -325,6 +325,59 @@ class ProjectRegistryStore:
             for name, statement in self._REGISTRY_SCHEMA_SQL.items():
                 if name not in existing:
                     connection.execute(statement)
+            # Schema v3 anchors the registry's current head even before the
+            # first user CAS operation. Older stores are anchored transactionally
+            # at their verified migration boundary; legacy receipt history is
+            # retained unchanged and the anchor becomes the predecessor for all
+            # subsequent v2 receipts.
+            if version in (0, 1, 2):
+                state = connection.execute(
+                    "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
+                ).fetchone()
+                operation_count = connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations"
+                ).fetchone()[0]
+                if state is None:
+                    if operation_count:
+                        raise RegistryStoreError(
+                            "registry state is missing while operation receipts remain; refusing migration"
+                        )
+                else:
+                    if state["schema_version"] not in (1, 2, self.SCHEMA_VERSION):
+                        raise RegistryStoreError(
+                            f"unsupported registry state schema version: {state['schema_version']}"
+                        )
+                    payload = bytes(state["payload"])
+                    if hashlib.sha256(payload).hexdigest() != state["version"]:
+                        raise RegistryStoreError("stored registry version/hash mismatch")
+                    self._decode(payload)
+                    self._operation_ledger_digest(connection)
+                    self._validate_operation_ledger_state(
+                        connection, state, require_anchor=False
+                    )
+                    anchor = connection.execute(
+                        "SELECT operation_id FROM registry_operations WHERE operation_id = ?",
+                        (self.GENESIS_OPERATION_ID,),
+                    ).fetchone()
+                    if anchor is None:
+                        previous = connection.execute(
+                            "SELECT result_version FROM registry_operations ORDER BY rowid DESC LIMIT 1"
+                        ).fetchone()
+                        self._insert_genesis_receipt(
+                            connection,
+                            payload,
+                            state["version"],
+                            expected_version=previous["result_version"] if previous else None,
+                        )
+                    connection.execute(
+                        "UPDATE registry_state SET schema_version = ? WHERE singleton = 1",
+                        (self.SCHEMA_VERSION,),
+                    )
+                    migrated_state = connection.execute(
+                        "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
+                    ).fetchone()
+                    self._operation_ledger_digest(connection)
+                    self._validate_operation_ledger_state(connection, migrated_state)
             connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
@@ -413,12 +466,26 @@ class ProjectRegistryStore:
                 raise RegistryStoreError("operation receipt payload/hash mismatch")
             ProjectRegistryStore._decode(result_payload)
             ProjectRegistryStore._validate_operation_commit_timestamp(committed_at)
-            if type(request_schema_version) is not int or request_schema_version not in (1, 2):
+            if type(request_schema_version) is not int or request_schema_version not in (0, 1, 2):
                 raise RegistryStoreError("operation receipt request schema version is malformed")
-            if request_schema_version == 1:
-                if expected_version is not None:
+            if request_schema_version == 0:
+                if operation_id != ProjectRegistryStore.GENESIS_OPERATION_ID:
+                    raise RegistryStoreError("registry genesis receipt identity is malformed")
+                if expected_version != previous_result_version:
+                    raise RegistryStoreError("registry genesis receipt does not anchor the prior registry version")
+                if previous_result_version is not None and result_version != previous_result_version:
+                    raise RegistryStoreError("registry genesis receipt does not preserve the prior registry head")
+                expected_request_hash = hashlib.sha256(
+                    b"registry-genesis\0" + result_payload
+                ).hexdigest()
+                if request_hash != expected_request_hash:
+                    raise RegistryStoreError("registry genesis receipt payload binding is invalid")
+            elif request_schema_version == 1:
+                if operation_id == ProjectRegistryStore.GENESIS_OPERATION_ID or expected_version is not None:
                     raise RegistryStoreError("legacy operation receipt has an unexpected request binding")
             else:
+                if operation_id == ProjectRegistryStore.GENESIS_OPERATION_ID:
+                    raise RegistryStoreError("operation receipt uses a reserved registry identity")
                 if (
                     type(expected_version) is not str
                     or len(expected_version) != 64
@@ -452,19 +519,56 @@ class ProjectRegistryStore:
         return digest.hexdigest()
 
     @staticmethod
-    def _validate_operation_ledger_state(
-        connection: sqlite3.Connection, state: sqlite3.Row | None
+    def _insert_genesis_receipt(
+        connection: sqlite3.Connection,
+        payload: bytes,
+        version: str,
+        *,
+        expected_version: str | None,
     ) -> None:
-        """Keep the mutable registry head attached to the append-only receipt tail."""
+        """Persist a reserved, content-bound anchor for the current registry head."""
+        request_hash = hashlib.sha256(b"registry-genesis\0" + payload).hexdigest()
+        committed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+        connection.execute(
+            "INSERT INTO registry_operations "
+            "(operation_id, request_hash, result_payload, result_version, "
+            "committed_at_utc, expected_version, request_schema_version) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0)",
+            (
+                ProjectRegistryStore.GENESIS_OPERATION_ID,
+                request_hash,
+                payload,
+                version,
+                committed_at,
+                expected_version,
+            ),
+        )
+
+    @staticmethod
+    def _validate_operation_ledger_state(
+        connection: sqlite3.Connection,
+        state: sqlite3.Row | None,
+        *,
+        require_anchor: bool = True,
+    ) -> None:
+        """Keep the mutable registry head attached to the validated receipt tail."""
         latest = connection.execute(
             "SELECT result_version FROM registry_operations ORDER BY rowid DESC LIMIT 1"
         ).fetchone()
+        anchors = connection.execute(
+            "SELECT COUNT(*) FROM registry_operations WHERE operation_id = ?",
+            (ProjectRegistryStore.GENESIS_OPERATION_ID,),
+        ).fetchone()[0]
         if state is None:
-            if latest is not None:
+            if latest is not None or anchors:
                 raise RegistryStoreError(
                     "registry state is missing while operation receipts remain; refusing to reseed"
                 )
             return
+        if require_anchor and anchors != 1:
+            raise RegistryStoreError(
+                "registry initialization anchor is missing or duplicated"
+            )
         if latest is not None and latest["result_version"] != state["version"]:
             raise RegistryStoreError(
                 "registry state does not match the latest operation receipt"
@@ -614,19 +718,32 @@ class ProjectRegistryStore:
                         "registry state changed during seed initialization"
                     )
                 self._decode(bytes(persisted["payload"]))
-                # Seed initialization must leave the idempotency ledger empty.
-                # An AFTER INSERT trigger can create receipts even when the
-                # ledger was empty before the state row was inserted; accepting
-                # those receipts would bind a fresh state to an unrelated
-                # operation history.
+                # The initial seed is itself durable provenance: without an
+                # anchor, a valid but substituted state/hash pair is
+                # indistinguishable from the original seed before the first CAS.
+                self._insert_genesis_receipt(
+                    connection, payload, version, expected_version=None
+                )
                 seeded_operations = connection.execute(
                     "SELECT COUNT(*) FROM registry_operations"
                 ).fetchone()[0]
-                if seeded_operations:
+                genesis = connection.execute(
+                    "SELECT result_payload, result_version FROM registry_operations "
+                    "WHERE operation_id = ?",
+                    (self.GENESIS_OPERATION_ID,),
+                ).fetchone()
+                if (
+                    seeded_operations != 1
+                    or genesis is None
+                    or bytes(genesis["result_payload"]) != payload
+                    or genesis["result_version"] != version
+                ):
                     raise RegistryStoreError(
                         "operation receipts appeared during registry seed initialization; "
                         "refusing to seed"
                     )
+                self._operation_ledger_digest(connection)
+                self._validate_operation_ledger_state(connection, persisted)
                 seeded = True
             else:
                 if row["schema_version"] != self.SCHEMA_VERSION:
@@ -636,8 +753,8 @@ class ProjectRegistryStore:
                 payload, version = bytes(row["payload"]), row["version"]
                 if hashlib.sha256(payload).hexdigest() != version:
                     raise RegistryStoreError("stored registry version/hash mismatch")
-                self._validate_operation_ledger_state(connection, row)
                 self._decode(payload)
+                self._validate_operation_ledger_state(connection, row)
             if seeded:
                 # The initial SQLite state must be durable before snapshot I/O.
                 # Otherwise a snapshot failure rolls back the seed and leaves
@@ -669,6 +786,8 @@ class ProjectRegistryStore:
         """CAS-write one validated candidate; safely replay the same operation ID."""
         if type(operation_id) is not str or not operation_id.strip() or len(operation_id) > 128:
             raise ValueError("operation_id must be a non-empty string of at most 128 characters")
+        if operation_id == self.GENESIS_OPERATION_ID:
+            raise ValueError("operation_id is reserved for the registry initialization anchor")
         if (
             type(expected_version) is not str
             or len(expected_version) != 64
@@ -707,6 +826,7 @@ class ProjectRegistryStore:
                 current_version = hashlib.sha256(current_payload).hexdigest()
                 if current_version != current["version"]:
                     raise RegistryStoreError("stored registry version/hash mismatch")
+                self._decode(current_payload)
                 self._validate_operation_ledger_state(connection, current)
             prior = connection.execute(
                 "SELECT request_hash, result_payload, result_version, "
