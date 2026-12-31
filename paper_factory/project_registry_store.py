@@ -17,6 +17,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -39,6 +40,11 @@ class OperationIdentityConflictError(RegistryStoreError):
 
 class RegistryNotInitializedError(RegistryStoreError):
     """The store has no initial registry and no seed was supplied."""
+
+
+_RFC3339_UTC_TIMESTAMP_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z"
+)
 
 
 class SnapshotRecoveryError(RegistryStoreError):
@@ -267,7 +273,14 @@ class ProjectRegistryStore:
 
     @staticmethod
     def _validate_operation_commit_timestamp(committed_at: Any) -> None:
-        if type(committed_at) is not str or not committed_at.endswith("Z"):
+        # Match the canonical registry timestamp profile before parsing.
+        # datetime.fromisoformat() accepts broader ISO-8601 forms (including a
+        # space separator and comma fractions) that are not our persisted
+        # RFC 3339 UTC receipt contract.
+        if (
+            type(committed_at) is not str
+            or _RFC3339_UTC_TIMESTAMP_RE.fullmatch(committed_at) is None
+        ):
             raise RegistryStoreError("operation receipt commit timestamp is malformed")
         try:
             committed_time = datetime.fromisoformat(
