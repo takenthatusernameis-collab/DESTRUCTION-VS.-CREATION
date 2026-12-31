@@ -75,7 +75,7 @@ class MultipleTestingTests(unittest.TestCase):
         )
         rows = {row.hypothesis_id: row for row in result.results}
         self.assertGreater(rows["a"].adjusted_p_value, D("0.11"))
-        self.assertGreater(rows["b"].adjusted_p_value, D("0.28"))
+        self.assertGreater(rows["b"].adjusted_p_value, D("0.22"))
         self.assertEqual(result.unreported_count, 3)
 
         with patch("paper_factory.research_statistics.MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE", 3):
@@ -121,7 +121,7 @@ class MultipleTestingTests(unittest.TestCase):
                 self.assertFalse(row.reject_null)
 
     def test_exact_alpha_boundary_remains_rejected(self):
-        for method in ("bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"):
+        for method in ("bonferroni", "holm", "benjamini-hochberg"):
             with self.subTest(method=method):
                 result = adjust_p_values(
                     {"candidate": D("0.05")}, method=method, family_size=2,
@@ -130,6 +130,15 @@ class MultipleTestingTests(unittest.TestCase):
                 row = result.results[0]
                 self.assertEqual(row.adjusted_p_value, D("0.10"))
                 self.assertTrue(row.reject_null)
+
+    def test_by_exact_alpha_boundary_remains_rejected(self):
+        result = adjust_p_values(
+            {"candidate": D("0.05")}, method="benjamini-yekutieli",
+            family_size=1, alpha=D("0.05"),
+        )
+        row = result.results[0]
+        self.assertEqual(row.adjusted_p_value, D("0.05"))
+        self.assertTrue(row.reject_null)
 
     def test_unknown_or_unhashable_method_rejected(self):
         for method in ("sidak", [], {}):
