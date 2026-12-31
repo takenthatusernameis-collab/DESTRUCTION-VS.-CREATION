@@ -1118,6 +1118,8 @@ Validate the registry schema before every write. Reject invalid, duplicate or co
 
 The registry must remain small and index-like. Detailed reasoning, logs, results and evidence belong in project records or existing authoritative files.
 
+The SQLite `ProjectRegistryStore` is the durable compare-and-swap authority behind the JSON snapshot. Its schema-v3 operation ledger must contain exactly one reserved, content-bound genesis receipt before a seeded state is published or read. Validate the genesis receipt and current state against the receipt tail on every read/write; reject missing or duplicated anchors and caller reuse of the reserved operation ID. Fresh seeds create the anchor transactionally before snapshot recovery. Existing v1/v2 stores migrate transactionally only after validating the canonical current payload, version hash and legacy receipt chain; preserve legacy receipts and append an anchor bound to the verified current head. New v2 CAS receipts must continue from that anchor. Migration failure must roll back without weakening the prior schema or accepting detached state.
+
 ### 19.5 Lifecycle and transitions
 
 Use these canonical states:
