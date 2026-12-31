@@ -378,6 +378,34 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(self.snapshot.read_bytes(), replacement_payload)
         self.assertNotEqual(self.snapshot.read_bytes(), original_payload)
 
+    def test_directory_open_failures_are_not_misclassified_as_fsync_fallback(self):
+        replacement_payload = b'{"snapshot":"directory-open-failure"}'
+        original_open = os.open
+
+        for error_number in (errno.EIO, errno.EINVAL):
+            with self.subTest(error_number=error_number):
+                def fail_directory_open(path, flags, *args, **kwargs):
+                    if Path(path) == self.snapshot.parent:
+                        raise OSError(error_number, "simulated directory-open failure")
+                    return original_open(path, flags, *args, **kwargs)
+
+                with patch(
+                    "paper_factory.project_registry_store.os.open",
+                    side_effect=fail_directory_open,
+                ):
+                    with self.assertRaises(SnapshotRecoveryError):
+                        self.store._refresh_snapshot(replacement_payload)
+
+    def test_bad_directory_descriptor_is_not_treated_as_unsupported_fsync(self):
+        replacement_payload = b'{"snapshot":"bad-directory-descriptor"}'
+
+        with patch(
+            "paper_factory.project_registry_store.os.fsync",
+            side_effect=[None, OSError(errno.EBADF, "simulated bad directory descriptor")],
+        ):
+            with self.assertRaises(SnapshotRecoveryError):
+                self.store._refresh_snapshot(replacement_payload)
+
     def test_unsupported_directory_fsync_is_the_only_ignored_error(self):
         replacement_payload = b'{"snapshot":"portable"}'
 
