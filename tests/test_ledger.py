@@ -300,6 +300,35 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
             reopened.verify_integrity()
 
+    def test_event_reads_reject_tampered_history_even_when_account_filtered(self):
+        first = self.ledger.append(
+            event_id="evt-read-integrity-first",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "20.00"},
+        )
+        self.ledger.append(
+            event_id="evt-read-integrity-other-account",
+            account_id="paper-2",
+            event_type="observation",
+            payload={"price": "21.00"},
+        )
+
+        # Simulate an offline/privileged edit that bypasses SQLite guards.
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute(
+                "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
+                ('{"price":"999.00"}', first.event_id),
+            )
+
+        with self.assertRaisesRegex(LedgerIntegrityError, "append-only protection triggers are missing"):
+            self.ledger.events()
+        # Filtering must not let corruption in another account's row escape
+        # validation of the shared, global hash chain.
+        with self.assertRaisesRegex(LedgerIntegrityError, "append-only protection triggers are missing"):
+            self.ledger.events(account_id="paper-2")
+
     def test_rejects_noop_replacement_of_update_guard(self):
         self.ledger.append(
             event_id="evt-noop-update-guard",
