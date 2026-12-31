@@ -90,7 +90,7 @@ def _snapshot_strategy_targets(
 
 
 def _aware(value: datetime, field_name: str) -> None:
-    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+    if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
         raise BacktestError(f"{field_name} must be a timezone-aware datetime")
 
 
@@ -236,7 +236,7 @@ class BacktestConfig:
         _decimal(self.slippage_rate, "slippage_rate", minimum=_ZERO)
         if self.fee_rate >= _ONE or self.slippage_rate >= _ONE:
             raise BacktestError("fee_rate and slippage_rate must be below one")
-        if not isinstance(self.max_quote_age, timedelta) or self.max_quote_age < timedelta(0):
+        if type(self.max_quote_age) is not timedelta or self.max_quote_age < timedelta(0):
             raise BacktestError("max_quote_age must be a nonnegative timedelta")
         if (not isinstance(self.insufficient_liquidity_policy, str)
                 or self.insufficient_liquidity_policy not in {"reject", "partial"}):
