@@ -7,9 +7,9 @@ aware order-intent model. Unknown/invalid inputs always block the proposal.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from .configuration import RiskPolicy
-from .decimal_safety import is_risk_safe_decimal
+from .decimal_safety import MAX_RISK_ARITHMETIC_PRECISION, is_risk_safe_decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,16 +105,22 @@ def evaluate_additive_exposure(
     if is_new_position and current_open_positions >= policy.max_positions:
         violations.append("maximum open positions reached")
 
-    projected_instrument = current_instrument_notional + proposed_additional_notional
-    projected_gross = current_gross_notional + proposed_additional_notional
-    if projected_instrument > policy.max_position_notional:
-        violations.append("proposed exposure exceeds maximum per-position notional")
-    if projected_gross > policy.max_gross_notional:
-        violations.append("proposed exposure exceeds maximum gross notional")
-    if account_equity > 0:
-        projected_leverage = projected_gross / account_equity
-        if projected_leverage > policy.max_gross_leverage:
-            violations.append("proposed exposure exceeds maximum gross leverage")
+    # Decimal's default precision (28) can round away a small proposed
+    # increment or round a leverage comparison across its limit. The bounded
+    # risk input envelope needs at most 801 aligned digits for addition and
+    # 256 digits for the exact leverage cross-product.
+    with localcontext() as context:
+        context.prec = MAX_RISK_ARITHMETIC_PRECISION
+        projected_instrument = current_instrument_notional + proposed_additional_notional
+        projected_gross = current_gross_notional + proposed_additional_notional
+        if projected_instrument > policy.max_position_notional:
+            violations.append("proposed exposure exceeds maximum per-position notional")
+        if projected_gross > policy.max_gross_notional:
+            violations.append("proposed exposure exceeds maximum gross notional")
+        if account_equity > 0:
+            maximum_levered_notional = account_equity * policy.max_gross_leverage
+            if projected_gross > maximum_levered_notional:
+                violations.append("proposed exposure exceeds maximum gross leverage")
 
     return RiskDecision(not violations, tuple(violations))
 
