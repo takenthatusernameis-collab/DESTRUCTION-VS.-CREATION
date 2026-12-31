@@ -370,6 +370,53 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
             reopened.verify_integrity()
 
+    def test_integrity_rejects_non_object_payload_even_with_recomputed_hash(self):
+        event = self.ledger.append(
+            event_id="evt-non-object-payload",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "20.00"},
+        )
+        invalid_payload_json = "[]"
+        invalid_hash = AppendOnlyLedger._hash_event(
+            event.sequence,
+            event.event_id,
+            event.account_id,
+            event.event_type,
+            event.occurred_at,
+            invalid_payload_json,
+            event.previous_hash,
+        )
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            # Model an offline edit that also recomputes the public hash chain.
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute(
+                "UPDATE ledger_events SET payload_json = ?, event_hash = ? "
+                "WHERE event_id = ?",
+                (invalid_payload_json, invalid_hash, event.event_id),
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_update
+                BEFORE UPDATE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+
+        with self.assertRaisesRegex(LedgerIntegrityError, "payload must be an exact built-in dictionary"):
+            self.ledger.verify_integrity()
+        with self.assertRaisesRegex(LedgerIntegrityError, "payload must be an exact built-in dictionary"):
+            self.ledger.events()
+        with self.assertRaisesRegex(LedgerIntegrityError, "payload must be an exact built-in dictionary"):
+            self.ledger.append(
+                event_id="evt-after-invalid-payload",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"price": "21.00"},
+            )
+
     def test_append_rejects_trigger_side_effects_on_other_tables(self):
         with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute("CREATE TABLE unrelated_state (value INTEGER NOT NULL)")
