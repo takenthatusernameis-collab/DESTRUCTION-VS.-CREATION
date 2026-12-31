@@ -345,6 +345,70 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(page.checkpoint.pages_completed, scanned)
         self.assertEqual(scanned, page_count)
 
+    def test_compact_restore_rejects_repeated_cursor(self):
+        pages = {
+            ("events", "v1", False, None): {
+                "events": [{"id": "event-1", "markets": []}],
+                "next_cursor": "cursor-1",
+            },
+            ("events", "v1", False, "cursor-1"): {
+                "events": [{"id": "event-2", "markets": []}],
+                "next_cursor": None,
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            adapter = GammaDiscoveryAdapter(
+                FakeGammaClient(pages),
+                page_size=1,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            list(adapter.iter_keyset(
+                "events", "v1", closed=False, on_page=store.save_page
+            ))
+            db = sqlite3.connect(database)
+            try:
+                raw_page = json.loads(db.execute(
+                    "SELECT raw_json FROM gamma_pages WHERE page_number=2"
+                ).fetchone()[0])
+                raw_page["next_cursor"] = "cursor-1"
+                raw_json = json.dumps(
+                    raw_page, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=False, allow_nan=False,
+                )
+                digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE page_number=2"
+                ).fetchone()[0])
+                receipt["next_cursor"] = "cursor-1"
+                receipt["page_sha256"] = digest
+                receipt["scan_complete"] = False
+                db.execute(
+                    """UPDATE gamma_pages
+                       SET next_cursor=?, raw_json=?, raw_sha256=?, receipt_json=?
+                       WHERE page_number=2""",
+                    ("cursor-1", raw_json, digest, json.dumps(
+                        receipt, sort_keys=True, separators=(",", ":")
+                    )),
+                )
+                head = json.loads(db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans"
+                ).fetchone()[0])
+                head["after_cursor"] = "cursor-1"
+                head["complete"] = False
+                db.execute(
+                    "UPDATE gamma_scans SET checkpoint_json=?",
+                    (json.dumps(head, sort_keys=True, separators=(",", ":")),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(GammaStoreError, "cursor repeats"):
+                store.load_checkpoint(
+                    "events", "v1", closed=False, page_size=1
+                )
+
     def test_thousands_of_pages_persist_and_restore_with_compact_heads(self):
         page_count = 3000
         pages = {}
