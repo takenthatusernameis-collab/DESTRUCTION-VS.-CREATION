@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -555,10 +556,16 @@ class ImmutableExperimentStore:
                 experiment_id TEXT PRIMARY KEY, protocol_sha256 TEXT NOT NULL,
                 protocol_json TEXT NOT NULL, result_json TEXT NOT NULL)""")
 
+    @contextmanager
     def _connect(self):
+        """Yield a transaction-scoped connection and always close it."""
         db = sqlite3.connect(self.path, timeout=30)
-        db.execute("PRAGMA foreign_keys=ON")
-        return db
+        try:
+            db.execute("PRAGMA foreign_keys=ON")
+            with db:
+                yield db
+        finally:
+            db.close()
 
     def save(self, protocol: WalkForwardProtocol, result: WalkForwardResult) -> bool:
         protocol = _validated_protocol(protocol)
