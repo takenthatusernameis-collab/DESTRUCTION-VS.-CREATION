@@ -60,6 +60,14 @@ class GammaReconciliationTests(unittest.TestCase):
             VALUES (?, ?, 'v1', ?, ?, ?)""",
             (scan_id, market_id, condition, json.dumps(payload), "b" * 64),
         )
+        for outcome, identifier_kind, identifier_value in _tokens_from_payload(payload, "v1"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    scan_id, market_id, outcome, identifier_kind, identifier_value,
+                    identifier_value if identifier_kind == "ctf_token_id" else None,
+                ),
+            )
 
     def test_reconciliation_streams_event_and_market_rows(self):
         self.add_event(0, markets=["m1"])
@@ -106,7 +114,7 @@ class GammaReconciliationTests(unittest.TestCase):
     def test_detects_market_token_and_orphan_reference_conflicts(self):
         self.add_event(0, markets=["m1", "missing"])
         self.add_market(0, events=["unknown"])
-        self.add_market(1, condition="different-condition")
+        self.add_market(1, condition="different-condition", token="t2")
         self.add_market(1, market_id="m2", condition="c2", token="t1")
         self.db.commit()
 
@@ -229,9 +237,19 @@ class GammaReconciliationTests(unittest.TestCase):
         self.db.execute("""INSERT INTO gamma_markets VALUES
             ('markets:v1:closed=0:limit=2','ctf-m','v1','ctf-c',?,?)""",
             (json.dumps(v1), "f"*64))
+        for outcome, kind, value in _tokens_from_payload(v1, "v1"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                ("markets:v1:closed=0:limit=2", "ctf-m", outcome, kind, value, value),
+            )
         self.db.execute("""INSERT INTO gamma_markets VALUES
             ('markets:v2:closed=0:limit=2','v2-m','v2','v2-c',?,?)""",
             (json.dumps(v2), "g"*64))
+        for outcome, kind, value in _tokens_from_payload(v2, "v2"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                ("markets:v2:closed=0:limit=2", "v2-m", outcome, kind, value, None),
+            )
         self.db.commit()
         result = reconcile_gamma_catalogue(self.path)
         self.assertEqual(result.token_identity_conflicts, ())
@@ -239,6 +257,7 @@ class GammaReconciliationTests(unittest.TestCase):
 
     def test_reconciles_v2_tokens_and_detects_duplicate_token_identity(self):
         scan_id = "markets:v2:closed=0:limit=2"
+        other_scan_id = "markets:v2:closed=1:limit=2"
         payload = {
             "id": "v2-market",
             "conditionId": "v2-condition",
@@ -259,13 +278,23 @@ class GammaReconciliationTests(unittest.TestCase):
             VALUES (?, ?, 'v2', ?, ?, ?)""",
             (scan_id, "v2-market", "v2-condition", json.dumps(payload), "d" * 64),
         )
+        for outcome, kind, value in _tokens_from_payload(payload, "v2"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                (scan_id, "v2-market", outcome, kind, value, None),
+            )
         other = dict(payload, id="other-market", conditionId="other-condition",
                      outcomes={"YES": {"positionId": "shared-position", "tokenId": None}})
         self.db.execute(
             """INSERT INTO gamma_markets
             VALUES (?, ?, 'v2', ?, ?, ?)""",
-            (scan_id, "other-market", "other-condition", json.dumps(other), "e" * 64),
+            (other_scan_id, "other-market", "other-condition", json.dumps(other), "e" * 64),
         )
+        for outcome, kind, value in _tokens_from_payload(other, "v2"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                (other_scan_id, "other-market", outcome, kind, value, None),
+            )
         self.db.commit()
 
         result = reconcile_gamma_catalogue(self.path)
