@@ -924,5 +924,48 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(reopened.verify_integrity())
 
 
+    def test_integrity_rejects_hidden_generated_schema_columns(self):
+        self.ledger.append(
+            event_id="evt-hidden-schema-column",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "20.00"},
+        )
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute(
+                "ALTER TABLE ledger_events ADD COLUMN hidden_copy TEXT "
+                "GENERATED ALWAYS AS (account_id) VIRTUAL"
+            )
+            # SQLite's table_info omits generated columns, while table_xinfo
+            # exposes them. The ledger contract requires the exact base schema.
+            self.assertNotIn(
+                "hidden_copy",
+                [
+                    row[1]
+                    for row in connection.execute("PRAGMA table_info(ledger_events)")
+                ],
+            )
+            self.assertIn(
+                "hidden_copy",
+                [
+                    row[1]
+                    for row in connection.execute("PRAGMA table_xinfo(ledger_events)")
+                ],
+            )
+
+        expected_error = "ledger_events schema is incomplete or invalid"
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.verify_integrity()
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.events()
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.append(
+                event_id="evt-after-hidden-schema-column",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"price": "21.00"},
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
