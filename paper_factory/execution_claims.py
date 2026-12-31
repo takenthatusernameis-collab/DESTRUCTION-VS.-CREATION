@@ -449,7 +449,6 @@ class ExecutionLedger:
             # Validate existing tables and guards before journal-mode mutation.
             self._preflight_ledger_tables(connection)
             # IF NOT EXISTS would otherwise preserve a same-name trigger whose body was replaced.
-            # would otherwise preserve a same-name trigger whose body was replaced.
             self._preflight_protection_triggers(connection)
             self._preflight_active_execution_index(connection)
             self._preflight_event_lookup_indexes(connection)
