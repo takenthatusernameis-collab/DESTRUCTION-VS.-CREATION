@@ -172,7 +172,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         with self.assertRaisesRegex(BacktestError, "fill timestamp must be a timezone-aware datetime"):
             fill.as_dict()
         object.__setattr__(valid_settlement, "available_at", hostile)
-        with self.assertRaisesRegex(BacktestError, "settlement available_at"):
+        with self.assertRaisesRegex(BacktestError, "available_at must be a timezone-aware datetime"):
             valid_settlement.as_dict()
         self.assertEqual(calls, [])
 
