@@ -437,6 +437,17 @@ class ProjectRegistryStore:
                         "registry state changed during seed initialization"
                     )
                 self._decode(bytes(persisted["payload"]))
+                # A trigger can run during the seed INSERT and create a receipt
+                # even though the pre-insert ledger was empty. Keep the seed and
+                # its operation history in the same fail-closed invariant.
+                seeded_operations = connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations"
+                ).fetchone()[0]
+                if seeded_operations:
+                    raise RegistryStoreError(
+                        "operation receipts appeared during seed initialization; "
+                        "refusing to seed"
+                    )
                 seeded = True
             else:
                 if row["schema_version"] != self.SCHEMA_VERSION:
