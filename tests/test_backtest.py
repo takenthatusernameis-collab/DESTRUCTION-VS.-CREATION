@@ -1641,7 +1641,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             ("experiment_id", HostileString("tampered"),
              "experiment_id must be a non-empty string"),
             ("ending_cash", HostileDecimal("10"),
-             "result ending_cash must be an exact finite Decimal"),
+             "result ending_cash must be a finite Decimal"),
             ("accounting_reconciled", 1,
              "accounting_reconciled must be true"),
             ("equity_curve", ((dt(1), D("1")),),
