@@ -21,7 +21,8 @@ from .ledger import LedgerEvent
 
 _GENESIS = "0" * 64
 # Keep the independent auditor's accepted decimal envelope aligned with the
-# production paper-account projection before any replay arithmetic.
+# production paper-account projection; replay arithmetic uses the same bounded
+# local precision but remains an independently implemented calculation.
 _MAX_DECIMAL_TEXT_LENGTH = 128
 _MAX_DECIMAL_EXPONENT = 1000
 _REQUIRED_COLUMNS = {
