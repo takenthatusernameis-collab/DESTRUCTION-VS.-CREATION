@@ -3,7 +3,8 @@
 All inputs are caller-supplied research outputs. This module does not infer
 p-values from returns, manufacture missing trials, or make promotion decisions.
 Unreported members of a declared hypothesis family are conservatively treated
-as p=1 for multiplicity adjustments.
+as p=1 for multiplicity adjustments. Benjamini-Yekutieli is available when
+arbitrary dependence between hypotheses cannot be ruled out.
 """
 from __future__ import annotations
 
@@ -26,6 +27,8 @@ MAX_STATISTICAL_OBSERVATIONS = 100_000
 MAX_TOTAL_EXACT_DECIMAL_DIGITS = 1_000_000
 MAX_HYPOTHESIS_ID_LENGTH = 4_096
 MAX_TOTAL_HYPOTHESIS_ID_CHARS = 1_000_000
+# Bound exact harmonic-factor construction for Benjamini-Yekutieli.
+MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE = 10_000
 
 
 def _guarded_iter(values: Iterable[object], name: str):
@@ -100,8 +103,10 @@ class MultipleTestingResult:
             ],
             "interpretation": (
                 "Adjustment applies to the declared family size. Unreported trials "
-                "are conservatively assigned p=1; this does not repair selection "
-                "bias, invalid p-values, dependence misspecification, or data leakage."
+                "are conservatively assigned p=1. Benjamini-Hochberg requires "
+                "independence or suitable positive dependence; Benjamini-Yekutieli "
+                "controls FDR under arbitrary dependence. No adjustment repairs "
+                "selection bias, invalid p-values, or data leakage."
             ),
         }
 
@@ -113,11 +118,12 @@ def adjust_p_values(
     family_size: int | None = None,
     alpha: Decimal = Decimal("0.05"),
 ) -> MultipleTestingResult:
-    """Adjust a frozen family of p-values using Bonferroni, Holm, or BH.
+    """Adjust a frozen family using Bonferroni, Holm, BH, or BY.
 
     family_size must include every hypothesis tried, including failed or
-    unreported trials. If omitted it equals the supplied count. Missing family
-    members are conservatively represented as p=1 in the correction.
+    unreported trials. Missing members are conservatively represented as p=1.
+    Benjamini-Yekutieli (BY) controls FDR under arbitrary dependence and has a
+    bounded exact harmonic-factor family size.
     """
     mapping_input = isinstance(p_values, Mapping)
     # Stream mapping keys rather than calling an overridable .items(), which
@@ -125,8 +131,8 @@ def adjust_p_values(
     # the consumer loop so lookup errors are not mistaken for iterator errors
     # by the outer guarded-iteration boundary.
     pairs = p_values
-    if type(method) is not str or method not in {"bonferroni", "holm", "benjamini-hochberg"}:
-        raise ResearchStatisticsError("method must be bonferroni, holm, or benjamini-hochberg")
+    if type(method) is not str or method not in {"bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"}:
+        raise ResearchStatisticsError("method must be bonferroni, holm, benjamini-hochberg, or benjamini-yekutieli")
     alpha = _decimal(alpha, "alpha")
     if not Decimal(0) < alpha < Decimal(1):
         raise ResearchStatisticsError("alpha must be strictly between 0 and 1")
@@ -211,12 +217,30 @@ def adjust_p_values(
             candidate = min(Fraction(1), Fraction(p) * (m - index))
             running = max(running, candidate)
             adjusted[key] = running
-    else:
+    elif method == "benjamini-hochberg":
         running = Fraction(1)
         for index in range(n - 1, -1, -1):
             key, p = rows[index]
             rank = index + 1
             candidate = min(Fraction(1), Fraction(p) * m / rank)
+            running = min(running, candidate)
+            adjusted[key] = running
+    else:
+        if m > MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE:
+            raise ResearchStatisticsError(
+                "Benjamini-Yekutieli family_size exceeds the exact harmonic-factor budget"
+            )
+        harmonic_factor = sum(
+            (Fraction(1, divisor) for divisor in range(1, m + 1)),
+            Fraction(0),
+        )
+        running = Fraction(1)
+        for index in range(n - 1, -1, -1):
+            key, p = rows[index]
+            rank = index + 1
+            candidate = min(
+                Fraction(1), Fraction(p) * m * harmonic_factor / rank
+            )
             running = min(running, candidate)
             adjusted[key] = running
 
