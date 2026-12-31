@@ -1,7 +1,8 @@
 """Shared resource bounds for untrusted financial Decimal values.
 
 The limits keep caller-controlled coefficients and exponents bounded before
-financial arithmetic reaches the default Decimal context.
+financial arithmetic. Risk comparisons convert validated Decimals to exact
+rational values rather than relying on the ambient Decimal context.
 """
 from __future__ import annotations
 
