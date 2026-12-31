@@ -1096,6 +1096,57 @@ class DeterministicBacktestTests(unittest.TestCase):
                 with self.assertRaises(BacktestError):
                     replace(valid, **changes)
 
+    def test_quote_backed_fills_bind_the_exact_quote_and_fee_evidence(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        fill = result.fills[0]
+        evidence = fill.execution_quote
+        self.assertIsNotNone(evidence)
+        self.assertEqual(evidence.source_hash, "quote-1-0-yes")
+        self.assertEqual(evidence.ask, fill.price)
+        self.assertEqual(fill.as_dict()["execution_quote"], evidence.as_dict())
+
+        with self.assertRaisesRegex(BacktestError, "fill price does not match executable quote side"):
+            replace(fill, execution_quote=replace(evidence, ask=D("0.53")))
+        with self.assertRaisesRegex(BacktestError, "fill identity does not match executable quote identity"):
+            replace(fill, execution_quote=replace(evidence, token_id="other-token"))
+        with self.assertRaisesRegex(BacktestError, "fill timestamp precedes quote availability"):
+            replace(fill, timestamp=dt(1) - timedelta(days=1))
+        with self.assertRaisesRegex(BacktestError, "fill quantity exceeds executable quote visible depth"):
+            replace(fill, execution_quote=replace(evidence, ask_size=D("1")))
+
+        stale_timestamp = dt(1) - timedelta(days=1)
+        stale = replace(
+            evidence, observed_at=stale_timestamp, available_at=stale_timestamp,
+        )
+        with self.assertRaisesRegex(BacktestError, "exceeds configured max age"):
+            replace(result, fills=[replace(fill, execution_quote=stale)])
+
+        missing_quote_provenance = [
+            item for item in result.provenance
+            if item["source_hash"] != evidence.source_hash
+        ]
+        with self.assertRaisesRegex(BacktestError, "missing or differs from result provenance"):
+            replace(result, provenance=missing_quote_provenance)
+
+        altered_quote_provenance = [
+            dict(item, ask="0.53") if item.get("record_type") == "execution_quote"
+            else dict(item)
+            for item in result.provenance
+        ]
+        with self.assertRaisesRegex(BacktestError, "missing or differs from result provenance"):
+            replace(result, provenance=altered_quote_provenance)
+
+        forged_fee = replace(fill, fee=D("0"))
+        with self.assertRaisesRegex(BacktestError, "fee does not match the recorded fee-rate assumption"):
+            replace(result, fills=[forged_fee], total_fees=D("0"))
+
+
     def test_sell_fill_realized_pnl_cannot_exceed_binary_payoff_bounds(self):
         result = run_backtest(
             manifest=manifest(),
@@ -1106,6 +1157,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
         valid_sell = replace(
             result.fills[0], side="sell", execution_basis="bid_depth",
+            execution_quote=replace(result.fills[0].execution_quote, bid=result.fills[0].price),
             realized_pnl=D("0"),
         )
         for impossible_pnl in (D("10.0001"), D("-10.0001")):

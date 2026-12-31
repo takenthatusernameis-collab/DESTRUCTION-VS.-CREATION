@@ -216,6 +216,32 @@ class ExecutionQuote:
         if self.bid > self.ask:
             raise BacktestError("quote bid cannot exceed ask")
 
+    def _validated_copy(self) -> "ExecutionQuote":
+        if type(self) is not ExecutionQuote:
+            raise BacktestError("execution quote must be an exact ExecutionQuote instance")
+        try:
+            return ExecutionQuote(
+                market_id=self.market_id, token_id=self.token_id,
+                observed_at=self.observed_at, available_at=self.available_at,
+                bid=self.bid, ask=self.ask, bid_size=self.bid_size,
+                ask_size=self.ask_size, source=self.source, source_hash=self.source_hash,
+            )
+        except BacktestError:
+            raise
+        except Exception:
+            raise BacktestError("execution quote fields violate the evidence contract") from None
+
+    def as_dict(self) -> dict[str, str]:
+        quote = self._validated_copy()
+        return {
+            "market_id": quote.market_id, "token_id": quote.token_id,
+            "observed_at": quote.observed_at.isoformat(),
+            "available_at": quote.available_at.isoformat(),
+            "bid": str(quote.bid), "ask": str(quote.ask),
+            "bid_size": str(quote.bid_size), "ask_size": str(quote.ask_size),
+            "source": quote.source, "source_hash": quote.source_hash,
+        }
+
 
 @dataclass(frozen=True, slots=True)
 class Resolution:
@@ -383,6 +409,7 @@ class BacktestFill:
     notional: Decimal
     realized_pnl: Decimal
     execution_basis: str
+    execution_quote: ExecutionQuote | None = None
 
     @_financial_precision
     def __post_init__(self) -> None:
@@ -415,6 +442,24 @@ class BacktestFill:
             raise BacktestError("quote-backed execution_basis must match fill side")
         if self.execution_basis != "chart_mark_with_slippage" and self.slippage_cost != _ZERO:
             raise BacktestError("quote-backed fills cannot include modeled slippage")
+        if self.execution_basis == "chart_mark_with_slippage":
+            if self.execution_quote is not None:
+                raise BacktestError("chart-mark fills cannot carry executable quote evidence")
+        else:
+            if type(self.execution_quote) is not ExecutionQuote:
+                raise BacktestError("quote-backed fills require an exact executable quote snapshot")
+            quote = self.execution_quote._validated_copy()
+            object.__setattr__(self, "execution_quote", quote)
+            if (quote.market_id, quote.token_id) != (self.market_id, self.token_id):
+                raise BacktestError("fill identity does not match executable quote identity")
+            if self.timestamp < quote.available_at:
+                raise BacktestError("fill timestamp precedes quote availability")
+            expected_price = quote.ask if self.side == "buy" else quote.bid
+            visible_depth = quote.ask_size if self.side == "buy" else quote.bid_size
+            if self.price != expected_price:
+                raise BacktestError("fill price does not match executable quote side")
+            if self.quantity > visible_depth:
+                raise BacktestError("fill quantity exceeds executable quote visible depth")
 
     def _validated_copy(self) -> "BacktestFill":
         if type(self) is not BacktestFill:
@@ -432,6 +477,7 @@ class BacktestFill:
                 notional=self.notional,
                 realized_pnl=self.realized_pnl,
                 execution_basis=self.execution_basis,
+                execution_quote=self.execution_quote,
             )
         except BacktestError:
             raise
@@ -440,10 +486,10 @@ class BacktestFill:
                 "fill fields violate the immutable execution evidence contract"
             ) from None
 
-    def as_dict(self) -> dict[str, str]:
+    def as_dict(self) -> dict[str, object]:
         return self._validated_copy()._as_dict_validated()
 
-    def _as_dict_validated(self) -> dict[str, str]:
+    def _as_dict_validated(self) -> dict[str, object]:
         return {
             "timestamp": self.timestamp.isoformat(),
             "market_id": self.market_id,
@@ -456,6 +502,9 @@ class BacktestFill:
             "notional": str(self.notional),
             "realized_pnl": str(self.realized_pnl),
             "execution_basis": self.execution_basis,
+            "execution_quote": (
+                self.execution_quote.as_dict() if self.execution_quote is not None else None
+            ),
         }
 
 
@@ -585,8 +634,26 @@ class BacktestResult:
                 side=side, quantity=quantity, price=price, fee=fee,
                 slippage_cost=slippage_cost, notional=notional,
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
+                execution_quote=fill.execution_quote,
             ))
         object.__setattr__(self, "fills", tuple(fill_snapshots))
+        assumptions_snapshot = freeze_string_mapping(self.assumptions, "assumptions")
+        try:
+            fee_rate = Decimal(assumptions_snapshot["fee_rate"])
+            max_quote_age_seconds = Decimal(assumptions_snapshot["max_quote_age_seconds"])
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            raise BacktestError("result assumptions lack valid fee and quote-age parameters") from None
+        if (not fee_rate.is_finite() or not _ZERO <= fee_rate < _ONE
+                or not max_quote_age_seconds.is_finite() or max_quote_age_seconds < _ZERO):
+            raise BacktestError("result fee and quote-age assumptions are outside supported bounds")
+        for fill in fill_snapshots:
+            if fill.fee != fill.notional * fee_rate:
+                raise BacktestError("fill fee does not match the recorded fee-rate assumption")
+            quote = fill.execution_quote
+            if quote is not None:
+                quote_age_seconds = Decimal(str((fill.timestamp - quote.observed_at).total_seconds()))
+                if quote_age_seconds < _ZERO or quote_age_seconds > max_quote_age_seconds:
+                    raise BacktestError("fill executable quote exceeds configured max age")
         try:
             supplied_settlements = tuple(self.settlements)
         except TypeError as exc:
@@ -811,9 +878,25 @@ class BacktestResult:
             raise BacktestError(
                 "settlement resolution identity does not match result provenance ledger"
             )
+        quote_provenance = {
+            (
+                item.get("source"), item.get("source_hash"), item.get("market_id"),
+                item.get("token_id"), item.get("observed_at"), item.get("available_at"),
+                item.get("bid"), item.get("ask"), item.get("bid_size"), item.get("ask_size"),
+            )
+            for item in provenance_snapshots
+            if item.get("record_type") == "execution_quote"
+        }
+        for fill in fill_snapshots:
+            quote = fill.execution_quote
+            if quote is not None and (
+                quote.source, quote.source_hash, quote.market_id, quote.token_id,
+                quote.observed_at.isoformat(), quote.available_at.isoformat(),
+                str(quote.bid), str(quote.ask), str(quote.bid_size), str(quote.ask_size),
+            ) not in quote_provenance:
+                raise BacktestError("fill executable quote is missing or differs from result provenance")
         object.__setattr__(self, "provenance", provenance_snapshots)
-        object.__setattr__(self, "assumptions",
-                           freeze_string_mapping(self.assumptions, "assumptions"))
+        object.__setattr__(self, "assumptions", assumptions_snapshot)
         object.__setattr__(self, "settlements", tuple(settlement_snapshots))
 
     experiment_id: str
@@ -938,7 +1021,7 @@ class BacktestResult:
 
     def _as_dict_validated(self) -> dict:
         return {
-            "schema_version": 3,
+            "schema_version": 4,
             "experiment_id": self.experiment_id,
             "strategy_version": self.strategy_version,
             "dataset_id": self.dataset_id,
@@ -1273,6 +1356,7 @@ def run_backtest(
         fills.append(BacktestFill(
             timestamp, observation.market_id, token_id, side, requested,
             fill_price, fee, slip_cost, notional, realized_trade_pnl, basis,
+            execution_quote=quote if basis in {"ask_depth", "bid_depth"} else None,
         ))
 
     for timestamp in timeline:
@@ -1451,14 +1535,21 @@ def run_backtest(
         else "mark_based_exploratory"
     )
     provenance = {
-        (row.source, row.source_hash, None)
+        ("observation", row.source, row.source_hash, None)
         for row in rows
     } | {
-        (quote.source, quote.source_hash, None)
+        (
+            "execution_quote", quote.source, quote.source_hash,
+            (
+                quote.market_id, quote.token_id, quote.observed_at.isoformat(),
+                quote.available_at.isoformat(), str(quote.bid), str(quote.ask),
+                str(quote.bid_size), str(quote.ask_size),
+            ),
+        )
         for quote in quote_rows
     } | {
         (
-            item.source, item.source_hash,
+            "resolution", item.source, item.source_hash,
             (
                 item.market_id, item.token_id, item.resolution_id,
                 item.resolved_at.isoformat(), item.available_at.isoformat(),
@@ -1496,22 +1587,32 @@ def run_backtest(
         execution_classification=classification,
         provenance=tuple(
             (
-                {"source": src, "source_hash": digest}
-                if resolution is None
-                else {
-                    "record_type": "resolution",
-                    "source": src,
-                    "source_hash": digest,
-                    "market_id": resolution[0],
-                    "token_id": resolution[1],
-                    "resolution_id": resolution[2],
-                    "resolved_at": resolution[3],
-                    "available_at": resolution[4],
-                    "payout_per_token": resolution[5],
-                }
+                (
+                    {"source": src, "source_hash": digest}
+                    if record_type == "observation"
+                    else {
+                        "record_type": record_type,
+                        "source": src,
+                        "source_hash": digest,
+                        **(
+                            {
+                                "market_id": evidence[0], "token_id": evidence[1],
+                                "observed_at": evidence[2], "available_at": evidence[3],
+                                "bid": evidence[4], "ask": evidence[5],
+                                "bid_size": evidence[6], "ask_size": evidence[7],
+                            }
+                            if record_type == "execution_quote"
+                            else {
+                                "market_id": evidence[0], "token_id": evidence[1],
+                                "resolution_id": evidence[2], "resolved_at": evidence[3],
+                                "available_at": evidence[4], "payout_per_token": evidence[5],
+                            }
+                        ),
+                    }
+                )
             )
-            for src, digest, resolution in sorted(
-                provenance, key=lambda item: (item[0], item[1], repr(item[2]))
+            for record_type, src, digest, evidence in sorted(
+                provenance, key=lambda item: (item[0], item[1], item[2], repr(item[3]))
             )
         ),
         assumptions={
