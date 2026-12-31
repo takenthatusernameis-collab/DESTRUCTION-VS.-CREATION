@@ -56,6 +56,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("runtime/polymarket-gamma-snapshot-manifest.json", upload_step)
         self.assertIn("runtime/polymarket-gamma-report.json", upload_step)
         self.assertIn("runtime/polymarket-gamma-progress.json", upload_step)
+        self.assertIn("runtime/gamma-source-fallback/", upload_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", upload_step)
         self.assertNotIn("gamma_audit", upload_step)
 
@@ -71,6 +72,11 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("runtime/polymarket-gamma-phase-telemetry.jsonl", ingest)
         self.assertIn("steps.cache_save.outcome", ingest)
         self.assertIn("steps.artifact_upload.outcome", ingest)
+        cache_telemetry_at = ingest.index("name: Record cache-save telemetry")
+        artifact_timer_at = ingest.index("name: Start artifact-upload telemetry")
+        cache_telemetry = ingest[cache_telemetry_at:artifact_timer_at]
+        self.assertIn("missing_snapshot_or_manifest", cache_telemetry)
+        self.assertIn("EVENT=failure", cache_telemetry)
 
         primary_at = ingest.index("name: Preserve SQLite checkpoints and completed report")
         primary_end = ingest.index("name: Record artifact-upload telemetry")
@@ -99,10 +105,43 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("actions/download-artifact@v6", audit)
         self.assertIn("polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}", audit)
         self.assertIn("path: runtime/audit-input", audit)
+        self.assertIn("name: Recover standalone snapshot from preserved source database when needed", audit)
+        recovery_at = audit.index("Recover standalone snapshot from preserved source database")
+        audit_at = audit.index("Independently audit standalone Gamma snapshot")
+        self.assertLess(audit.index("Download immutable primary Gamma artifact"), recovery_at)
+        self.assertLess(recovery_at, audit_at)
+        recovery_step = audit[recovery_at:audit_at]
+        self.assertIn("runtime/audit-input/gamma-source-fallback/polymarket-gamma.sqlite", recovery_step)
+        self.assertIn("python -m paper_factory.gamma_snapshot", recovery_step)
+        self.assertIn("--snapshot runtime/audit-input/polymarket-gamma-snapshot.sqlite", recovery_step)
+        self.assertIn("--manifest runtime/audit-input/polymarket-gamma-snapshot-manifest.json", recovery_step)
         self.assertIn("--database runtime/audit-input/polymarket-gamma-snapshot.sqlite", audit)
         self.assertIn("--manifest runtime/audit-input/polymarket-gamma-snapshot-manifest.json", audit)
         self.assertIn("if: always()", audit[audit.index("Preserve independent Gamma audit report"):])
         self.assertNotIn("gamma_audit", ingest)
+
+    def test_source_database_fallback_is_hardlinked_and_recovered_on_audit_runner(self):
+        workflow, ingest, audit = self._workflow_sections()
+        stage_at = ingest.index("name: Preserve source SQLite fallback without copying")
+        timer_at = ingest.index("name: Start artifact-upload telemetry")
+        stage = ingest[stage_at:timer_at]
+        self.assertIn("if [ -s runtime/polymarket-gamma-snapshot.sqlite ]", stage)
+        self.assertIn("if [ ! -s runtime/polymarket-gamma.sqlite ]", stage)
+        self.assertIn("ln runtime/polymarket-gamma.sqlite", stage)
+        self.assertIn("for suffix in -wal -shm", stage)
+        self.assertNotIn("cp ", stage)
+        self.assertIn("runtime/gamma-source-fallback/", ingest)
+
+        download_at = audit.index("name: Download immutable primary Gamma artifact")
+        recover_at = audit.index("name: Recover standalone snapshot from preserved source database when needed")
+        audit_at = audit.index("name: Independently audit standalone Gamma snapshot")
+        self.assertLess(download_at, recover_at)
+        self.assertLess(recover_at, audit_at)
+        recovery = audit[recover_at:audit_at]
+        self.assertIn("gamma-source-fallback/polymarket-gamma.sqlite", recovery)
+        self.assertIn("python -m paper_factory.gamma_snapshot", recovery)
+        self.assertIn("else", recovery)
+        self.assertIn("neither a standalone snapshot/manifest nor a source SQLite fallback", recovery)
 
     def test_progress_summary_runs_before_cache_and_primary_artifact_export(self):
         _, ingest, _ = self._workflow_sections()
