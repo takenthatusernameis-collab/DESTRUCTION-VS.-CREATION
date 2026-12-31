@@ -521,10 +521,9 @@ class ExecutionLedger:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
-            # Acquire EXCLUSIVE before any schema read. Concurrent first-time
-            # initializers must not each hold shared preflight locks while
-            # attempting to upgrade them; SQLite's busy timeout serializes
-            # acquisition of this transaction.
+            # Reserve the writer before reading schema. This serializes
+            # concurrent initializers without shared-lock upgrade deadlocks.
+            connection.execute("BEGIN IMMEDIATE")
             locking_mode = connection.execute(
                 "PRAGMA locking_mode = EXCLUSIVE"
             ).fetchone()[0]
@@ -532,9 +531,8 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution-ledger exclusive initialization lock unavailable"
                 )
-            connection.execute("BEGIN EXCLUSIVE")
             # Validate every owned object and foreign-key invariant while the
-            # exclusive transaction excludes competing schema writers.
+            # writer reservation excludes competing schema writers.
             self._preflight_execution_metadata(connection)
             self._preflight_ledger_tables(connection)
             self._preflight_protection_triggers(connection)
@@ -545,8 +543,14 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution ledger SQLite foreign-key check failed"
                 )
-            # Exclusive locking mode retains the file lock across COMMIT,
-            # closing the pre-WAL validation-to-journal-transition race.
+            # BEGIN IMMEDIATE alone holds only a RESERVED lock. Rewriting the
+            # existing user_version value (owned by ProjectRegistryStore) is a
+            # semantic no-op that forces the EXCLUSIVE lock needed to retain
+            # writer exclusion across COMMIT and the WAL journal transition.
+            shared_user_version = connection.execute(
+                "PRAGMA user_version"
+            ).fetchone()[0]
+            connection.execute(f"PRAGMA user_version = {shared_user_version}")
             connection.commit()
             self._enable_wal(connection)
             connection.execute("BEGIN IMMEDIATE")
