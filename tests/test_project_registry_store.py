@@ -902,6 +902,41 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             self.initial.registry,
         )
 
+    def test_project_mutation_requires_updated_timestamp_to_advance(self):
+        stale = copy.deepcopy(self.initial.registry)
+        stale["generated_at_utc"] = CANDIDATE_TIME
+        stale["projects"][0]["next_action"] = (
+            "Change the task without recording an update timestamp."
+        )
+        original_snapshot = self.snapshot.read_bytes()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "updated_at_utc must advance when project fields change"
+        ):
+            self.store.apply(
+                stale, expected_version=self.initial.version,
+                operation_id="unrecorded-project-mutation",
+            )
+
+        self.assertEqual(self.store.load().version, self.initial.version)
+        self.assertEqual(self.snapshot.read_bytes(), original_snapshot)
+
+    def test_project_mutation_with_advanced_updated_timestamp_is_accepted(self):
+        candidate = copy.deepcopy(self.initial.registry)
+        candidate["generated_at_utc"] = CANDIDATE_TIME
+        candidate["projects"][0]["updated_at_utc"] = CANDIDATE_TIME
+        candidate["projects"][0]["next_action"] = (
+            "Record the mutation with its corresponding update timestamp."
+        )
+        result = self.store.apply(
+            candidate, expected_version=self.initial.version,
+            operation_id="recorded-project-mutation",
+        )
+        self.assertEqual(
+            result.registry["projects"][0]["next_action"],
+            candidate["projects"][0]["next_action"],
+        )
+
     def test_project_progress_timestamps_cannot_move_backwards(self):
         stale = copy.deepcopy(self.candidate)
         stale["generated_at_utc"] = CANDIDATE_TIME
