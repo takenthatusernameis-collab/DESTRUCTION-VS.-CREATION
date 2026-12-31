@@ -55,7 +55,7 @@ class WalkForwardFold:
     embargo: timedelta = timedelta(0)
 
     def __post_init__(self):
-        if not isinstance(self.fold_id, str) or not self.fold_id.strip():
+        if type(self.fold_id) is not str or not self.fold_id.strip():
             raise WalkForwardError("fold_id must be non-empty")
         for name in ("training_cutoff", "oos_start", "oos_end"):
             value = getattr(self, name)
@@ -96,7 +96,7 @@ class WalkForwardProtocol:
         object.__setattr__(self, "folds", frozen_folds)
         for name in ("experiment_id", "hypothesis", "dataset_id", "strategy_family"):
             value = getattr(self, name)
-            if not isinstance(value, str) or not value.strip():
+            if type(value) is not str or not value.strip():
                 raise WalkForwardError(f"{name} must be non-empty")
         if not self.folds:
             raise WalkForwardError("at least one fold is required")
@@ -122,7 +122,7 @@ class WalkForwardProtocol:
             raise WalkForwardError("max_quote_age must be nonnegative")
         if type(self.require_executable) is not bool:
             raise WalkForwardError("require_executable must be boolean")
-        if (not isinstance(self.insufficient_liquidity_policy, str)
+        if (type(self.insufficient_liquidity_policy) is not str
                 or self.insufficient_liquidity_policy not in {"reject", "partial"}):
             raise WalkForwardError("insufficient_liquidity_policy must be reject or partial")
 
