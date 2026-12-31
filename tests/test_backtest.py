@@ -1354,11 +1354,11 @@ class DeterministicBacktestTests(unittest.TestCase):
             ambient.prec = 9
             result = run_backtest(
                 manifest=manifest(),
-                observations=[observation(1, price="0.5")],
+                observations=[observation(1, price="1e-1000")],
                 strategy=FixedTarget({"yes": quantity}),
                 config=config(
                     initial_cash=initial_cash,
-                    fee_rate=D("0"),
+                    fee_rate=D("1e-1000"),
                     slippage_rate=D("0"),
                 ),
             )
@@ -1427,14 +1427,21 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
             self.assertEqual(ambient.prec, 9)
 
-        with localcontext(Context(prec=3000, rounding=ROUND_HALF_EVEN)):
-            expected_notional = quantity * D("0.5")
-            expected_cash = initial_cash - expected_notional
+        with localcontext(Context(prec=5000, rounding=ROUND_HALF_EVEN)):
+            expected_notional = quantity * D("1e-1000")
+            expected_fee = expected_notional * D("1e-1000")
+            expected_cash = initial_cash - expected_notional - expected_fee
+            expected_equity = expected_cash + expected_notional
+            expected_return = expected_equity / initial_cash - D("1")
+            expected_drawdown = expected_fee / initial_cash
             self.assertEqual(result.fills[0].notional, expected_notional)
+            self.assertEqual(result.fills[0].fee, expected_fee)
             self.assertEqual(result.ending_cash, expected_cash)
             self.assertNotEqual(result.ending_cash, initial_cash)
-            self.assertEqual(result.ending_equity, initial_cash)
-            self.assertEqual(result.net_return, D("0"))
+            self.assertEqual(result.ending_equity, expected_equity)
+            self.assertEqual(result.net_return, expected_return)
+            self.assertNotEqual(result.net_return, D("0"))
+            self.assertEqual(result.max_drawdown, expected_drawdown)
 
 
 if __name__ == "__main__":
