@@ -589,6 +589,27 @@ class BacktestResult:
             raise BacktestError(
                 "settlement provenance does not match result provenance ledger"
             )
+        resolution_provenance = {
+            (
+                item.get("source"), item.get("source_hash"), item.get("market_id"),
+                item.get("token_id"), item.get("resolution_id"), item.get("resolved_at"),
+                item.get("available_at"), item.get("payout_per_token"),
+            )
+            for item in provenance_snapshots
+            if item.get("record_type") == "resolution"
+        }
+        if any(
+            (
+                settlement.source, settlement.source_hash, settlement.market_id,
+                settlement.token_id, settlement.resolution_id,
+                settlement.resolved_at.isoformat(), settlement.available_at.isoformat(),
+                str(settlement.payout_per_token),
+            ) not in resolution_provenance
+            for settlement in settlement_snapshots
+        ):
+            raise BacktestError(
+                "settlement resolution identity does not match result provenance ledger"
+            )
         object.__setattr__(self, "provenance", provenance_snapshots)
         object.__setattr__(self, "assumptions",
                            freeze_string_mapping(self.assumptions, "assumptions"))
@@ -1072,13 +1093,20 @@ def run_backtest(
         else "mark_based_exploratory"
     )
     provenance = {
-        (row.source, row.source_hash)
+        (row.source, row.source_hash, None)
         for row in rows
     } | {
-        (quote.source, quote.source_hash)
+        (quote.source, quote.source_hash, None)
         for quote in quote_rows
     } | {
-        (item.source, item.source_hash)
+        (
+            item.source, item.source_hash,
+            (
+                item.market_id, item.token_id, item.resolution_id,
+                item.resolved_at.isoformat(), item.available_at.isoformat(),
+                str(item.payout_per_token),
+            ),
+        )
         for item in resolution_rows
     }
     return BacktestResult(
@@ -1108,8 +1136,24 @@ def run_backtest(
         unfilled_orders=tuple(unfilled),
         execution_classification=classification,
         provenance=tuple(
-            {"source": src, "source_hash": digest}
-            for src, digest in sorted(provenance)
+            (
+                {"source": src, "source_hash": digest}
+                if resolution is None
+                else {
+                    "record_type": "resolution",
+                    "source": src,
+                    "source_hash": digest,
+                    "market_id": resolution[0],
+                    "token_id": resolution[1],
+                    "resolution_id": resolution[2],
+                    "resolved_at": resolution[3],
+                    "available_at": resolution[4],
+                    "payout_per_token": resolution[5],
+                }
+            )
+            for src, digest, resolution in sorted(
+                provenance, key=lambda item: (item[0], item[1], repr(item[2]))
+            )
         ),
         assumptions={
             "initial_cash": str(config.initial_cash),
