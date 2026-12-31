@@ -510,6 +510,14 @@ class ExecutionLedger:
                     f"{existing_meta['schema_version']}"
                 )
 
+    @staticmethod
+    def _enable_wal(connection: sqlite3.Connection) -> None:
+        mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        if type(mode) is not str or mode.lower() != "wal":
+            raise ExecutionClaimError(
+                "execution-ledger SQLite WAL mode could not be enabled"
+            )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
@@ -532,13 +540,19 @@ class ExecutionLedger:
                     "execution ledger SQLite foreign-key check failed"
                 )
 
-            # The transaction serializes every schema/bootstrap step across
-            # first-time workers; metadata is re-read under this writer lock.
-            connection.execute("PRAGMA journal_mode = WAL")
+            # Serialize initializers with SQLite's ordinary busy-timeout path
+            # before opting into exclusive locking. Setting EXCLUSIVE first lets
+            # contenders block one another outside the normal writer reservation.
             connection.execute("BEGIN IMMEDIATE")
-            # Revalidate under the write lock: the pre-WAL checks above can race
-            # with another SQLite writer that changes schema objects before this
-            # transaction acquires its lock.
+            locking_mode = connection.execute(
+                "PRAGMA locking_mode = EXCLUSIVE"
+            ).fetchone()[0]
+            if type(locking_mode) is not str or locking_mode.lower() != "exclusive":
+                raise ExecutionClaimError(
+                    "execution-ledger exclusive initialization lock unavailable"
+                )
+            # Revalidate every owned object under the writer lock before WAL mode
+            # changes. Retained EXCLUSIVE locking then closes the commit-to-WAL gap.
             self._preflight_execution_metadata(connection)
             self._preflight_ledger_tables(connection)
             self._preflight_protection_triggers(connection)
@@ -549,6 +563,10 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution ledger SQLite foreign-key check failed"
                 )
+            connection.commit()
+            self._enable_wal(connection)
+            connection.execute("BEGIN IMMEDIATE")
+            # Keep the locked checks adjacent to bootstrap as defense in depth.
             # Keep this ledger's schema version separate from PRAGMA user_version,
             # which is owned by ProjectRegistryStore in the shared database.
             connection.execute("""

@@ -302,6 +302,14 @@ class ProjectRegistryStore:
                 "unexpected triggers on registry-owned tables: " + details
             )
 
+    @staticmethod
+    def _enable_wal(connection: sqlite3.Connection) -> None:
+        mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        if type(mode) is not str or mode.lower() != "wal":
+            raise RegistryStoreError(
+                "registry SQLite WAL mode could not be enabled"
+            )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
@@ -315,13 +323,30 @@ class ProjectRegistryStore:
             # triggers could add side effects to otherwise atomic CAS operations.
             self._validate_registry_trigger_inventory(connection)
 
-            connection.execute("PRAGMA journal_mode = WAL")
+            # Acquire the ordinary writer reservation before opting into
+            # EXCLUSIVE locking so concurrent initializers serialize through
+            # SQLite's configured busy timeout rather than deadlocking.
+            connection.execute("BEGIN IMMEDIATE")
+            locking_mode = connection.execute(
+                "PRAGMA locking_mode = EXCLUSIVE"
+            ).fetchone()[0]
+            if type(locking_mode) is not str or locking_mode.lower() != "exclusive":
+                raise RegistryStoreError(
+                    "registry exclusive initialization lock unavailable"
+                )
+            # Revalidate schema and triggers while holding the writer lock, before
+            # journal-mode mutation; EXCLUSIVE mode retains the lock across COMMIT.
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, 1, 2, self.SCHEMA_VERSION):
+                raise RegistryStoreError(f"unsupported store schema version: {version}")
+            self._validate_existing_schema(connection, version)
+            self._validate_registry_trigger_inventory(connection)
+            connection.commit()
+            self._enable_wal(connection)
             # DDL and user_version move together. A process interruption cannot
             # leave a partially created registry schema marked as version 2.
             connection.execute("BEGIN IMMEDIATE")
-            # Repeat the trigger inventory while holding the SQLite write lock.
-            # Otherwise a concurrent schema writer can add a trigger after the
-            # initial pre-WAL check and before this transaction begins.
+            # Revalidate adjacent to bootstrap as defense in depth.
             self._validate_registry_trigger_inventory(connection)
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, self.SCHEMA_VERSION):
