@@ -272,7 +272,7 @@ class ProjectRegistryStore:
                     f"registry table schema mismatch for {name!r}; refusing implicit migration"
                 )
         missing = expected - set(found)
-        if version == cls.SCHEMA_VERSION and missing:
+        if version in (1, cls.SCHEMA_VERSION) and missing:
             raise RegistryStoreError(
                 "versioned registry schema is incomplete; missing tables: "
                 + ", ".join(sorted(missing))

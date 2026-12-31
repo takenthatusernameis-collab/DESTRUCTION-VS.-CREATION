@@ -1599,5 +1599,31 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
 
 
+    def test_v1_incomplete_schema_is_rejected_before_migration(self):
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("DROP TABLE registry_operations")
+            connection.execute(
+                "UPDATE registry_state SET schema_version = 1 WHERE singleton = 1"
+            )
+            connection.execute("PRAGMA user_version = 1")
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "versioned registry schema is incomplete"
+        ):
+            ProjectRegistryStore(self.database, self.snapshot)
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 1)
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                    "AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"registry_state"})
+
+
+
 if __name__ == "__main__":
     unittest.main()
