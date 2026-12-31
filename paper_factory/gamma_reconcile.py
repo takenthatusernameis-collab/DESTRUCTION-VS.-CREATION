@@ -14,6 +14,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .gamma_payload import register_sqlite_raw_json_function
+
 
 @dataclass(frozen=True, slots=True)
 class CatalogueReconciliation:
@@ -77,6 +79,25 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
     uri = path.resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
+        register_sqlite_raw_json_function(db)
+        event_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(gamma_events)")
+        }
+        market_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(gamma_markets)")
+        }
+        event_raw_json_sql = (
+            "gamma_raw_json(raw_json, raw_json_zlib)"
+            if "raw_json_zlib" in event_columns else "raw_json"
+        )
+        event_raw_json_e_sql = (
+            "gamma_raw_json(e.raw_json, e.raw_json_zlib)"
+            if "raw_json_zlib" in event_columns else "e.raw_json"
+        )
+        market_raw_json_m_sql = (
+            "gamma_raw_json(m.raw_json, m.raw_json_zlib)"
+            if "raw_json_zlib" in market_columns else "m.raw_json"
+        )
         # Keep SQLite's intermediate GROUP BY / DISTINCT work out of Python
         # memory. The source database remains explicitly read-only.
         db.execute("PRAGMA temp_store=FILE")
@@ -131,8 +152,8 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
                    FROM (
                        SELECT event_id,
                               json_array(
-                                  json_extract(raw_json, '$.slug'),
-                                  json_extract(raw_json, '$.title')
+                                  json_extract({event_raw_json_sql}, '$.slug'),
+                                  json_extract({event_raw_json_sql}, '$.title')
                               ) AS identity
                        FROM gamma_events
                    )
@@ -224,7 +245,8 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         # the reference graph in Python.
         for row in db.execute(
             """SELECT DISTINCT e.event_id, json_extract(ref.value, '$.id') AS market_id
-               FROM gamma_events AS e, json_each(e.raw_json, '$.markets') AS ref
+               FROM gamma_events AS e,
+                    json_each({event_raw_json_e_sql}, '$.markets') AS ref
                WHERE json_type(ref.value, '$.id')='text'
                  AND json_extract(ref.value, '$.id') != ''
                  AND NOT EXISTS (
@@ -244,7 +266,8 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
                           THEN json_extract(ref.value, '$.id')
                         ELSE ref.value
                       END AS event_id
-               FROM gamma_markets AS m, json_each(m.raw_json, '$.events') AS ref
+               FROM gamma_markets AS m,
+                    json_each({market_raw_json_m_sql}, '$.events') AS ref
                WHERE (
                     (json_type(ref.value)='object'
                      AND json_type(ref.value, '$.id')='text')
@@ -279,7 +302,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
                                 ELSE ref.value
                               END AS event_id
                        FROM gamma_markets AS m,
-                            json_each(m.raw_json, '$.events') AS ref
+                            json_each({market_raw_json_m_sql}, '$.events') AS ref
                        WHERE (
                             (json_type(ref.value)='object'
                              AND json_type(ref.value, '$.id')='text')
