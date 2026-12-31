@@ -858,6 +858,62 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(replacement.execution_id)
 
+    def test_event_reader_rejects_recovered_project_identity_substitution(self):
+        old = self.claim(operation_id="recovery-project-claim", lease_seconds=5)
+        replacement = self.ledger.recover(
+            old.execution_id, operation_id="recovery-project-operation",
+            owner_role="recovery", now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30, reason="Lease expired; resume safely.",
+        )
+        alternate_project_id = next(
+            project["project_id"] for project in REGISTRY["projects"]
+            if project["project_id"] != PROJECT_ID
+        )
+
+        # Keep the replacement projection and immutable receipt mutually
+        # consistent while substituting a different, valid registry project.
+        # Only recovery-history continuity can bind it to the old attempt.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id=?",
+                ("recovery-project-operation",),
+            ).fetchone()
+            receipt = json.loads(row[0])
+            receipt["project_id"] = alternate_project_id
+            connection.execute(
+                "UPDATE execution_operations SET result_json=? WHERE operation_id=?",
+                (
+                    json.dumps(
+                        receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                    ),
+                    "recovery-project-operation",
+                ),
+            )
+            connection.execute(
+                "UPDATE executions SET project_id=? WHERE execution_id=?",
+                (alternate_project_id, replacement.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        # The current row and its latest receipt agree, so a point-in-time read
+        # still looks valid. Both historical views must reject the broken link.
+        self.assertEqual(
+            self.ledger.get(replacement.execution_id).project_id,
+            alternate_project_id,
+        )
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "does not preserve predecessor project identity"
+        ):
+            self.ledger.events(old.execution_id)
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "does not preserve predecessor project identity"
+        ):
+            self.ledger.events(replacement.execution_id)
+
     def test_event_reader_rejects_corrupted_persisted_payloads(self):
         execution = self.claim()
         connection = sqlite3.connect(self.database)
