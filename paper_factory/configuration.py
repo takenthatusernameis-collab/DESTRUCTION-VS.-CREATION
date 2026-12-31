@@ -118,10 +118,10 @@ class ExecutionConfig:
             ("execution.spread_bps", self.spread_bps),
             ("execution.slippage_bps", self.slippage_bps),
         ):
-            if not isinstance(value, Decimal) or not value.is_finite() or value < 0:
+            if type(value) is not Decimal or not value.is_finite() or value < 0:
                 blockers.append(f"{name} must be a finite nonnegative Decimal")
-        if ((isinstance(self.maker_fee_rate, Decimal) and self.maker_fee_rate > 1)
-                or (isinstance(self.taker_fee_rate, Decimal) and self.taker_fee_rate > 1)):
+        if ((type(self.maker_fee_rate) is Decimal and self.maker_fee_rate > 1)
+                or (type(self.taker_fee_rate) is Decimal and self.taker_fee_rate > 1)):
             blockers.append("execution fee rates must not exceed 1 (100%)")
         _positive_int(self.latency_ms, "execution.latency_ms", blockers, minimum=0,
                       maximum=3_600_000)
@@ -142,10 +142,10 @@ class RiskPolicy:
             ("risk.max_gross_notional", self.max_gross_notional),
             ("risk.max_position_notional", self.max_position_notional),
         ):
-            if not isinstance(value, Decimal) or not value.is_finite() or value <= 0:
+            if type(value) is not Decimal or not value.is_finite() or value <= 0:
                 blockers.append(f"{name} must be a finite Decimal greater than zero")
-        if (isinstance(self.max_position_notional, Decimal)
-                and isinstance(self.max_gross_notional, Decimal)
+        if (type(self.max_position_notional) is Decimal
+                and type(self.max_gross_notional) is Decimal
                 and self.max_position_notional > self.max_gross_notional):
             blockers.append("risk.max_position_notional cannot exceed risk.max_gross_notional")
         _positive_int(self.max_positions, "risk.max_positions", blockers)
@@ -153,7 +153,7 @@ class RiskPolicy:
             ("risk.max_daily_loss_fraction", self.max_daily_loss_fraction),
             ("risk.max_drawdown_fraction", self.max_drawdown_fraction),
         ):
-            if (not isinstance(value, Decimal) or not value.is_finite()
+            if (type(value) is not Decimal or not value.is_finite()
                     or not (Decimal("0") < value <= Decimal("1"))):
                 blockers.append(f"{name} must be a Decimal greater than zero and at most one")
 
@@ -191,7 +191,7 @@ class PaperAccountConfig:
         if (not isinstance(self.account_id, str)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.account_id)):
             blockers.append("account.account_id must be an explicit stable identifier")
-        if (not isinstance(self.initial_capital, Decimal)
+        if (type(self.initial_capital) is not Decimal
                 or not self.initial_capital.is_finite() or self.initial_capital <= 0):
             blockers.append("account.initial_capital must be a finite Decimal greater than zero")
         if (not isinstance(self.account_currency, str)
