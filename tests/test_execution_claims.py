@@ -318,7 +318,21 @@ class ExecutionLedgerTests(unittest.TestCase):
             ExecutionClaimError, "execution identity mismatch"
         ):
             self.claim()
-        self.assertEqual(self.ledger.get(claimed.execution_id).status, "ACTIVE")
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "operation receipt execution identity mismatch"
+        ):
+            self.ledger.get(claimed.execution_id)
+        connection = sqlite3.connect(self.database)
+        try:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT status FROM executions WHERE execution_id=?",
+                    (claimed.execution_id,),
+                ).fetchone()[0],
+                "ACTIVE",
+            )
+        finally:
+            connection.close()
 
     def test_operation_receipts_are_immutable(self):
         claimed = self.claim()
