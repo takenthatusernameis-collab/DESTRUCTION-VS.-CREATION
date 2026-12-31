@@ -1055,6 +1055,79 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(replacement.execution_id)
 
+    def test_get_rejects_events_before_recovery_origin(self):
+        old = self.claim(
+            operation_id="recovery-origin-order-claim", lease_seconds=5,
+        )
+        replacement = self.ledger.recover(
+            old.execution_id,
+            operation_id="recovery-origin-order-operation",
+            owner_role="recovery",
+            now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30,
+            reason="Lease expired; resume safely.",
+        )
+        self.ledger.heartbeat(
+            replacement.execution_id,
+            operation_id="recovery-origin-order-heartbeat",
+            now_utc="2026-12-27T02:00:10Z",
+            lease_seconds=30,
+        )
+
+        # A recovered execution must begin with its RECOVERED event. Move that
+        # event later and insert an earlier forged event while preserving the
+        # valid latest heartbeat and recovery receipts.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            recovery_sequence = connection.execute(
+                "SELECT sequence FROM execution_events "
+                "WHERE execution_id=? AND event_type='RECOVERED'",
+                (replacement.execution_id,),
+            ).fetchone()[0]
+            heartbeat_sequence = connection.execute(
+                "SELECT sequence FROM execution_events "
+                "WHERE execution_id=? AND event_type='HEARTBEAT'",
+                (replacement.execution_id,),
+            ).fetchone()[0]
+            connection.execute(
+                "UPDATE execution_events SET sequence=? WHERE sequence=?",
+                (recovery_sequence + 3, heartbeat_sequence),
+            )
+            connection.execute(
+                "UPDATE execution_events SET sequence=? "
+                "WHERE execution_id=? AND event_type='RECOVERED'",
+                (recovery_sequence + 2, replacement.execution_id),
+            )
+            forged_payload = {
+                "kind": "heartbeat",
+                "execution_id": replacement.execution_id,
+                "now_utc": "2026-12-27T02:00:06Z",
+                "lease_seconds": 30,
+                "progress": "forged event before recovery origin",
+            }
+            connection.execute(
+                "INSERT INTO execution_events "
+                "(sequence, execution_id, operation_id, event_type, occurred_at_utc, payload_json) "
+                "VALUES (?, ?, ?, 'HEARTBEAT', ?, ?)",
+                (
+                    recovery_sequence + 1,
+                    replacement.execution_id,
+                    "forged-pre-recovery-event",
+                    forged_payload["now_utc"],
+                    json.dumps(forged_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "recovered execution has events before its recovery origin",
+        ):
+            self.ledger.get(replacement.execution_id)
+
     def test_get_rejects_recovery_pair_reason_substitution(self):
         old = self.claim(
             operation_id="recovery-get-reason-claim", lease_seconds=5,
