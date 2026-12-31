@@ -345,6 +345,37 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(page.checkpoint.pages_completed, scanned)
         self.assertEqual(scanned, page_count)
 
+    def test_thousands_of_pages_persist_and_restore_with_compact_heads(self):
+        page_count = 3000
+        pages = {}
+        for index in range(page_count):
+            cursor = None if index == 0 else f"cursor-{index - 1}"
+            pages[("events", "v1", False, cursor)] = {
+                "events": [{"id": f"event-{index}", "markets": []}],
+                "next_cursor": f"cursor-{index}" if index + 1 < page_count else None,
+            }
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            adapter = GammaDiscoveryAdapter(
+                FakeGammaClient(pages),
+                page_size=1,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            scanned = sum(
+                1 for _ in adapter.iter_keyset(
+                    "events", "v1", closed=False, on_page=store.save_page
+                )
+            )
+            self.assertEqual(scanned, page_count)
+            restored = store.load_checkpoint(
+                "events", "v1", closed=False, page_size=1
+            )
+            self.assertTrue(restored.complete)
+            self.assertEqual(restored.pages_completed, page_count)
+            self.assertEqual(restored.records_seen, page_count)
+            self.assertEqual(len(restored.page_hashes), page_count)
+            self.assertEqual(len(restored.cursor_history), page_count - 1)
+
     def test_compact_checkpoint_serialized_size_does_not_scale_with_history(self):
         digest = "a" * 64
         small = GammaCheckpoint(
