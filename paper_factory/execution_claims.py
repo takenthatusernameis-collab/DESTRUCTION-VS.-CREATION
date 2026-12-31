@@ -1067,6 +1067,170 @@ class ExecutionLedger:
             require_lease()
         return payload
 
+    @staticmethod
+    def _validate_event_receipt_binding(
+        connection: sqlite3.Connection,
+        row: sqlite3.Row,
+        execution_id: str,
+        payload: dict[str, Any],
+    ) -> None:
+        """Bind every historical event to its immutable operation receipt."""
+        event_type = row["event_type"]
+        event_time = _timestamp(row["occurred_at_utc"], "event occurred_at_utc")
+        receipt = connection.execute(
+            "SELECT request_hash, execution_id, result_json "
+            "FROM execution_operations WHERE operation_id = ?",
+            (row["operation_id"],),
+        ).fetchone()
+        if receipt is None:
+            raise ExecutionClaimError(
+                "execution event has no immutable operation receipt"
+            )
+
+        if event_type in {"EXPIRED_FOR_RECOVERY", "RECOVERED"}:
+            if event_type == "EXPIRED_FOR_RECOVERY":
+                previous_execution_id = execution_id
+                replacement_execution_id = payload["recovered_as"]
+                reason = payload["reason"]
+                paired_type = "RECOVERED"
+                paired_execution_id = replacement_execution_id
+            else:
+                replacement_execution_id = execution_id
+                previous_execution_id = payload["recovered_from"]
+                reason = payload["reason"]
+                paired_type = "EXPIRED_FOR_RECOVERY"
+                paired_execution_id = previous_execution_id
+
+            paired = connection.execute(
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? AND operation_id = ? "
+                "AND event_type = ?",
+                (paired_execution_id, row["operation_id"], paired_type),
+            ).fetchone()
+            if paired is None or paired["occurred_at_utc"] != row["occurred_at_utc"]:
+                raise ExecutionClaimError(
+                    "execution recovery event pair is missing or inconsistent"
+                )
+            paired_payload = ExecutionLedger._validated_event_payload(
+                paired, paired_execution_id
+            )
+            if event_type == "EXPIRED_FOR_RECOVERY":
+                pair_matches = (
+                    paired_payload["recovered_from"] == previous_execution_id
+                    and paired_payload["reason"] == reason
+                )
+            else:
+                pair_matches = (
+                    paired_payload["recovered_as"] == replacement_execution_id
+                    and paired_payload["reason"] == reason
+                )
+            if not pair_matches:
+                raise ExecutionClaimError(
+                    "execution recovery event pair is inconsistent"
+                )
+            if receipt["execution_id"] != replacement_execution_id:
+                raise ExecutionClaimError(
+                    "execution recovery receipt is missing or misbound"
+                )
+            result = ExecutionLedger._record_from_receipt(
+                receipt["result_json"],
+                expected_execution_id=replacement_execution_id,
+            )
+            if (
+                result.status != "ACTIVE"
+                or result.recovered_from_execution_id != previous_execution_id
+                or result.started_at_utc != row["occurred_at_utc"]
+                or result.last_heartbeat_at_utc != row["occurred_at_utc"]
+            ):
+                raise ExecutionClaimError(
+                    "execution recovery receipt does not match its event pair"
+                )
+            lease_delta = (
+                _timestamp(result.lease_expires_at_utc, "lease_expires_at_utc")
+                - event_time
+            )
+            if lease_delta.microseconds != 0:
+                raise ExecutionClaimError(
+                    "execution recovery receipt lease does not match its event"
+                )
+            lease_seconds = int(lease_delta.total_seconds())
+            if not 1 <= lease_seconds <= 86400:
+                raise ExecutionClaimError(
+                    "execution recovery receipt lease does not match its event"
+                )
+            if (
+                event_type == "RECOVERED"
+                and payload["lease_seconds"] != lease_seconds
+            ) or (
+                event_type == "EXPIRED_FOR_RECOVERY"
+                and paired_payload["lease_seconds"] != lease_seconds
+            ):
+                raise ExecutionClaimError(
+                    "execution recovery event lease does not match its receipt"
+                )
+            request = {
+                "kind": "recover",
+                "execution_id": previous_execution_id,
+                "owner_role": result.owner_role,
+                "now_utc": row["occurred_at_utc"],
+                "lease_seconds": lease_seconds,
+                "reason": reason,
+            }
+            expected_hash = hashlib.sha256(_json(request).encode("utf-8")).hexdigest()
+            if receipt["request_hash"] != expected_hash:
+                raise ExecutionClaimError(
+                    "execution event request hash does not match its immutable operation receipt"
+                )
+            return
+
+        if receipt["execution_id"] != execution_id:
+            raise ExecutionClaimError(
+                "execution event receipt is missing or misbound"
+            )
+        request = payload
+        expected_hash = hashlib.sha256(_json(dict(request)).encode("utf-8")).hexdigest()
+        if receipt["request_hash"] != expected_hash:
+            raise ExecutionClaimError(
+                "execution event request hash does not match its immutable operation receipt"
+            )
+        result = ExecutionLedger._record_from_receipt(
+            receipt["result_json"], expected_execution_id=execution_id
+        )
+        if event_type == "CLAIMED":
+            expected_expiry = _format(
+                event_time + timedelta(seconds=payload["lease_seconds"])
+            )
+            matches = (
+                result.status == "ACTIVE"
+                and result.project_id == payload["project_id"]
+                and result.owner_role == payload["owner_role"]
+                and result.started_at_utc == row["occurred_at_utc"]
+                and result.last_heartbeat_at_utc == row["occurred_at_utc"]
+                and result.lease_expires_at_utc == expected_expiry
+                and result.completed_at_utc is None
+                and result.recovered_from_execution_id is None
+                and not result.evidence_refs
+            )
+        elif event_type == "HEARTBEAT":
+            expected_expiry = _format(
+                event_time + timedelta(seconds=payload["lease_seconds"])
+            )
+            matches = (
+                result.status == "ACTIVE"
+                and result.last_heartbeat_at_utc == row["occurred_at_utc"]
+                and result.lease_expires_at_utc == expected_expiry
+            )
+        else:
+            matches = (
+                result.status == event_type
+                and result.completed_at_utc == row["occurred_at_utc"]
+                and result.evidence_refs == tuple(payload["evidence_refs"])
+            )
+        if not matches:
+            raise ExecutionClaimError(
+                "execution event does not match its immutable operation receipt"
+            )
+
     def events(self, execution_id: str) -> list[dict[str, Any]]:
         _require_text(execution_id, "execution_id", non_empty=True)
         connection = self._connect()
@@ -1080,6 +1244,7 @@ class ExecutionLedger:
                 (execution_id,),
             ).fetchall()
             result = []
+            receipt_rows = []
             seen_operations: set[str] = set()
             previous_sequence = 0
             previous_event_time: datetime | None = None
@@ -1095,11 +1260,16 @@ class ExecutionLedger:
                 previous_sequence = row["sequence"]
                 previous_event_time = event_time
                 seen_operations.add(row["operation_id"])
+                receipt_rows.append((row, payload))
                 result.append({
                     "sequence": row["sequence"], "operation_id": row["operation_id"],
                     "event_type": row["event_type"], "occurred_at_utc": row["occurred_at_utc"],
                     "payload": payload,
                 })
+            # Complete structural and chronology validation before receipt
+            # reconciliation so established diagnostics remain deterministic.
+            for row, payload in receipt_rows:
+                self._validate_event_receipt_binding(connection, row, execution_id, payload)
             current = connection.execute(
                 "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
             ).fetchone()
