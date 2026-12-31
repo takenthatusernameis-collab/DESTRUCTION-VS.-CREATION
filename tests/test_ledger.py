@@ -144,7 +144,7 @@ class LedgerTests(unittest.TestCase):
             event_id="evt-tamper", account_id="paper-1", event_type="observation",
             payload={"price": "20.00"},
         )
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             # Simulate a privileged/offline file edit that bypasses SQL guards.
             connection.execute("DROP TRIGGER ledger_events_reject_update")
             connection.execute(
