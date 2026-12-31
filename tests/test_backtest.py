@@ -589,7 +589,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertIn(late_observation, day_three.observations)
         self.assertEqual(day_three.positions, {"yes": D("1")})
         self.assertEqual(result.fills[0].side, "buy")
-        self.assertEqual(result.unfilled_orders[0]["reason"], "market_resolved")
+        self.assertEqual(result.unfilled_orders[0]["reason"], "execution_unavailable")
         self.assertEqual(result.settled_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
 
@@ -622,6 +622,35 @@ class DeterministicBacktestTests(unittest.TestCase):
             {item.get("source_hash") for item in result.provenance},
         )
         self.assertNotIn("resolution-4-yes", repr(result.provenance))
+        self.assertTrue(result.accounting_reconciled)
+
+    def test_post_horizon_resolution_lock_does_not_leak_status_in_rejection_log(self):
+        strategy = FixedTarget(
+            lambda c: (
+                {"yes": D("1")} if c.decision_at == dt(1)
+                else {"yes": D("2")} if c.decision_at == dt(3)
+                else {}
+            )
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1, "0.5"), observation(3, "0.6")],
+            strategy=strategy,
+            config=config(slippage_rate=D("0")),
+            resolutions=[resolution(2, available_day=6)],
+        )
+
+        # The engine must still lock execution at the actual resolution time,
+        # but the resolution is unavailable by the OOS horizon. Its existence
+        # and status therefore must not appear in the result's rejection log.
+        self.assertEqual(len(result.fills), 1)
+        self.assertEqual(result.fills[0].timestamp, dt(1))
+        self.assertEqual(len(result.unfilled_orders), 1)
+        self.assertEqual(result.unfilled_orders[0]["timestamp"], dt(3).isoformat())
+        self.assertEqual(result.unfilled_orders[0]["reason"], "execution_unavailable")
+        self.assertNotIn("market_resolved", repr(result.unfilled_orders))
+        self.assertEqual(result.unresolved_inventory, {"yes": D("1")})
+        self.assertEqual(result.settled_inventory, {})
         self.assertTrue(result.accounting_reconciled)
 
     def test_observations_before_oos_start_are_rejected(self):
