@@ -1113,6 +1113,10 @@ class DeterministicBacktestTests(unittest.TestCase):
 
         with self.assertRaisesRegex(BacktestError, "fill price does not match executable quote side"):
             replace(fill, execution_quote=replace(evidence, ask=D("0.53")))
+        with self.assertRaisesRegex(BacktestError, "fill identity does not match executable quote identity"):
+            replace(fill, execution_quote=replace(evidence, token_id="other-token"))
+        with self.assertRaisesRegex(BacktestError, "fill timestamp precedes quote availability"):
+            replace(fill, timestamp=dt(1) - timedelta(days=1))
         with self.assertRaisesRegex(BacktestError, "fill quantity exceeds executable quote visible depth"):
             replace(fill, execution_quote=replace(evidence, ask_size=D("1")))
 
