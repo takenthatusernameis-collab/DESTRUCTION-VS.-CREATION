@@ -8,6 +8,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 MAX_DECIMAL_COEFFICIENT_DIGITS = 128
+MAX_DECIMAL_TEXT_LENGTH = 128
 MAX_DECIMAL_EXPONENT = 1_000
 
 
