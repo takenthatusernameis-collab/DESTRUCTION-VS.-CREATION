@@ -58,7 +58,7 @@ class AppendOnlyLedger:
     def _preflight_existing_schema(connection: sqlite3.Connection) -> None:
         """Reject an incompatible ledger object before changing database journal mode."""
         existing = connection.execute(
-            "SELECT type FROM sqlite_master WHERE name = 'ledger_events'"
+            "SELECT type FROM sqlite_master WHERE name = 'ledger_events' COLLATE NOCASE"
         ).fetchone()
         if existing is None:
             return
@@ -121,7 +121,7 @@ class AppendOnlyLedger:
             row["name"]: " ".join(row["sql"].split()).casefold()
             for row in connection.execute(
                 "SELECT name, sql FROM sqlite_master "
-                "WHERE type = 'trigger' AND tbl_name = 'ledger_events'"
+                "WHERE type = 'trigger' AND tbl_name = 'ledger_events' COLLATE NOCASE"
             )
         }
         missing = sorted(set(expected) - set(actual))
