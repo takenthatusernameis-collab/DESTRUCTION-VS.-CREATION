@@ -145,6 +145,29 @@ class PolymarketClobTests(unittest.TestCase):
                 with self.assertRaises(PolymarketClobError):
                     self.parse(book_payload(bids=[level]))
 
+    def test_rejects_prices_that_violate_declared_tick_size(self):
+        for changes in (
+            {"bids": [{"price": "0.455", "size": "20"}]},
+            {"asks": [{"price": "0.515", "size": "10"}]},
+            {
+                "tick_size": "0.025",
+                "bids": [{"price": "0.49", "size": "20"}],
+            },
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(PolymarketClobError, "multiple of tick_size"):
+                    self.parse(book_payload(**changes))
+
+    def test_accepts_exact_decimal_multiple_of_non_power_tick(self):
+        payload = book_payload(
+            bids=[{"price": "0.475", "size": "20"}],
+            asks=[{"price": "0.525", "size": "10"}],
+            tick_size="0.025",
+        )
+        result = self.parse(payload)
+        self.assertEqual(result.best_bid, Decimal("0.475"))
+        self.assertEqual(result.best_ask, Decimal("0.525"))
+
     def test_rejects_invalid_book_metadata(self):
         for changes in (
             {"min_order_size": "0"},
