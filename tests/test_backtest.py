@@ -1124,8 +1124,16 @@ class DeterministicBacktestTests(unittest.TestCase):
             item for item in result.provenance
             if item["source_hash"] != evidence.source_hash
         ]
-        with self.assertRaisesRegex(BacktestError, "missing from result provenance"):
+        with self.assertRaisesRegex(BacktestError, "missing or differs from result provenance"):
             replace(result, provenance=missing_quote_provenance)
+
+        altered_quote_provenance = [
+            dict(item, ask="0.53") if item.get("record_type") == "execution_quote"
+            else dict(item)
+            for item in result.provenance
+        ]
+        with self.assertRaisesRegex(BacktestError, "missing or differs from result provenance"):
+            replace(result, provenance=altered_quote_provenance)
 
         forged_fee = replace(fill, fee=D("0"))
         with self.assertRaisesRegex(BacktestError, "fee does not match the recorded fee-rate assumption"):
