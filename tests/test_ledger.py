@@ -300,6 +300,62 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
             reopened.verify_integrity()
 
+    def test_rejects_noop_replacement_of_update_guard(self):
+        self.ledger.append(
+            event_id="evt-noop-update-guard",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "20.00"},
+        )
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_update
+                BEFORE UPDATE ON ledger_events
+                BEGIN
+                    SELECT 1;
+                END
+                """
+            )
+
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "trigger definition is invalid: ledger_events_reject_update"
+        ):
+            self.ledger.verify_integrity()
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "trigger definition is invalid: ledger_events_reject_update"
+        ):
+            AppendOnlyLedger(self.db)
+
+    def test_rejects_noop_replacement_of_delete_guard(self):
+        self.ledger.append(
+            event_id="evt-noop-delete-guard",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "20.00"},
+        )
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_delete")
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_delete
+                BEFORE DELETE ON ledger_events
+                BEGIN
+                    SELECT 1;
+                END
+                """
+            )
+
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "trigger definition is invalid: ledger_events_reject_delete"
+        ):
+            self.ledger.verify_integrity()
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "trigger definition is invalid: ledger_events_reject_delete"
+        ):
+            AppendOnlyLedger(self.db)
+
     def test_rejects_non_json_and_binary_float_values(self):
         with self.assertRaises(ValueError):
             self.ledger.append(
