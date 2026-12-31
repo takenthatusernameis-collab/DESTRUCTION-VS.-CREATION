@@ -203,6 +203,36 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertIsNone(raised.exception.__cause__)
         self.assertTrue(raised.exception.__suppress_context__)
 
+    def test_backtest_rejects_hostile_datetime_and_timedelta_subclasses(self):
+        class HostileDateTime(datetime):
+            def __lt__(self, other):
+                return False
+
+            def __le__(self, other):
+                return False
+
+            def __gt__(self, other):
+                return True
+
+            def __ge__(self, other):
+                return True
+
+        class HostileTimedelta(timedelta):
+            def __lt__(self, other):
+                return False
+
+        hostile_stamp = HostileDateTime(2026, 1, 2, tzinfo=UTC)
+        with self.assertRaisesRegex(BacktestError, "timezone-aware datetime"):
+            ExecutionQuote(
+                "m1", "yes", hostile_stamp, hostile_stamp,
+                D("0.4"), D("0.5"), D("10"), D("10"), "fixture", "hostile-time",
+            )
+
+        hostile_age = HostileTimedelta(seconds=-1)
+        with self.assertRaisesRegex(BacktestError, "nonnegative timedelta"):
+            config(max_quote_age=hostile_age)
+
+
     def test_run_backtest_revalidates_mutated_configuration(self):
         invalid_fields = (
             ("initial_cash", D("0")),

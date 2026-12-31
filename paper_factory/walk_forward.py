@@ -59,11 +59,11 @@ class WalkForwardFold:
             raise WalkForwardError("fold_id must be non-empty")
         for name in ("training_cutoff", "oos_start", "oos_end"):
             value = getattr(self, name)
-            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
                 raise WalkForwardError(f"{name} must be timezone-aware")
         if self.oos_start <= self.training_cutoff or self.oos_end <= self.oos_start:
             raise WalkForwardError("fold windows must be strictly chronological")
-        if not isinstance(self.embargo, timedelta) or self.embargo < timedelta(0):
+        if type(self.embargo) is not timedelta or self.embargo < timedelta(0):
             raise WalkForwardError("embargo must be a nonnegative timedelta")
         if self.oos_start < self.training_cutoff + self.embargo:
             raise WalkForwardError("OOS begins inside the required embargo")
@@ -118,7 +118,7 @@ class WalkForwardProtocol:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise WalkForwardError(f"{name} must be a positive integer")
-        if not isinstance(self.max_quote_age, timedelta) or self.max_quote_age < timedelta(0):
+        if type(self.max_quote_age) is not timedelta or self.max_quote_age < timedelta(0):
             raise WalkForwardError("max_quote_age must be nonnegative")
         if type(self.require_executable) is not bool:
             raise WalkForwardError("require_executable must be boolean")
