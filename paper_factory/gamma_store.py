@@ -218,6 +218,7 @@ class GammaDiscoveryStore:
 
         page_hashes: list[str] = []
         cursor_history: list[str] = []
+        cursor_history_set: set[str] = set()
         duplicate_total = 0
         rejected_total = 0
         expected_cursor = None
@@ -306,9 +307,10 @@ class GammaDiscoveryStore:
             if next_cursor is not None:
                 if not isinstance(next_cursor, str) or not next_cursor.strip():
                     raise GammaStoreError(f"compact checkpoint page {expected_page} cursor is malformed")
-                if next_cursor == expected_cursor or next_cursor in cursor_history:
+                if next_cursor == expected_cursor or next_cursor in cursor_history_set:
                     raise GammaStoreError(f"compact checkpoint page {expected_page} cursor repeats")
                 cursor_history.append(next_cursor)
+                cursor_history_set.add(next_cursor)
             if receipt["item_count"] != (
                 receipt["unique_count"] + receipt["duplicate_count"] + receipt["rejected_count"]
             ):
@@ -623,15 +625,14 @@ class GammaDiscoveryStore:
         checkpoint = page.checkpoint
         if type(checkpoint) is not GammaCheckpoint:
             raise GammaStoreError("page checkpoint has the wrong type")
-        if checkpoint.compact_storage:
-            raise GammaStoreError(
-                "page checkpoint must retain full in-memory history; compact only at persistence"
-            )
         try:
             digest = self._canonical_hash(page.raw_json)
         except GammaStoreError as exc:
             raise GammaStoreError(str(exc)) from exc
-        if receipt.page_sha256 != digest or not checkpoint.page_hashes or checkpoint.page_hashes[-1] != digest:
+        if receipt.page_sha256 != digest or (
+            not checkpoint.compact_storage
+            and (not checkpoint.page_hashes or checkpoint.page_hashes[-1] != digest)
+        ):
             raise GammaStoreError("page, receipt and checkpoint hashes do not agree")
         if (receipt.next_cursor != checkpoint.after_cursor
                 or checkpoint.pages_completed < 1
