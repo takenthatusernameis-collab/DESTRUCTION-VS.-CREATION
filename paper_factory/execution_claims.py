@@ -361,6 +361,46 @@ class ExecutionLedger:
             )
 
     @staticmethod
+    def _preflight_execution_origin_index(connection: sqlite3.Connection) -> None:
+        """Require one immutable CLAIMED or RECOVERED origin per execution."""
+        duplicate = connection.execute(
+            """
+            SELECT execution_id FROM execution_events
+            WHERE event_type IN ('CLAIMED', 'RECOVERED')
+            GROUP BY execution_id HAVING COUNT(*) > 1 LIMIT 1
+            """
+        ).fetchone()
+        if duplicate is not None:
+            raise ExecutionClaimError(
+                "execution ledger contains multiple origin events"
+            )
+
+        name = "one_execution_origin_event"
+        rows = connection.execute(
+            "SELECT tbl_name, sql FROM sqlite_master "
+            "WHERE type = 'index' AND name = ? COLLATE NOCASE",
+            (name,),
+        ).fetchall()
+        if len(rows) > 1:
+            raise ExecutionClaimError(
+                f"execution-ledger protection index is ambiguous: {name}"
+            )
+        if not rows:
+            # Missing indexes are restored by the normal bootstrap below.
+            return
+        row = rows[0]
+        actual_sql = " ".join((row["sql"] or "").split()).casefold()
+        expected_sql = (
+            "create unique index one_execution_origin_event "
+            "on execution_events(execution_id) "
+            "where event_type in ('claimed', 'recovered')"
+        )
+        if row["tbl_name"].casefold() != "execution_events" or actual_sql != expected_sql:
+            raise ExecutionClaimError(
+                f"execution-ledger protection index is invalid: {name}"
+            )
+
+    @staticmethod
     def _preflight_event_lookup_indexes(connection: sqlite3.Connection) -> None:
         """Reject replaced lookup indexes that would restore unbounded history scans."""
         expected = {
@@ -473,6 +513,7 @@ class ExecutionLedger:
             self._preflight_protection_triggers(connection)
             self._preflight_active_execution_index(connection)
             self._preflight_event_lookup_indexes(connection)
+            self._preflight_execution_origin_index(connection)
             # Existing orphan rows must be rejected before the shared database's
             # journal mode changes. Keep the post-bootstrap check below as well:
             # it validates the locked state after schema creation and any race.
@@ -560,6 +601,11 @@ class ExecutionLedger:
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS execution_events_by_execution_operation_type
                     ON execution_events(execution_id, operation_id, event_type)
+            """)
+            connection.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS one_execution_origin_event
+                    ON execution_events(execution_id)
+                    WHERE event_type IN ('CLAIMED', 'RECOVERED')
             """)
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS execution_operations (
