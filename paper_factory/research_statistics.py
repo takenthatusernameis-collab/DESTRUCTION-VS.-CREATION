@@ -309,7 +309,7 @@ def adjust_p_values(
     if m > MAX_FAMILY_SIZE:
         raise ResearchStatisticsError(
             "family_size exceeds supported exact-arithmetic scale"
-        )
+        ) from None
     try:
         family_size_digits = len(str(m))
     except ValueError:
