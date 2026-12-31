@@ -1373,5 +1373,35 @@ class DeterministicBacktestTests(unittest.TestCase):
             self.assertEqual(result.net_return, D("0"))
 
 
+    def test_backtest_preserves_tiny_debits_across_full_supported_exponent_span(self):
+        from decimal import localcontext
+
+        initial_cash = D("1e1000")
+        quantity = D("1e-1000")
+        with localcontext() as ambient:
+            ambient.prec = 9
+            result = run_backtest(
+                manifest=manifest(),
+                observations=[observation(1, price="0.5")],
+                strategy=FixedTarget({"yes": quantity}),
+                config=config(
+                    initial_cash=initial_cash,
+                    fee_rate=D("0"),
+                    slippage_rate=D("0"),
+                ),
+            )
+            self.assertEqual(ambient.prec, 9)
+
+        with localcontext() as exact:
+            exact.prec = 3000
+            expected_notional = quantity * D("0.5")
+            expected_cash = initial_cash - expected_notional
+            self.assertEqual(result.fills[0].notional, expected_notional)
+            self.assertEqual(result.ending_cash, expected_cash)
+            self.assertNotEqual(result.ending_cash, initial_cash)
+            self.assertEqual(result.ending_equity, initial_cash)
+            self.assertEqual(result.net_return, D("0"))
+
+
 if __name__ == "__main__":
     unittest.main()
