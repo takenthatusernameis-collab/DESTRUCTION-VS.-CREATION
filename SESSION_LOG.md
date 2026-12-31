@@ -5077,3 +5077,10 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Verification boundary:** files and compare were re-fetched from GitHub. No local Python execution was available through the connected GitHub route. No exact-head Foundation run or status was returned for PR head `bafda875f971556d40d8c50d49a6a8c636e56fa382a9e6b5ebcbbee20dc76179`; no test pass is claimed. Obtain Foundation CI on the final PR head before merge.
 - **Concurrency/safety:** Gamma run [#52873649033](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52873649033) remains `in_progress`, job `163695932768`, with scan step 7 active and snapshot/export steps pending; artifact inventory is empty while active. This PR touches neither the Gamma workflow's watched paths nor scanner/store files. No ingestion was dispatched, rerun or cancelled. Issue #11 remains open; catalogue acceptance is `NOT_ESTABLISHED`; CLOB and paper exposure remain disabled.
 - **Next action:** obtain exact-head Foundation CI for PR #288, review any failure and merge only after exact-head tests pass and normal repository protections permit.
+
+
+### Exact-head Foundation verification correction — 2026-12-31 01:23 UTC
+
+- PR [#288](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/288) head `ce22cd21b91ab9968a6dc88464b337f34b8b5b8b83909e1427f5f9994ddfd0e3` passed exact-head Foundation run [#52878040229](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52878040229): source/test compilation passed and the job log confirms **657 unit tests passed**.
+- This supersedes the pending-CI statement in the preceding handoff. No local test run is claimed.
+- The PR still requires final exact-head verification after this handoff append, then may be merged if repository protections permit. The Gamma run #52873649033 remains active; all changed paths remain outside its watched-path set.
