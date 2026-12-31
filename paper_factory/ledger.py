@@ -426,6 +426,20 @@ class AppendOnlyLedger:
                 )
             if row["previous_hash"] != expected_previous_hash:
                 raise LedgerIntegrityError(f"broken hash link at sequence {sequence}")
+            # A matching digest authenticates bytes, not the payload's domain
+            # shape. Validate persisted JSON through the same canonical contract
+            # used by append() before exposing it as a LedgerEvent.
+            try:
+                payload = json.loads(row["payload_json"])
+                canonical_payload = cls._canonical_payload(payload)
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise LedgerIntegrityError(
+                    f"invalid ledger payload at sequence {sequence}: {exc}"
+                ) from exc
+            if canonical_payload != row["payload_json"]:
+                raise LedgerIntegrityError(
+                    f"non-canonical ledger payload at sequence {sequence}"
+                )
             calculated = cls._hash_event(
                 sequence,
                 row["event_id"],
