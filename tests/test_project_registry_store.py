@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 from paper_factory.project_registry_store import (
     OperationIdentityConflictError,
@@ -54,6 +55,41 @@ STALE_TIME = _format_utc(PROJECT_TIME - timedelta(seconds=1))
 
 
 class ProjectRegistryStoreTests(unittest.TestCase):
+    def test_connect_closes_native_handle_when_pragma_setup_fails(self):
+        class FailingConnection:
+            def __init__(self):
+                self.row_factory = None
+                self.closed = False
+                self.statements = []
+
+            def execute(self, statement):
+                self.statements.append(statement)
+                if statement == "PRAGMA foreign_keys = ON":
+                    raise sqlite3.OperationalError("simulated connection setup failure")
+                return self
+
+            def close(self):
+                self.closed = True
+
+        connection = FailingConnection()
+        with patch(
+            "paper_factory.project_registry_store.sqlite3.connect",
+            return_value=connection,
+        ):
+            with self.assertRaisesRegex(
+                sqlite3.OperationalError, "simulated connection setup failure"
+            ):
+                self.store._connect()
+
+        self.assertTrue(connection.closed)
+        self.assertEqual(
+            connection.statements,
+            [
+                "PRAGMA busy_timeout = %d" % self.store._busy_timeout_milliseconds,
+                "PRAGMA foreign_keys = ON",
+            ],
+        )
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
