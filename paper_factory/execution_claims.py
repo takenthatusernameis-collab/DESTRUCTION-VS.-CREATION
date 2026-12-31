@@ -987,11 +987,33 @@ class ExecutionLedger:
                     connection, recovery, record.execution_id, recovery_payload
                 )
 
-        if event_type not in {"RECOVERED", "EXPIRED_FOR_RECOVERY"}:
-            # Projection/receipt equality alone does not authenticate the
-            # operation that produced the latest CLAIMED/HEARTBEAT/terminal event.
+        # Current projections are accepted only when the complete event/receipt
+        # chain is authenticated. Checking the latest receipt and comparing its
+        # predecessor's result is insufficient: a historical request_hash can
+        # be altered while leaving that result and every later projection intact.
+        history = connection.execute(
+            "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+            "FROM execution_events WHERE execution_id = ? ORDER BY sequence",
+            (record.execution_id,),
+        ).fetchall()
+        for historical in history:
+            historical_payload = self._validated_event_payload(
+                historical, record.execution_id
+            )
             self._validate_event_receipt_binding(
-                connection, latest, record.execution_id, payload
+                connection, historical, record.execution_id, historical_payload
+            )
+        orphaned_receipt = connection.execute(
+            "SELECT operation_id FROM execution_operations AS receipt "
+            "WHERE receipt.execution_id = ? AND NOT EXISTS ("
+            "SELECT 1 FROM execution_events AS event "
+            "WHERE event.operation_id = receipt.operation_id "
+            "AND event.execution_id = receipt.execution_id) LIMIT 1",
+            (record.execution_id,),
+        ).fetchone()
+        if orphaned_receipt is not None:
+            raise ExecutionClaimError(
+                "execution operation receipt has no matching event"
             )
         return record
 
