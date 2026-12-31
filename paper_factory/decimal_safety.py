@@ -9,7 +9,9 @@ from decimal import Decimal
 
 MAX_DECIMAL_COEFFICIENT_DIGITS = 128
 MAX_DECIMAL_TEXT_LENGTH = 128
-MAX_DECIMAL_EXPONENT = 1_000
+# Keep accepted ratios inside Decimal's default exponent range, including
+# one carry digit from addition. ±1,000 allowed overflow in risk arithmetic.
+MAX_DECIMAL_EXPONENT = 400
 
 
 def is_supported_decimal(value: object) -> bool:
