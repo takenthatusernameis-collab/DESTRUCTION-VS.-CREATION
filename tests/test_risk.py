@@ -93,6 +93,41 @@ class RiskGateTests(unittest.TestCase):
         result = evaluate(proposed_additional_notional=1.0)
         self.assertFalse(result.allowed)
 
+    def test_hostile_decimal_subclasses_are_rejected_at_risk_boundary(self):
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                return True
+            def __lt__(self, other):
+                return False
+            def __le__(self, other):
+                return False
+            def __gt__(self, other):
+                return True
+            def __ge__(self, other):
+                return True
+
+        hostile_policy = RiskPolicy(
+            max_gross_leverage=Decimal("2"),
+            max_gross_notional=HostileDecimal("0"),
+            max_position_notional=Decimal("10000"),
+            max_positions=3,
+            max_daily_loss_fraction=Decimal("0.05"),
+            max_drawdown_fraction=Decimal("0.15"),
+        )
+        kwargs = {
+            "account_equity": Decimal("10000"),
+            "current_gross_notional": Decimal("4000"),
+            "current_instrument_notional": Decimal("1000"),
+            "proposed_additional_notional": Decimal("1000"),
+            "current_open_positions": 1,
+            "is_new_position": False,
+            "daily_loss_fraction": Decimal("0.01"),
+            "drawdown_fraction": Decimal("0.02"),
+        }
+        self.assertFalse(evaluate_additive_exposure(hostile_policy, **kwargs).allowed)
+        self.assertFalse(evaluate(account_equity=HostileDecimal("0")).allowed)
+        self.assertFalse(evaluate(proposed_additional_notional=HostileDecimal("100000")).allowed)
+
     def test_invalid_policy_fails_closed(self):
         invalid = RiskPolicy(
             max_gross_leverage=Decimal("NaN"),

@@ -1,8 +1,12 @@
 import tempfile
+from dataclasses import replace
+from decimal import Decimal
 import unittest
 from pathlib import Path
 
-from paper_factory.configuration import ConfigurationError, PaperAccountConfig
+from paper_factory.configuration import (
+    ConfigurationError, PaperAccountConfig, RiskPolicy,
+)
 
 
 def valid_config():
@@ -144,6 +148,40 @@ class ConfigurationTests(unittest.TestCase):
         raw["unexpected_section"] = {"enabled": True}
         with self.assertRaises(ConfigurationError):
             PaperAccountConfig.from_mapping(raw)
+
+    def test_configuration_rejects_hostile_decimal_subclasses(self):
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                return True
+            def __lt__(self, other):
+                return False
+            def __le__(self, other):
+                return False
+            def __gt__(self, other):
+                return True
+            def __ge__(self, other):
+                return True
+
+        config = PaperAccountConfig.from_mapping(valid_config())
+        hostile_execution = replace(
+            config.execution, maker_fee_rate=HostileDecimal("-1")
+        )
+        with self.assertRaises(ConfigurationError):
+            replace(config, execution=hostile_execution).validate()
+
+        hostile_risk = RiskPolicy(
+            max_gross_leverage=Decimal("1.5"),
+            max_gross_notional=HostileDecimal("0"),
+            max_position_notional=Decimal("5000"),
+            max_positions=8,
+            max_daily_loss_fraction=Decimal("0.03"),
+            max_drawdown_fraction=Decimal("0.12"),
+        )
+        with self.assertRaises(ConfigurationError):
+            replace(config, risk=hostile_risk).validate()
+
+        with self.assertRaises(ConfigurationError):
+            replace(config, initial_capital=HostileDecimal("0")).validate()
 
     def test_toml_parse_errors_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
