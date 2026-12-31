@@ -337,6 +337,42 @@ class GammaStoreTests(unittest.TestCase):
                 store.save_page(replace(page, receipt=bad_receipt))
 
 
+    def test_rejects_mutated_identity_hash_before_persisting_page(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+        object.__setattr__(page.records[0], "raw_sha256", "0" * 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(
+                GammaStoreError, "fields do not match its canonical raw payload"
+            ):
+                store.save_page(page)
+            counts = store.counts("markets", "v1", closed=False, page_size=2)
+            self.assertEqual(counts["pages"], 0)
+            self.assertEqual(counts["markets"], 0)
+
+    def test_rejects_mutated_identity_semantics_before_persisting_page(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+        # Frozen dataclasses are not a trust boundary: object.__setattr__ and
+        # deserialization can still produce internally inconsistent records.
+        object.__setattr__(page.records[0], "outcome_tokens", ())
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(
+                GammaStoreError, "fields do not match its canonical raw payload"
+            ):
+                store.save_page(page)
+            counts = store.counts("markets", "v1", closed=False, page_size=2)
+            self.assertEqual(counts["pages"], 0)
+            self.assertEqual(counts["markets"], 0)
+
     def test_compact_checkpoint_head_is_persisted_and_reconstructed(self):
         page = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {
