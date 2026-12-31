@@ -775,6 +775,49 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(execution.execution_id)
 
+    def test_event_reader_rejects_historical_receipt_state_substitution(self):
+        execution = self.claim(operation_id="history-state-claim")
+        self.ledger.heartbeat(
+            execution.execution_id, operation_id="history-state-heartbeat-1",
+            now_utc="2026-12-27T02:00:02Z",
+        )
+        self.ledger.heartbeat(
+            execution.execution_id, operation_id="history-state-heartbeat-2",
+            now_utc="2026-12-27T02:00:04Z",
+        )
+
+        # The first heartbeat receipt is historical: the latest projection and
+        # latest receipt remain valid, so only predecessor-state reconciliation
+        # can detect a substituted project identity in that old snapshot.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id=?",
+                ("history-state-heartbeat-1",),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["project_id"] = "substituted-but-valid-project"
+            connection.execute(
+                "UPDATE execution_operations SET result_json=? WHERE operation_id=?",
+                (
+                    json.dumps(
+                        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                    ),
+                    "history-state-heartbeat-1",
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        self.assertEqual(self.ledger.get(execution.execution_id).status, "ACTIVE")
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "does not preserve prior execution state",
+        ):
+            self.ledger.events(execution.execution_id)
+
     def test_event_reader_binds_recovery_pair_to_immutable_receipt(self):
         old = self.claim(
             operation_id="recovery-history-claim", lease_seconds=5,
