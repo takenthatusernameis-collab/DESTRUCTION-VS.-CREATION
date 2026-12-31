@@ -450,6 +450,13 @@ def run_walk_forward(
         raise WalkForwardError(
             "observations must contain HistoricalObservation instances"
         )
+    # Frozen observation instances can be deliberately mutated after their
+    # constructor ran. Validate availability timestamps before max() compares
+    # them: cross-timezone datetime comparison may invoke tzinfo.utcoffset().
+    if any(not _trusted_aware_datetime(row.available_at) for row in supplied_rows):
+        raise WalkForwardError(
+            "observation availability timestamps must use a trusted timezone"
+        )
     try:
         rows = validate_observations(
             supplied_rows,

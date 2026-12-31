@@ -143,6 +143,32 @@ class WalkForwardTests(unittest.TestCase):
                         **supplied,
                     )
 
+    def test_walk_forward_rejects_mutated_observation_timezone_before_max(self):
+        calls = []
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, value):
+                calls.append("utcoffset")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+            def dst(self, value):
+                calls.append("dst")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+        corrupted = obs(1)
+        object.__setattr__(
+            corrupted, "available_at", datetime(2026, 1, 1, tzinfo=HostileTimezone())
+        )
+        with self.assertRaisesRegex(
+            WalkForwardError, "observation availability timestamps must use a trusted timezone"
+        ):
+            run_walk_forward(
+                protocol=protocol(),
+                observations=[corrupted, obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+            )
+        self.assertEqual(calls, [])
+
     def test_fold_rejects_hostile_timezone_without_invoking_callbacks(self):
         calls = []
 
