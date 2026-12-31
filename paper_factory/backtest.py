@@ -62,6 +62,11 @@ _FINANCIAL_PRECISION = (
 )
 
 
+# Bound aggregate strategy-history materialization across the entire run. The
+# input row limit alone does not bound repeated full-history callbacks.
+MAX_BACKTEST_CALLBACK_OBSERVATIONS = 1_000_000
+
+
 _FINANCIAL_CONTEXT = Context(
     prec=_FINANCIAL_PRECISION,
     rounding=ROUND_HALF_EVEN,
@@ -938,6 +943,18 @@ def run_backtest(
         resolution_rows, key=lambda r: (r.available_at, r.resolved_at, r.token_id)
     ))
     resolution_by_token = {item.token_id: item for item in resolution_rows}
+
+    # Index once by event time instead of rescanning every input at every
+    # timeline point. The previous loop was O((N + R) × T).
+    rows_by_available_at: dict[datetime, list[HistoricalObservation]] = {}
+    for row in rows:
+        rows_by_available_at.setdefault(row.available_at, []).append(row)
+    resolutions_by_resolved_at: dict[datetime, list[Resolution]] = {}
+    resolutions_by_available_at: dict[datetime, list[Resolution]] = {}
+    for item in resolution_rows:
+        resolutions_by_resolved_at.setdefault(item.resolved_at, []).append(item)
+        resolutions_by_available_at.setdefault(item.available_at, []).append(item)
+
     for row in rows:
         resolution = resolution_by_token.get(row.token_id)
         if resolution is not None and row.observed_at >= resolution.resolved_at:
@@ -947,17 +964,16 @@ def run_backtest(
         if resolution is not None and quote.observed_at >= resolution.resolved_at:
             raise BacktestError("execution quote observed_at must precede resolved_at")
 
-    decision_times = {row.available_at for row in rows}
     timeline = sorted(
-        timestamp for timestamp in (
-            decision_times
-            | {item.resolved_at for item in resolution_rows}
-            | {item.available_at for item in resolution_rows}
-            | {manifest.oos_end}
-        )
-        if timestamp <= manifest.oos_end
+        set(rows_by_available_at)
+        | set(resolutions_by_resolved_at)
+        | set(resolutions_by_available_at)
+        | {manifest.oos_end}
     )
     latest: dict[str, HistoricalObservation] = {}
+    visible_history_by_token: dict[str, list[HistoricalObservation]] = {}
+    visible_history_count = 0
+    callback_observation_work = 0
     positions: dict[str, Decimal] = {}
     lots: dict[str, list[tuple[Decimal, Decimal]]] = {}
     cash = config.initial_cash
@@ -1081,11 +1097,12 @@ def run_backtest(
         # Enforce the actual terminal time for execution, but do not reveal
         # resolution status to the strategy until the record is available.
         trading_locked.update(
-            item.token_id for item in resolution_rows
-            if item.resolved_at == timestamp
+            item.token_id for item in resolutions_by_resolved_at.get(timestamp, ())
         )
-        for item in (r for r in resolution_rows if r.available_at == timestamp):
+        for item in resolutions_by_available_at.get(timestamp, ()):
             resolution_known.add(item.token_id)
+            removed_history = visible_history_by_token.pop(item.token_id, ())
+            visible_history_count -= len(removed_history)
             quantity = positions.get(item.token_id, _ZERO)
             settlement_lots = lots.get(item.token_id, [])
             settlement_cost_basis = sum(
@@ -1116,7 +1133,8 @@ def run_backtest(
                 settled[item.token_id] = settled.get(item.token_id, _ZERO) + quantity
                 positions[item.token_id] = _ZERO
 
-        newly_available = [row for row in rows if row.available_at == timestamp]
+        newly_available = rows_by_available_at.get(timestamp, ())
+        active_new_rows = False
         for row in newly_available:
             if row.token_id in resolution_known:
                 continue
@@ -1125,12 +1143,20 @@ def run_backtest(
                 previous.observed_at, previous.available_at, previous.source_hash
             ):
                 latest[row.token_id] = row
+            visible_history_by_token.setdefault(row.token_id, []).append(row)
+            visible_history_count += 1
+            active_new_rows = True
 
-        if any(row.token_id not in resolution_known for row in newly_available):
+        if active_new_rows:
+            callback_observation_work += visible_history_count
+            if callback_observation_work > MAX_BACKTEST_CALLBACK_OBSERVATIONS:
+                raise BacktestError(
+                    "aggregate strategy callback history exceeds supported observation budget "
+                    f"({MAX_BACKTEST_CALLBACK_OBSERVATIONS})"
+                )
             visible_history = tuple(sorted(
-                (row for row in rows
-                 if row.available_at <= timestamp and row.observed_at <= timestamp
-                 and row.token_id not in resolution_known),
+                (row for token_rows in visible_history_by_token.values()
+                 for row in token_rows),
                 key=lambda row: (row.observed_at, row.market_id, row.token_id, row.source_hash),
             ))
             visible_latest = {
