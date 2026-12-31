@@ -233,6 +233,55 @@ class DeterministicBacktestTests(unittest.TestCase):
             config(max_quote_age=hostile_age)
 
 
+    def test_run_backtest_rejects_hostile_execution_evidence_subclasses_before_attribute_access(self):
+        class HostileQuote(ExecutionQuote):
+            armed = False
+
+            def __getattribute__(self, name):
+                if type(self).armed:
+                    raise AssertionError("hostile quote attribute access must never execute")
+                return object.__getattribute__(self, name)
+
+        class HostileResolution(Resolution):
+            armed = False
+
+            def __getattribute__(self, name):
+                if type(self).armed:
+                    raise AssertionError("hostile resolution attribute access must never execute")
+                return object.__getattribute__(self, name)
+
+        valid_quote = quote(1)
+        hostile_quote = HostileQuote(
+            valid_quote.market_id, valid_quote.token_id, valid_quote.observed_at,
+            valid_quote.available_at, valid_quote.bid, valid_quote.ask,
+            valid_quote.bid_size, valid_quote.ask_size, valid_quote.source,
+            valid_quote.source_hash,
+        )
+        HostileQuote.armed = True
+        with self.assertRaisesRegex(BacktestError, "exact ExecutionQuote"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(), quotes=[hostile_quote],
+            )
+        HostileQuote.armed = False
+
+        valid_resolution = resolution(4)
+        hostile_resolution = HostileResolution(
+            valid_resolution.market_id, valid_resolution.token_id,
+            valid_resolution.resolved_at, valid_resolution.available_at,
+            valid_resolution.payout_per_token, valid_resolution.resolution_id,
+            valid_resolution.source, valid_resolution.source_hash,
+        )
+        HostileResolution.armed = True
+        with self.assertRaisesRegex(BacktestError, "exact Resolution"):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({}), config=config(),
+                resolutions=[hostile_resolution],
+            )
+        HostileResolution.armed = False
+
+
     def test_backtest_result_rejects_hostile_fill_timestamp_subclass(self):
         class HostileDateTime(datetime):
             def utcoffset(self):
