@@ -1902,7 +1902,7 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "EXECUTION_META",
                 )
 
-    def test_initialize_rechecks_trigger_inventory_after_acquiring_write_lock(self):
+    def test_initialize_serializes_competing_schema_writer_before_preflight(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = Path(tmp) / "execution.sqlite3"
             ExecutionLedger(database)
@@ -1910,43 +1910,39 @@ class ExecutionLedgerTests(unittest.TestCase):
                 connection.execute("PRAGMA journal_mode = DELETE")
 
             original = ExecutionLedger._preflight_protection_triggers
-            injected = False
+            attempted = False
 
-            def inject_between_preflight_and_lock(connection):
-                nonlocal injected
+            def verify_exclusion(connection):
+                nonlocal attempted
                 original(connection)
-                if not injected:
-                    injected = True
-                    with closing(sqlite3.connect(database)) as adversary, adversary:
-                        adversary.execute(
-                            "CREATE TRIGGER raced_unexpected_execution_trigger "
-                            "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
-                        )
+                if not attempted:
+                    attempted = True
+                    with closing(sqlite3.connect(database, timeout=0.01)) as adversary:
+                        with self.assertRaises(sqlite3.OperationalError):
+                            adversary.execute(
+                                "CREATE TRIGGER raced_unexpected_execution_trigger "
+                                "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
+                            )
 
             with patch.object(
                 ExecutionLedger,
                 "_preflight_protection_triggers",
-                side_effect=inject_between_preflight_and_lock,
+                side_effect=verify_exclusion,
             ):
-                with self.assertRaisesRegex(
-                    ExecutionClaimError,
-                    "unexpected execution-ledger trigger: raced_unexpected_execution_trigger",
-                ):
-                    ExecutionLedger(database)
+                ExecutionLedger(database)
 
-            self.assertTrue(injected)
+            self.assertTrue(attempted)
             with closing(sqlite3.connect(database)) as connection:
-                trigger = connection.execute(
-                    "SELECT tbl_name FROM sqlite_master "
-                    "WHERE type='trigger' AND name='raced_unexpected_execution_trigger'"
-                ).fetchone()
-                self.assertEqual(trigger[0], "execution_events")
-                # The raced schema is rejected before the shared journal mode changes.
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                        "AND name='raced_unexpected_execution_trigger'"
+                    ).fetchone()
+                )
                 self.assertEqual(
                     connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
-                    "delete",
+                    "wal",
                 )
-
 
     def test_initialize_rejects_malformed_ledger_tables_before_wal(self):
         for table_name in (
