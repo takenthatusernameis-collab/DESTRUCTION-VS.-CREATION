@@ -1179,7 +1179,7 @@ class WalkForwardTests(unittest.TestCase):
                     (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
                 )
             with self.assertRaisesRegex(
-                WalkForwardError, "requires an exact executable quote snapshot"
+                WalkForwardError, "require an exact executable quote snapshot"
             ):
                 store.load(p.experiment_id)
 
