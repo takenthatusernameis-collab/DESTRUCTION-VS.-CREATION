@@ -397,7 +397,7 @@ class OOSRobustnessSummary:
             raise ResearchStatisticsError(
                 "OOS robustness source fold returns are unavailable or malformed"
             )
-        if type(result.fold_count) is not int or type(result.positive_fold_count) is not int:
+        if type(self.fold_count) is not int or type(self.positive_fold_count) is not int:
             raise ResearchStatisticsError("OOS robustness fold counts are invalid")
         decimal_fields = (
             "positive_fold_fraction", "mean_fold_return", "median_fold_return",
