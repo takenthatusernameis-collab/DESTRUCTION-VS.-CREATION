@@ -320,7 +320,9 @@ class LedgerTests(unittest.TestCase):
                 """
             )
 
-        with self.assertRaisesRegex(LedgerIntegrityError, "sequence gap"):
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "unexpected additional rows"
+        ):
             self.ledger.append(
                 event_id="evt-trigger-side-effect",
                 account_id="paper-1",
