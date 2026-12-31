@@ -639,6 +639,11 @@ class ProjectRegistryStore:
                 raise RegistryStoreError(
                     f"unsupported registry state schema version: {row['schema_version']}"
                 )
+            # A self-consistent payload hash is not sufficient: the current
+            # projection must still be the head authenticated by the durable
+            # operation-receipt chain before it can replace the recovery snapshot.
+            self._operation_ledger_digest(connection)
+            self._validate_operation_ledger_state(connection, row)
             payload, version = bytes(row["payload"]), row["version"]
             if hashlib.sha256(payload).hexdigest() != version:
                 raise RegistryStoreError("stored registry version/hash mismatch")
