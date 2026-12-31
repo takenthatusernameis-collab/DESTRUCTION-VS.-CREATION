@@ -241,7 +241,7 @@ class ExecutionLedger:
                     or metadata_definition is None
                     or type(metadata_definition["sql"]) is not str
                     or re.search(
-                        r"\\bCHECK\\s*\\(\\s*singleton\\s*=\\s*1\\s*\\)",
+                        r"\bCHECK\s*\(\s*singleton\s*=\s*1\s*\)",
                         metadata_definition["sql"],
                         re.IGNORECASE,
                     ) is None
