@@ -323,6 +323,11 @@ def run_walk_forward(
         )
     except ResearchValidationError as exc:
         raise WalkForwardError(str(exc)) from exc
+    if any(row.resolved for row in rows):
+        raise WalkForwardError(
+            "resolved observations lack point-in-time resolution availability; "
+            "refusing survivorship-biased sample exclusion"
+        )
     config = backtest_config or BacktestConfig(
         initial_cash=protocol.initial_cash, fee_rate=protocol.fee_rate,
         slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
@@ -395,16 +400,14 @@ def run_walk_forward(
     for fold in protocol.folds:
         training = tuple(
             r for r in rows
-            if not r.resolved
-            and r.observed_at <= fold.training_cutoff
+            if r.observed_at <= fold.training_cutoff
             and r.available_at <= fold.training_cutoff
             and is_pre_resolution(r.token_id, r.observed_at)
         )
         embargo_end = fold.training_cutoff + fold.embargo
         oos = tuple(
             r for r in rows
-            if not r.resolved
-            and fold.oos_start <= r.observed_at <= fold.oos_end
+            if fold.oos_start <= r.observed_at <= fold.oos_end
             and r.observed_at >= embargo_end
             and r.available_at <= fold.oos_end
             and is_pre_resolution(r.token_id, r.observed_at)
