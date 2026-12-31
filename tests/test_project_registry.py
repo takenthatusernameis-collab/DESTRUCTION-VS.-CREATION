@@ -5,7 +5,13 @@ import re
 import unittest
 from copy import deepcopy
 
-from paper_factory.project_registry import RegistryValidationError, validate_registry
+from paper_factory.project_registry import (
+    InvalidTransitionError,
+    RegistryValidationError,
+    select_next_project,
+    transition_project,
+    validate_registry,
+)
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -39,6 +45,38 @@ def parse_utc(value):
     if parsed.utcoffset() != timedelta(0):
         raise ValueError("timestamp must be normalized to UTC")
     return parsed
+
+
+
+
+class HostileString(str):
+    def strip(self, *args, **kwargs):
+        raise AssertionError("hostile string strip executed")
+
+    def endswith(self, *args, **kwargs):
+        raise AssertionError("hostile string endswith executed")
+
+class HostileDict(dict):
+    def __iter__(self):
+        raise AssertionError("hostile dictionary iteration executed")
+
+    def keys(self):
+        raise AssertionError("hostile dictionary keys executed")
+
+
+class HostileInt(int):
+    def __lt__(self, other):
+        raise AssertionError("hostile integer comparison executed")
+
+
+class HostileFloat(float):
+    def __lt__(self, other):
+        raise AssertionError("hostile float comparison executed")
+
+
+class HostileList(list):
+    def __iter__(self):
+        raise AssertionError("hostile list iteration executed")
 
 
 class ProjectRegistryContractTests(unittest.TestCase):
@@ -245,6 +283,92 @@ class ProjectRegistryContractTests(unittest.TestCase):
             "notes": "Unknown usage remains explicit.",
         }
         validate_registry(candidate)
+
+
+    def test_registry_rejects_hostile_container_subclasses_before_traversal(self):
+        cases = []
+        cases.append(("root dictionary", HostileDict(self.registry)))
+
+        hostile_projects = deepcopy(self.registry)
+        hostile_projects["projects"] = HostileList(hostile_projects["projects"])
+        cases.append(("projects list", hostile_projects))
+
+        hostile_project = deepcopy(self.registry)
+        hostile_project["projects"][0] = HostileDict(hostile_project["projects"][0])
+        cases.append(("project dictionary", hostile_project))
+
+        hostile_dependencies = deepcopy(self.registry)
+        hostile_dependencies["projects"][0]["dependencies"] = HostileList(
+            hostile_dependencies["projects"][0]["dependencies"]
+        )
+        cases.append(("dependencies list", hostile_dependencies))
+
+        hostile_budget = deepcopy(self.registry)
+        hostile_budget["projects"][0]["resource_budget"] = HostileDict(
+            hostile_budget["projects"][0]["resource_budget"]
+        )
+        cases.append(("resource budget dictionary", hostile_budget))
+
+        for label, candidate in cases:
+            with self.subTest(container=label):
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(candidate)
+
+    def test_registry_rejects_hostile_string_subclasses_before_string_methods(self):
+        mutations = (
+            lambda candidate: candidate.__setitem__("generated_at_utc", HostileString(candidate["generated_at_utc"])),
+            lambda candidate: candidate["projects"][0].__setitem__("title", HostileString("title")),
+            lambda candidate: candidate["projects"][0].__setitem__("status", HostileString("READY")),
+            lambda candidate: candidate["projects"][0].__setitem__("project_id", HostileString(candidate["projects"][0]["project_id"])),
+            lambda candidate: candidate["projects"][0].__setitem__("dependencies", [HostileString("20261201-000000-000")]),
+        )
+        for index, mutate in enumerate(mutations):
+            with self.subTest(field=index):
+                candidate = deepcopy(self.registry)
+                mutate(candidate)
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(candidate)
+
+    def test_registry_rejects_hostile_resource_budget_keys_and_values(self):
+        candidate = deepcopy(self.registry)
+        candidate["projects"][0]["resource_budget"] = {HostileString("limit"): 1}
+        with self.assertRaises(RegistryValidationError):
+            validate_registry(candidate)
+
+        candidate = deepcopy(self.registry)
+        candidate["projects"][0]["resource_budget"] = {"limit": HostileString("unmeasured")}
+        with self.assertRaises(RegistryValidationError):
+            validate_registry(candidate)
+
+        for value in (HostileInt(1), HostileFloat(1.0)):
+            candidate = deepcopy(self.registry)
+            candidate["projects"][0]["resource_budget"] = {"limit": value}
+            with self.assertRaises(RegistryValidationError):
+                validate_registry(candidate)
+
+    def test_public_lifecycle_inputs_reject_hostile_subclasses(self):
+        active = next(project for project in self.projects if project["status"] == "ACTIVE")
+        with self.assertRaises(InvalidTransitionError):
+            transition_project(
+                self.registry, HostileString(active["project_id"]), "BLOCKED",
+                at_utc=self.registry["generated_at_utc"],
+                blocker="A verified blocker.", independent_work="Continue independent work.",
+            )
+        with self.assertRaises(InvalidTransitionError):
+            transition_project(
+                self.registry, active["project_id"], HostileString("BLOCKED"),
+                at_utc=self.registry["generated_at_utc"],
+                blocker="A verified blocker.", independent_work="Continue independent work.",
+            )
+        with self.assertRaises(InvalidTransitionError):
+            transition_project(
+                self.registry, active["project_id"], "BLOCKED",
+                at_utc=self.registry["generated_at_utc"],
+                blocker=HostileString("A verified blocker."),
+                independent_work="Continue independent work.",
+            )
+        with self.assertRaises(ValueError):
+            select_next_project(self.registry, max_active_projects=HostileInt(1))
 
     def test_archived_projects_require_a_reason(self):
         for project in self.projects:

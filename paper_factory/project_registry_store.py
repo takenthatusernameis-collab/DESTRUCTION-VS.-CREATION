@@ -100,7 +100,7 @@ class ProjectRegistryStore:
         *,
         timeout_seconds: float = 30.0,
     ) -> None:
-        if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
+        if type(timeout_seconds) not in (int, float):
             raise ValueError("timeout_seconds must be a finite positive number")
         try:
             timeout_milliseconds = float(timeout_seconds) * 1000.0
@@ -386,10 +386,10 @@ class ProjectRegistryStore:
         operation_id: str,
     ) -> RegistryWriteResult:
         """CAS-write one validated candidate; safely replay the same operation ID."""
-        if not isinstance(operation_id, str) or not operation_id.strip() or len(operation_id) > 128:
+        if type(operation_id) is not str or not operation_id.strip() or len(operation_id) > 128:
             raise ValueError("operation_id must be a non-empty string of at most 128 characters")
         if (
-            not isinstance(expected_version, str)
+            type(expected_version) is not str
             or len(expected_version) != 64
             or any(character not in "0123456789abcdef" for character in expected_version)
         ):

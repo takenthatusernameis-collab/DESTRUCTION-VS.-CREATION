@@ -141,6 +141,39 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(database.read_bytes(), sentinel)
         self.assertTrue(os.path.samefile(database, snapshot_alias))
 
+    def test_timeout_and_operation_identity_reject_hostile_scalar_subclasses(self):
+        class HostileFloat(float):
+            def __float__(self):
+                raise AssertionError("hostile float conversion must not execute")
+
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("hostile string strip must not execute")
+
+            def __iter__(self):
+                raise AssertionError("hostile string iteration must not execute")
+
+        root = self.database.parent / "hostile-timeout"
+        with self.assertRaisesRegex(ValueError, "timeout_seconds"):
+            ProjectRegistryStore(
+                root / "state" / "registry.sqlite3",
+                root / "PROJECT_REGISTRY.json",
+                timeout_seconds=HostileFloat(1.0),
+            )
+        self.assertFalse(root.exists())
+
+        with self.assertRaisesRegex(ValueError, "operation_id"):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id=HostileString("operation-hostile"),
+            )
+        with self.assertRaisesRegex(ValueError, "expected_version"):
+            self.store.apply(
+                self.candidate, expected_version=HostileString(self.initial.version),
+                operation_id="operation-hostile-version",
+            )
+        self.assertEqual(self.store.load().version, self.initial.version)
+
     def test_timeout_seconds_rejects_invalid_values_before_creating_paths(self):
         invalid_values = (
             ("boolean-true", True),
