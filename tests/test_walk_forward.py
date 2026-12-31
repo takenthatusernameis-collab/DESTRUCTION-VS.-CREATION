@@ -373,7 +373,9 @@ class WalkForwardTests(unittest.TestCase):
         result = run_walk_forward(
             protocol=protocol(folds=(fold,), min_training_observations=2),
             observations=[
-                obs(1), obs(2, "0.9"), obs(2, "0.4", token="no"), obs(3, "0.3", token="no"),
+                replace(obs(1), resolved=True),
+                replace(obs(2, "0.9"), resolved=True),
+                obs(2, "0.4", token="no"), obs(3, "0.3", token="no"),
             ],
             strategy_factory=fit,
             resolutions=[Resolution(
