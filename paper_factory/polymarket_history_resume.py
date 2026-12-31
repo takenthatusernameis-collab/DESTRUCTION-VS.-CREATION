@@ -12,6 +12,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,15 @@ from .polymarket_history_store import PriceHistoryDatasetStore
 
 class PriceHistoryCheckpointError(RuntimeError):
     """Raised when a checkpoint cannot be resumed without ambiguity."""
+
+
+def _trusted_aware_datetime(value: object) -> bool:
+    """Check timestamp type/timezone before invoking any timezone callbacks."""
+    if type(value) is not datetime:
+        return False
+    if type(value.tzinfo) not in (timezone, ZoneInfo):
+        return False
+    return value.utcoffset() is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -253,28 +263,26 @@ class PriceHistoryCheckpointStore:
         """
         query = self._validated_query(query)
         if (type(page_index) is not int or page_index < 0
-                or not isinstance(response_sha256, str)
+                or type(response_sha256) is not str
                 or len(response_sha256) != 64
                 or any(c not in "0123456789abcdef" for c in response_sha256)
-                or not isinstance(retrieved_at, datetime)
-                or retrieved_at.tzinfo is None or retrieved_at.utcoffset() is None
-                or (cursor_in is not None and (not isinstance(cursor_in, str) or not cursor_in))
-                or (cursor_out is not None and (not isinstance(cursor_out, str) or not cursor_out))):
+                or not _trusted_aware_datetime(retrieved_at)
+                or (cursor_in is not None and (type(cursor_in) is not str or not cursor_in))
+                or (cursor_out is not None and (type(cursor_out) is not str or not cursor_out))):
             raise PriceHistoryCheckpointError("invalid page provenance")
-        if not isinstance(points, (tuple, list)):
+        if type(points) not in (tuple, list):
             raise PriceHistoryCheckpointError("page observations must be a tuple or list")
         page_points = tuple(points)
         for point in page_points:
-            if (not isinstance(point, PriceHistoryPoint)
-                    or not isinstance(point.token_id, str) or not point.token_id.strip()
+            if (type(point) is not PriceHistoryPoint
+                    or type(point.token_id) is not str or not point.token_id.strip()
                     or type(point.timestamp) is not int or point.timestamp <= 0
-                    or not isinstance(point.price, Decimal) or not point.price.is_finite()
+                    or type(point.price) is not Decimal or not point.price.is_finite()
                     or not Decimal("0") <= point.price <= Decimal("1")
                     or type(point.resolution_seconds) is not int or point.resolution_seconds <= 0
-                    or not isinstance(point.retrieved_at, datetime)
-                    or point.retrieved_at.tzinfo is None or point.retrieved_at.utcoffset() is None
+                    or not _trusted_aware_datetime(point.retrieved_at)
                     or point.retrieved_at.isoformat() != retrieved_at.isoformat()
-                    or not isinstance(point.response_sha256, str)
+                    or type(point.response_sha256) is not str
                     or len(point.response_sha256) != 64
                     or any(c not in "0123456789abcdef" for c in point.response_sha256)
                     or type(point.page_index) is not int or point.page_index < 0
