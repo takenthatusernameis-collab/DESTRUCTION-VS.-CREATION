@@ -58,6 +58,10 @@ Report only what the evidence proves: changes, commit/branch, tests and exact-he
 
 
 ## Active-run progress evidence
+
+## Artifact-level failure triage and scan-timeout evidence
+
+For every terminal Gamma run, inspect primary and independent-audit jobs separately, including each step's conclusion and artifact inventory. A cancelled/failing scan may leave later steps marked `in_progress` or `pending`; preserve that contradictory metadata and do not infer those steps succeeded, failed, or completed cleanup. If the primary catalogue artifact is absent, download and inspect any audit-report artifact that exists: a report such as `database is missing or empty` is concrete evidence that the independent audit did not receive a usable DB, not a catalogue result. Retrieve job logs through an authorized log endpoint and extract the last durable page/checkpoint, partition, counters, timeout boundary and actual terminal error; summarize large logs rather than dumping them. Distinguish run conclusion, step conclusion, artifact metadata, artifact bytes, and independent DB audit as separate evidence layers. Record artifact ID, size, digest, expiry and exact inspected contents. A successful report upload or artifact listing is not proof the primary snapshot exists.
 When following an existing long-running workflow, inspect the same run non-invasively and record the observation time, run/job IDs, active step, latest durable page/checkpoint, artifact inventory, and measurable progress since the prior observation when available. Distinguish a log's last event timestamp from the time the run was checked. For cumulative work such as checkpoint serialization, report measured per-page values and growth alongside totals; do not describe serialized bytes as physical disk I/O. Treat a single throughput snapshot as diagnostic, not a completion forecast. Do not dispatch, rerun, cancel, or alter the active workflow unless the current request explicitly authorizes that exact action. Continue safe independent work without editing files or workflows that can affect the active run.
 
 ### Log freshness and partition-level reconciliation
