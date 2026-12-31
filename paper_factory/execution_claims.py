@@ -309,6 +309,27 @@ class ExecutionLedger:
                     f"execution-ledger protection trigger is invalid: {name}"
                 )
 
+        # IF NOT EXISTS only protects the four named guards above. An additional
+        # trigger can still run arbitrary writes during ledger mutations (including
+        # forged event/receipt insertion), so the owned tables must have an exact
+        # trigger inventory before the shared database is switched to WAL.
+        expected_names = {name.casefold() for name in expected}
+        unexpected = connection.execute(
+            """
+            SELECT name, tbl_name FROM sqlite_master
+            WHERE type = 'trigger'
+              AND tbl_name COLLATE NOCASE IN (
+                  'execution_meta', 'executions', 'execution_config',
+                  'execution_events', 'execution_operations'
+              )
+            """
+        ).fetchall()
+        for row in unexpected:
+            if row["name"].casefold() not in expected_names:
+                raise ExecutionClaimError(
+                    f"unexpected execution-ledger trigger: {row['name']}"
+                )
+
     @staticmethod
     def _preflight_active_execution_index(connection: sqlite3.Connection) -> None:
         """Reject a same-name index that no longer enforces one active execution."""
