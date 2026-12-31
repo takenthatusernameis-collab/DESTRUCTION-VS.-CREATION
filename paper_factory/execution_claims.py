@@ -1062,6 +1062,12 @@ class ExecutionLedger:
                     "event_type": row["event_type"], "occurred_at_utc": row["occurred_at_utc"],
                     "payload": payload,
                 })
+            current = connection.execute(
+                "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
+            ).fetchone()
+            if current is None:
+                raise KeyError(execution_id)
+            self._validated_current_record(connection, current)
             return result
         finally:
             connection.close()
