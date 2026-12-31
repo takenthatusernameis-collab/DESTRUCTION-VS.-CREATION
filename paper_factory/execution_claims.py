@@ -223,17 +223,35 @@ class ExecutionLedger:
                     raise ExecutionClaimError(
                         "execution-ledger metadata object is not a table"
                     )
-                metadata_columns = {
-                    row["name"]
+                metadata_info = {
+                    row["name"]: row
                     for row in connection.execute("PRAGMA table_info(execution_meta)")
                 }
-                if metadata_columns != {"singleton", "schema_version"}:
+                singleton_column = metadata_info.get("singleton")
+                version_column = metadata_info.get("schema_version")
+                if (
+                    set(metadata_info) != {"singleton", "schema_version"}
+                    or singleton_column is None
+                    or singleton_column["type"].upper() != "INTEGER"
+                    or singleton_column["pk"] != 1
+                    or version_column is None
+                    or version_column["type"].upper() != "INTEGER"
+                    or version_column["notnull"] != 1
+                    or version_column["pk"] != 0
+                ):
                     raise ExecutionClaimError(
                         "execution-ledger metadata schema is incomplete or invalid"
                     )
-                existing_meta = connection.execute(
-                    "SELECT schema_version FROM execution_meta WHERE singleton = 1"
-                ).fetchone()
+                metadata_rows = connection.execute(
+                    "SELECT singleton, schema_version FROM execution_meta"
+                ).fetchall()
+                if len(metadata_rows) > 1 or any(
+                    row["singleton"] != 1 for row in metadata_rows
+                ):
+                    raise ExecutionClaimError(
+                        "execution-ledger metadata rows are invalid"
+                    )
+                existing_meta = metadata_rows[0] if metadata_rows else None
                 if (
                     existing_meta is not None
                     and existing_meta["schema_version"] != self.SCHEMA_VERSION
