@@ -1480,14 +1480,36 @@ class DeterministicBacktestTests(unittest.TestCase):
             self.assertEqual(result.max_drawdown, expected_drawdown)
 
 
+    def test_backtest_budget_includes_latest_by_token_snapshots(self):
+        strategy = FixedTarget({})
+        observations = [
+            observation(1, token="yes"),
+            observation(1, token="no"),
+        ]
+        # Two history rows are materialized twice (flattened and detached),
+        # plus two detached latest-by-token rows: six units in total.
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 5
+        ):
+            with self.assertRaisesRegex(
+                BacktestError, "aggregate strategy callback materialization"
+            ):
+                run_backtest(
+                    manifest=manifest(),
+                    observations=observations,
+                    strategy=strategy,
+                    config=config(fee_rate=D("0"), slippage_rate=D("0")),
+                )
+        self.assertEqual(strategy.contexts, [])
+
     def test_backtest_bounds_cumulative_strategy_history_materialization(self):
         strategy = FixedTarget({})
         observations = [observation(1), observation(2), observation(3)]
         with patch(
-            "paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 2
+            "paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 7
         ):
             with self.assertRaisesRegex(
-                BacktestError, "aggregate strategy callback history"
+                BacktestError, "aggregate strategy callback materialization"
             ):
                 run_backtest(
                     manifest=manifest(),
