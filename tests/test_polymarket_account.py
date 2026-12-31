@@ -1,8 +1,11 @@
 import tempfile
 import unittest
-from decimal import Decimal
+from decimal import (
+    Context, Decimal, Inexact, ROUND_HALF_EVEN, ROUND_UP, localcontext,
+)
 from pathlib import Path
 
+from paper_factory.decimal_safety import MAX_DECIMAL_ARITHMETIC_PRECISION, financial_precision
 from paper_factory.ledger import AppendOnlyLedger, LedgerEvent
 from paper_factory.polymarket_account import (
     PolymarketAccountIntegrityError,
@@ -483,6 +486,80 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(projection.cash, Decimal("0"))
 
 
+    def test_financial_precision_uses_fixed_context_for_nonterminating_arithmetic(self):
+        @financial_precision
+        def one_third():
+            return Decimal("1") / Decimal("3")
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            actual = one_third()
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        with localcontext(Context(
+            prec=MAX_DECIMAL_ARITHMETIC_PRECISION,
+            rounding=ROUND_HALF_EVEN,
+        )):
+            expected = Decimal("1") / Decimal("3")
+        self.assertEqual(actual, expected)
+
+    def test_supported_tiny_fill_debits_cash_below_the_default_decimal_ulp(self):
+        self.initialize("1000")
+        self.fill("buy", "1e-1000", "0.5")
+        self.mark("0.5")
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            account = self.projection()
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        with localcontext() as exact:
+            exact.prec = 4544
+            debit = Decimal("1e-1000") * Decimal("0.5")
+            expected_cash = Decimal("1000") - debit
+            self.assertEqual(account.cash, expected_cash)
+            self.assertNotEqual(account.cash, Decimal("1000"))
+            self.assertEqual(account.positions["token-yes"].cost_basis, debit)
+            self.assertEqual(account.market_value, debit)
+            self.assertEqual(account.equity, Decimal("1000"))
+
+        # Exercise public computed properties directly. Protecting apply() and
+        # snapshot() alone does not isolate arithmetic performed by getters.
+        with localcontext() as hostile:
+            hostile.prec = 9
+            hostile.rounding = ROUND_UP
+            hostile.Emin = -99
+            hostile.Emax = 99
+            hostile.traps[Inexact] = True
+            position = account.positions["token-yes"]
+            self.assertEqual(position.cost_basis, debit)
+            self.assertEqual(position.market_value, debit)
+            self.assertEqual(position.unrealized_pnl, Decimal("0"))
+            self.assertEqual(account.market_value, debit)
+            self.assertEqual(account.unrealized_pnl, Decimal("0"))
+            self.assertEqual(account.realized_pnl, Decimal("0"))
+            self.assertEqual(account.fees, Decimal("0"))
+            self.assertEqual(account.equity, Decimal("1000"))
+            self.assertEqual(account.net_pnl, Decimal("0"))
+            self.assertEqual(hostile.prec, 9)
+            self.assertEqual(hostile.rounding, ROUND_UP)
+            self.assertEqual((hostile.Emin, hostile.Emax), (-99, 99))
+            self.assertTrue(hostile.traps[Inexact])
+
     def test_decimal_rejects_extreme_exponents_and_oversized_text(self):
         for value in ("1e999999999", "1e-999999999", "0e999999999"):
             with self.subTest(value=value):
@@ -516,6 +593,32 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             _decimal(HostileString("100"), "capital")
         with self.assertRaisesRegex(PolymarketAccountIntegrityError, "non-empty string"):
             _required_text({"field": HostileString("value")}, "field")
+
+
+    def test_shared_financial_context_ignores_ambient_rounding_traps_and_exponents(self):
+        @financial_precision
+        def one_third():
+            return Decimal("1") / Decimal("3")
+
+        with localcontext(Context(
+            prec=MAX_DECIMAL_ARITHMETIC_PRECISION,
+            rounding=ROUND_HALF_EVEN,
+        )) as reference:
+            expected = Decimal("1") / Decimal("3")
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            actual = one_third()
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        self.assertEqual(actual, expected)
 
 if __name__ == "__main__":
     unittest.main()
