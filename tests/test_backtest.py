@@ -1444,5 +1444,26 @@ class DeterministicBacktestTests(unittest.TestCase):
             self.assertEqual(result.max_drawdown, expected_drawdown)
 
 
+    def test_backtest_bounds_cumulative_strategy_history_materialization(self):
+        strategy = FixedTarget({})
+        observations = [observation(1), observation(2), observation(3)]
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 2
+        ):
+            with self.assertRaisesRegex(
+                BacktestError, "aggregate strategy callback history"
+            ):
+                run_backtest(
+                    manifest=manifest(),
+                    observations=observations,
+                    strategy=strategy,
+                    config=config(fee_rate=D("0"), slippage_rate=D("0")),
+                )
+        # The second full-history snapshot would exceed the aggregate budget;
+        # fail before invoking extension code with an over-budget context.
+        self.assertEqual(len(strategy.contexts), 1)
+        self.assertEqual(len(strategy.contexts[0].observations), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
