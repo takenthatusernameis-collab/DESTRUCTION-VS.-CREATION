@@ -801,6 +801,12 @@ class ExecutionLedger:
             ).fetchone()
             if previous is None:
                 raise ExecutionClaimError("recovered execution has no prior event receipt")
+            previous_payload = self._validated_event_payload(
+                previous, record.execution_id
+            )
+            self._validate_event_receipt_binding(
+                connection, previous, record.execution_id, previous_payload
+            )
             prior_receipt = connection.execute(
                 "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
                 (previous["operation_id"],),
@@ -1171,7 +1177,8 @@ class ExecutionLedger:
             )
             expired_event = row if event_type == "EXPIRED_FOR_RECOVERY" else paired
             predecessor = connection.execute(
-                "SELECT operation_id FROM execution_events WHERE execution_id = ? "
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? "
                 "AND sequence < ? ORDER BY sequence DESC LIMIT 1",
                 (previous_execution_id, expired_event["sequence"]),
             ).fetchone()
@@ -1179,6 +1186,12 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution recovery has no predecessor event receipt"
                 )
+            predecessor_payload = ExecutionLedger._validated_event_payload(
+                predecessor, previous_execution_id
+            )
+            ExecutionLedger._validate_event_receipt_binding(
+                connection, predecessor, previous_execution_id, predecessor_payload
+            )
             predecessor_receipt = connection.execute(
                 "SELECT execution_id, result_json FROM execution_operations "
                 "WHERE operation_id = ?",
