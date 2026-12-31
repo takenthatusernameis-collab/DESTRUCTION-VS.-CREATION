@@ -1376,11 +1376,11 @@ class DeterministicBacktestTests(unittest.TestCase):
     def test_backtest_arithmetic_ignores_ambient_rounding_traps_and_exponent_bounds(self):
         from decimal import Context, Inexact, ROUND_HALF_EVEN, ROUND_UP, localcontext
 
+        # The timeline also includes the OOS horizon (day 5), carrying
+        # forward the latest mark. These three exposures sum to 1.6.
         observations = [
-            observation(1, price="0.5"),
-            observation(2, price="0.5"),
-            observation(3, price="0.5"),
-            observation(4, price="0.6"),
+            observation(1, price="0.4"),
+            observation(2, price="0.6"),
         ]
         arguments = {
             "manifest": manifest(),
