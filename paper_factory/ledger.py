@@ -419,10 +419,9 @@ class AppendOnlyLedger:
             "SELECT * FROM ledger_events ORDER BY sequence"
         ).fetchall()
         for row in rows:
-            # SQLite's INTEGER/TEXT affinities do not enforce storage classes.
-            # Reject values that merely coerce to the expected Python type;
-            # otherwise REAL 1.5 can be truncated to sequence 1 and pass the
-            # existing digest check because the hash uses the coerced integer.
+            # The INTEGER PRIMARY KEY is a rowid alias and SQLite enforces
+            # integer storage for it. Keep the integrity boundary explicit
+            # rather than coercing an unexpected driver value into the hash.
             if type(row["sequence"]) is not int:
                 raise LedgerIntegrityError(
                     f"invalid sequence storage type at row {expected_sequence}"
