@@ -29,6 +29,10 @@ MAX_HYPOTHESIS_ID_LENGTH = 4_096
 MAX_TOTAL_HYPOTHESIS_ID_CHARS = 1_000_000
 # Bound exact harmonic-factor construction for Benjamini-Yekutieli.
 MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE = 10_000
+# Match Python's default integer-to-decimal digit limit explicitly. Do not rely
+# on the process-wide sys.set_int_max_str_digits setting for this resource gate.
+MAX_FAMILY_SIZE_DECIMAL_DIGITS = 4_300
+MAX_FAMILY_SIZE = 10 ** MAX_FAMILY_SIZE_DECIMAL_DIGITS - 1
 
 
 def _guarded_iter(values: Iterable[object], name: str):
@@ -298,6 +302,14 @@ def adjust_p_values(
     m = n if family_size is None else family_size
     if type(m) is not int or m < n:
         raise ResearchStatisticsError("family_size must be an integer >= supplied p-value count")
+    # Bound the integer before decimal conversion. The interpreter's global
+    # conversion limit can be disabled by unrelated code; without this explicit
+    # cap, an attacker-controlled family_size can trigger a huge temporary string
+    # and exact-arithmetic expansion before the precision check below.
+    if m > MAX_FAMILY_SIZE:
+        raise ResearchStatisticsError(
+            "family_size exceeds supported exact-arithmetic scale"
+        )
     try:
         family_size_digits = len(str(m))
     except ValueError:
