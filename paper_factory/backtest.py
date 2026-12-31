@@ -1021,7 +1021,7 @@ class BacktestResult:
 
     def _as_dict_validated(self) -> dict:
         return {
-            "schema_version": 3,
+            "schema_version": 4,
             "experiment_id": self.experiment_id,
             "strategy_version": self.strategy_version,
             "dataset_id": self.dataset_id,
