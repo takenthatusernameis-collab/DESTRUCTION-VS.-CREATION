@@ -789,39 +789,101 @@ class BacktestResult:
     assumptions: Mapping[str, str]
     settlements: tuple[BacktestSettlement, ...] = ()
 
+    def _validated_copy(self) -> "BacktestResult":
+        """Re-run the complete result contract before exposing serialized evidence.
+
+        Frozen dataclasses are not a serialization trust boundary: callers can
+        deliberately alter fields with object.__setattr__ after construction.
+        In particular, a forged fill timestamp could invoke a custom tzinfo
+        callback through datetime.isoformat() in the old direct serializer.
+        """
+        if type(self) is not BacktestResult:
+            raise BacktestError("result must be a BacktestResult instance")
+
+        tuple_fields = (
+            "fills", "equity_curve", "settlements", "unfilled_orders", "provenance",
+        )
+        if any(type(getattr(self, name)) is not tuple for name in tuple_fields):
+            raise BacktestError("result collections must remain immutable built-in tuples")
+        if any(type(point) is not tuple or len(point) != 2 for point in self.equity_curve):
+            raise BacktestError("result equity_curve must contain immutable timestamp/equity pairs")
+        if any(type(fill) is not BacktestFill for fill in self.fills):
+            raise BacktestError("result fills must contain only BacktestFill values")
+        if any(type(item) is not BacktestSettlement for item in self.settlements):
+            raise BacktestError("result settlements must contain only BacktestSettlement values")
+
+        mapping_proxy_type = type(MappingProxyType({}))
+        for name in ("unresolved_inventory", "settled_inventory", "assumptions"):
+            if type(getattr(self, name)) is not mapping_proxy_type:
+                raise BacktestError(f"result {name} must remain an immutable mapping snapshot")
+        for name in ("unfilled_orders", "provenance"):
+            if any(type(item) is not mapping_proxy_type for item in getattr(self, name)):
+                raise BacktestError(f"result {name} entries must remain immutable mapping snapshots")
+
+        return BacktestResult(
+            experiment_id=self.experiment_id,
+            strategy_version=self.strategy_version,
+            dataset_id=self.dataset_id,
+            initial_cash=self.initial_cash,
+            ending_cash=self.ending_cash,
+            ending_equity=self.ending_equity,
+            net_return=self.net_return,
+            realized_pnl=self.realized_pnl,
+            unrealized_pnl=self.unrealized_pnl,
+            accounting_reconciled=self.accounting_reconciled,
+            max_drawdown=self.max_drawdown,
+            turnover=self.turnover,
+            total_fees=self.total_fees,
+            total_slippage_cost=self.total_slippage_cost,
+            maximum_exposure=self.maximum_exposure,
+            average_exposure=self.average_exposure,
+            fills=self.fills,
+            equity_curve=self.equity_curve,
+            unresolved_inventory=self.unresolved_inventory,
+            settled_inventory=self.settled_inventory,
+            settlement_cash=self.settlement_cash,
+            settlement_realized_pnl=self.settlement_realized_pnl,
+            unfilled_orders=self.unfilled_orders,
+            execution_classification=self.execution_classification,
+            provenance=self.provenance,
+            assumptions=self.assumptions,
+            settlements=self.settlements,
+        )
+
     def as_dict(self) -> dict:
+        result = self._validated_copy()
         return {
             "schema_version": 3,
-            "experiment_id": self.experiment_id,
-            "strategy_version": self.strategy_version,
-            "dataset_id": self.dataset_id,
-            "initial_cash": str(self.initial_cash),
-            "ending_cash": str(self.ending_cash),
-            "ending_equity": str(self.ending_equity),
-            "net_return": str(self.net_return),
-            "realized_pnl": str(self.realized_pnl),
-            "unrealized_pnl": str(self.unrealized_pnl),
-            "accounting_reconciled": self.accounting_reconciled,
-            "max_drawdown": str(self.max_drawdown),
-            "turnover": str(self.turnover),
-            "total_fees": str(self.total_fees),
-            "total_slippage_cost": str(self.total_slippage_cost),
-            "maximum_exposure": str(self.maximum_exposure),
-            "average_exposure": str(self.average_exposure),
-            "fills": [fill.as_dict() for fill in self.fills],
+            "experiment_id": result.experiment_id,
+            "strategy_version": result.strategy_version,
+            "dataset_id": result.dataset_id,
+            "initial_cash": str(result.initial_cash),
+            "ending_cash": str(result.ending_cash),
+            "ending_equity": str(result.ending_equity),
+            "net_return": str(result.net_return),
+            "realized_pnl": str(result.realized_pnl),
+            "unrealized_pnl": str(result.unrealized_pnl),
+            "accounting_reconciled": result.accounting_reconciled,
+            "max_drawdown": str(result.max_drawdown),
+            "turnover": str(result.turnover),
+            "total_fees": str(result.total_fees),
+            "total_slippage_cost": str(result.total_slippage_cost),
+            "maximum_exposure": str(result.maximum_exposure),
+            "average_exposure": str(result.average_exposure),
+            "fills": [fill.as_dict() for fill in result.fills],
             "equity_curve": [
                 {"timestamp": stamp.isoformat(), "equity": str(value)}
-                for stamp, value in self.equity_curve
+                for stamp, value in result.equity_curve
             ],
-            "unresolved_inventory": {k: str(v) for k, v in sorted(self.unresolved_inventory.items())},
-            "settled_inventory": {k: str(v) for k, v in sorted(self.settled_inventory.items())},
-            "settlement_cash": str(self.settlement_cash),
-            "settlement_realized_pnl": str(self.settlement_realized_pnl),
-            "settlements": [item.as_dict() for item in self.settlements],
-            "unfilled_orders": [dict(item) for item in self.unfilled_orders],
-            "execution_classification": self.execution_classification,
-            "provenance": [dict(item) for item in self.provenance],
-            "assumptions": dict(sorted(self.assumptions.items())),
+            "unresolved_inventory": {k: str(v) for k, v in sorted(result.unresolved_inventory.items())},
+            "settled_inventory": {k: str(v) for k, v in sorted(result.settled_inventory.items())},
+            "settlement_cash": str(result.settlement_cash),
+            "settlement_realized_pnl": str(result.settlement_realized_pnl),
+            "settlements": [item.as_dict() for item in result.settlements],
+            "unfilled_orders": [dict(item) for item in result.unfilled_orders],
+            "execution_classification": result.execution_classification,
+            "provenance": [dict(item) for item in result.provenance],
+            "assumptions": dict(sorted(result.assumptions.items())),
         }
 
     def to_json(self) -> str:
