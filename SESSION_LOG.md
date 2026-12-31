@@ -4822,3 +4822,11 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - The earlier merge-commit push run #52873236199 was cancelled after the subsequent append-only handoff push superseded it; the later exact-current-main run above is the authoritative verification. No source changes followed the merged PR.
 - Gamma run [#52821019403](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403) remains in progress on scanner SHA `bc3276c8afcad7e923f60d5525813ed58d5085e5a33cd3d01758ebb6c8803e54`; same-workflow run #52855206386 remains pending. Both are untouched. Issue #11 remains the recovery owner; catalogue acceptance is `NOT_ESTABLISHED`.
 - **Next action:** continue read-only observation and artifact/checkpoint reconciliation for the existing Gamma run(s). Keep scanner/store paths frozen while either equivalent run is queued or active; no CLOB integration or paper exposure before the eight-partition acceptance gate passes.
+
+
+### Final current-main verification — 2026-12-31 00:48 UTC
+
+- Concurrent repository work advanced main after the preceding exact-main check. The current main at this observation is `58f856e2b0cc9a6f84c6bfaf2c0c1ad3a1cca6172b0092d1c43a6ca2bb4b4316`.
+- Exact-head Foundation run [#52873392510](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52873392510) completed successfully on that exact SHA. Compilation and all unit tests passed; the job log confirms **628 tests** and `OK`. This supersedes the earlier #52873293404 checkpoint as the latest-main verification.
+- The hostile quote/resolution guard and regression remain present in main. PR #270 is merged as `1fda0c2a41e0e6082b3ee6765ae355cb2910abad5e417e01ed40b9ed021c9d02`; no further source changes were made to this slice.
+- Gamma run #52821019403 remains in progress on the immutable scanner SHA; same-workflow run #52855206386 remains pending. Both are untouched; catalogue acceptance remains `NOT_ESTABLISHED`. Continue non-invasive reconciliation only until both are terminal and their evidence is independently audited.
