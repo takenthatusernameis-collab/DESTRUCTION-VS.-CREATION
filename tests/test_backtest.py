@@ -466,6 +466,42 @@ class DeterministicBacktestTests(unittest.TestCase):
                 quotes=[stale],
             )
 
+    def test_late_arriving_quote_is_indexed_only_when_available(self):
+        delayed = quote(1, available_hour=3)
+        strategy = FixedTarget(
+            lambda context: {"yes": D("1")} if context.decision_at == dt(2) else {}
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2)],
+            strategy=strategy,
+            config=config(
+                require_executable=True,
+                max_quote_age=timedelta(days=2),
+            ),
+            quotes=[delayed],
+        )
+        self.assertEqual(len(result.fills), 1)
+        self.assertEqual(result.fills[0].timestamp, dt(2))
+        self.assertEqual(result.fills[0].price, D("0.52"))
+        # Quote availability alone does not add an artificial equity sample.
+        self.assertNotIn(dt(1, 3), [timestamp for timestamp, _ in result.equity_curve])
+
+    def test_quote_arriving_after_decision_is_not_used_retroactively(self):
+        delayed = quote(1, available_hour=3)
+        strategy = FixedTarget({"yes": D("1")})
+        with self.assertRaisesRegex(BacktestExecutionError, "no fresh side-aware"):
+            run_backtest(
+                manifest=manifest(),
+                observations=[observation(1)],
+                strategy=strategy,
+                config=config(
+                    require_executable=True,
+                    max_quote_age=timedelta(days=2),
+                ),
+                quotes=[delayed],
+            )
+
     def test_late_arriving_observation_is_not_visible_before_available_at(self):
         late = observation(1, "0.5", available_day=3)
         strategy = FixedTarget(lambda c: {"yes": D("1")})
@@ -1442,6 +1478,27 @@ class DeterministicBacktestTests(unittest.TestCase):
             self.assertEqual(result.net_return, expected_return)
             self.assertNotEqual(result.net_return, D("0"))
             self.assertEqual(result.max_drawdown, expected_drawdown)
+
+
+    def test_backtest_bounds_cumulative_strategy_history_materialization(self):
+        strategy = FixedTarget({})
+        observations = [observation(1), observation(2), observation(3)]
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 2
+        ):
+            with self.assertRaisesRegex(
+                BacktestError, "aggregate strategy callback history"
+            ):
+                run_backtest(
+                    manifest=manifest(),
+                    observations=observations,
+                    strategy=strategy,
+                    config=config(fee_rate=D("0"), slippage_rate=D("0")),
+                )
+        # The second full-history snapshot would exceed the aggregate budget;
+        # fail before invoking extension code with an over-budget context.
+        self.assertEqual(len(strategy.contexts), 1)
+        self.assertEqual(len(strategy.contexts[0].observations), 1)
 
 
 if __name__ == "__main__":
