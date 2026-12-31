@@ -1993,5 +1993,50 @@ class ExecutionLedgerTests(unittest.TestCase):
                     )
 
 
+    def test_initialize_rejects_unexpected_triggers_on_owned_tables_before_wal(self):
+        for table_name in (
+            "execution_meta",
+            "executions",
+            "execution_config",
+            "execution_events",
+            "execution_operations",
+        ):
+            with self.subTest(table=table_name), tempfile.TemporaryDirectory() as tmp:
+                database = Path(tmp) / "execution.sqlite3"
+                ExecutionLedger(database)
+                trigger_name = f"unexpected_guard_{table_name}"
+                with closing(sqlite3.connect(database)) as connection, connection:
+                    connection.execute("PRAGMA journal_mode = DELETE")
+                    connection.execute(
+                        f"CREATE TRIGGER {trigger_name} AFTER INSERT ON {table_name} "
+                        "BEGIN SELECT 1; END"
+                    )
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+
+                with self.assertRaisesRegex(
+                    ExecutionClaimError,
+                    f"unexpected execution-ledger trigger: {trigger_name}",
+                ):
+                    ExecutionLedger(database)
+
+                # Reject the unknown trigger before WAL conversion and preserve
+                # the exact unexpected object for diagnosis rather than repairing it.
+                with closing(sqlite3.connect(database)) as connection:
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+                    stored = connection.execute(
+                        "SELECT tbl_name, sql FROM sqlite_master "
+                        "WHERE type='trigger' AND name=? COLLATE NOCASE",
+                        (trigger_name,),
+                    ).fetchone()
+                    self.assertEqual(stored["tbl_name"], table_name)
+                    self.assertTrue(stored["sql"].endswith("BEGIN SELECT 1; END"))
+
+
 if __name__ == "__main__":
     unittest.main()
