@@ -29,6 +29,15 @@ The permitted venue integration is public and read-only. No wallet, authenticate
 
 ### Gamma payload identity hardening (2026-12-30)
 
+
+### Gamma execution checkpoint (2026-12-31)
+
+The current-main push run [52821019403](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403) ended cancelled; primary ingest job `163506507247` reports scan step 7 failure, snapshot step 8 still anomalously in progress, and no primary DB/snapshot artifact. The independent audit job failed to download its primary artifact. Its separately preserved report artifact [18293606975](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403/artifacts/18293606975) was downloaded and inspected (ZIP SHA-256 `4305796a7ca6ff74ca7d62fdadff4b856d8f2506dfd8297d2fb7ec9df4e003ec`): `accepted=false`, `GammaAuditError: database is missing or empty`. No catalogue acceptance.
+
+Job logs show partial events/v1 work only: open partition completed 41 pages / 4,027 records / 11 rejects; closed partition reached page 11,099 / 1,109,584 unique records / 316 cumulative rejects / 0 duplicates, still incomplete. At the final observed page the checkpoint JSON was 89,748,992 bytes, serialization 1,286.374 ms, SQLite transaction 1,414.923 ms and persistence callback 3,183.086 ms. The log window ended around 5 h 41 m after job start. These measurements reinforce the existing compact-checkpoint-head task; they do not prove physical disk-write volume or completion of the other six partitions.
+
+Next: implement normalized append-only checkpoint state with exact legacy reconstruction, atomic per-page commits and 2k–10k page scale/rollback/resume tests. No duplicate scan, workflow-control changes, CLOB or paper exposure. Issue #11 remains open; Foundation-only status remains.
+
 Merged in [PR #67](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/67), main commit `bc3276c8afcad7e923f60d5525813ed58d5085e5a33cd3d01758ebb6c8803e54`:
 
 - Every Gamma market record, including markets embedded in event pages, must carry an explicit supported `market.version` matching the requested partition. The query filter is not a substitute for record-level identity evidence.
