@@ -96,6 +96,43 @@ class WalkForwardTests(unittest.TestCase):
                     )
             self.assertEqual(len(consumed), 3)
 
+    def test_walk_forward_rejects_hostile_quote_and_resolution_subclasses_before_access(self):
+        class HostileExecutionQuote(ExecutionQuote):
+            def __getattribute__(self, name):
+                raise AssertionError("caller-controlled quote attribute access must never execute")
+
+        class HostileResolution(Resolution):
+            def __getattribute__(self, name):
+                raise AssertionError("caller-controlled resolution attribute access must never execute")
+
+        hostile_quote = HostileExecutionQuote(
+            "m1", "yes", dt(2), dt(2), D("0.4"), D("0.5"),
+            D("10"), D("10"), "fixture", "hostile-quote",
+        )
+        hostile_resolution = HostileResolution(
+            "m1", "yes", dt(3), dt(3), D("1"), "hostile-resolution",
+            "fixture", "hostile-resolution-hash",
+        )
+        cases = (
+            (
+                "execution quotes", {"quotes": [hostile_quote]},
+                "execution quotes must contain only exact ExecutionQuote instances",
+            ),
+            (
+                "resolutions", {"resolutions": [hostile_resolution]},
+                "resolutions must contain only exact Resolution instances",
+            ),
+        )
+        for field, supplied, message in cases:
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(WalkForwardError, message):
+                    run_walk_forward(
+                        protocol=protocol(),
+                        observations=[obs(1), obs(2)],
+                        strategy_factory=lambda rows, fold: FixedStrategy(),
+                        **supplied,
+                    )
+
     def test_observation_iterator_failures_are_normalized(self):
         class BrokenIterator:
             def __iter__(self):
