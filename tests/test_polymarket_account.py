@@ -1,8 +1,11 @@
 import tempfile
 import unittest
-from decimal import Decimal, Inexact, ROUND_UP, localcontext
+from decimal import (
+    Context, Decimal, Inexact, ROUND_HALF_EVEN, ROUND_UP, localcontext,
+)
 from pathlib import Path
 
+from paper_factory.decimal_safety import MAX_DECIMAL_ARITHMETIC_PRECISION, financial_precision
 from paper_factory.ledger import AppendOnlyLedger, LedgerEvent
 from paper_factory.polymarket_account import (
     PolymarketAccountIntegrityError,
@@ -482,6 +485,30 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertFalse(projection.account_initialized)
         self.assertEqual(projection.cash, Decimal("0"))
 
+
+    def test_financial_precision_uses_fixed_context_for_nonterminating_arithmetic(self):
+        @financial_precision
+        def one_third():
+            return Decimal("1") / Decimal("3")
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            actual = one_third()
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        with localcontext(Context(
+            prec=MAX_DECIMAL_ARITHMETIC_PRECISION,
+            rounding=ROUND_HALF_EVEN,
+        )):
+            expected = Decimal("1") / Decimal("3")
+        self.assertEqual(actual, expected)
 
     def test_supported_tiny_fill_debits_cash_below_the_default_decimal_ulp(self):
         self.initialize("1000")
