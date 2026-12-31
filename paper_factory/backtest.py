@@ -118,7 +118,7 @@ def _derived_decimal(value: object, field_name: str, *,
     if type(value) is not Decimal or not value.is_finite():
         raise BacktestError(f"{field_name} must be a finite Decimal")
     _sign, digits, exponent = value.as_tuple()
-    exponent_limit = MAX_DECIMAL_EXPONENT * 4
+    exponent_limit = MAX_DECIMAL_ARITHMETIC_PRECISION
     if (type(exponent) is not int
             or len(digits) > _FINANCIAL_PRECISION
             or abs(exponent) > exponent_limit
