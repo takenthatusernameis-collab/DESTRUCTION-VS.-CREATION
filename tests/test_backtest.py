@@ -1358,7 +1358,7 @@ class DeterministicBacktestTests(unittest.TestCase):
                 strategy=FixedTarget({"yes": quantity}),
                 config=config(
                     initial_cash=initial_cash,
-                    fee_rate=D("1e-1000"),
+                    fee_rate=D("0"),
                     slippage_rate=D("0"),
                 ),
             )
@@ -1417,11 +1417,11 @@ class DeterministicBacktestTests(unittest.TestCase):
             ambient.prec = 9
             result = run_backtest(
                 manifest=manifest(),
-                observations=[observation(1, price="0.5")],
+                observations=[observation(1, price="1e-1000")],
                 strategy=FixedTarget({"yes": quantity}),
                 config=config(
                     initial_cash=initial_cash,
-                    fee_rate=D("0"),
+                    fee_rate=D("1e-1000"),
                     slippage_rate=D("0"),
                 ),
             )
