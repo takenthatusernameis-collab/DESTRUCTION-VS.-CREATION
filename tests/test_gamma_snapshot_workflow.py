@@ -56,7 +56,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("runtime/polymarket-gamma-snapshot-manifest.json", upload_step)
         self.assertIn("runtime/polymarket-gamma-report.json", upload_step)
         self.assertIn("runtime/polymarket-gamma-progress.json", upload_step)
-        self.assertIn("runtime/polymarket-gamma.sqlite*", upload_step)
+        self.assertIn("steps.artifact_paths.outputs.paths", upload_step)
         self.assertNotIn("runtime/polymarket-gamma.sqlite*", upload_step)
         self.assertNotIn("gamma_audit", upload_step)
 
@@ -120,7 +120,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", audit[audit.index("Preserve independent Gamma audit report"):])
         self.assertNotIn("gamma_audit", ingest)
 
-    def test_source_database_fallback_is_hardlinked_and_recovered_on_audit_runner(self):
+    def test_source_database_fallback_is_conditionally_uploaded_and_recovered_on_audit_runner(self):
         workflow, ingest, audit = self._workflow_sections()
         stage_at = ingest.index("name: Select durable SQLite artifact inputs")
         timer_at = ingest.index("name: Preserve SQLite checkpoints and completed report")
