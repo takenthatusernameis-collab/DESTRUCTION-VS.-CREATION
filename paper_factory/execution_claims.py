@@ -288,6 +288,59 @@ class ExecutionLedger:
                 f"execution-ledger protection index is invalid: {name}"
             )
 
+    @staticmethod
+    def _preflight_event_lookup_indexes(connection: sqlite3.Connection) -> None:
+        """Reject same-name lookup indexes whose shape defeats bounded ledger reads."""
+        expected = {
+            "execution_events_by_execution_sequence": (
+                "execution_events", ("execution_id", "sequence")
+            ),
+            "execution_events_by_execution_type_sequence": (
+                "execution_events", ("execution_id", "event_type", "sequence")
+            ),
+            "execution_events_by_execution_operation_type": (
+                "execution_events", ("execution_id", "operation_id", "event_type")
+            ),
+        }
+        for name, (table_name, columns) in expected.items():
+            rows = connection.execute(
+                "SELECT name, tbl_name FROM sqlite_master "
+                "WHERE type = 'index' AND name = ? COLLATE NOCASE",
+                (name,),
+            ).fetchall()
+            if len(rows) > 1:
+                raise ExecutionClaimError(
+                    f"execution-ledger lookup index is ambiguous: {name}"
+                )
+            if not rows:
+                # The normal idempotent bootstrap recreates missing indexes.
+                continue
+            row = rows[0]
+            listed = connection.execute(
+                f"PRAGMA index_list('{table_name}')"
+            ).fetchall()
+            metadata = next(
+                (item for item in listed if item["name"].casefold() == name.casefold()),
+                None,
+            )
+            actual_columns = ()
+            if metadata is not None:
+                actual_columns = tuple(
+                    item["name"] for item in connection.execute(
+                        f"PRAGMA index_info('{name}')"
+                    )
+                )
+            if (
+                row["tbl_name"].casefold() != table_name.casefold()
+                or metadata is None
+                or metadata["unique"] != 0
+                or metadata["partial"] != 0
+                or actual_columns != columns
+            ):
+                raise ExecutionClaimError(
+                    f"execution-ledger lookup index is invalid: {name}"
+                )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
@@ -355,6 +408,7 @@ class ExecutionLedger:
             # would otherwise preserve a same-name trigger whose body was replaced.
             self._preflight_protection_triggers(connection)
             self._preflight_active_execution_index(connection)
+            self._preflight_event_lookup_indexes(connection)
 
             # The transaction serializes every schema/bootstrap step across
             # first-time workers; metadata is re-read under this writer lock.
