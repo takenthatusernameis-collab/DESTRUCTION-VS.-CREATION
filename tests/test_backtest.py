@@ -1374,7 +1374,7 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
     def test_backtest_arithmetic_ignores_ambient_rounding_traps_and_exponent_bounds(self):
-        from decimal import Inexact, ROUND_UP, localcontext
+        from decimal import Context, Inexact, ROUND_UP, localcontext
 
         observations = [
             observation(1, price="0.5"),
@@ -1398,8 +1398,8 @@ class DeterministicBacktestTests(unittest.TestCase):
             self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
             self.assertTrue(ambient.traps[Inexact])
 
-        with localcontext() as expected_context:
-            expected_context.prec = 528
+        with localcontext(Context(prec=528)) as expected_context:
+            expected_context.rounding = "ROUND_HALF_EVEN"
             expected_average = D("1.6") / D("3")
         self.assertEqual(result.average_exposure, expected_average)
 
