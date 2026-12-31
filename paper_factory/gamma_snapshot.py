@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timezone
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,11 @@ def _data_version(connection: sqlite3.Connection) -> int:
     return int(connection.execute("PRAGMA data_version").fetchone()[0])
 
 
+def _backup_database(source: sqlite3.Connection, destination: sqlite3.Connection) -> None:
+    """Copy a stable SQLite database using the online backup API."""
+    source.backup(destination, pages=8192, sleep=0.01)
+
+
 def _source_components(database: Path) -> list[Path]:
     return [
         database,
@@ -105,6 +111,203 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
                 os.unlink(temporary)
             except FileNotFoundError:
                 pass
+
+
+def _create_in_place_snapshot_after_disk_full(
+    source_path: Path,
+    snapshot: Path,
+    manifest: Path,
+    telemetry_path: str | Path | None,
+) -> dict[str, Any]:
+    """Publish a quiescent source DB as a standalone snapshot without copying it.
+
+    This is a narrowly scoped low-space recovery path. It is used only after
+    SQLite's backup API fails with SQLITE_FULL and the scanner process has
+    already terminated. WAL content is checkpointed into the source DB, the
+    journal is switched to DELETE, and a same-filesystem hard link publishes
+    the immutable snapshot name without allocating a second database-sized file.
+    """
+    if snapshot.exists() or snapshot.is_symlink() or manifest.exists() or manifest.is_symlink():
+        raise GammaSnapshotError("in-place snapshot destinations must not already exist")
+
+    phase = "snapshot_in_place_fallback"
+    started_ns = time.monotonic_ns()
+    if telemetry_path is not None:
+        _record_phase_event_best_effort(telemetry_path, phase, "start")
+
+    temporary_path: Path | None = None
+    published = False
+    source_ro: sqlite3.Connection | None = None
+    try:
+        # The scanner has exited before this CLI is invoked. Open the source
+        # read/write only to checkpoint committed WAL frames and remove sidecars.
+        with closing(sqlite3.connect(str(source_path), timeout=30)) as source_rw, source_rw:
+            source_rw.execute("PRAGMA busy_timeout = 30000")
+            journal_mode = str(
+                source_rw.execute("PRAGMA journal_mode").fetchone()[0]
+            ).lower()
+            if journal_mode == "wal":
+                checkpoint = tuple(
+                    source_rw.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                )
+                if len(checkpoint) != 3 or checkpoint[0] != 0 or checkpoint[1] != checkpoint[2]:
+                    raise GammaSnapshotError(
+                        f"in-place snapshot WAL checkpoint was incomplete: {checkpoint!r}"
+                    )
+            journal_mode = str(
+                source_rw.execute("PRAGMA journal_mode = DELETE").fetchone()[0]
+            ).lower()
+            if journal_mode != "delete":
+                raise GammaSnapshotError(
+                    f"in-place snapshot could not switch source to DELETE journal mode: {journal_mode!r}"
+                )
+            source_rw.commit()
+            integrity_rows = [
+                str(row[0]) for row in source_rw.execute("PRAGMA integrity_check")
+            ]
+            foreign_key_violations = [
+                list(row) for row in source_rw.execute("PRAGMA foreign_key_check")
+            ]
+            page_count = int(source_rw.execute("PRAGMA page_count").fetchone()[0])
+            page_size = int(source_rw.execute("PRAGMA page_size").fetchone()[0])
+            schema_version = int(source_rw.execute("PRAGMA schema_version").fetchone()[0])
+        if integrity_rows != ["ok"]:
+            raise GammaSnapshotError(
+                f"in-place source integrity_check failed: {integrity_rows[:10]}"
+            )
+        if foreign_key_violations:
+            raise GammaSnapshotError(
+                f"in-place source foreign_key_check found {len(foreign_key_violations)} violations"
+            )
+
+        source_metadata = _component_metadata(source_path)
+        if source_metadata[source_path.name] is None:
+            raise GammaSnapshotError("source database disappeared after in-place checkpoint")
+        if source_metadata[Path(str(source_path) + "-wal").name] is not None:
+            raise GammaSnapshotError("WAL sidecar remains after in-place checkpoint")
+        if source_metadata[Path(str(source_path) + "-shm").name] is not None:
+            raise GammaSnapshotError("SHM sidecar remains after in-place checkpoint")
+
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
+        )
+        os.close(fd)
+        temporary_path = Path(temporary_name)
+        temporary_path.unlink()
+        # A hard link is atomic and consumes directory metadata, not a second
+        # database-sized allocation. If the filesystem disallows hard links,
+        # fail closed rather than silently falling back to a space-consuming copy.
+        os.link(source_path, temporary_path)
+
+        source_ro = sqlite3.connect(
+            source_path.as_uri() + "?mode=ro", uri=True, timeout=30
+        )
+        source_ro.execute("PRAGMA busy_timeout = 30000")
+        version_before = _data_version(source_ro)
+        snapshot_sqlite = _verify_sqlite_snapshot(temporary_path)
+        if snapshot_sqlite["integrity_check"] != integrity_rows:
+            raise GammaSnapshotError("in-place snapshot integrity changed after hard-link publication")
+        if snapshot_sqlite["foreign_key_violations"] != foreign_key_violations:
+            raise GammaSnapshotError("in-place snapshot foreign-key result changed after hard-link publication")
+        if (
+            snapshot_sqlite["page_count"],
+            snapshot_sqlite["page_size"],
+            snapshot_sqlite["schema_version"],
+        ) != (page_count, page_size, schema_version):
+            raise GammaSnapshotError("in-place snapshot metadata changed after hard-link publication")
+
+        source_files: list[dict[str, Any]] = []
+        for component in _source_components(source_path):
+            expected = source_metadata[component.name]
+            if expected is None:
+                source_files.append({
+                    "name": component.name,
+                    "present": False,
+                    "bytes": 0,
+                    "mtime_ns": None,
+                    "sha256": None,
+                })
+                continue
+            stat_before = component.stat()
+            component_hash = _sha256(component)
+            stat_after = component.stat()
+            observed_before = (stat_before.st_size, stat_before.st_mtime_ns)
+            observed_after = (stat_after.st_size, stat_after.st_mtime_ns)
+            if observed_before != observed_after or expected != observed_after:
+                raise GammaSnapshotError(
+                    f"source component changed during in-place snapshot hashing: {component.name}"
+                )
+            source_files.append({
+                "name": component.name,
+                "present": True,
+                "bytes": stat_after.st_size,
+                "mtime_ns": stat_after.st_mtime_ns,
+                "sha256": component_hash,
+            })
+
+        snapshot_bytes = temporary_path.stat().st_size
+        snapshot_hash = _sha256(temporary_path)
+        if source_ro is None or _data_version(source_ro) != version_before:
+            raise GammaSnapshotError("source changed while in-place snapshot hashes were recorded")
+        if _component_metadata(source_path) != source_metadata:
+            raise GammaSnapshotError("source component set changed before in-place manifest publication")
+        source_ro.close()
+        source_ro = None
+
+        os.replace(temporary_path, snapshot)
+        published = True
+        payload: dict[str, Any] = {
+            "schema_version": 1,
+            "purpose": "standalone_gamma_checkpoint_transport",
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "source": {
+                "path": str(source_path),
+                "components": source_files,
+                "total_bytes": sum(item["bytes"] for item in source_files),
+            },
+            "snapshot": {
+                "path": str(snapshot),
+                "bytes": snapshot_bytes,
+                "sha256": snapshot_hash,
+                "standalone": True,
+                "journal_mode": snapshot_sqlite["journal_mode"],
+                "page_count": page_count,
+                "page_size": page_size,
+                "schema_version": schema_version,
+            },
+            "verification": {
+                "sqlite_integrity_check": integrity_rows,
+                "foreign_key_violations": foreign_key_violations,
+                "source_data_version_stable": True,
+                "snapshot_sidecars_absent": True,
+                "snapshot_created_by_hard_link": True,
+            },
+            "catalogue_acceptance": "not_assessed",
+        }
+        _atomic_json(manifest, payload)
+        if telemetry_path is not None:
+            _record_phase_event_best_effort(
+                telemetry_path, phase, "complete",
+                started_at_ns=started_ns, outcome="success",
+            )
+        return payload
+    except Exception as exc:
+        if telemetry_path is not None:
+            _record_phase_event_best_effort(
+                telemetry_path, phase, "failure",
+                started_at_ns=started_ns,
+                outcome=type(exc).__name__,
+                detail=str(exc),
+            )
+        if published:
+            manifest.unlink(missing_ok=True)
+            snapshot.unlink(missing_ok=True)
+        raise
+    finally:
+        if source_ro is not None:
+            source_ro.close()
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
 
 def create_verified_snapshot(
@@ -185,7 +388,7 @@ def create_verified_snapshot(
 
         destination = sqlite3.connect(str(temporary_path), timeout=30)
         begin_phase("snapshot_backup")
-        source.backup(destination, pages=8192, sleep=0.01)
+        _backup_database(source, destination)
         destination.commit()
         finish_phase()
 
@@ -387,6 +590,22 @@ def create_verified_snapshot(
         if published:
             manifest.unlink(missing_ok=True)
             snapshot.unlink(missing_ok=True)
+        if (
+            active_phase == "snapshot_backup"
+            and isinstance(exc, sqlite3.OperationalError)
+            and "disk is full" in str(exc).lower()
+        ):
+            if destination is not None:
+                destination.close()
+                destination = None
+            if source is not None:
+                source.close()
+                source = None
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                Path(str(temporary_path) + suffix).unlink(missing_ok=True)
+            return _create_in_place_snapshot_after_disk_full(
+                source_path, snapshot, manifest, telemetry_path
+            )
         raise GammaSnapshotError(f"snapshot/export failed: {type(exc).__name__}: {exc}") from exc
     except Exception as exc:
         if telemetry_path is not None and active_phase is not None and active_phase_started_ns is not None:
