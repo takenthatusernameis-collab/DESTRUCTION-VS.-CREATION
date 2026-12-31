@@ -2208,5 +2208,96 @@ class ExecutionLedgerTests(unittest.TestCase):
                 )
 
 
+
+    def test_execution_origin_index_rejects_a_second_origin_event(self):
+        execution = self.claim(operation_id="single-origin-claim")
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "INSERT INTO execution_events("
+                    "execution_id, operation_id, event_type, occurred_at_utc, payload_json"
+                    ") VALUES (?, ?, 'RECOVERED', ?, ?)",
+                    (
+                        execution.execution_id,
+                        "second-origin-event",
+                        "2026-12-27T02:00:01Z",
+                        "{}",
+                    ),
+                )
+
+    def test_initialize_rejects_duplicate_origin_events_before_wal(self):
+        execution = self.claim(operation_id="duplicate-origin-claim")
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute("PRAGMA journal_mode = DELETE")
+            connection.execute("DROP INDEX one_execution_origin_event")
+            connection.execute(
+                "INSERT INTO execution_events("
+                "execution_id, operation_id, event_type, occurred_at_utc, payload_json"
+                ") VALUES (?, ?, 'RECOVERED', ?, ?)",
+                (
+                    execution.execution_id,
+                    "forged-second-origin",
+                    "2026-12-27T02:00:01Z",
+                    "{}",
+                ),
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "delete",
+            )
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "contains multiple origin events"
+        ):
+            ExecutionLedger(self.database)
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "delete",
+            )
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM execution_events "
+                    "WHERE execution_id=? AND event_type IN ('CLAIMED','RECOVERED')",
+                    (execution.execution_id,),
+                ).fetchone()[0],
+                2,
+            )
+
+    def test_initialize_rejects_replaced_execution_origin_index_before_wal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("PRAGMA journal_mode = DELETE")
+                connection.execute("DROP INDEX one_execution_origin_event")
+                connection.execute(
+                    "CREATE INDEX one_execution_origin_event "
+                    "ON execution_events(execution_id)"
+                )
+
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "protection index is invalid: one_execution_origin_event",
+            ):
+                ExecutionLedger(database)
+
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+                stored_sql = connection.execute(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type='index' AND name=? COLLATE NOCASE",
+                    ("one_execution_origin_event",),
+                ).fetchone()[0]
+                self.assertEqual(
+                    " ".join(stored_sql.split()).casefold(),
+                    "create index one_execution_origin_event "
+                    "on execution_events(execution_id)",
+                )
+
 if __name__ == "__main__":
     unittest.main()
