@@ -791,7 +791,6 @@ class ExecutionLedger:
             ).fetchone()
             if previous is None:
                 raise ExecutionClaimError("recovered execution has no prior event receipt")
-            previous_payload = self._validated_event_payload(previous, record.execution_id)
             prior_receipt = connection.execute(
                 "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
                 (previous["operation_id"],),
@@ -1036,6 +1035,9 @@ class ExecutionLedger:
         _require_text(execution_id, "execution_id", non_empty=True)
         connection = self._connect()
         try:
+            # Keep the event list, current projection and receipt-tail check on
+            # one SQLite read snapshot while concurrent writers may commit.
+            connection.execute("BEGIN")
             rows = connection.execute(
                 "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
                 "FROM execution_events WHERE execution_id=? ORDER BY sequence",
