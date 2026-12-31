@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -136,7 +137,7 @@ class ResumableHistoryTests(unittest.TestCase):
                         response_sha256="a" * 64, retrieved_at=retrieved_at,
                         points=(point,),
                     )
-                with self.checkpoints._connect() as db:
+                with closing(self.checkpoints._connect()) as db:
                     self.assertEqual(
                         db.execute("SELECT COUNT(*) FROM history_runs").fetchone()[0], 0
                     )
@@ -167,7 +168,7 @@ class ResumableHistoryTests(unittest.TestCase):
             response_sha256="a" * 64, retrieved_at=retrieved_at, points=(point,),
         )
         run_id = self.checkpoints.snapshot(self.query)["run_id"]
-        with self.checkpoints._connect() as db:
+        with closing(self.checkpoints._connect()) as db:
             db.execute(
                 "UPDATE history_points SET price=? WHERE run_id=?",
                 ("1.01", run_id),
@@ -186,7 +187,7 @@ class ResumableHistoryTests(unittest.TestCase):
             response_sha256="b" * 64, retrieved_at=retrieved_at, points=(point,),
         )
         run_id = self.checkpoints.snapshot(self.query)["run_id"]
-        with self.checkpoints._connect() as db:
+        with closing(self.checkpoints._connect()) as db:
             db.execute(
                 "UPDATE history_runs SET point_count=point_count+1 WHERE run_id=?",
                 (run_id,),
@@ -199,7 +200,7 @@ class ResumableHistoryTests(unittest.TestCase):
         object.__setattr__(query, "token_id", "")
         with self.assertRaisesRegex(PriceHistoryCheckpointError, "query failed trust-boundary"):
             self.checkpoints.snapshot(query)
-        with self.checkpoints._connect() as db:
+        with closing(self.checkpoints._connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM history_runs").fetchone()[0], 0)
 
     def test_append_page_rejects_mutated_frozen_query_before_persistence(self):
@@ -212,7 +213,7 @@ class ResumableHistoryTests(unittest.TestCase):
                 retrieved_at=datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc),
                 points=(),
             )
-        with self.checkpoints._connect() as db:
+        with closing(self.checkpoints._connect()) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM history_runs").fetchone()[0], 0)
 
     def test_query_identity_is_separate_and_immutable_per_run(self):
