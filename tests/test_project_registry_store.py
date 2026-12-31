@@ -1292,6 +1292,33 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(self.store.load().registry, self.initial.registry)
         self.assertEqual(result.version, registry_version(result.registry))
 
+    def test_write_result_revalidates_all_public_reads_after_internal_mutation(self):
+        mutations = (
+            (
+                "payload",
+                lambda result: object.__setattr__(result, "_registry_payload", b"{}"),
+            ),
+            (
+                "version",
+                lambda result: object.__setattr__(result, "_version", "0" * 64),
+            ),
+            (
+                "replayed",
+                lambda result: object.__setattr__(result, "_replayed", 1),
+            ),
+        )
+        for field, mutate in mutations:
+            with self.subTest(field=field):
+                result = RegistryWriteResult(self.initial.registry, self.initial.version, False)
+                mutate(result)
+                for accessor in (
+                    lambda: result.registry,
+                    lambda: result.version,
+                    lambda: result.replayed,
+                ):
+                    with self.assertRaisesRegex(RegistryStoreError, "registry receipt"):
+                        accessor()
+
     def test_version_is_a_deterministic_sha256_of_validated_registry(self):
         self.assertEqual(registry_version(self.initial.registry), self.initial.version)
 
