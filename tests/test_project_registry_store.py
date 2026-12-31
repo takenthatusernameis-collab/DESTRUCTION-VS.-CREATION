@@ -1976,48 +1976,44 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
 
 
-    def test_registry_trigger_added_during_preflight_race_is_rejected(self):
-        original = ProjectRegistryStore._validate_registry_trigger_inventory
-        injected = False
-
-        def inject_between_preflight_and_lock(connection):
-            nonlocal injected
-            original(connection)
-            if not injected:
-                injected = True
-                with closing(sqlite3.connect(self.database)) as adversary, adversary:
-                    adversary.execute(
-                        "CREATE TRIGGER raced_registry_trigger "
-                        "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
-                    )
-
+    def test_registry_serializes_competing_schema_writer_before_preflight(self):
         with closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute("PRAGMA journal_mode = DELETE")
+
+        original = ProjectRegistryStore._validate_registry_trigger_inventory
+        attempted = False
+
+        def verify_exclusion(connection):
+            nonlocal attempted
+            original(connection)
+            if not attempted:
+                attempted = True
+                with closing(sqlite3.connect(self.database, timeout=0.01)) as adversary:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        adversary.execute(
+                            "CREATE TRIGGER raced_registry_trigger "
+                            "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
+                        )
 
         with patch.object(
             ProjectRegistryStore,
             "_validate_registry_trigger_inventory",
-            side_effect=inject_between_preflight_and_lock,
+            side_effect=verify_exclusion,
         ):
-            with self.assertRaisesRegex(
-                RegistryStoreError,
-                "unexpected triggers on registry-owned tables: raced_registry_trigger",
-            ):
-                ProjectRegistryStore(self.database, self.snapshot)
+            ProjectRegistryStore(self.database, self.snapshot)
 
-        self.assertTrue(injected)
+        self.assertTrue(attempted)
         with closing(sqlite3.connect(self.database)) as connection:
-            trigger = connection.execute(
-                "SELECT tbl_name FROM sqlite_master "
-                "WHERE type='trigger' AND name='raced_registry_trigger'"
-            ).fetchone()
-            self.assertEqual(trigger[0], "registry_state")
-            # The raced schema is rejected before the shared journal mode changes.
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                    "AND name='raced_registry_trigger'"
+                ).fetchone()
+            )
             self.assertEqual(
                 connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
-                "delete",
+                "wal",
             )
-
 
     def test_unexpected_registry_triggers_are_rejected_before_wal_mutation(self):
         cases = (
