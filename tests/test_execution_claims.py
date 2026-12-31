@@ -2433,5 +2433,38 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "on execution_events(execution_id)",
                 )
 
+    def test_initialize_preserves_delete_mode_when_reader_blocks_exclusive_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as setup, setup:
+                setup.execute("PRAGMA journal_mode = DELETE")
+
+            reader = sqlite3.connect(database, isolation_level=None)
+            try:
+                reader.execute("BEGIN")
+                reader.execute(
+                    "SELECT execution_id FROM executions LIMIT 1"
+                ).fetchone()
+                with self.assertRaises(sqlite3.OperationalError):
+                    ExecutionLedger(database, timeout_seconds=0.001)
+                with closing(sqlite3.connect(database)) as verification:
+                    self.assertEqual(
+                        verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+            finally:
+                reader.rollback()
+                reader.close()
+
+            # Once the reader releases its lock, initialization can proceed normally.
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as verification:
+                self.assertEqual(
+                    verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
