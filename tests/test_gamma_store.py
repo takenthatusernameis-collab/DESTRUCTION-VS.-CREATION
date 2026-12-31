@@ -308,10 +308,38 @@ class GammaStoreTests(unittest.TestCase):
             self.assertLess(len(encoded.encode("utf-8")), 512)
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
             self.assertFalse(restored.compact_storage)
-            self.assertEqual(restored.page_hashes, page.checkpoint.page_hashes)
-            self.assertEqual(restored.seen_fingerprints, page.checkpoint.seen_fingerprints)
-            self.assertEqual(restored.cursor_history, page.checkpoint.cursor_history)
-            self.assertEqual(restored.to_json(), page.checkpoint.to_json())
+            self.assertTrue(page.checkpoint.compact_storage)
+            self.assertEqual(page.checkpoint.page_hashes, ())
+            self.assertEqual(page.checkpoint.seen_fingerprints, ())
+            self.assertEqual(page.checkpoint.cursor_history, ())
+            self.assertEqual(restored.pages_completed, page.checkpoint.pages_completed)
+            self.assertEqual(restored.records_seen, page.checkpoint.records_seen)
+            self.assertEqual(restored.page_hashes, (page.receipt.page_sha256,))
+            self.assertEqual(len(restored.seen_fingerprints), page.checkpoint.records_seen)
+
+    def test_adapter_emits_compact_scalar_checkpoints_without_copying_history(self):
+        page_count = 3000
+        pages = {}
+        for index in range(page_count):
+            cursor = None if index == 0 else f"cursor-{index - 1}"
+            pages[("events", "v1", False, cursor)] = {
+                "events": [{"id": f"event-{index}", "markets": []}],
+                "next_cursor": f"cursor-{index}" if index + 1 < page_count else None,
+            }
+        adapter = GammaDiscoveryAdapter(
+            FakeGammaClient(pages),
+            page_size=1,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        scanned = 0
+        for page in adapter.iter_keyset("events", "v1", closed=False):
+            scanned += 1
+            self.assertTrue(page.checkpoint.compact_storage)
+            self.assertEqual(page.checkpoint.seen_fingerprints, ())
+            self.assertEqual(page.checkpoint.page_hashes, ())
+            self.assertEqual(page.checkpoint.cursor_history, ())
+            self.assertEqual(page.checkpoint.pages_completed, scanned)
+        self.assertEqual(scanned, page_count)
 
     def test_compact_checkpoint_serialized_size_does_not_scale_with_history(self):
         digest = "a" * 64
@@ -709,7 +737,7 @@ class GammaStoreTests(unittest.TestCase):
                 "markets", "v1", closed=False, page_size=2
             ).complete)
 
-    def test_save_page_rejects_compact_head_without_full_page_provenance(self):
+    def test_save_page_accepts_compact_head_with_receipt_provenance(self):
         page = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {
                 "markets": [sample_market()], "next_cursor": None,
@@ -721,11 +749,15 @@ class GammaStoreTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
-            with self.assertRaisesRegex(GammaStoreError, "full in-memory history"):
-                store.save_page(replace(page, checkpoint=compact))
+            store.save_page(replace(page, checkpoint=compact))
             self.assertEqual(
-                store.counts("markets", "v1", closed=False, page_size=2)["pages"], 0
+                store.counts("markets", "v1", closed=False, page_size=2)["pages"], 1
             )
+            restored = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            self.assertEqual(restored.records_seen, 1)
+            self.assertTrue(restored.complete)
 
 
     def test_checkpoint_subclasses_are_rejected_before_overridden_methods(self):
