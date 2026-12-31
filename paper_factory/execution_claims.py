@@ -521,6 +521,17 @@ class ExecutionLedger:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
+            # Set connection-local EXCLUSIVE locking before the first schema read.
+            # SQLite retains the acquired file lock across COMMIT and WAL conversion;
+            # setting it after BEGIN IMMEDIATE can deadlock concurrent initializers
+            # that already hold shared preflight locks.
+            locking_mode = connection.execute(
+                "PRAGMA locking_mode = EXCLUSIVE"
+            ).fetchone()[0]
+            if type(locking_mode) is not str or locking_mode.lower() != "exclusive":
+                raise ExecutionClaimError(
+                    "execution-ledger exclusive initialization lock unavailable"
+                )
             # Reject an incompatible existing ledger before changing the shared
             # database journal mode. ProjectRegistryStore uses the same
             # preflight-before-WAL rule for its independently versioned schema.
@@ -540,19 +551,9 @@ class ExecutionLedger:
                     "execution ledger SQLite foreign-key check failed"
                 )
 
-            # Serialize initializers with SQLite's ordinary busy-timeout path
-            # before opting into exclusive locking. Setting EXCLUSIVE first lets
-            # contenders block one another outside the normal writer reservation.
+            # Revalidate every owned object while the retained EXCLUSIVE lock
+            # excludes competing readers/writers, before WAL mode changes.
             connection.execute("BEGIN IMMEDIATE")
-            locking_mode = connection.execute(
-                "PRAGMA locking_mode = EXCLUSIVE"
-            ).fetchone()[0]
-            if type(locking_mode) is not str or locking_mode.lower() != "exclusive":
-                raise ExecutionClaimError(
-                    "execution-ledger exclusive initialization lock unavailable"
-                )
-            # Revalidate every owned object under the writer lock before WAL mode
-            # changes. Retained EXCLUSIVE locking then closes the commit-to-WAL gap.
             self._preflight_execution_metadata(connection)
             self._preflight_ledger_tables(connection)
             self._preflight_protection_triggers(connection)
