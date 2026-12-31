@@ -421,5 +421,74 @@ class PolymarketAuditTests(unittest.TestCase):
                     )
 
 
+
+    def test_independent_replay_preserves_full_exponent_span_tiny_debit(self):
+        from fractions import Fraction
+
+        source = self.root / "full-span-writer.sqlite"
+        snapshot = self.root / "full-span-snapshot.sqlite"
+        ledger = AppendOnlyLedger(source)
+        ledger.append(
+            event_id="full-span-init", account_id=ACCOUNT,
+            event_type="polymarket_paper_account_initialized",
+            payload={"initial_capital": "1e1000", "account_currency": CURRENCY},
+            occurred_at=datetime(2026, 12, 31, 12, 0, tzinfo=timezone.utc),
+        )
+        ledger.append(
+            event_id="full-span-fill", account_id=ACCOUNT,
+            event_type="polymarket_token_fill",
+            payload={
+                "market_id": "market-full-span", "token_id": "token-full-span",
+                "outcome": "Yes", "side": "buy", "quantity": "1e-1000",
+                "price": "1e-1000", "fee": "0", "fee_currency": CURRENCY,
+            },
+            occurred_at=datetime(2026, 12, 31, 12, 1, tzinfo=timezone.utc),
+        )
+        ledger.append(
+            event_id="full-span-mark", account_id=ACCOUNT,
+            event_type="polymarket_token_mark",
+            payload={
+                "market_id": "market-full-span", "token_id": "token-full-span",
+                "outcome": "Yes", "mark_price": "1e-1000", "mark_basis": "best_bid",
+            },
+            occurred_at=datetime(2026, 12, 31, 12, 2, tzinfo=timezone.utc),
+        )
+        events = ledger.events()
+        expected = PolymarketPaperAccountProjection.from_ledger(
+            ACCOUNT, CURRENCY, ledger,
+        ).snapshot()
+        snapshot_database(source, snapshot)
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            report = audit_polymarket_database(
+                snapshot,
+                account_id=ACCOUNT,
+                account_currency=CURRENCY,
+                expected_database_sha256=file_hash(snapshot),
+                expected_final_sequence=events[-1].sequence,
+                expected_final_hash=events[-1].event_hash,
+                expected_account_snapshot=expected,
+            )
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        cash = Decimal(report.account_snapshot["cash"])
+        self.assertNotEqual(cash, Decimal("1e1000"))
+        self.assertEqual(
+            Fraction(Decimal("1e1000")) - Fraction(cash),
+            Fraction(Decimal("1e-2000")),
+        )
+        self.assertEqual(
+            Decimal(report.account_snapshot["positions"]["token-full-span"]["cost_basis"]),
+            Decimal("1e-2000"),
+        )
+
 if __name__ == "__main__":
     unittest.main()
