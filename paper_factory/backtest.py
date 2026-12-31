@@ -811,8 +811,8 @@ def run_backtest(
     # durable guarantee that supplied execution evidence is valid.
     quote_rows_list = []
     for quote in _bounded_input_snapshot(quotes, "execution quotes"):
-        if not isinstance(quote, ExecutionQuote):
-            raise BacktestError("execution quotes must be ExecutionQuote instances")
+        if type(quote) is not ExecutionQuote:
+            raise BacktestError("execution quotes must be exact ExecutionQuote instances")
         quote_rows_list.append(ExecutionQuote(
             market_id=quote.market_id, token_id=quote.token_id,
             observed_at=quote.observed_at, available_at=quote.available_at,
@@ -846,8 +846,8 @@ def run_backtest(
 
     resolution_rows_list = []
     for item in _bounded_input_snapshot(resolutions, "resolutions"):
-        if not isinstance(item, Resolution):
-            raise BacktestError("resolutions must be Resolution instances")
+        if type(item) is not Resolution:
+            raise BacktestError("resolutions must be exact Resolution instances")
         resolution_rows_list.append(Resolution(
             market_id=item.market_id, token_id=item.token_id,
             resolved_at=item.resolved_at, available_at=item.available_at,
