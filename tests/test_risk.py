@@ -196,6 +196,46 @@ class RiskGateTests(unittest.TestCase):
         self.assertFalse(positions_result.allowed)
         self.assertIn("nonnegative integer", positions_result.violations[0])
 
+    def test_require_allowed_preserves_valid_allow_and_block_decisions(self):
+        require_allowed(evaluate())
+        blocked = evaluate(daily_loss_fraction=Decimal("0.05"))
+        with self.assertRaisesRegex(PermissionError, "daily loss limit reached"):
+            require_allowed(blocked)
+
+    def test_require_allowed_rejects_hostile_decision_subclasses_before_attribute_access(self):
+        class HostileDecision(type(evaluate())):
+            armed = False
+
+            def __getattribute__(self, name):
+                if type(self).armed:
+                    raise AssertionError("hostile decision attribute access must not execute")
+                return object.__getattribute__(self, name)
+
+        hostile = HostileDecision(True, ())
+        HostileDecision.armed = True
+        with self.assertRaisesRegex(PermissionError, "exact RiskDecision"):
+            require_allowed(hostile)
+        HostileDecision.armed = False
+
+    def test_require_allowed_rejects_forged_and_mutated_decisions(self):
+        from types import SimpleNamespace
+
+        with self.assertRaisesRegex(PermissionError, "exact RiskDecision"):
+            require_allowed(SimpleNamespace(allowed=True, violations=()))
+
+        malformed = type(evaluate())(True, ())
+        object.__setattr__(malformed, "allowed", 1)
+        with self.assertRaisesRegex(PermissionError, "malformed"):
+            require_allowed(malformed)
+
+        contradictory = type(evaluate())(True, ("daily loss limit reached",))
+        with self.assertRaisesRegex(PermissionError, "inconsistent"):
+            require_allowed(contradictory)
+
+        contradictory_block = type(evaluate())(False, ())
+        with self.assertRaisesRegex(PermissionError, "inconsistent"):
+            require_allowed(contradictory_block)
+
     def test_invalid_policy_fails_closed(self):
         invalid = RiskPolicy(
             max_gross_leverage=Decimal("NaN"),
