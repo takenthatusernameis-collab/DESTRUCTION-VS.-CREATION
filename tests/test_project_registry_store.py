@@ -1921,19 +1921,27 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         cases = (
             (
                 "table",
+                "REGISTRY_STATE",
                 "CREATE TABLE REGISTRY_STATE (wrong_column TEXT NOT NULL)",
                 "schema mismatch",
             ),
             (
+                "table",
+                "REGISTRY_OPERATIONS",
+                "CREATE TABLE REGISTRY_OPERATIONS (wrong_column TEXT NOT NULL)",
+                "schema mismatch",
+            ),
+            (
                 "view",
+                "REGISTRY_STATE",
                 "CREATE VIEW REGISTRY_STATE AS SELECT 1 AS wrong_column",
                 "is not the expected table",
             ),
         )
-        for label, statement, error in cases:
-            with self.subTest(object_type=label):
-                database = self.database.parent / f"case-variant-{label}.sqlite3"
-                snapshot = self.snapshot.parent / f"case-variant-{label}.json"
+        for label, object_name, statement, error in cases:
+            with self.subTest(object_type=label, object_name=object_name):
+                database = self.database.parent / f"case-variant-{label}-{object_name.lower()}.sqlite3"
+                snapshot = self.snapshot.parent / f"case-variant-{label}-{object_name.lower()}.json"
                 with closing(sqlite3.connect(database)) as connection:
                     connection.execute(statement)
                     connection.commit()
@@ -1949,11 +1957,12 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 with closing(sqlite3.connect(database)) as connection:
                     objects = connection.execute(
                         "SELECT type, name FROM sqlite_master "
-                        "WHERE name COLLATE NOCASE = 'registry_state'"
+                        "WHERE name COLLATE NOCASE = ?",
+                        (object_name,),
                     ).fetchall()
                     self.assertEqual(
                         [tuple(row) for row in objects],
-                        [(label, "REGISTRY_STATE")],
+                        [(label, object_name)],
                     )
                     self.assertEqual(
                         connection.execute("PRAGMA user_version").fetchone()[0],
