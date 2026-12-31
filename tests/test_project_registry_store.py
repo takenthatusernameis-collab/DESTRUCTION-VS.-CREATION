@@ -551,6 +551,53 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(first.version, replay.version)
         self.assertEqual(first.registry, replay.registry)
 
+    def test_corrupt_prior_operation_receipt_blocks_load_and_later_writes(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="prior-operation",
+        )
+        committed_snapshot = self.snapshot.read_bytes()
+
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute(
+                "UPDATE registry_operations SET result_version = ? WHERE operation_id = ?",
+                ("0" * 64, "prior-operation"),
+            )
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "operation receipt payload/hash mismatch"
+        ):
+            self.store.load()
+
+        later = copy.deepcopy(first.registry)
+        later["generated_at_utc"] = LATER_TIME
+        later["projects"][0]["updated_at_utc"] = LATER_TIME
+        later["projects"][0]["last_progress_at_utc"] = LATER_TIME
+        later["projects"][0]["next_action"] = "Do not extend a corrupted receipt ledger."
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "operation receipt payload/hash mismatch"
+        ):
+            self.store.apply(
+                later, expected_version=first.version,
+                operation_id="must-not-commit",
+            )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            state = connection.execute(
+                "SELECT payload, version FROM registry_state WHERE singleton = 1"
+            ).fetchone()
+            self.assertEqual(bytes(state["payload"]), canonical_registry_bytes(first.registry))
+            self.assertEqual(state["version"], first.version)
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations WHERE operation_id = ?",
+                    ("must-not-commit",),
+                ).fetchone()[0],
+                0,
+            )
+        self.assertEqual(self.snapshot.read_bytes(), committed_snapshot)
+
     def test_replay_rejects_valid_but_substituted_operation_receipt_payload(self):
         self.store.apply(
             self.candidate, expected_version=self.initial.version,
