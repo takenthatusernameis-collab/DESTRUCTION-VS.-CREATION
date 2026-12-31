@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Context, Decimal, ROUND_DOWN, ROUND_UP, localcontext
 from pathlib import Path
 
 from paper_factory.backtest import BacktestConfig, BacktestError, ExecutionQuote, Resolution
@@ -242,6 +242,41 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(result.compounded_oos_return, D("0.00484900"))
         self.assertEqual(result.mean_fold_return, D("0.00484900"))
         self.assertTrue(fold.as_dict()["backtest"]["accounting_reconciled"])
+
+    def test_walk_forward_aggregates_and_persists_independently_of_ambient_decimal_context(self):
+        folds = (
+            WalkForwardFold("fold-1", dt(1), dt(2), dt(3), timedelta(0)),
+            WalkForwardFold("fold-2", dt(3), dt(4), dt(5), timedelta(0)),
+        )
+        frozen = protocol(
+            folds=folds, fee_rate=D("0.001"), slippage_rate=D("0.002")
+        )
+        rows = [obs(1, "0.5"), obs(2, "0.4"), obs(3, "0.45"),
+                obs(4, "0.3"), obs(5, "0.35")]
+        expected = run_walk_forward(
+            protocol=frozen, observations=rows,
+            strategy_factory=lambda training, fold: FixedStrategy(),
+        )
+
+        # A caller's precision, rounding and exponent limits must not alter
+        # the aggregate persisted values or make independent reload fail.
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with localcontext(Context(
+                prec=5, rounding=ROUND_UP, Emin=-10, Emax=10
+            )):
+                actual = run_walk_forward(
+                    protocol=frozen, observations=rows,
+                    strategy_factory=lambda training, fold: FixedStrategy(),
+                )
+                self.assertEqual(actual, expected)
+                self.assertTrue(store.save(frozen, actual))
+
+            with localcontext(Context(
+                prec=7, rounding=ROUND_DOWN, Emin=-20, Emax=20
+            )):
+                self.assertEqual(store.load(frozen.experiment_id)["result"], expected.as_dict())
+                self.assertTrue(store.integrity_check())
 
     def test_strategy_factory_cannot_mutate_validated_protocol_fold(self):
         frozen = protocol()

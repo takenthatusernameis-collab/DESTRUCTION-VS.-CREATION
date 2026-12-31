@@ -21,10 +21,28 @@ from .research import (
     MAX_RESEARCH_OBSERVATIONS, ExperimentManifest, HistoricalObservation,
     ResearchValidationError, validate_observations,
 )
+from .decimal_safety import financial_precision
 
 
 class WalkForwardError(ValueError):
     """Raised when a walk-forward protocol cannot be evaluated safely."""
+
+
+@financial_precision
+def _aggregate_fold_returns(values: Sequence[Decimal]) -> tuple[Decimal, Decimal]:
+    """Aggregate fold returns under the repository's fixed financial context.
+
+    Walk-forward summaries are persisted and later independently reconciled;
+    their values must not depend on the caller's ambient Decimal precision or
+    rounding mode.
+    """
+    if not values:
+        raise WalkForwardError("at least one fold return is required")
+    compounded_factor = Decimal(1)
+    for value in values:
+        compounded_factor *= Decimal(1) + value
+    mean_return = sum(values, Decimal(0)) / Decimal(len(values))
+    return compounded_factor - Decimal(1), mean_return
 
 
 def _bounded_input_snapshot(values, name: str):
@@ -441,17 +459,14 @@ def run_walk_forward(
         ))
         returns.append(result.net_return)
         classifications.add(result.execution_classification)
-    compounded = Decimal(1)
-    for value in returns:
-        compounded *= Decimal(1) + value
-    mean_return = sum(returns, Decimal(0)) / Decimal(len(returns))
+    compounded_return, mean_return = _aggregate_fold_returns(returns)
     canonical_protocol = json.dumps(protocol_dict(protocol), sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(canonical_protocol.encode("utf-8")).hexdigest()
     classification = next(iter(classifications)) if len(classifications) == 1 else "mixed_execution_evidence"
     return WalkForwardResult(
         experiment_id=protocol.experiment_id, protocol_sha256=digest,
         folds=tuple(evaluations), hypotheses_tested=protocol.hypotheses_tested,
-        compounded_oos_return=compounded - Decimal(1), mean_fold_return=mean_return,
+        compounded_oos_return=compounded_return, mean_fold_return=mean_return,
         execution_classification=classification, promotion_eligible=False,
     )
 
@@ -538,11 +553,7 @@ def _validate_result_for_protocol(
             raise WalkForwardError(f"fold {spec.fold_id}: execution classification is missing")
         returns.append(fold_return)
         classifications.add(classification)
-    compounded_factor = Decimal(1)
-    for value in returns:
-        compounded_factor *= Decimal(1) + value
-    expected_compounded = compounded_factor - Decimal(1)
-    expected_mean = sum(returns, Decimal(0)) / Decimal(len(returns))
+    expected_compounded, expected_mean = _aggregate_fold_returns(returns)
     for name, actual, expected in (
         ("compounded_oos_return", result.compounded_oos_return, expected_compounded),
         ("mean_fold_return", result.mean_fold_return, expected_mean),
