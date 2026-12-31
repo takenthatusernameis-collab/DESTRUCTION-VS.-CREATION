@@ -363,5 +363,99 @@ class MarketDataTests(unittest.TestCase):
                 "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
             )
 
+
+    def test_hostile_scalar_subclasses_are_rejected_before_overridden_methods(self):
+        class HostileString(str):
+            def strip(self):
+                raise AssertionError("hostile strip must not execute")
+
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise AssertionError("hostile Decimal method must not execute")
+
+            def __le__(self, other):
+                raise AssertionError("hostile Decimal comparison must not execute")
+
+        class HostileDateTime(datetime):
+            def utcoffset(self):
+                raise AssertionError("hostile datetime method must not execute")
+
+        hostile_text = HostileString("BTC-USDT")
+        with self.assertRaisesRegex(MarketDataError, "instrument_id must be"):
+            Instrument(hostile_text, "linear", "BTC", "USDT", "active", Decimal("1")).validate()
+        with self.assertRaisesRegex(MarketDataError, "quote instrument_id"):
+            Quote(hostile_text, Decimal("99"), Decimal("100"), NOW).validate(
+                now=NOW, max_age_seconds=30
+            )
+        with self.assertRaisesRegex(MarketDataError, "candle instrument_id"):
+            Candle(
+                hostile_text, "1m", NOW - timedelta(minutes=1), NOW,
+                Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("1")
+            ).validate(now=NOW)
+        with self.assertRaisesRegex(MarketDataError, "canonical built-in"):
+            MarketDataGateway(Adapter(), 30).candles(
+                "BTC-USDT", HostileString("1m"),
+                NOW - timedelta(minutes=1), NOW, now=NOW
+            )
+
+        with self.assertRaisesRegex(MarketDataError, "exact built-in Decimal"):
+            Quote("BTC-USDT", HostileDecimal("99"), Decimal("100"), NOW).validate(
+                now=NOW, max_age_seconds=30
+            )
+        with self.assertRaisesRegex(MarketDataError, "exact built-in Decimal"):
+            Instrument("BTC-USDT", "linear", "BTC", "USDT", "active",
+                       HostileDecimal("1")).validate()
+
+        hostile_now = HostileDateTime(
+            2026, 12, 23, 12, 0, tzinfo=timezone.utc
+        )
+        with self.assertRaisesRegex(MarketDataError, "built-in datetime"):
+            Quote("BTC-USDT", Decimal("99"), Decimal("100"), NOW).validate(
+                now=hostile_now, max_age_seconds=30
+            )
+
+    def test_gateway_rejects_hostile_model_subclasses_and_numeric_limits(self):
+        class HostileQuote(Quote):
+            def validate(self, *, now, max_age_seconds):
+                raise AssertionError("hostile quote method must not execute")
+
+        with self.assertRaisesRegex(MarketDataError, "item 0 must be Quote"):
+            MarketDataGateway(Adapter(quotes=[HostileQuote(
+                "BTC-USDT", Decimal("99"), Decimal("100"), NOW
+            )]), 30).quotes(["BTC-USDT"], now=NOW)
+
+        class HostileInt(int):
+            def __le__(self, other):
+                raise AssertionError("hostile integer comparison must not execute")
+
+        with self.assertRaisesRegex(ValueError, "positive built-in integer"):
+            MarketDataGateway(Adapter(), HostileInt(30))
+        with self.assertRaisesRegex(MarketDataError, "positive built-in integer"):
+            quote().validate(now=NOW, max_age_seconds=HostileInt(30))
+
+    def test_quote_request_rejects_hostile_string_subclass_before_set_operations(self):
+        class HostileString(str):
+            def __hash__(self):
+                raise AssertionError("hostile hash must not execute")
+
+        with self.assertRaisesRegex(MarketDataError, "non-empty sequence"):
+            MarketDataGateway(Adapter(quotes=[quote()]), 30).quotes(
+                [HostileString("BTC-USDT")], now=NOW
+            )
+
+    def test_market_data_rejects_nonstandard_custom_timezone(self):
+        from datetime import tzinfo
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, dt):
+                raise AssertionError("custom timezone must not execute")
+
+        value = datetime(2026, 12, 23, 12, 0, tzinfo=HostileTimezone())
+        with self.assertRaisesRegex(MarketDataError, "standard timezone"):
+            Quote("BTC-USDT", Decimal("99"), Decimal("100"), value).validate(
+                now=NOW, max_age_seconds=30
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
