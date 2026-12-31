@@ -66,7 +66,7 @@ class HistoricalObservation:
             raise ResearchValidationError("observation availability precedes observation")
         if type(self.resolved) is not bool:
             raise ResearchValidationError("resolved must be a boolean")
-        if not isinstance(self.price, Decimal) or not self.price.is_finite():
+        if type(self.price) is not Decimal or not self.price.is_finite():
             raise ResearchValidationError("outcome-token price must be an exact finite Decimal")
         if not Decimal("0") <= self.price <= Decimal("1"):
             raise ResearchValidationError("outcome-token price must be finite and within [0, 1]")
@@ -100,7 +100,7 @@ class ExperimentManifest:
         if not isinstance(self.embargo, timedelta) or self.embargo < timedelta(0):
             raise ResearchValidationError("embargo must be a nonnegative timedelta")
         for name, value in (("fee_rate", self.fee_rate), ("slippage_rate", self.slippage_rate)):
-            if not isinstance(value, Decimal) or not value.is_finite():
+            if type(value) is not Decimal or not value.is_finite():
                 raise ResearchValidationError(f"{name} must be an exact finite Decimal")
             if not Decimal("0") <= value < Decimal("1"):
                 raise ResearchValidationError(f"{name} must be finite and in [0, 1)")
@@ -332,8 +332,8 @@ class PromotionEvidence:
                 return False
         if isinstance(self.oos_observations, bool) or not isinstance(self.oos_observations, int):
             return False
-        if (not isinstance(self.oos_net_return, Decimal)
-                or not isinstance(self.oos_max_drawdown, Decimal)
+        if (type(self.oos_net_return) is not Decimal
+                or type(self.oos_max_drawdown) is not Decimal
                 or not self.oos_net_return.is_finite()
                 or not self.oos_max_drawdown.is_finite()):
             return False
