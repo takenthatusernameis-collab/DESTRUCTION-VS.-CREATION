@@ -91,8 +91,8 @@ class WalkForwardProtocol:
         # iterable before validation and hashing so later mutation cannot
         # silently change the experiment protocol.
         frozen_folds = _bounded_input_snapshot(self.folds, "folds")
-        if any(not isinstance(fold, WalkForwardFold) for fold in frozen_folds):
-            raise WalkForwardError("folds must contain only WalkForwardFold values")
+        if any(type(fold) is not WalkForwardFold for fold in frozen_folds):
+            raise WalkForwardError("folds must contain only exact WalkForwardFold values")
         object.__setattr__(self, "folds", frozen_folds)
         for name in ("experiment_id", "hypothesis", "dataset_id", "strategy_family"):
             value = getattr(self, name)
