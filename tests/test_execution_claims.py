@@ -459,6 +459,35 @@ class ExecutionLedgerTests(unittest.TestCase):
                     self.claim(operation_id=f"bad-{value}", lease_seconds=value)
 
 
+    def test_now_utc_rejects_noncanonical_iso_timestamps(self):
+        for index, value in enumerate((
+            "2026-12-27 02:00:00Z",
+            "2026-12-27T02:00Z",
+            "2026-12-27T02:00:00.1234567Z",
+        )):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "RFC3339 UTC timestamp"):
+                    self.ledger.claim(
+                        REGISTRY,
+                        expected_registry_version=self.version,
+                        project_id=PROJECT_ID,
+                        operation_id=f"noncanonical-time-{index}",
+                        owner_role="research",
+                        now_utc=value,
+                    )
+
+    def test_now_utc_accepts_canonical_fractional_rfc3339_timestamp(self):
+        execution = self.ledger.claim(
+            REGISTRY,
+            expected_registry_version=self.version,
+            project_id=PROJECT_ID,
+            operation_id="canonical-fractional-time",
+            owner_role="research",
+            now_utc="2026-12-27T02:00:00.123456Z",
+            lease_seconds=1,
+        )
+        self.assertEqual(execution.started_at_utc, "2026-12-27T02:00:00.123456Z")
+
     def test_public_text_boundaries_reject_hostile_string_subclasses_before_methods(self):
         hostile = HostileString("hostile")
         with self.assertRaisesRegex(ValueError, "operation_id must be"):
@@ -470,7 +499,7 @@ class ExecutionLedgerTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "owner_role must be"):
             self.claim(operation_id="hostile-owner", owner_role=hostile)
-        with self.assertRaisesRegex(ValueError, "now_utc must be a UTC timestamp"):
+        with self.assertRaisesRegex(ValueError, "RFC3339 UTC timestamp"):
             self.ledger.claim(
                 REGISTRY, expected_registry_version=self.version, project_id=PROJECT_ID,
                 operation_id="hostile-time", owner_role="research", now_utc=hostile,
