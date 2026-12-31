@@ -138,7 +138,7 @@ class ExecutionLedgerTests(unittest.TestCase):
                     plan = query_plan(connection, sql, parameters)
                     self.assertIn(expected[name], plan)
                     self.assertNotIn("SCAN execution_events", plan)
-            for index in expected.values():
+            for index in set(expected.values()):
                 connection.execute(f"DROP INDEX {index}")
             connection.commit()
         finally:
