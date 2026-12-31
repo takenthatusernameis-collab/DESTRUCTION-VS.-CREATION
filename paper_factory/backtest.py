@@ -404,7 +404,7 @@ class BacktestResult:
             if not isinstance(value, Mapping):
                 raise BacktestError(f"{field} must be a mapping")
             snapshot = dict(value)
-            if any(type(key) is not str or not isinstance(item, Decimal)
+            if any(type(key) is not str or type(item) is not Decimal
                    or not item.is_finite() or item < _ZERO
                    for key, item in snapshot.items()):
                 raise BacktestError(f"{field} must contain string keys and nonnegative finite Decimal values")
@@ -438,7 +438,7 @@ class BacktestResult:
             if any(type(value) is not str or not value.strip()
                    for value in (market_id, token_id, side, execution_basis)):
                 raise BacktestError("fill identity and classification fields must be non-empty strings")
-            if any(not isinstance(value, Decimal) or not value.is_finite()
+            if any(type(value) is not Decimal or not value.is_finite()
                    for value in (quantity, price, fee, slippage_cost, notional, realized_pnl)):
                 raise BacktestError("fill numeric fields must be finite Decimals")
             fill_snapshots.append(BacktestFill(
