@@ -2143,5 +2143,42 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 "wal",
             )
 
+
+    def test_registry_serializes_competing_writer_during_existing_wal_preflight(self):
+        original = ProjectRegistryStore._validate_registry_trigger_inventory
+        attempted = False
+
+        def verify_exclusion(connection):
+            nonlocal attempted
+            original(connection)
+            if not attempted:
+                attempted = True
+                with closing(sqlite3.connect(self.database, timeout=0.01)) as adversary:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        adversary.execute(
+                            "CREATE TRIGGER raced_wal_registry_trigger "
+                            "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
+                        )
+
+        with patch.object(
+            ProjectRegistryStore,
+            "_validate_registry_trigger_inventory",
+            side_effect=verify_exclusion,
+        ):
+            ProjectRegistryStore(self.database, self.snapshot)
+
+        self.assertTrue(attempted)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                    "AND name='raced_wal_registry_trigger'"
+                ).fetchone()
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "wal",
+            )
+
 if __name__ == "__main__":
     unittest.main()
