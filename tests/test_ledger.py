@@ -37,6 +37,83 @@ class LedgerTests(unittest.TestCase):
 
         self.assertEqual(transaction_states, [True])
 
+    def test_initialize_serializes_competing_schema_writer_during_wal_preflight(self):
+        original = AppendOnlyLedger._preflight_existing_schema
+        attempted = False
+
+        def verify_writer_exclusion(connection):
+            nonlocal attempted
+            original(connection)
+            if not attempted:
+                attempted = True
+                with closing(sqlite3.connect(self.db, timeout=0.01)) as adversary:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        adversary.execute(
+                            "CREATE TRIGGER raced_during_preflight "
+                            "AFTER INSERT ON ledger_events BEGIN SELECT 1; END"
+                        )
+
+        with mock.patch.object(
+            AppendOnlyLedger,
+            "_preflight_existing_schema",
+            side_effect=verify_writer_exclusion,
+        ):
+            AppendOnlyLedger(self.db)
+
+        self.assertTrue(attempted)
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                    "AND name='raced_during_preflight'"
+                ).fetchone()
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "wal",
+            )
+
+    def test_initialize_retains_exclusive_writer_lock_through_wal_switch(self):
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("PRAGMA journal_mode = DELETE")
+
+        original = AppendOnlyLedger._enable_wal
+        writer_blocked = False
+
+        def verify_writer_exclusion(connection):
+            nonlocal writer_blocked
+            # This hook runs after the rollback-journal preflight commit and
+            # immediately before WAL conversion. The exclusive file lock must
+            # still prevent a schema writer from slipping into that gap.
+            with closing(sqlite3.connect(self.db, timeout=0.01)) as adversary:
+                with self.assertRaises(sqlite3.OperationalError):
+                    adversary.execute(
+                        "CREATE TRIGGER raced_after_locked_preflight "
+                        "AFTER INSERT ON ledger_events BEGIN SELECT 1; END"
+                    )
+            writer_blocked = True
+            return original(connection)
+
+        with mock.patch.object(
+            AppendOnlyLedger,
+            "_enable_wal",
+            side_effect=verify_writer_exclusion,
+        ):
+            AppendOnlyLedger(self.db)
+
+        self.assertTrue(writer_blocked)
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "wal",
+            )
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                    "AND name='raced_after_locked_preflight'"
+                ).fetchone()
+            )
+
     def test_incompatible_existing_schema_is_rejected_before_wal_mutation(self):
         malformed_db = Path(self.temp_dir.name) / "malformed-ledger.sqlite3"
         with closing(sqlite3.connect(malformed_db)) as connection, connection:
