@@ -78,3 +78,14 @@ Before merging, rebasing onto main, or pushing any change to a path watched by a
 6. Record the workflow ID/name, concurrency group, run IDs/statuses, watched paths, exact branch heads and the reason the merge/push gate is open or closed.
 
 This rule applies even when the candidate branch has green CI: branch CI does not remove the risk that a default-branch push will enqueue a second long-running scan. It also applies when logs are stale; run/job status controls the concurrency decision, while stale logs are only an observability gap.
+
+
+## Terminal-run cleanup and audit reconciliation
+When a GitHub Actions run or job reports a terminal conclusion (success, failure, cancelled, timed_out, or neutral), treat the run/job conclusion as authoritative for whether execution is still active. Individual step records may remain stale or show `in_progress` when cancellation or runner teardown interrupts an `if: always()` cleanup step; do not describe that step as currently executing unless the enclosing job itself remains active. Record the contradiction explicitly and reconcile it against the terminal conclusion, final logs, artifacts and downstream audit job.
+
+For ingestion workflows that preserve an independent audit report even after primary-artifact download or audit failure:
+- Download and inspect the audit report artifact independently; a successful report upload proves only that the report was preserved.
+- Classify errors precisely. For example, `database is missing or empty` means the auditor did not receive a usable primary database; it is not evidence that the underlying catalogue contains zero records or that database integrity failed.
+- Distinguish primary-artifact absence, download failure, snapshot-creation failure, audit-input validation failure and substantive catalogue rejection. Never collapse them into a generic “audit failed.”
+- If the primary artifact is absent or unavailable, preserve the last durable checkpoint and continue independent diagnosis. Do not rerun or dispatch ingestion merely to obtain an artifact unless explicitly authorized.
+- A queued/pending same-workflow run with no jobs remains a concurrency reservation. Keep scanner-path merge/push gates closed until every equivalent run is terminal and its final artifact/audit state has been reconciled.
