@@ -4514,3 +4514,15 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - Latest retrievable log event: `2026-12-30T23:43:17Z`, observed at 23:54 UTC (approximately 10m43s log age). Events partition pages 9860–9866; latest durable page checkpoint reports 9,866 cumulative pages, 986,284 unique records, 316 rejected records, zero duplicates, and cursor advancement. The log window does not establish completion or catalogue-wide acceptance.
 - Compared with the prior recorded observation at 22:39:43 UTC (page 8,630; 862,688 unique; 312 rejected), the counters advanced by 1,236 pages and 123,596 unique records; rejected count increased by 4 and duplicate count remained zero. These are cumulative event-partition counters, not catalogue-wide totals.
 - No dispatch, rerun, cancellation or workflow-control change occurred. Continue following this exact run; independently inspect the final snapshot and all eight partitions only after artifacts are available.
+
+
+## 2026-12-31 — bind settlement resolution identity to provenance
+
+- **Starting main SHA:** `d559beb9c78a8b94a1aa3e06720fed6b91de4767cd447b51e46f9c99fd060c16`. **Starting PR head:** `c7039cae9cb3dd396682c819e48335dbcdb4936ac090f8775a0e438fcc4eb882`.
+- **Destruction finding:** the prior settlement repair linked each settlement's source/hash pair to the result provenance ledger but left `resolution_id`, market/token identity, resolution/availability timestamps and payout independently mutable. A tampered persisted resolution identifier could pass the source/hash-only check.
+- **Repair:** resolution provenance records now retain the resolution's full identity tuple and binary payout; immutable result construction requires every settlement to match that exact resolution record. Generic observation/quote provenance remains unchanged.
+- **Regression coverage:** direct `BacktestResult` reconstruction rejects a forged resolution ID; immutable experiment-store reload and `integrity_check()` reject the same persisted tampering. README regression count updated from 46 to 48.
+- **Changed paths:** `paper_factory/backtest.py`, `tests/test_backtest.py`, `tests/test_walk_forward.py`, `README.md`, `SESSION_LOG.md`. No Gamma scanner/store/audit paths or workflow files changed. No schedule, trigger, concurrency, timeout, permission, venue, CLOB or paper-account changes.
+- **Verification:** exact-head Foundation CI is pending; no local Python execution is claimed. Do not merge until PR is reconciled with current main and exact-head Foundation CI passes.
+- **Gamma single-flight:** known run `52821019403` remains in progress on scanner SHA `bc3276c8afcad7e923f60d5525813ed58d5085e5a33cd3d01758ebb6c8803e54`; run `52855206386` remains pending on push SHA `d8bcf9bb5fd43ea99a0b8bd25621f51c2094fd484017389154a400d12301c3fc`. Neither was dispatched, rerun, cancelled or modified. Changed paths do not match Gamma workflow push filters.
+- **Remaining gate:** PR #228 remains open and based on an older main commit; this repair does not authorize merging while the branch is stale or exact-head CI is pending. Issue #11 and the eight-partition catalogue acceptance gate remain open.
