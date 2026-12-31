@@ -142,7 +142,7 @@ class ProjectRegistryStore:
     on the next load/retry and is never used to arbitrate concurrent writers.
     """
 
-    SCHEMA_VERSION = 1
+    SCHEMA_VERSION = 2
     MAX_BUSY_TIMEOUT_MILLISECONDS = 2_147_483_647
 
     def __init__(
@@ -208,6 +208,16 @@ class ProjectRegistryStore:
                 pass
             raise
 
+    _LEGACY_REGISTRY_OPERATIONS_SCHEMA_SQL = """
+        CREATE TABLE registry_operations (
+            operation_id TEXT PRIMARY KEY,
+            request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
+            result_payload BLOB NOT NULL,
+            result_version TEXT NOT NULL CHECK (length(result_version) = 64),
+            committed_at_utc TEXT NOT NULL
+        )
+    """
+
     _REGISTRY_SCHEMA_SQL = {
         "registry_state": """
             CREATE TABLE registry_state (
@@ -223,14 +233,18 @@ class ProjectRegistryStore:
                 request_hash TEXT NOT NULL CHECK (length(request_hash) = 64),
                 result_payload BLOB NOT NULL,
                 result_version TEXT NOT NULL CHECK (length(result_version) = 64),
-                committed_at_utc TEXT NOT NULL
+                committed_at_utc TEXT NOT NULL,
+                expected_version TEXT,
+                request_schema_version INTEGER NOT NULL DEFAULT 1
             )
         """,
     }
 
     @staticmethod
     def _normalized_schema_sql(sql: str) -> str:
-        return " ".join(sql.split()).casefold()
+        # SQLite's ALTER TABLE appends columns with formatting that differs
+        # from CREATE TABLE; normalize punctuation spacing, not SQL structure.
+        return " ".join(sql.split()).casefold().replace(" ,", ",").replace(" )", ")")
 
     @classmethod
     def _validate_existing_schema(cls, connection: sqlite3.Connection, version: int) -> set[str]:
@@ -248,7 +262,11 @@ class ProjectRegistryStore:
                 )
             found[name] = row["sql"]
         for name, actual_sql in found.items():
-            expected_sql = cls._REGISTRY_SCHEMA_SQL[name]
+            expected_sql = (
+                cls._LEGACY_REGISTRY_OPERATIONS_SCHEMA_SQL
+                if version == 1 and name == "registry_operations"
+                else cls._REGISTRY_SCHEMA_SQL[name]
+            )
             if cls._normalized_schema_sql(actual_sql) != cls._normalized_schema_sql(expected_sql):
                 raise RegistryStoreError(
                     f"registry table schema mismatch for {name!r}; refusing implicit migration"
@@ -267,18 +285,43 @@ class ProjectRegistryStore:
             # Preflight the on-disk schema before changing journal mode. user_version
             # alone is not proof that existing tables have the shape this client uses.
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, self.SCHEMA_VERSION):
+            if version not in (0, 1, self.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
             self._validate_existing_schema(connection, version)
 
             connection.execute("PRAGMA journal_mode = WAL")
             # DDL and user_version move together. A process interruption cannot
-            # leave a partially created registry schema marked as version 1.
+            # leave a partially created registry schema marked as version 2.
             connection.execute("BEGIN IMMEDIATE")
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, self.SCHEMA_VERSION):
+            if version not in (0, 1, self.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
             existing = self._validate_existing_schema(connection, version)
+            if version == 1:
+                # Preserve legacy receipts but mark them explicitly unverifiable
+                # against their original expected version: v1 did not persist it.
+                # All new v2 receipts bind the request hash to that stored version.
+                connection.execute(
+                    "ALTER TABLE registry_operations ADD COLUMN expected_version TEXT"
+                )
+                connection.execute(
+                    "ALTER TABLE registry_operations ADD COLUMN "
+                    "request_schema_version INTEGER NOT NULL DEFAULT 1"
+                )
+                state = connection.execute(
+                    "SELECT schema_version FROM registry_state WHERE singleton = 1"
+                ).fetchone()
+                if state is not None and state["schema_version"] != 1:
+                    raise RegistryStoreError(
+                        f"unsupported registry state schema version: {state['schema_version']}"
+                    )
+                connection.execute(
+                    "UPDATE registry_state SET schema_version = ? WHERE singleton = 1",
+                    (self.SCHEMA_VERSION,),
+                )
+                existing = self._validate_existing_schema(
+                    connection, self.SCHEMA_VERSION
+                )
             for name, statement in self._REGISTRY_SCHEMA_SQL.items():
                 if name not in existing:
                     connection.execute(statement)
@@ -333,18 +376,23 @@ class ProjectRegistryStore:
         """Validate and hash receipts incrementally without materializing the ledger."""
         if exclude_operation_id is None:
             rows = connection.execute(
-                "SELECT operation_id, request_hash, result_payload, result_version, committed_at_utc "
+                "SELECT operation_id, request_hash, result_payload, result_version, "
+                "committed_at_utc, expected_version, request_schema_version "
                 "FROM registry_operations ORDER BY operation_id"
             )
         else:
             rows = connection.execute(
-                "SELECT operation_id, request_hash, result_payload, result_version, committed_at_utc "
+                "SELECT operation_id, request_hash, result_payload, result_version, "
+                "committed_at_utc, expected_version, request_schema_version "
                 "FROM registry_operations WHERE operation_id != ? ORDER BY operation_id",
                 (exclude_operation_id,),
             )
         digest = hashlib.sha256()
         for row in rows:
-            operation_id, request_hash, result_payload, result_version, committed_at = row
+            (
+                operation_id, request_hash, result_payload, result_version,
+                committed_at, expected_version, request_schema_version,
+            ) = row
             if type(operation_id) is not str or not operation_id.strip() or len(operation_id) > 128:
                 raise RegistryStoreError("operation receipt identity is malformed")
             if (
@@ -364,8 +412,31 @@ class ProjectRegistryStore:
                 raise RegistryStoreError("operation receipt payload/hash mismatch")
             ProjectRegistryStore._decode(result_payload)
             ProjectRegistryStore._validate_operation_commit_timestamp(committed_at)
+            if type(request_schema_version) is not int or request_schema_version not in (1, 2):
+                raise RegistryStoreError("operation receipt request schema version is malformed")
+            if request_schema_version == 1:
+                if expected_version is not None:
+                    raise RegistryStoreError("legacy operation receipt has an unexpected request binding")
+            else:
+                if (
+                    type(expected_version) is not str
+                    or len(expected_version) != 64
+                    or any(character not in "0123456789abcdef" for character in expected_version)
+                ):
+                    raise RegistryStoreError("operation receipt expected version is malformed")
+                expected_request_hash = hashlib.sha256(
+                    expected_version.encode("ascii") + bytes((0,)) + result_payload
+                ).hexdigest()
+                if request_hash != expected_request_hash:
+                    raise RegistryStoreError(
+                        "operation receipt request hash does not match its expected version and result"
+                    )
             for value in row:
-                encoded = value.encode("utf-8") if type(value) is str else value
+                encoded = (
+                    value.encode("utf-8") if type(value) is str
+                    else bytes((255,)) if value is None
+                    else value
+                )
                 digest.update(len(encoded).to_bytes(8, "big"))
                 digest.update(encoded)
         return digest.hexdigest()
@@ -591,7 +662,8 @@ class ProjectRegistryStore:
             # idempotent replay, before either replaying or extending history.
             prior_receipts_digest = self._operation_ledger_digest(connection)
             prior = connection.execute(
-                "SELECT request_hash, result_payload, result_version "
+                "SELECT request_hash, result_payload, result_version, "
+                "expected_version, request_schema_version "
                 "FROM registry_operations WHERE operation_id = ?",
                 (operation_id,),
             ).fetchone()
@@ -650,9 +722,13 @@ class ProjectRegistryStore:
                 committed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                 connection.execute(
                     "INSERT INTO registry_operations "
-                    "(operation_id, request_hash, result_payload, result_version, committed_at_utc) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (operation_id, request_hash, candidate_payload, candidate_version, committed_at),
+                    "(operation_id, request_hash, result_payload, result_version, "
+                    "committed_at_utc, expected_version, request_schema_version) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 2)",
+                    (
+                        operation_id, request_hash, candidate_payload, candidate_version,
+                        committed_at, expected_version,
+                    ),
                 )
 
                 # SQLite triggers and other schema-level side effects execute
@@ -677,7 +753,8 @@ class ProjectRegistryStore:
                 self._decode(bytes(persisted["payload"]))
 
                 receipt = connection.execute(
-                    "SELECT request_hash, result_payload, result_version, committed_at_utc "
+                    "SELECT request_hash, result_payload, result_version, committed_at_utc, "
+                    "expected_version, request_schema_version "
                     "FROM registry_operations WHERE operation_id = ?",
                     (operation_id,),
                 ).fetchone()
@@ -686,6 +763,8 @@ class ProjectRegistryStore:
                     or receipt["request_hash"] != request_hash
                     or bytes(receipt["result_payload"]) != candidate_payload
                     or receipt["result_version"] != candidate_version
+                    or receipt["expected_version"] != expected_version
+                    or receipt["request_schema_version"] != 2
                     or hashlib.sha256(bytes(receipt["result_payload"])).hexdigest()
                     != receipt["result_version"]
                 ):
