@@ -258,6 +258,36 @@ class ExecutionLedger:
                     f"execution-ledger protection trigger is invalid: {name}"
                 )
 
+    @staticmethod
+    def _preflight_active_execution_index(connection: sqlite3.Connection) -> None:
+        """Reject a same-name index that no longer enforces one active execution."""
+        name = "one_active_execution_per_project"
+        rows = connection.execute(
+            "SELECT name, tbl_name, sql FROM sqlite_master "
+            "WHERE type = 'index' AND name = ? COLLATE NOCASE",
+            (name,),
+        ).fetchall()
+        if len(rows) > 1:
+            raise ExecutionClaimError(
+                f"execution-ledger protection index is ambiguous: {name}"
+            )
+        if not rows:
+            # Missing indexes are restored by the normal bootstrap below.
+            return
+        row = rows[0]
+        actual_sql = " ".join((row["sql"] or "").split()).casefold()
+        expected_sql = (
+            "create unique index one_active_execution_per_project "
+            "on executions(project_id) where status = 'active'"
+        )
+        if (
+            row["tbl_name"].casefold() != "executions"
+            or actual_sql != expected_sql
+        ):
+            raise ExecutionClaimError(
+                f"execution-ledger protection index is invalid: {name}"
+            )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
@@ -324,6 +354,7 @@ class ExecutionLedger:
             # Validate existing guards before journal-mode mutation. IF NOT EXISTS
             # would otherwise preserve a same-name trigger whose body was replaced.
             self._preflight_protection_triggers(connection)
+            self._preflight_active_execution_index(connection)
 
             # The transaction serializes every schema/bootstrap step across
             # first-time workers; metadata is re-read under this writer lock.
