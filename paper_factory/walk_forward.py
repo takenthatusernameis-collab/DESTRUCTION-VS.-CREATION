@@ -265,16 +265,53 @@ class FoldEvaluation:
     oos_late_arrivals: int
     result_json: str
 
+    def _validated_copy(self) -> "FoldEvaluation":
+        if type(self) is not FoldEvaluation:
+            raise WalkForwardError("result folds must contain only FoldEvaluation values")
+        if type(self.fold_id) is not str or not self.fold_id.strip():
+            raise WalkForwardError("result fold_id must be non-empty")
+        for name in ("training_observations", "oos_observations", "oos_late_arrivals"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 0:
+                raise WalkForwardError(f"result {name} must be a nonnegative integer")
+        if self.oos_late_arrivals > self.oos_observations:
+            raise WalkForwardError("result late-arrival count exceeds OOS observations")
+        for name in (
+            "training_max_observed_at", "training_max_available_at",
+            "oos_min_observed_at", "oos_max_observed_at",
+        ):
+            stamp = getattr(self, name)
+            if type(stamp) is not datetime or stamp.tzinfo is None or stamp.utcoffset() is None:
+                raise WalkForwardError("result timestamps must be timezone-aware")
+        if self.training_max_available_at < self.training_max_observed_at:
+            raise WalkForwardError("training availability precedes observations")
+        if self.oos_max_observed_at < self.oos_min_observed_at:
+            raise WalkForwardError("OOS summary timestamps are reversed")
+        return FoldEvaluation(
+            fold_id=self.fold_id,
+            training_observations=self.training_observations,
+            oos_observations=self.oos_observations,
+            training_max_observed_at=self.training_max_observed_at,
+            training_max_available_at=self.training_max_available_at,
+            oos_min_observed_at=self.oos_min_observed_at,
+            oos_max_observed_at=self.oos_max_observed_at,
+            oos_late_arrivals=self.oos_late_arrivals,
+            result_json=self.result_json,
+        )
+
     def as_dict(self) -> dict:
+        # Revalidate at serialization too: frozen instances can be altered with
+        # object.__setattr__ after construction.
+        evaluation = self._validated_copy()
         return {
-            "fold_id": self.fold_id, "training_observations": self.training_observations,
-            "oos_observations": self.oos_observations,
-            "training_max_observed_at": _stamp(self.training_max_observed_at),
-            "training_max_available_at": _stamp(self.training_max_available_at),
-            "oos_min_observed_at": _stamp(self.oos_min_observed_at),
-            "oos_max_observed_at": _stamp(self.oos_max_observed_at),
-            "oos_late_arrivals": self.oos_late_arrivals,
-            "backtest": _strict_canonical_json_object(self.result_json, "backtest result"),
+            "fold_id": evaluation.fold_id, "training_observations": evaluation.training_observations,
+            "oos_observations": evaluation.oos_observations,
+            "training_max_observed_at": _stamp(evaluation.training_max_observed_at),
+            "training_max_available_at": _stamp(evaluation.training_max_available_at),
+            "oos_min_observed_at": _stamp(evaluation.oos_min_observed_at),
+            "oos_max_observed_at": _stamp(evaluation.oos_max_observed_at),
+            "oos_late_arrivals": evaluation.oos_late_arrivals,
+            "backtest": _strict_canonical_json_object(evaluation.result_json, "backtest result"),
         }
 
 
@@ -294,7 +331,21 @@ class WalkForwardResult:
         folds = _bounded_input_snapshot(self.folds, "result folds")
         if any(type(fold) is not FoldEvaluation for fold in folds):
             raise WalkForwardError("result folds must contain only FoldEvaluation values")
-        object.__setattr__(self, "folds", folds)
+        # Detach nested records without interpreting their fields here.
+        # The store's validation boundary owns semantic rejection, while
+        # serialization revalidates before invoking datetime/string methods.
+        frozen_folds = []
+        for fold in folds:
+            snapshot = object.__new__(FoldEvaluation)
+            for name in (
+                "fold_id", "training_observations", "oos_observations",
+                "training_max_observed_at", "training_max_available_at",
+                "oos_min_observed_at", "oos_max_observed_at",
+                "oos_late_arrivals", "result_json",
+            ):
+                object.__setattr__(snapshot, name, object.__getattribute__(fold, name))
+            frozen_folds.append(snapshot)
+        object.__setattr__(self, "folds", tuple(frozen_folds))
 
     def as_dict(self) -> dict:
         return {

@@ -656,6 +656,36 @@ class WalkForwardTests(unittest.TestCase):
             protocol(max_quote_age=hostile_age)
 
 
+    def test_walk_forward_result_detaches_and_revalidates_nested_fold_evaluations(self):
+        class HostileDateTime(datetime):
+            def isoformat(self, *args, **kwargs):
+                raise AssertionError("caller-controlled timestamp serialization must never execute")
+
+        frozen = protocol()
+        original = run_walk_forward(
+            protocol=frozen, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        detached = replace(original, folds=original.folds)
+        self.assertIsNot(detached.folds[0], original.folds[0])
+
+        # Mutating the caller-owned evaluation after result construction cannot
+        # alter the detached result snapshot.
+        object.__setattr__(
+            original.folds[0], "oos_min_observed_at",
+            HostileDateTime(2026, 1, 2, tzinfo=UTC),
+        )
+        self.assertIn('"fold_id":"fold-1"', detached.to_json())
+
+        # Mutating the result's own nested record is detected at serialization
+        # before a hostile datetime override can execute.
+        object.__setattr__(
+            detached.folds[0], "oos_min_observed_at",
+            HostileDateTime(2026, 1, 2, tzinfo=UTC),
+        )
+        with self.assertRaisesRegex(WalkForwardError, "result timestamps must be timezone-aware"):
+            detached.to_json()
+
     def test_store_rejects_hostile_fold_result_timestamp_subclass(self):
         class HostileDateTime(datetime):
             def utcoffset(self):
