@@ -2012,6 +2012,53 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 "WHERE type='trigger' AND name='raced_registry_trigger'"
             ).fetchone()
             self.assertEqual(trigger[0], "registry_state")
+            # The raced schema is rejected before the shared journal mode changes.
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "delete",
+            )
+
+    def test_registry_retains_exclusive_writer_reservation_through_wal_switch(self):
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute("PRAGMA journal_mode = DELETE")
+
+        original = ProjectRegistryStore._validate_registry_trigger_inventory
+        calls = 0
+        writer_blocked = False
+
+        def verify_writer_exclusion(connection):
+            nonlocal calls, writer_blocked
+            original(connection)
+            calls += 1
+            if calls == 2:
+                with closing(sqlite3.connect(self.database, timeout=0.01)) as adversary:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        adversary.execute(
+                            "CREATE TRIGGER raced_after_locked_preflight "
+                            "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
+                        )
+                writer_blocked = True
+
+        with patch.object(
+            ProjectRegistryStore,
+            "_validate_registry_trigger_inventory",
+            side_effect=verify_writer_exclusion,
+        ):
+            ProjectRegistryStore(self.database, self.snapshot)
+
+        self.assertEqual(calls, 3)
+        self.assertTrue(writer_blocked)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "wal",
+            )
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                    "AND name='raced_after_locked_preflight'"
+                ).fetchone()
+            )
 
 
     def test_unexpected_registry_triggers_are_rejected_before_wal_mutation(self):

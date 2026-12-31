@@ -1940,6 +1940,56 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "WHERE type='trigger' AND name='raced_unexpected_execution_trigger'"
                 ).fetchone()
                 self.assertEqual(trigger[0], "execution_events")
+                # The raced schema is rejected before the shared journal mode changes.
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+
+    def test_initialize_retains_exclusive_writer_reservation_through_wal_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("PRAGMA journal_mode = DELETE")
+
+            original = ExecutionLedger._preflight_protection_triggers
+            calls = 0
+            writer_blocked = False
+
+            def verify_writer_exclusion(connection):
+                nonlocal calls, writer_blocked
+                original(connection)
+                calls += 1
+                if calls == 2:
+                    with closing(sqlite3.connect(database, timeout=0.01)) as adversary:
+                        with self.assertRaises(sqlite3.OperationalError):
+                            adversary.execute(
+                                "CREATE TRIGGER raced_after_locked_preflight "
+                                "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
+                            )
+                    writer_blocked = True
+
+            with patch.object(
+                ExecutionLedger,
+                "_preflight_protection_triggers",
+                side_effect=verify_writer_exclusion,
+            ):
+                ExecutionLedger(database)
+
+            self.assertEqual(calls, 3)
+            self.assertTrue(writer_blocked)
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                        "AND name='raced_after_locked_preflight'"
+                    ).fetchone()
+                )
 
 
     def test_initialize_rejects_malformed_ledger_tables_before_wal(self):

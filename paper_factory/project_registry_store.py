@@ -315,13 +315,29 @@ class ProjectRegistryStore:
             # triggers could add side effects to otherwise atomic CAS operations.
             self._validate_registry_trigger_inventory(connection)
 
+            # SQLite cannot switch journal mode inside a transaction. Retain
+            # an exclusive-mode writer reservation across the required COMMIT so
+            # no schema writer can slip between locked validation and WAL conversion.
+            locking_mode = connection.execute(
+                "PRAGMA locking_mode = EXCLUSIVE"
+            ).fetchone()[0]
+            if locking_mode.lower() != "exclusive":
+                raise RegistryStoreError(
+                    "registry exclusive initialization lock unavailable"
+                )
+            connection.execute("BEGIN IMMEDIATE")
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, 1, 2, self.SCHEMA_VERSION):
+                raise RegistryStoreError(f"unsupported store schema version: {version}")
+            self._validate_existing_schema(connection, version)
+            self._validate_registry_trigger_inventory(connection)
+            connection.commit()
             connection.execute("PRAGMA journal_mode = WAL")
             # DDL and user_version move together. A process interruption cannot
             # leave a partially created registry schema marked as version 2.
             connection.execute("BEGIN IMMEDIATE")
-            # Repeat the trigger inventory while holding the SQLite write lock.
-            # Otherwise a concurrent schema writer can add a trigger after the
-            # initial pre-WAL check and before this transaction begins.
+            # Revalidate adjacent to bootstrap as defense in depth. The retained
+            # exclusive-mode reservation excludes competing schema writers.
             self._validate_registry_trigger_inventory(connection)
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, self.SCHEMA_VERSION):

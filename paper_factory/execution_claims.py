@@ -532,13 +532,35 @@ class ExecutionLedger:
                     "execution ledger SQLite foreign-key check failed"
                 )
 
-            # The transaction serializes every schema/bootstrap step across
-            # first-time workers; metadata is re-read under this writer lock.
+            # Retain a SQLite writer reservation across the journal-mode switch.
+            # WAL mode cannot be changed inside a transaction, so an ordinary
+            # BEGIN IMMEDIATE followed by COMMIT would reopen the schema-writer
+            # race. EXCLUSIVE locking mode retains the reservation across COMMIT.
+            locking_mode = connection.execute(
+                "PRAGMA locking_mode = EXCLUSIVE"
+            ).fetchone()[0]
+            if locking_mode.lower() != "exclusive":
+                raise ExecutionClaimError(
+                    "execution-ledger exclusive initialization lock unavailable"
+                )
+            connection.execute("BEGIN IMMEDIATE")
+            # Revalidate every owned object and foreign-key relationship while
+            # competing schema writers are excluded, before changing journal mode.
+            self._preflight_execution_metadata(connection)
+            self._preflight_ledger_tables(connection)
+            self._preflight_protection_triggers(connection)
+            self._preflight_active_execution_index(connection)
+            self._preflight_event_lookup_indexes(connection)
+            self._preflight_execution_origin_index(connection)
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ExecutionClaimError(
+                    "execution ledger SQLite foreign-key check failed"
+                )
+            connection.commit()
+            # EXCLUSIVE locking mode retains the writer reservation after COMMIT.
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("BEGIN IMMEDIATE")
-            # Revalidate under the write lock: the pre-WAL checks above can race
-            # with another SQLite writer that changes schema objects before this
-            # transaction acquires its lock.
+            # Keep the locked checks adjacent to bootstrap as defense in depth.
             self._preflight_execution_metadata(connection)
             self._preflight_ledger_tables(connection)
             self._preflight_protection_triggers(connection)
