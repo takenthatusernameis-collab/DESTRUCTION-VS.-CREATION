@@ -556,6 +556,79 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(current.version, self.initial.version)
         self.assertEqual(json.loads(self.snapshot.read_text()), self.initial.registry)
 
+    def test_trigger_cannot_corrupt_registry_state_during_cas_commit(self):
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER corrupt_registry_state_after_update
+                AFTER UPDATE OF payload ON registry_state
+                BEGIN
+                    UPDATE registry_state
+                    SET version = '0000000000000000000000000000000000000000000000000000000000000000'
+                    WHERE singleton = 1;
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(RegistryStoreError, "registry state changed during write"):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="trigger-corrupts-state",
+            )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("DROP TRIGGER corrupt_registry_state_after_update")
+            connection.commit()
+        current = self.store.load()
+        self.assertEqual(current.version, self.initial.version)
+        self.assertEqual(current.registry, self.initial.registry)
+        self.assertEqual(
+            json.loads(self.snapshot.read_text(encoding="utf-8")),
+            self.initial.registry,
+        )
+
+    def test_trigger_cannot_corrupt_operation_receipt_during_cas_commit(self):
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER corrupt_operation_receipt_after_insert
+                AFTER INSERT ON registry_operations
+                BEGIN
+                    UPDATE registry_operations
+                    SET result_version = '0000000000000000000000000000000000000000000000000000000000000000'
+                    WHERE operation_id = NEW.operation_id;
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(RegistryStoreError, "operation receipt changed during write"):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="trigger-corrupts-receipt",
+            )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("DROP TRIGGER corrupt_operation_receipt_after_insert")
+            connection.commit()
+        current = self.store.load()
+        self.assertEqual(current.version, self.initial.version)
+        self.assertEqual(current.registry, self.initial.registry)
+        self.assertEqual(
+            json.loads(self.snapshot.read_text(encoding="utf-8")),
+            self.initial.registry,
+        )
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations "
+                    "WHERE operation_id IN (?, ?)",
+                    ("trigger-corrupts-state", "trigger-corrupts-receipt"),
+                ).fetchone()[0],
+                0,
+            )
+
     def test_existing_project_identity_cannot_be_removed_or_recreated(self):
         removed = copy.deepcopy(self.candidate)
         removed["projects"].pop()
