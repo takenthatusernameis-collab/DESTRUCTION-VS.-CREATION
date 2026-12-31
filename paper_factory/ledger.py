@@ -406,7 +406,11 @@ class AppendOnlyLedger:
 
     @classmethod
     def _verify_integrity_connection(cls, connection: sqlite3.Connection) -> bool:
-        """Verify append-only guards and the complete hash chain on one snapshot."""
+        """Verify schema, append-only guards and the complete hash chain on one snapshot."""
+        # Revalidate structural constraints on every integrity boundary: a privileged
+        # offline schema replacement can preserve rows and trigger names while
+        # silently removing the uniqueness guarantees checked only at open time.
+        cls._preflight_existing_schema(connection)
         cls._verify_protection_triggers(connection)
 
         expected_sequence = 1
