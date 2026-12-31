@@ -5884,3 +5884,10 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - Corrected the assertions to verify the full adapter checkpoint's page hash, identity fingerprint and cursor history, while the same test continues to verify the persisted JSON omits all three arrays and reload reconstructs them.
 - The exact-type persistence hardening and two hostile-mutation regressions were included in that run; no source failure was reported. This run is still **failed** because of the one stale assertion set. No test pass is claimed for this head.
 - **Next action:** rerun the full Foundation workflow on the corrected head and inspect its exact result before further changes or merge.
+
+
+## 2026-12-31 16:53 UTC — correction: align scalar-validation regression wording and final adapter state
+
+- Exact PR-head Foundation run [#53003131558](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53003131558) compiled successfully and ran **769 tests**, with two failures. One was the remaining stale adapter-history assertion corrected in the next commit; the other expected the previous generic page-size validation wording after the new exact-type guard intentionally returned a more precise error.
+- Updated the scalar validation assertion to match the precise exact-integer rejection. The adapter compatibility assertions now verify the full default checkpoint history while persisted schema-v4 storage remains compact. The new hostile-field regressions passed in this run.
+- **Verification remains pending:** the run above is failed; the corrected head requires a new exact-head Foundation result. No merge or scan dispatch is performed.

@@ -88,7 +88,7 @@ class GammaStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
             with self.assertRaisesRegex(
-                GammaStoreError, "checkpoint page_size must be a positive integer"
+                GammaStoreError, "checkpoint page_size must be a positive exact integer"
             ):
                 store._encode_checkpoint_head(checkpoint)
 
