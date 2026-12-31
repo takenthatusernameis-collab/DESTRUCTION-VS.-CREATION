@@ -667,7 +667,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             connection.commit()
 
         with self.assertRaisesRegex(
-            RegistryStoreError, "operation receipt result does not match the requested candidate"
+            RegistryStoreError, "operation receipt request hash does not match its expected version and result"
         ):
             self.store.apply(
                 self.candidate, expected_version=self.initial.version,
