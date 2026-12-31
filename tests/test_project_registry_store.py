@@ -492,6 +492,39 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(first.version, replay.version)
         self.assertEqual(first.registry, replay.registry)
 
+    def test_replay_rejects_valid_but_substituted_operation_receipt_payload(self):
+        self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="tampered-replay",
+        )
+        substituted = copy.deepcopy(self.candidate)
+        substituted["projects"][0]["next_action"] = "Substituted valid receipt payload."
+        substituted_payload = canonical_registry_bytes(substituted)
+        substituted_version = registry_version(substituted)
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "UPDATE registry_operations SET result_payload = ?, result_version = ? "
+                "WHERE operation_id = ?",
+                (substituted_payload, substituted_version, "tampered-replay"),
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "operation receipt result does not match the requested candidate"
+        ):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="tampered-replay",
+            )
+
+        current = self.store.load()
+        self.assertEqual(current.registry, self.candidate)
+        self.assertEqual(current.version, registry_version(self.candidate))
+        self.assertEqual(
+            json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate
+        )
+
     def test_old_operation_replay_does_not_regress_newer_snapshot(self):
         first = self.store.apply(
             self.candidate, expected_version=self.initial.version, operation_id="operation-old"
