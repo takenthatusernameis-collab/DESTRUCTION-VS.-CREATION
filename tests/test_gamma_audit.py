@@ -124,6 +124,42 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(result["integrity_check"], ["ok"])
             self.assertEqual(result["foreign_key_violations"], [])
 
+    def test_non_boolean_closed_partition_value_is_rejected(self):
+        def mutate(db):
+            # CHECK constraints are defense in depth, not an independent audit.
+            db.execute("PRAGMA ignore_check_constraints=ON")
+            db.execute(
+                "UPDATE gamma_scans SET closed=2 WHERE scan_id=?",
+                ("events:v1:closed=1:limit=100",),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any(
+                "closed must be the integer 0 or 1" in error
+                for error in result["partitions"][0]["errors"]
+            ))
+
+    def test_non_integral_partition_page_size_is_rejected(self):
+        def mutate(db):
+            db.execute("PRAGMA ignore_check_constraints=ON")
+            db.execute(
+                "UPDATE gamma_scans SET page_size=100.5 WHERE scan_id=?",
+                ("events:v1:closed=0:limit=100",),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any(
+                "page_size must be a positive exact integer" in error
+                for partition in result["partitions"]
+                for error in partition["errors"]
+            ))
+
     def test_page_hash_tampering_is_rejected_even_when_reconciliation_looks_complete(self):
         def mutate(db):
             db.execute(
