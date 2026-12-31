@@ -7,7 +7,7 @@ from pathlib import Path
 from paper_factory.configuration import (
     ConfigurationError, MarketDataConfig, PaperAccountConfig, RiskPolicy,
 )
-from paper_factory.decimal_safety import is_supported_decimal
+from paper_factory.decimal_safety import is_risk_safe_decimal, is_supported_decimal
 
 
 def valid_config():
@@ -309,12 +309,16 @@ class ConfigurationTests(unittest.TestCase):
                     replace(config, risk=invalid_risk).validate()
 
     def test_decimal_resource_budget_accepts_inclusive_boundaries(self):
-        self.assertTrue(is_supported_decimal(Decimal("1e400")))
-        self.assertTrue(is_supported_decimal(Decimal("1e-400")))
+        self.assertTrue(is_supported_decimal(Decimal("1e1000")))
+        self.assertTrue(is_supported_decimal(Decimal("1e-1000")))
         self.assertTrue(is_supported_decimal(Decimal("9" * 128)))
-        self.assertFalse(is_supported_decimal(Decimal("1e401")))
-        self.assertFalse(is_supported_decimal(Decimal("1e-401")))
+        self.assertFalse(is_supported_decimal(Decimal("1e1001")))
+        self.assertFalse(is_supported_decimal(Decimal("1e-1001")))
         self.assertFalse(is_supported_decimal(Decimal("9" * 129)))
+        self.assertTrue(is_risk_safe_decimal(Decimal("1e400")))
+        self.assertTrue(is_risk_safe_decimal(Decimal("1e-400")))
+        self.assertFalse(is_risk_safe_decimal(Decimal("1e401")))
+        self.assertFalse(is_risk_safe_decimal(Decimal("1e-401")))
 
     def test_toml_parse_errors_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
