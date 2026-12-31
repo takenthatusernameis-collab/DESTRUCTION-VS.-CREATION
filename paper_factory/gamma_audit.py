@@ -142,7 +142,25 @@ def _audit_partition(
     ).fetchall()
     rejected_by_page: dict[int, list[sqlite3.Row]] = defaultdict(list)
     for rejected in rejected_rows:
-        rejected_by_page[int(rejected["page_number"])].append(rejected)
+        rejected_page = rejected["page_number"]
+        if type(rejected_page) is not int or rejected_page < 1:
+            errors.append(
+                "gamma_rejected_records page_number must be a positive exact integer"
+            )
+            continue
+        rejected_index = rejected["item_index"]
+        if type(rejected_index) is not int or rejected_index < 0:
+            errors.append(
+                "gamma_rejected_records item_index must be a nonnegative exact integer"
+            )
+            continue
+        if type(rejected["raw_json"]) is not str:
+            errors.append("gamma_rejected_records raw_json must be exact text")
+            continue
+        if type(rejected["reason"]) is not str:
+            errors.append("gamma_rejected_records reason must be exact text")
+            continue
+        rejected_by_page[rejected_page].append(rejected)
 
     seen: dict[str, str] = {}
     page_hashes: list[str] = []
@@ -161,7 +179,12 @@ def _audit_partition(
     expected_tokens: set[tuple[str, str, str, str, str | None]] = set()
 
     for expected_page_number, page in enumerate(pages, start=1):
-        page_number = int(page["page_number"])
+        raw_page_number = page["page_number"]
+        if type(raw_page_number) is not int or raw_page_number < 1:
+            errors.append("gamma_pages page_number must be a positive exact integer")
+            page_number = expected_page_number
+        else:
+            page_number = raw_page_number
         if page_number != expected_page_number:
             errors.append(
                 f"page sequence gap: expected {expected_page_number}, found {page_number}"

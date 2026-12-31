@@ -173,6 +173,55 @@ class GammaAuditTests(unittest.TestCase):
                 for error in partition["errors"]
             ))
 
+    def test_persisted_page_number_must_be_an_exact_integer(self):
+        def mutate(db):
+            db.execute(
+                "UPDATE gamma_pages SET page_number=1.5 WHERE scan_id=?",
+                ("events:v1:closed=0:limit=100",),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutate)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any(
+                "gamma_pages page_number must be a positive exact integer" in error
+                for partition in result["partitions"]
+                for error in partition["errors"]
+            ))
+
+    def test_persisted_rejected_record_scalars_are_not_coerced(self):
+        cases = [
+            ("page_number", 1.5, "gamma_rejected_records page_number"),
+            ("item_index", 0.5, "gamma_rejected_records item_index"),
+            ("raw_json", sqlite3.Binary(b"{}"), "gamma_rejected_records raw_json"),
+            ("reason", sqlite3.Binary(b"invalid"), "gamma_rejected_records reason"),
+        ]
+        for field, value, expected_error in cases:
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                def mutate(db):
+                    columns = {
+                        "page_number": 1,
+                        "item_index": 0,
+                        "raw_json": "{}",
+                        "reason": "corrupt fixture row",
+                    }
+                    columns[field] = value
+                    db.execute(
+                        "INSERT INTO gamma_rejected_records "
+                        "(scan_id, page_number, item_index, raw_json, reason) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        ("events:v1:closed=0:limit=100", columns["page_number"],
+                         columns["item_index"], columns["raw_json"], columns["reason"]),
+                    )
+                snapshot, manifest = make_snapshot(Path(tmp), mutate)
+                result = audit_gamma_database(snapshot, manifest_path=manifest)
+                self.assertFalse(result["accepted"])
+                self.assertTrue(any(
+                    expected_error in error
+                    for partition in result["partitions"]
+                    for error in partition["errors"]
+                ), result["errors"])
+
     def test_page_hash_tampering_is_rejected_even_when_reconciliation_looks_complete(self):
         def mutate(db):
             db.execute(
