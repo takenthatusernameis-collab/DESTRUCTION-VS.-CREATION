@@ -166,7 +166,17 @@ class ExecutionLedgerTests(unittest.TestCase):
                 claimed.execution_id, operation_id="tampered-heartbeat",
                 now_utc="2026-12-27T02:00:01Z", lease_seconds=10,
             )
-        self.assertEqual(len(self.ledger.events(claimed.execution_id)), 1)
+        connection = sqlite3.connect(self.database)
+        try:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM execution_events WHERE execution_id=?",
+                    (claimed.execution_id,),
+                ).fetchone()[0],
+                1,
+            )
+        finally:
+            connection.close()
 
     def test_execution_record_rejects_inconsistent_persisted_state(self):
         valid = dict(
