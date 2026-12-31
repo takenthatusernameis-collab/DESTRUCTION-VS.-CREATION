@@ -65,29 +65,6 @@ class AppendOnlyLedger:
         if existing["type"] != "table":
             raise LedgerIntegrityError("ledger_events object is not a table")
 
-        # Column metadata alone does not expose every SQLite schema semantic.
-        # A privileged replacement can add COLLATE NOCASE to account_id without
-        # changing table_xinfo or the uniqueness inventory, making account
-        # filters return events from differently-cased accounts. Require the
-        # exact canonical table definition created by this implementation.
-        expected_sql = " ".join(
-            """
-            CREATE TABLE ledger_events (
-                sequence INTEGER PRIMARY KEY,
-                event_id TEXT NOT NULL UNIQUE,
-                account_id TEXT NOT NULL,
-                event_type TEXT NOT NULL,
-                occurred_at TEXT NOT NULL,
-                payload_json TEXT NOT NULL,
-                previous_hash TEXT NOT NULL,
-                event_hash TEXT NOT NULL UNIQUE
-            )
-            """.split()
-        ).casefold()
-        actual_sql = " ".join((existing["sql"] or "").split()).casefold()
-        if actual_sql != expected_sql:
-            raise LedgerIntegrityError("ledger_events table definition is not canonical")
-
         columns = {
             row["name"]: row for row in connection.execute("PRAGMA table_xinfo(ledger_events)")
         }
@@ -124,6 +101,29 @@ class AppendOnlyLedger:
                 unique_single_columns.add(indexed_columns[0])
         if not {"event_id", "event_hash"}.issubset(unique_single_columns):
             raise LedgerIntegrityError("ledger_events uniqueness constraints are incomplete")
+
+        # Column metadata alone does not expose every SQLite schema semantic.
+        # A privileged replacement can add COLLATE NOCASE to account_id without
+        # changing table_xinfo or the uniqueness inventory, making account
+        # filters return events from differently-cased accounts. Require the
+        # exact canonical table definition created by this implementation.
+        expected_sql = " ".join(
+            """
+            CREATE TABLE ledger_events (
+                sequence INTEGER PRIMARY KEY,
+                event_id TEXT NOT NULL UNIQUE,
+                account_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                occurred_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                previous_hash TEXT NOT NULL,
+                event_hash TEXT NOT NULL UNIQUE
+            )
+            """.split()
+        ).casefold()
+        actual_sql = " ".join((existing["sql"] or "").split()).casefold()
+        if actual_sql != expected_sql:
+            raise LedgerIntegrityError("ledger_events table definition is not canonical")
 
     @staticmethod
     def _verify_protection_triggers(
