@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 from contextlib import closing
 import tempfile
 import unittest
@@ -111,6 +113,46 @@ class GammaSnapshotTests(unittest.TestCase):
                 ],
                 True,
             )
+
+    def test_disk_full_fallback_checkpoints_orphaned_wal_before_hard_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            # Simulate the scanner process being terminated after a committed
+            # WAL transaction: the OS closes its handles without SQLite's
+            # normal last-connection checkpoint/sidecar cleanup.
+            script = (
+                "import os, sqlite3, sys; "
+                "db = sqlite3.connect(sys.argv[1]); "
+                "db.execute('PRAGMA journal_mode=WAL'); "
+                "db.execute('CREATE TABLE sample (value TEXT NOT NULL)'); "
+                "db.execute(\"INSERT INTO sample VALUES ('committed-in-wal')\"); "
+                "db.commit(); os._exit(0)"
+            )
+            subprocess.run([sys.executable, "-c", script, str(source)], check=True)
+            self.assertTrue(Path(str(source) + "-wal").exists())
+            self.assertTrue(Path(str(source) + "-shm").exists())
+
+            with mock.patch(
+                "paper_factory.gamma_snapshot._backup_database",
+                side_effect=sqlite3.OperationalError("database or disk is full"),
+            ):
+                result = create_verified_snapshot(source, snapshot, manifest)
+
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertTrue(result["verification"]["snapshot_created_by_hard_link"])
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
+            self.assertEqual(verified["sqlite"]["foreign_key_violations"], [])
+            self.assertEqual(os.stat(source).st_ino, os.stat(snapshot).st_ino)
+            self.assertFalse(Path(str(source) + "-wal").exists())
+            self.assertFalse(Path(str(source) + "-shm").exists())
+            with closing(sqlite3.connect(snapshot)) as copied:
+                self.assertEqual(
+                    copied.execute("SELECT value FROM sample").fetchall(),
+                    [("committed-in-wal",)],
+                )
 
     def test_missing_source_fails_without_publishing_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
