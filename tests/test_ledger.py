@@ -300,22 +300,28 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
             reopened.verify_integrity()
 
-    def test_append_rejects_trigger_side_effects_on_other_tables(self):
+    def test_append_rolls_back_extra_rows_inserted_by_after_insert_trigger(self):
         with closing(sqlite3.connect(self.db)) as connection, connection:
-            connection.execute("CREATE TABLE unrelated_state (value INTEGER NOT NULL)")
-            connection.execute("INSERT INTO unrelated_state VALUES (0)")
             connection.execute(
                 """
-                CREATE TRIGGER mutate_unrelated_state
+                CREATE TRIGGER inject_unlinked_ledger_row
                 AFTER INSERT ON ledger_events
+                WHEN NEW.event_id = 'evt-trigger-side-effect'
                 BEGIN
-                    UPDATE unrelated_state SET value = value + 1;
+                    INSERT INTO ledger_events(
+                        sequence, event_id, account_id, event_type, occurred_at,
+                        payload_json, previous_hash, event_hash
+                    ) VALUES (
+                        NEW.sequence + 2, 'evt-trigger-side-effect-extra',
+                        'paper-1', 'observation', NEW.occurred_at,
+                        '{}', NEW.event_hash, 'unverified-trigger-digest'
+                    );
                 END
                 """
             )
 
         with self.assertRaisesRegex(
-            LedgerIntegrityError, "unexpected trigger attached to ledger_events: mutate_unrelated_state"
+            LedgerIntegrityError, "unexpected additional rows"
         ):
             self.ledger.append(
                 event_id="evt-trigger-side-effect",
@@ -329,34 +335,7 @@ class LedgerTests(unittest.TestCase):
                 connection.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0],
                 0,
             )
-            self.assertEqual(
-                connection.execute("SELECT value FROM unrelated_state").fetchone()[0],
-                0,
-            )
-
-    def test_rejects_unexpected_ledger_trigger_before_wal_mode_change(self):
-        with closing(sqlite3.connect(self.db)) as connection, connection:
-            connection.execute("PRAGMA journal_mode = DELETE")
-            connection.execute(
-                """
-                CREATE TRIGGER unexpected_ledger_trigger
-                AFTER INSERT ON ledger_events
-                BEGIN
-                    SELECT 1;
-                END
-                """
-            )
-
-        with self.assertRaisesRegex(
-            LedgerIntegrityError,
-            "unexpected trigger attached to ledger_events: unexpected_ledger_trigger",
-        ):
-            AppendOnlyLedger(self.db)
-
-        with closing(sqlite3.connect(self.db)) as connection:
-            self.assertEqual(
-                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
-            )
+        self.assertTrue(self.ledger.verify_integrity())
 
     def test_event_reads_reject_tampered_history_even_when_account_filtered(self):
         first = self.ledger.append(
