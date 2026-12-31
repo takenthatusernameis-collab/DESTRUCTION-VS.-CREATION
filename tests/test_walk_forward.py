@@ -1314,6 +1314,13 @@ class WalkForwardTests(unittest.TestCase):
             def __eq__(self, other):
                 raise AssertionError("caller-controlled Decimal equality must never execute")
 
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled string method must never execute")
+
+            def __eq__(self, other):
+                raise AssertionError("caller-controlled string equality must never execute")
+
         p = protocol()
         result = run_walk_forward(
             protocol=p, observations=[obs(1), obs(2)],
@@ -1332,6 +1339,13 @@ class WalkForwardTests(unittest.TestCase):
                 with self.subTest(field=field):
                     with self.assertRaisesRegex(WalkForwardError, "does not reconcile"):
                         store.save(p, replace(result, **{field: HostileDecimal("0")}))
+            for field in ("experiment_id", "protocol_sha256", "execution_classification"):
+                with self.subTest(field=field):
+                    with self.assertRaisesRegex(WalkForwardError, "built-in types"):
+                        store.save(p, replace(result, **{field: HostileString("hostile")}))
+            hostile_fold_id = replace(result.folds[0], fold_id=HostileString("fold-1"))
+            with self.assertRaisesRegex(WalkForwardError, "result fold IDs"):
+                store.save(p, replace(result, folds=(hostile_fold_id,)))
 
     def test_walk_forward_store_load_rejects_hostile_experiment_id_before_strip(self):
         class HostileString(str):
