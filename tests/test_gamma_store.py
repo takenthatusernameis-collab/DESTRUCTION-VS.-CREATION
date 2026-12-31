@@ -728,6 +728,45 @@ class GammaStoreTests(unittest.TestCase):
             )
 
 
+    def test_checkpoint_subclasses_are_rejected_before_overridden_methods(self):
+        class ForgedCheckpoint(GammaCheckpoint):
+            def validate(self):
+                raise AssertionError("hostile validate must not execute")
+
+            def to_json(self):
+                raise AssertionError("hostile serialization must not execute")
+
+        forged = ForgedCheckpoint("markets", "v1", False, 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(GammaStoreError, "wrong type"):
+                store._encode_checkpoint_head(forged)
+            with self.assertRaisesRegex(GammaStoreError, "wrong type"):
+                store.save_checkpoint(forged)
+
+            page = self._page(FakeGammaClient({
+                ("markets", "v1", False, None): {
+                    "markets": [sample_market()], "next_cursor": None,
+                },
+            }))
+            with self.assertRaisesRegex(GammaStoreError, "wrong type"):
+                store.save_page(replace(page, checkpoint=forged))
+
+        adapter = GammaDiscoveryAdapter(
+            FakeGammaClient({
+                ("markets", "v1", False, None): {
+                    "markets": [sample_market()], "next_cursor": None,
+                },
+            }),
+            page_size=2,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        with self.assertRaisesRegex(GammaDiscoveryError, "wrong type"):
+            next(adapter.iter_keyset(
+                "markets", "v1", closed=False, checkpoint=forged
+            ))
+
+
 class GammaTypedIdentityMigrationTests(unittest.TestCase):
     def test_legacy_token_rows_migrate_transactionally_to_ctf_kind(self):
         with tempfile.TemporaryDirectory() as tmp:
