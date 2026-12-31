@@ -108,11 +108,11 @@ class WalkForwardProtocol:
         for previous, current in zip(ordered, ordered[1:]):
             if current.oos_start <= previous.oos_end:
                 raise WalkForwardError("OOS folds overlap")
-        if not isinstance(self.initial_cash, Decimal) or not self.initial_cash.is_finite() or self.initial_cash <= 0:
+        if type(self.initial_cash) is not Decimal or not self.initial_cash.is_finite() or self.initial_cash <= 0:
             raise WalkForwardError("initial_cash must be a positive exact Decimal")
         for name in ("fee_rate", "slippage_rate"):
             value = getattr(self, name)
-            if not isinstance(value, Decimal) or not value.is_finite() or not Decimal(0) <= value < Decimal(1):
+            if type(value) is not Decimal or not value.is_finite() or not Decimal(0) <= value < Decimal(1):
                 raise WalkForwardError(f"{name} must be an exact Decimal in [0, 1)")
         for name in ("min_training_observations", "min_oos_observations", "hypotheses_tested"):
             value = getattr(self, name)
