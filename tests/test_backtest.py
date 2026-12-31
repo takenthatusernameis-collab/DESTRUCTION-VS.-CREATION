@@ -233,6 +233,23 @@ class DeterministicBacktestTests(unittest.TestCase):
             config(max_quote_age=hostile_age)
 
 
+    def test_backtest_result_rejects_hostile_fill_timestamp_subclass(self):
+        class HostileDateTime(datetime):
+            def utcoffset(self):
+                raise RuntimeError("untrusted timestamp override")
+
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        object.__setattr__(
+            result.fills[0], "timestamp",
+            HostileDateTime(2026, 1, 1, tzinfo=UTC),
+        )
+        with self.assertRaisesRegex(BacktestError, "fill timestamp must be timezone-aware"):
+            replace(result)
+
+
     def test_run_backtest_revalidates_mutated_configuration(self):
         invalid_fields = (
             ("initial_cash", D("0")),
