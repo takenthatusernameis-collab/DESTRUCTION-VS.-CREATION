@@ -313,6 +313,17 @@ class ProjectRegistryStore:
     def _initialize(self) -> None:
         connection = self._connect()
         try:
+            # Set connection-local EXCLUSIVE locking before the first schema read.
+            # SQLite retains the acquired file lock across COMMIT and WAL conversion;
+            # setting it after BEGIN IMMEDIATE can deadlock concurrent initializers
+            # that already hold shared preflight locks.
+            locking_mode = connection.execute(
+                "PRAGMA locking_mode = EXCLUSIVE"
+            ).fetchone()[0]
+            if type(locking_mode) is not str or locking_mode.lower() != "exclusive":
+                raise RegistryStoreError(
+                    "registry exclusive initialization lock unavailable"
+                )
             # Preflight the on-disk schema before changing journal mode. user_version
             # alone is not proof that existing tables have the shape this client uses.
             version = connection.execute("PRAGMA user_version").fetchone()[0]
@@ -323,19 +334,10 @@ class ProjectRegistryStore:
             # triggers could add side effects to otherwise atomic CAS operations.
             self._validate_registry_trigger_inventory(connection)
 
-            # Acquire the ordinary writer reservation before opting into
-            # EXCLUSIVE locking so concurrent initializers serialize through
-            # SQLite's configured busy timeout rather than deadlocking.
+            # Revalidate schema and triggers under the retained EXCLUSIVE lock
+            # before journal-mode mutation, then keep the writer transaction through
+            # bootstrap. EXCLUSIVE mode retains the file lock across COMMIT.
             connection.execute("BEGIN IMMEDIATE")
-            locking_mode = connection.execute(
-                "PRAGMA locking_mode = EXCLUSIVE"
-            ).fetchone()[0]
-            if type(locking_mode) is not str or locking_mode.lower() != "exclusive":
-                raise RegistryStoreError(
-                    "registry exclusive initialization lock unavailable"
-                )
-            # Revalidate schema and triggers while holding the writer lock, before
-            # journal-mode mutation; EXCLUSIVE mode retains the lock across COMMIT.
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, self.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
