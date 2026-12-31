@@ -81,7 +81,7 @@ def evaluate_additive_exposure(
     if type(current_open_positions) is not int or current_open_positions < 0:
         violations.append("current_open_positions must be a nonnegative integer")
         valid = False
-    if type(is_new_position) is not bool:
+    if not isinstance(is_new_position, bool):
         violations.append("is_new_position must be boolean")
         valid = False
     if not valid:
