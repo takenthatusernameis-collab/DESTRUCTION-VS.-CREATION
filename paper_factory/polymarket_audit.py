@@ -16,11 +16,13 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from .decimal_safety import financial_precision
 from .ledger import LedgerEvent
 
 _GENESIS = "0" * 64
 # Keep the independent auditor's accepted decimal envelope aligned with the
-# production paper-account projection before any replay arithmetic.
+# production paper-account projection; replay arithmetic uses the same bounded
+# local precision but remains an independently implemented calculation.
 _MAX_DECIMAL_TEXT_LENGTH = 128
 _MAX_DECIMAL_EXPONENT = 1000
 _REQUIRED_COLUMNS = {
@@ -168,6 +170,7 @@ def _audit_decimal(payload: dict[str, Any], key: str) -> Decimal:
     return result
 
 
+@financial_precision
 def _independent_account_snapshot(
     account_id: str,
     account_currency: str,
