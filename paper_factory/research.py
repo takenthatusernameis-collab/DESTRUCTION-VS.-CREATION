@@ -60,7 +60,7 @@ class HistoricalObservation:
             if not isinstance(value, str) or not value.strip():
                 raise ResearchValidationError(f"{field_name} must be a non-empty string")
         for field_name, value in (("observed_at", self.observed_at), ("available_at", self.available_at)):
-            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
                 raise ResearchValidationError(f"{field_name} must be a timezone-aware datetime")
         if self.available_at < self.observed_at:
             raise ResearchValidationError("observation availability precedes observation")
@@ -97,7 +97,7 @@ class ExperimentManifest:
             raise ResearchValidationError("OOS must begin strictly after the training cutoff")
         if self.oos_end <= self.oos_start:
             raise ResearchValidationError("OOS end must be after OOS start")
-        if not isinstance(self.embargo, timedelta) or self.embargo < timedelta(0):
+        if type(self.embargo) is not timedelta or self.embargo < timedelta(0):
             raise ResearchValidationError("embargo must be a nonnegative timedelta")
         for name, value in (("fee_rate", self.fee_rate), ("slippage_rate", self.slippage_rate)):
             if type(value) is not Decimal or not value.is_finite():
@@ -221,7 +221,7 @@ def validate_observations(
     observations: Iterable[HistoricalObservation], *, dataset_as_of: datetime
 ) -> tuple[HistoricalObservation, ...]:
     """Reconstruct and validate chronology, identity and point-in-time availability."""
-    if (not isinstance(dataset_as_of, datetime) or dataset_as_of.tzinfo is None
+    if (type(dataset_as_of) is not datetime or dataset_as_of.tzinfo is None
             or dataset_as_of.utcoffset() is None):
         raise ResearchValidationError("dataset_as_of must be a timezone-aware datetime")
     try:
