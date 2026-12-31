@@ -1868,5 +1868,44 @@ class ExecutionLedgerTests(unittest.TestCase):
                     ).fetchone()[0]
                     self.assertTrue(stored_sql.endswith("BEGIN SELECT 1; END"))
 
+    def test_initialize_rejects_replaced_active_execution_index_before_wal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("PRAGMA journal_mode = DELETE")
+                connection.execute("DROP INDEX one_active_execution_per_project")
+                connection.execute(
+                    "CREATE INDEX one_active_execution_per_project "
+                    "ON executions(project_id)"
+                )
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "protection index is invalid: one_active_execution_per_project",
+            ):
+                ExecutionLedger(database)
+
+            # A rejected preflight must preserve both the journal mode and
+            # the malformed same-name index rather than silently accepting it.
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+                index_sql = connection.execute(
+                    "SELECT sql FROM sqlite_master "
+                    "WHERE type='index' AND name=? COLLATE NOCASE",
+                    ("one_active_execution_per_project",),
+                ).fetchone()[0]
+                self.assertEqual(
+                    " ".join(index_sql.split()).casefold(),
+                    "create index one_active_execution_per_project on executions(project_id)",
+                )
+
 if __name__ == "__main__":
     unittest.main()
