@@ -1018,6 +1018,7 @@ class ExecutionLedgerTests(unittest.TestCase):
 
         for reader in (
             lambda: self.ledger.get(old.execution_id),
+            lambda: self.ledger.get(replacement.execution_id),
             lambda: self.ledger.events(old.execution_id),
             lambda: self.ledger.events(replacement.execution_id),
         ):
