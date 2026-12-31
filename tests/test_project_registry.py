@@ -93,6 +93,39 @@ class ProjectRegistryContractTests(unittest.TestCase):
         self.assertEqual(set(self.registry), {"schema_version", "generated_at_utc", "projects"})
         parse_utc(self.registry["generated_at_utc"])
 
+    def test_timestamps_reject_non_rfc3339_iso8601_variants(self):
+        timestamp = self.registry["generated_at_utc"].split(".")[0]
+        invalid_values = (
+            timestamp.replace("T", " ", 1),
+            timestamp[:-1] + ",123Z",
+            timestamp.replace("-", "").replace(":", ""),
+            timestamp[:-1] + ".1234567Z",
+        )
+        schema_pattern = self.schema["$defs"]["utc_timestamp"]["pattern"]
+        self.assertIsNotNone(
+            re.fullmatch(schema_pattern, self.registry["generated_at_utc"])
+        )
+        fractional_candidate = deepcopy(self.registry)
+        fractional_candidate["generated_at_utc"] = timestamp[:-1] + ".123456Z"
+        validate_registry(fractional_candidate)
+
+        for invalid in invalid_values:
+            with self.subTest(timestamp=invalid):
+                candidate = deepcopy(self.registry)
+                candidate["generated_at_utc"] = invalid
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(candidate)
+                self.assertIsNone(re.fullmatch(schema_pattern, invalid))
+
+                for field in ("created_at_utc", "updated_at_utc", "last_progress_at_utc"):
+                    project_candidate = deepcopy(self.registry)
+                    original = project_candidate["projects"][0][field].split(".")[0]
+                    project_candidate["projects"][0][field] = (
+                        original.replace("T", " ", 1)
+                    )
+                    with self.assertRaises(RegistryValidationError):
+                        validate_registry(project_candidate)
+
     def test_schema_version_rejects_boolean_and_non_integer_values(self):
         for invalid in (True, False, 1.0, "1", 2):
             with self.subTest(schema_version=invalid):
