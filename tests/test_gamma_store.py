@@ -1,12 +1,14 @@
+import hashlib
 import json
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
-from paper_factory.polymarket import GammaDiscoveryAdapter, GammaDiscoveryError
+from paper_factory.polymarket import GammaCheckpoint, GammaDiscoveryAdapter, GammaDiscoveryError
 from paper_factory.gamma_store import GammaDiscoveryStore, GammaStoreError
 from paper_factory.public_http import PublicResponseSizeLimitError
 
@@ -41,6 +43,55 @@ class GammaStoreTests(unittest.TestCase):
         )
         return next(adapter.iter_keyset("markets", "v1", closed=False))
 
+    def test_compact_encoder_does_not_traverse_normalized_history_arrays(self):
+        class ExplodingHistory:
+            def __iter__(self):
+                raise AssertionError("normalized history must not be traversed per page")
+
+            def __len__(self):
+                raise AssertionError("normalized history must not be measured per page")
+
+            def __bool__(self):
+                raise AssertionError("normalized history must not be inspected per page")
+
+        history = ExplodingHistory()
+        checkpoint = GammaCheckpoint(
+            collection="markets",
+            protocol_version="v1",
+            closed=False,
+            page_size=2,
+            pages_completed=1,
+            records_seen=1,
+            seen_fingerprints=history,
+            page_hashes=history,
+            cursor_history=history,
+            effective_page_size=2,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            encoded = store._encode_checkpoint_head(checkpoint)
+        restored = GammaCheckpoint.from_json(encoded)
+        self.assertTrue(restored.compact_storage)
+        self.assertEqual(restored.pages_completed, 1)
+        self.assertEqual(restored.records_seen, 1)
+        self.assertEqual(restored.seen_fingerprints, ())
+        self.assertEqual(restored.page_hashes, ())
+        self.assertEqual(restored.cursor_history, ())
+
+    def test_compact_encoder_still_validates_scalar_checkpoint_fields(self):
+        checkpoint = GammaCheckpoint(
+            collection="markets",
+            protocol_version="v1",
+            closed=False,
+            page_size=0,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(
+                GammaStoreError, "checkpoint page_size must be a positive exact integer"
+            ):
+                store._encode_checkpoint_head(checkpoint)
+
     def test_atomic_page_storage_and_checkpoint_resume(self):
         page = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {
@@ -53,7 +104,11 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(store.counts("markets", "v1", closed=False, page_size=2),
                              {"pages": 1, "events": 0, "markets": 1, "tokens": 2, "rejected_records": 0})
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
-            self.assertEqual(restored.to_json(), page.checkpoint.to_json())
+            self.assertFalse(restored.compact_storage)
+            self.assertFalse(page.checkpoint.compact_storage)
+            self.assertEqual(restored.pages_completed, page.checkpoint.pages_completed)
+            self.assertEqual(restored.records_seen, page.checkpoint.records_seen)
+            self.assertEqual(restored.page_hashes, (page.receipt.page_sha256,))
             summary = store.progress_summary(page_size=2)
             self.assertEqual(summary["partition_count"], 8)
             self.assertEqual(summary["started_partition_count"], 1)
@@ -283,6 +338,824 @@ class GammaStoreTests(unittest.TestCase):
                 store.save_page(replace(page, receipt=bad_receipt))
 
 
+    def test_save_page_rejects_hostile_mutated_checkpoint_history_before_callbacks(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+
+        class ExplodingHistory:
+            def __bool__(self):
+                raise AssertionError("hostile history truthiness must not execute")
+
+            def __getitem__(self, _index):
+                raise AssertionError("hostile history indexing must not execute")
+
+        object.__setattr__(page.checkpoint, "page_hashes", ExplodingHistory())
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(GammaStoreError, "page_hashes must be an exact tuple"):
+                store.save_page(page)
+            self.assertEqual(
+                store.counts("markets", "v1", closed=False, page_size=2)["pages"], 0
+            )
+
+    def test_save_checkpoint_rejects_hostile_compact_history_before_truthiness(self):
+        checkpoint = GammaCheckpoint(
+            collection="markets", protocol_version="v1", closed=False, page_size=2,
+            compact_storage=True,
+        )
+
+        class ExplodingHistory:
+            def __bool__(self):
+                raise AssertionError("hostile compact history truthiness must not execute")
+
+        object.__setattr__(checkpoint, "seen_fingerprints", ExplodingHistory())
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(
+                GammaStoreError, "history containers must be exact tuples"
+            ):
+                store.save_checkpoint(checkpoint)
+            self.assertIsNone(
+                store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+            )
+
+    def test_save_page_rejects_hostile_mutated_checkpoint_scalar_before_comparison(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+
+        class HostileInt(int):
+            def __le__(self, _other):
+                raise AssertionError("hostile scalar comparison must not execute")
+
+        object.__setattr__(page.checkpoint, "page_size", HostileInt(2))
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(GammaStoreError, "page_size must be a positive exact integer"):
+                store.save_page(page)
+            self.assertEqual(
+                store.counts("markets", "v1", closed=False, page_size=2)["pages"], 0
+            )
+
+    def test_rejects_mutated_identity_hash_before_persisting_page(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+        object.__setattr__(page.records[0], "raw_sha256", "0" * 64)
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(
+                GammaStoreError, "fields do not match its canonical raw payload"
+            ):
+                store.save_page(page)
+            counts = store.counts("markets", "v1", closed=False, page_size=2)
+            self.assertEqual(counts["pages"], 0)
+            self.assertEqual(counts["markets"], 0)
+
+    def test_rejects_mutated_identity_semantics_before_persisting_page(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+        # Frozen dataclasses are not a trust boundary: object.__setattr__ and
+        # deserialization can still produce internally inconsistent records.
+        object.__setattr__(page.records[0], "outcome_tokens", ())
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(
+                GammaStoreError, "fields do not match its canonical raw payload"
+            ):
+                store.save_page(page)
+            counts = store.counts("markets", "v1", closed=False, page_size=2)
+            self.assertEqual(counts["pages"], 0)
+            self.assertEqual(counts["markets"], 0)
+
+    def test_compact_checkpoint_head_is_persisted_and_reconstructed(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": "cursor-1",
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            db = sqlite3.connect(database)
+            try:
+                encoded = db.execute("SELECT checkpoint_json FROM gamma_scans").fetchone()[0]
+            finally:
+                db.close()
+            head = json.loads(encoded)
+            self.assertEqual(head["schema_version"], 4)
+            self.assertEqual(head["storage_format"], "normalized")
+            self.assertNotIn("page_hashes", head)
+            self.assertNotIn("seen_fingerprints", head)
+            self.assertNotIn("cursor_history", head)
+            self.assertLess(len(encoded.encode("utf-8")), 512)
+            restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+            self.assertFalse(restored.compact_storage)
+            self.assertFalse(page.checkpoint.compact_storage)
+            self.assertEqual(page.checkpoint.page_hashes, (page.receipt.page_sha256,))
+            self.assertEqual(
+                page.checkpoint.seen_fingerprints,
+                ((page.records[0].market_id, page.records[0].raw_sha256),),
+            )
+            self.assertEqual(page.checkpoint.cursor_history, ("cursor-1",))
+            self.assertEqual(restored.pages_completed, page.checkpoint.pages_completed)
+            self.assertEqual(restored.records_seen, page.checkpoint.records_seen)
+            self.assertEqual(restored.page_hashes, (page.receipt.page_sha256,))
+            self.assertEqual(len(restored.seen_fingerprints), page.checkpoint.records_seen)
+
+    def test_adapter_emits_compact_scalar_checkpoints_without_copying_history(self):
+        page_count = 3000
+        pages = {}
+        for index in range(page_count):
+            cursor = None if index == 0 else f"cursor-{index - 1}"
+            pages[("events", "v1", False, cursor)] = {
+                "events": [{"id": f"event-{index}", "markets": []}],
+                "next_cursor": f"cursor-{index}" if index + 1 < page_count else None,
+            }
+        adapter = GammaDiscoveryAdapter(
+            FakeGammaClient(pages),
+            page_size=1,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        scanned = 0
+        for page in adapter.iter_keyset("events", "v1", closed=False, on_page=lambda _page: None, compact_checkpoint_storage=True):
+            scanned += 1
+            self.assertTrue(page.checkpoint.compact_storage)
+            self.assertEqual(page.checkpoint.seen_fingerprints, ())
+            self.assertEqual(page.checkpoint.page_hashes, ())
+            self.assertEqual(page.checkpoint.cursor_history, ())
+            self.assertEqual(page.checkpoint.pages_completed, scanned)
+        self.assertEqual(scanned, page_count)
+
+    def test_compact_restore_rejects_malformed_receipt_counter_before_comparison(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            with sqlite3.connect(database) as db:
+                encoded = db.execute(
+                    "SELECT receipt_json FROM gamma_pages"
+                ).fetchone()[0]
+                receipt = json.loads(encoded)
+                receipt["item_count"] = "1"
+                tampered = json.dumps(
+                    receipt, sort_keys=True, separators=(",", ":")
+                )
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=?", (tampered,)
+                )
+            with self.assertRaisesRegex(
+                GammaStoreError, "receipt item_count is invalid"
+            ):
+                store.load_checkpoint(
+                    "markets", "v1", closed=False, page_size=2
+                )
+
+    def test_compact_restore_rejects_repeated_cursor(self):
+        pages = {
+            ("events", "v1", False, None): {
+                "events": [{"id": "event-1", "markets": []}],
+                "next_cursor": "cursor-1",
+            },
+            ("events", "v1", False, "cursor-1"): {
+                "events": [{"id": "event-2", "markets": []}],
+                "next_cursor": None,
+            },
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            adapter = GammaDiscoveryAdapter(
+                FakeGammaClient(pages),
+                page_size=1,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            list(adapter.iter_keyset(
+                "events", "v1", closed=False, on_page=store.save_page
+            ))
+            db = sqlite3.connect(database)
+            try:
+                raw_page = json.loads(db.execute(
+                    "SELECT raw_json FROM gamma_pages WHERE page_number=2"
+                ).fetchone()[0])
+                raw_page["next_cursor"] = "cursor-1"
+                raw_json = json.dumps(
+                    raw_page, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=False, allow_nan=False,
+                )
+                digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE page_number=2"
+                ).fetchone()[0])
+                receipt["next_cursor"] = "cursor-1"
+                receipt["page_sha256"] = digest
+                receipt["scan_complete"] = False
+                db.execute(
+                    """UPDATE gamma_pages
+                       SET next_cursor=?, raw_json=?, raw_sha256=?, receipt_json=?
+                       WHERE page_number=2""",
+                    ("cursor-1", raw_json, digest, json.dumps(
+                        receipt, sort_keys=True, separators=(",", ":")
+                    )),
+                )
+                head = json.loads(db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans"
+                ).fetchone()[0])
+                head["after_cursor"] = "cursor-1"
+                head["complete"] = False
+                db.execute(
+                    "UPDATE gamma_scans SET checkpoint_json=?",
+                    (json.dumps(head, sort_keys=True, separators=(",", ":")),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(GammaStoreError, "cursor repeats"):
+                store.load_checkpoint(
+                    "events", "v1", closed=False, page_size=1
+                )
+
+    def test_thousands_of_pages_persist_and_restore_with_compact_heads(self):
+        page_count = 3000
+        pages = {}
+        for index in range(page_count):
+            cursor = None if index == 0 else f"cursor-{index - 1}"
+            pages[("events", "v1", False, cursor)] = {
+                "events": [{"id": f"event-{index}", "markets": []}],
+                "next_cursor": f"cursor-{index}" if index + 1 < page_count else None,
+            }
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            adapter = GammaDiscoveryAdapter(
+                FakeGammaClient(pages),
+                page_size=1,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            scanned = sum(
+                1 for _ in adapter.iter_keyset(
+                    "events", "v1", closed=False, on_page=store.save_page
+                )
+            )
+            self.assertEqual(scanned, page_count)
+            restored = store.load_checkpoint(
+                "events", "v1", closed=False, page_size=1
+            )
+            self.assertTrue(restored.complete)
+            self.assertEqual(restored.pages_completed, page_count)
+            self.assertEqual(restored.records_seen, page_count)
+            self.assertEqual(len(restored.page_hashes), page_count)
+            self.assertEqual(len(restored.cursor_history), page_count - 1)
+
+    def test_compact_restore_streams_sqlite_ledgers_without_fetchall(self):
+        page_count = 64
+        pages = {}
+        for index in range(page_count):
+            cursor = None if index == 0 else f"cursor-{index - 1}"
+            pages[("events", "v1", False, cursor)] = {
+                "events": [{"id": f"event-{index}", "markets": []}, {}],
+                "next_cursor": f"cursor-{index}" if index + 1 < page_count else None,
+            }
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            adapter = GammaDiscoveryAdapter(
+                FakeGammaClient(pages),
+                page_size=2,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            self.assertEqual(sum(
+                1 for _ in adapter.iter_keyset(
+                    "events", "v1", closed=False, on_page=store.save_page
+                )
+            ), page_count)
+
+            original_connect = store._connect
+
+            class NoFetchAllCursor:
+                def __init__(self, cursor):
+                    self.cursor = cursor
+
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    return next(self.cursor)
+
+                def fetchone(self):
+                    return self.cursor.fetchone()
+
+                def fetchall(self):
+                    raise AssertionError("compact restore must stream SQLite rows, not fetchall()")
+
+                def __getattr__(self, name):
+                    return getattr(self.cursor, name)
+
+            class NoFetchAllConnection:
+                def __init__(self, connection):
+                    self.connection = connection
+
+                def execute(self, *args, **kwargs):
+                    return NoFetchAllCursor(self.connection.execute(*args, **kwargs))
+
+                def close(self):
+                    self.connection.close()
+
+                def __getattr__(self, name):
+                    return getattr(self.connection, name)
+
+            store._connect = lambda: NoFetchAllConnection(original_connect())
+            try:
+                restored = store.load_checkpoint(
+                    "events", "v1", closed=False, page_size=2
+                )
+            finally:
+                store._connect = original_connect
+
+            self.assertTrue(restored.complete)
+            self.assertEqual(restored.pages_completed, page_count)
+            self.assertEqual(restored.records_seen, page_count)
+            self.assertEqual(len(restored.seen_fingerprints), page_count)
+            self.assertEqual(restored.rejected_records, page_count)
+
+    def test_compact_checkpoint_serialized_size_does_not_scale_with_history(self):
+        digest = "a" * 64
+        small = GammaCheckpoint(
+            collection="events", protocol_version="v1", closed=False, page_size=100,
+            after_cursor="cursor-0", pages_completed=1, records_seen=1,
+            seen_fingerprints=(("event-0", digest),), page_hashes=(digest,),
+            cursor_history=("cursor-0",),
+        )
+        large = GammaCheckpoint(
+            collection="events", protocol_version="v1", closed=False, page_size=100,
+            after_cursor="cursor-2998", pages_completed=3000, records_seen=3000,
+            seen_fingerprints=tuple(("event-" + str(i), digest) for i in range(3000)),
+            page_hashes=tuple(digest for _ in range(3000)),
+            cursor_history=tuple("cursor-" + str(i) for i in range(2999)),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            small_json = store._encode_checkpoint_head(small)
+            large_json = store._encode_checkpoint_head(large)
+        self.assertLess(len(large_json.encode("utf-8")), 512)
+        self.assertLessEqual(len(large_json) - len(small_json), 16)
+        self.assertEqual(json.loads(large_json)["schema_version"], 4)
+
+    def test_compact_restore_rejects_receipt_partition_tampering(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": "cursor-1",
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            db = sqlite3.connect(database)
+            try:
+                receipt = json.loads(db.execute("SELECT receipt_json FROM gamma_pages").fetchone()[0])
+                receipt["protocol_version"] = "v2"
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=?",
+                    (json.dumps(receipt, sort_keys=True, separators=(",", ":")),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(GammaStoreError, "partition identity mismatch"):
+                store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+
+    def test_compact_restore_rejects_identity_payload_hash_tampering(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": "cursor-1",
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            db = sqlite3.connect(database)
+            try:
+                db.execute(
+                    "UPDATE gamma_markets SET raw_json=?",
+                    (json.dumps(sample_market("tampered"), sort_keys=True, separators=(",", ":")),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(GammaStoreError, "raw pages do not reconcile with normalized identity ledger"):
+                store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+
+    def test_compact_restore_rejects_rehashed_raw_page_detached_from_identity_ledger(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": "cursor-1",
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            db = sqlite3.connect(database)
+            try:
+                raw_page = json.loads(db.execute(
+                    "SELECT raw_json FROM gamma_pages WHERE page_number=1"
+                ).fetchone()[0])
+                # Keep the market ID and schema valid, but alter the source
+                # payload after the normalized identity row has been stored.
+                raw_page["markets"][0]["conditionId"] = "coordinated-tamper"
+                raw_json = json.dumps(
+                    raw_page, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=False, allow_nan=False,
+                )
+                digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE page_number=1"
+                ).fetchone()[0])
+                receipt["page_sha256"] = digest
+                db.execute(
+                    """UPDATE gamma_pages
+                       SET raw_json=?, raw_sha256=?, receipt_json=?
+                       WHERE page_number=1""",
+                    (raw_json, digest, json.dumps(
+                        receipt, sort_keys=True, separators=(",", ":")
+                    )),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(
+                GammaStoreError, "raw pages do not reconcile with normalized identity ledger"
+            ):
+                store.load_checkpoint(
+                    "markets", "v1", closed=False, page_size=2
+                )
+
+    def test_compact_restore_rejects_effective_limit_mismatch(self):
+        adapter = GammaDiscoveryAdapter(
+            FakeGammaClient({
+                ("markets", "v1", False, None): {
+                    "markets": [sample_market()], "next_cursor": "cursor-1",
+                },
+            }),
+            page_size=4,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        page = next(adapter.iter_keyset("markets", "v1", closed=False))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            db = sqlite3.connect(database)
+            try:
+                head = json.loads(db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans"
+                ).fetchone()[0])
+                # 3 is not reachable from the last successful limit 4 by safe halving.
+                head["effective_page_size"] = 3
+                db.execute(
+                    "UPDATE gamma_scans SET checkpoint_json=?",
+                    (json.dumps(head, sort_keys=True, separators=(",", ":")),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(GammaStoreError, "safe persisted reduction"):
+                store.load_checkpoint("markets", "v1", closed=False, page_size=4)
+
+    def test_compact_restore_rejects_page_limit_discontinuity(self):
+        client = FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market("m1")], "next_cursor": "cursor-1",
+            },
+            ("markets", "v1", False, "cursor-1"): {
+                "markets": [sample_market("m2")], "next_cursor": None,
+            },
+        })
+        adapter = GammaDiscoveryAdapter(
+            client, page_size=100,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        pages = list(adapter.iter_keyset("markets", "v1", closed=False))
+        self.assertEqual(len(pages), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            for page in pages:
+                store.save_page(page)
+            db = sqlite3.connect(database)
+            try:
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE page_number=2"
+                ).fetchone()[0])
+                receipt["request_limit"] = 75
+                receipt["request_attempts"] = [75]
+                receipt["size_limit_failures"] = 0
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=? WHERE page_number=2",
+                    (json.dumps(receipt, sort_keys=True, separators=(",", ":")),),
+                )
+                head = json.loads(db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans"
+                ).fetchone()[0])
+                head["effective_page_size"] = 75
+                db.execute(
+                    "UPDATE gamma_scans SET checkpoint_json=?",
+                    (json.dumps(head, sort_keys=True, separators=(",", ":")),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(GammaStoreError, "safe halving from prior effective limit"):
+                store.load_checkpoint("markets", "v1", closed=False, page_size=100)
+
+
+
+    def test_compact_restore_rejects_cross_page_effective_limit_increase(self):
+        class SizeLimitedClient(FakeGammaClient):
+            def get_json(self, route, params):
+                if params["limit"] > 2:
+                    raise PublicResponseSizeLimitError("decompressed response too large")
+                return super().get_json(route, params)
+
+        clock = lambda: datetime(2026, 12, 23, tzinfo=timezone.utc)
+        first_adapter = GammaDiscoveryAdapter(
+            SizeLimitedClient({
+                ("markets", "v1", False, None): {
+                    "markets": [sample_market("m1")], "next_cursor": "cursor-1",
+                },
+            }),
+            page_size=4,
+            clock=clock,
+        )
+        first = next(first_adapter.iter_keyset("markets", "v1", closed=False))
+        self.assertEqual(first.receipt.request_attempts, (4, 2))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(first)
+            checkpoint = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=4
+            )
+            second_adapter = GammaDiscoveryAdapter(
+                FakeGammaClient({
+                    ("markets", "v1", False, "cursor-1"): {
+                        "markets": [sample_market("m2")], "next_cursor": None,
+                    },
+                }),
+                page_size=4,
+                clock=clock,
+            )
+            second = next(second_adapter.iter_keyset(
+                "markets", "v1", closed=False, checkpoint=checkpoint
+            ))
+            store.save_page(second)
+            db = sqlite3.connect(database)
+            try:
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE page_number=2"
+                ).fetchone()[0])
+                receipt["request_limit"] = 4
+                receipt["request_attempts"] = [4]
+                receipt["size_limit_failures"] = 0
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=? WHERE page_number=2",
+                    (json.dumps(receipt, sort_keys=True, separators=(",", ":")),),
+                )
+                head = json.loads(db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans"
+                ).fetchone()[0])
+                head["effective_page_size"] = 4
+                db.execute(
+                    "UPDATE gamma_scans SET checkpoint_json=?",
+                    (json.dumps(head, sort_keys=True, separators=(",", ":")),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            with self.assertRaisesRegex(GammaStoreError, "safe halving from prior effective limit"):
+                store.load_checkpoint("markets", "v1", closed=False, page_size=4)
+
+    def test_compact_restore_accepts_persisted_safe_halving_between_pages(self):
+        first = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market("m1")], "next_cursor": "cursor-1",
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            store.save_page(first)
+            checkpoint = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            reduced = replace(checkpoint, effective_page_size=1)
+            store.save_checkpoint(reduced)
+            resumed = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            self.assertEqual(resumed.effective_page_size, 1)
+            second_adapter = GammaDiscoveryAdapter(
+                FakeGammaClient({
+                    ("markets", "v1", False, "cursor-1"): {
+                        "markets": [sample_market("m2")], "next_cursor": None,
+                    },
+                }),
+                page_size=2,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            second = next(second_adapter.iter_keyset(
+                "markets", "v1", closed=False, checkpoint=resumed
+            ))
+            self.assertEqual(second.receipt.request_attempts, (1,))
+            store.save_page(second)
+            final = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            self.assertTrue(final.complete)
+            self.assertEqual(final.effective_page_size, 1)
+
+    def test_legacy_receipts_without_attempt_history_remain_compact_resumable(self):
+        first = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market("m1")], "next_cursor": "cursor-1",
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(first)
+            legacy_checkpoint = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            db = sqlite3.connect(database)
+            try:
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE page_number=1"
+                ).fetchone()[0])
+                receipt.pop("request_attempts", None)
+                receipt.pop("size_limit_failures", None)
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=? WHERE page_number=1",
+                    (json.dumps(receipt, sort_keys=True, separators=(",", ":")),),
+                )
+                # Simulate the legacy full JSON checkpoint accompanying those pages.
+                db.execute(
+                    "UPDATE gamma_scans SET checkpoint_json=?",
+                    (legacy_checkpoint.to_json(),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            legacy = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            self.assertFalse(legacy.compact_storage)
+            second_adapter = GammaDiscoveryAdapter(
+                FakeGammaClient({
+                    ("markets", "v1", False, "cursor-1"): {
+                        "markets": [sample_market("m2")], "next_cursor": None,
+                    },
+                }),
+                page_size=2,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            second = next(second_adapter.iter_keyset(
+                "markets", "v1", closed=False, checkpoint=legacy
+            ))
+            store.save_page(second)
+            restored = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            self.assertTrue(restored.complete)
+            self.assertEqual(restored.pages_completed, 2)
+            self.assertEqual(len(restored.page_hashes), 2)
+
+    def test_legacy_full_checkpoint_resumes_then_compacts_on_next_page(self):
+        first = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market("m1")], "next_cursor": "cursor-1",
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(first)
+            legacy_checkpoint = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            db = sqlite3.connect(database)
+            try:
+                db.execute(
+                    "UPDATE gamma_scans SET checkpoint_json=?",
+                    (legacy_checkpoint.to_json(),),
+                )
+                db.commit()
+            finally:
+                db.close()
+            restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
+            self.assertFalse(restored.compact_storage)
+            second_adapter = GammaDiscoveryAdapter(
+                FakeGammaClient({
+                    ("markets", "v1", False, "cursor-1"): {
+                        "markets": [sample_market("m2")], "next_cursor": None,
+                    },
+                }),
+                page_size=2,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            second = next(second_adapter.iter_keyset(
+                "markets", "v1", closed=False, checkpoint=restored
+            ))
+            store.save_page(second)
+            db = sqlite3.connect(database)
+            try:
+                head = json.loads(db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans"
+                ).fetchone()[0])
+            finally:
+                db.close()
+            self.assertEqual(head["schema_version"], 4)
+            self.assertTrue(store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            ).complete)
+
+    def test_save_page_accepts_compact_head_with_receipt_provenance(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+        compact = replace(
+            page.checkpoint, seen_fingerprints=(), page_hashes=(),
+            cursor_history=(), compact_storage=True,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            store.save_page(replace(page, checkpoint=compact))
+            self.assertEqual(
+                store.counts("markets", "v1", closed=False, page_size=2)["pages"], 1
+            )
+            restored = store.load_checkpoint(
+                "markets", "v1", closed=False, page_size=2
+            )
+            self.assertEqual(restored.records_seen, 1)
+            self.assertTrue(restored.complete)
+
+
+    def test_checkpoint_subclasses_are_rejected_before_overridden_methods(self):
+        class ForgedCheckpoint(GammaCheckpoint):
+            def validate(self):
+                raise AssertionError("hostile validate must not execute")
+
+            def to_json(self):
+                raise AssertionError("hostile serialization must not execute")
+
+        forged = ForgedCheckpoint("markets", "v1", False, 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(GammaStoreError, "wrong type"):
+                store._encode_checkpoint_head(forged)
+            with self.assertRaisesRegex(GammaStoreError, "wrong type"):
+                store.save_checkpoint(forged)
+
+            page = self._page(FakeGammaClient({
+                ("markets", "v1", False, None): {
+                    "markets": [sample_market()], "next_cursor": None,
+                },
+            }))
+            with self.assertRaisesRegex(GammaStoreError, "wrong type"):
+                store.save_page(replace(page, checkpoint=forged))
+
+        adapter = GammaDiscoveryAdapter(
+            FakeGammaClient({
+                ("markets", "v1", False, None): {
+                    "markets": [sample_market()], "next_cursor": None,
+                },
+            }),
+            page_size=2,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        with self.assertRaisesRegex(GammaDiscoveryError, "wrong type"):
+            next(adapter.iter_keyset(
+                "markets", "v1", closed=False, checkpoint=forged
+            ))
+
+
 class GammaTypedIdentityMigrationTests(unittest.TestCase):
     def test_legacy_token_rows_migrate_transactionally_to_ctf_kind(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -348,6 +1221,7 @@ class GammaTypedIdentityMigrationTests(unittest.TestCase):
             self.assertEqual(row, ("missing-scan", "missing-market", "Yes", "orphan-token"))
             self.assertIsNone(legacy_table)
             self.assertEqual(integrity, "ok")
+
 
 if __name__ == "__main__":
     unittest.main()
