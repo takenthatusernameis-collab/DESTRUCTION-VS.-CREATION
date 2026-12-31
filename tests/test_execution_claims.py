@@ -1,0 +1,406 @@
+"""Regression tests for durable single-flight execution claims."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+import sqlite3
+import tempfile
+import threading
+import unittest
+
+from paper_factory.execution_claims import (
+    ClaimConflictError,
+    ClaimOperationConflictError,
+    ClaimTransitionError,
+    ExecutionClaimError,
+    ExecutionLedger,
+)
+from paper_factory.project_registry import transition_project
+from paper_factory.project_registry_store import ProjectRegistryStore, registry_version
+
+
+ROOT = Path(__file__).resolve().parents[1]
+REGISTRY = json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8"))
+PROJECT_ID = next(p["project_id"] for p in REGISTRY["projects"] if p["status"] == "ACTIVE")
+T0 = "2026-12-27T02:00:00Z"
+
+
+class ExecutionLedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.database = Path(self.temp.name) / "executions.sqlite3"
+        self.snapshot = Path(self.temp.name) / "PROJECT_REGISTRY.json"
+        self.registry_store = ProjectRegistryStore(self.database, self.snapshot)
+        self.registry_store.load(REGISTRY)
+        self.ledger = ExecutionLedger(self.database)
+        self.version = registry_version(REGISTRY)
+
+    def claim(self, *, operation_id="claim-1", lease_seconds=10, owner_role="research"):
+        return self.ledger.claim(
+            REGISTRY,
+            expected_registry_version=self.version,
+            project_id=PROJECT_ID,
+            operation_id=operation_id,
+            owner_role=owner_role,
+            now_utc=T0,
+            lease_seconds=lease_seconds,
+        )
+
+    def test_claim_is_durable_and_idempotent_after_restart(self):
+        first = self.claim()
+        restarted = ExecutionLedger(self.database)
+        replay = restarted.claim(
+            REGISTRY, expected_registry_version=self.version, project_id=PROJECT_ID,
+            operation_id="claim-1", owner_role="research", now_utc=T0, lease_seconds=10,
+        )
+        self.assertEqual(first.execution_id, replay.execution_id)
+        self.assertEqual(replay.status, "ACTIVE")
+        self.assertEqual(len(restarted.events(first.execution_id)), 1)
+
+    def test_retry_replays_original_receipt_after_later_transition(self):
+        first = self.claim()
+        self.ledger.finish(
+            first.execution_id, operation_id="complete-after-claim",
+            status="COMPLETED", now_utc="2026-12-27T02:00:02Z",
+            evidence_refs=["tests/report.txt"],
+        )
+
+        replay = self.claim()
+
+        self.assertEqual(replay.execution_id, first.execution_id)
+        self.assertEqual(replay.status, "ACTIVE")
+        self.assertEqual(self.ledger.get(first.execution_id).status, "COMPLETED")
+
+    def test_claim_returns_its_committed_receipt_without_rereading_mutable_state(self):
+        original_get = self.ledger.get
+
+        def unexpected_reread(execution_id):
+            raise AssertionError("claim must return its committed receipt, not reread state")
+
+        self.ledger.get = unexpected_reread
+        claimed = self.claim()
+        self.ledger.get = original_get
+
+        self.assertEqual(claimed.status, "ACTIVE")
+        self.assertEqual(original_get(claimed.execution_id).status, "ACTIVE")
+
+    def test_operation_receipts_are_immutable(self):
+        claimed = self.claim()
+        connection = sqlite3.connect(self.database)
+        try:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "receipts are immutable"):
+                connection.execute(
+                    "UPDATE execution_operations SET result_json='{}' WHERE operation_id='claim-1'"
+                )
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "receipts are immutable"):
+                connection.execute(
+                    "DELETE FROM execution_operations WHERE operation_id='claim-1'"
+                )
+        finally:
+            connection.close()
+        self.assertEqual(self.ledger.get(claimed.execution_id).status, "ACTIVE")
+
+    def test_operation_id_reuse_with_different_payload_fails_closed(self):
+        self.claim()
+        with self.assertRaises(ClaimOperationConflictError):
+            self.claim(owner_role="different-role")
+
+    def test_stale_registry_version_fails_closed(self):
+        with self.assertRaises(ClaimConflictError):
+            self.ledger.claim(
+                REGISTRY, expected_registry_version="0" * 64, project_id=PROJECT_ID,
+                operation_id="stale", owner_role="research", now_utc=T0,
+            )
+
+    def test_claim_rechecks_current_canonical_registry_under_database_lock(self):
+        changed = deepcopy(REGISTRY)
+        changed["generated_at_utc"] = "2026-12-27T02:01:00Z"
+        target = next(p for p in changed["projects"] if p["project_id"] == PROJECT_ID)
+        target["updated_at_utc"] = "2026-12-27T02:01:00Z"
+        target["last_progress_at_utc"] = "2026-12-27T02:01:00Z"
+        target["next_action"] = "Changed after the caller selected this task."
+        self.registry_store.apply(
+            changed, expected_version=self.version, operation_id="registry-change",
+        )
+        with self.assertRaises(ClaimConflictError):
+            self.ledger.claim(
+                REGISTRY, expected_registry_version=self.version, project_id=PROJECT_ID,
+                operation_id="stale-canonical", owner_role="research", now_utc=T0,
+            )
+
+    def test_execution_schema_version_is_independent_and_rejects_future_schema_before_ddl(self):
+        future_db = Path(self.temp.name) / "future-execution-schema.sqlite3"
+        future_snapshot = Path(self.temp.name) / "future-registry.json"
+        ProjectRegistryStore(future_db, future_snapshot).load(REGISTRY)
+        connection = sqlite3.connect(future_db)
+        try:
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone()[0],
+                ProjectRegistryStore.SCHEMA_VERSION,
+            )
+            connection.execute(
+                "CREATE TABLE execution_meta (singleton INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO execution_meta(singleton, schema_version) VALUES (1, 999)"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaisesRegex(ExecutionClaimError, "unsupported execution-ledger schema version: 999"):
+            ExecutionLedger(future_db)
+        connection = sqlite3.connect(future_db)
+        try:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            self.assertIn("registry_state", tables)
+            self.assertNotIn("execution_events", tables)
+        finally:
+            connection.close()
+
+    def test_active_task_limit_is_persisted_and_cannot_drift_between_workers(self):
+        with self.assertRaisesRegex(ExecutionClaimError, "already configured as 1"):
+            ExecutionLedger(self.database, max_active_tasks=2)
+
+    def test_claim_cannot_be_backdated_before_registry_generation(self):
+        with self.assertRaises(ClaimTransitionError):
+            self.ledger.claim(
+                REGISTRY, expected_registry_version=self.version, project_id=PROJECT_ID,
+                operation_id="backdated", owner_role="research",
+                now_utc="2026-12-27T01:43:29Z",
+            )
+
+    def test_invalid_active_task_limits_are_rejected_before_database_creation(self):
+        for index, value in enumerate((True, False, 0, -1, 1.5, "1", None)):
+            with self.subTest(value=value):
+                path = Path(self.temp.name) / f"invalid-limit-{index}.sqlite3"
+                with self.assertRaises(ValueError):
+                    ExecutionLedger(path, max_active_tasks=value)
+                self.assertFalse(path.exists())
+
+    def test_concurrent_first_initialization_is_race_safe(self):
+        database = Path(self.temp.name) / "fresh-shared.sqlite3"
+        snapshot = Path(self.temp.name) / "fresh-PROJECT_REGISTRY.json"
+        ProjectRegistryStore(database, snapshot).load(REGISTRY)
+        barrier = threading.Barrier(2)
+        ledgers = []
+        errors = []
+        lock = threading.Lock()
+
+        def initialize():
+            barrier.wait()
+            try:
+                ledger = ExecutionLedger(database)
+                with lock:
+                    ledgers.append(ledger)
+            except Exception as exc:
+                with lock:
+                    errors.append(exc)
+
+        threads = [threading.Thread(target=initialize) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(ledgers), 2)
+
+    def test_global_single_flight_limit_rejects_second_claim(self):
+        self.claim()
+        with self.assertRaises(ClaimConflictError):
+            self.claim(operation_id="claim-2")
+
+    def test_ineligible_project_cannot_be_claimed(self):
+        blocked = next(p["project_id"] for p in REGISTRY["projects"] if p["status"] == "BLOCKED")
+        with self.assertRaises(ClaimTransitionError):
+            self.ledger.claim(
+                REGISTRY, expected_registry_version=self.version, project_id=blocked,
+                operation_id="blocked", owner_role="research", now_utc=T0,
+            )
+
+    def test_expired_lease_cannot_be_heartbeated_or_completed(self):
+        execution = self.claim(lease_seconds=5)
+        with self.assertRaises(ClaimTransitionError):
+            self.ledger.heartbeat(
+                execution.execution_id, operation_id="late-heartbeat",
+                now_utc="2026-12-27T02:00:05Z", lease_seconds=5,
+            )
+        with self.assertRaises(ClaimTransitionError):
+            self.ledger.finish(
+                execution.execution_id, operation_id="late-complete", status="COMPLETED",
+                now_utc="2026-12-27T02:00:05Z", evidence_refs=["tests/report.txt"],
+            )
+
+    def test_heartbeat_extends_lease_and_rejects_time_regression(self):
+        execution = self.claim()
+        updated = self.ledger.heartbeat(
+            execution.execution_id, operation_id="heartbeat-1",
+            now_utc="2026-12-27T02:00:03Z", lease_seconds=20, progress="tests passed",
+        )
+        self.assertEqual(updated.lease_expires_at_utc, "2026-12-27T02:00:23Z")
+        with self.assertRaises(ClaimTransitionError):
+            self.ledger.heartbeat(
+                execution.execution_id, operation_id="heartbeat-older",
+                now_utc="2026-12-27T02:00:02Z", lease_seconds=20,
+            )
+
+    def test_recovery_expires_old_attempt_and_preserves_linked_new_attempt(self):
+        old = self.claim(lease_seconds=5)
+        recovered = self.ledger.recover(
+            old.execution_id, operation_id="recover-1", owner_role="recovery",
+            now_utc="2026-12-27T02:00:05Z", lease_seconds=30,
+            reason="Prior worker lease expired; resume from durable handoff.",
+        )
+        self.assertNotEqual(old.execution_id, recovered.execution_id)
+        self.assertEqual(recovered.status, "ACTIVE")
+        self.assertEqual(recovered.recovered_from_execution_id, old.execution_id)
+        self.assertEqual(self.ledger.get(old.execution_id).status, "EXPIRED")
+        self.assertEqual(
+            [event["event_type"] for event in self.ledger.events(old.execution_id)],
+            ["CLAIMED", "EXPIRED_FOR_RECOVERY"],
+        )
+        self.assertEqual(
+            [event["event_type"] for event in self.ledger.events(recovered.execution_id)],
+            ["RECOVERED"],
+        )
+
+    def test_recovery_before_expiry_is_rejected(self):
+        old = self.claim(lease_seconds=10)
+        with self.assertRaises(ClaimTransitionError):
+            self.ledger.recover(
+                old.execution_id, operation_id="early-recover", owner_role="recovery",
+                now_utc="2026-12-27T02:00:09Z", reason="Too early.",
+            )
+
+    def test_recovery_rejects_project_that_became_blocked(self):
+        old = self.claim(lease_seconds=5)
+        blocked = transition_project(
+            REGISTRY, PROJECT_ID, "BLOCKED", at_utc="2026-12-27T02:00:06Z",
+            blocker="A required external dependency failed.",
+            independent_work="Preserve evidence and continue unrelated validation.",
+        )
+        self.registry_store.apply(
+            blocked, expected_version=self.version, operation_id="block-before-recovery",
+        )
+
+        with self.assertRaisesRegex(ClaimTransitionError, "no longer eligible"):
+            self.ledger.recover(
+                old.execution_id, operation_id="recover-blocked", owner_role="recovery",
+                now_utc="2026-12-27T02:00:10Z", reason="Lease expired; revalidate before retry.",
+            )
+
+        self.assertEqual(self.ledger.get(old.execution_id).status, "ACTIVE")
+        self.assertEqual(
+            [event["event_type"] for event in self.ledger.events(old.execution_id)],
+            ["CLAIMED"],
+        )
+
+    def test_recovery_rejects_project_with_uncompleted_dependency(self):
+        old = self.claim(lease_seconds=5)
+        changed = deepcopy(REGISTRY)
+        changed["generated_at_utc"] = "2026-12-27T02:00:06Z"
+        target = next(p for p in changed["projects"] if p["project_id"] == PROJECT_ID)
+        target["updated_at_utc"] = "2026-12-27T02:00:06Z"
+        blocked_dependency = next(
+            p for p in changed["projects"] if p["status"] == "BLOCKED"
+        )
+        target["dependencies"] = [blocked_dependency["project_id"]]
+        self.registry_store.apply(
+            changed, expected_version=self.version, operation_id="dependency-before-recovery",
+        )
+
+        with self.assertRaisesRegex(ClaimTransitionError, "dependencies are not all completed"):
+            self.ledger.recover(
+                old.execution_id, operation_id="recover-unready-dependency",
+                owner_role="recovery", now_utc="2026-12-27T02:00:10Z",
+                reason="Lease expired; dependency must be rechecked.",
+            )
+
+        self.assertEqual(self.ledger.get(old.execution_id).status, "ACTIVE")
+        self.assertEqual(len(self.ledger.events(old.execution_id)), 1)
+
+    def test_failed_or_blocked_execution_requires_a_reason(self):
+        execution = self.claim()
+        for status in ("FAILED", "BLOCKED"):
+            with self.subTest(status=status):
+                with self.assertRaisesRegex(ValueError, "requires a non-empty reason"):
+                    self.ledger.finish(
+                        execution.execution_id, operation_id=f"no-reason-{status}",
+                        status=status, now_utc="2026-12-27T02:00:02Z",
+                    )
+
+    def test_finish_is_terminal_and_event_history_is_append_only(self):
+        execution = self.claim()
+        with self.assertRaisesRegex(ValueError, "requires at least one evidence reference"):
+            self.ledger.finish(
+                execution.execution_id, operation_id="complete-no-evidence",
+                status="COMPLETED", now_utc="2026-12-27T02:00:02Z",
+            )
+        completed = self.ledger.finish(
+            execution.execution_id, operation_id="complete-1", status="COMPLETED",
+            now_utc="2026-12-27T02:00:02Z", evidence_refs=["tests/report.txt"],
+        )
+        self.assertEqual(completed.status, "COMPLETED")
+        self.assertEqual(completed.completed_at_utc, "2026-12-27T02:00:02Z")
+        self.assertEqual(completed.evidence_refs, ("tests/report.txt",))
+        with self.assertRaises(ClaimTransitionError):
+            self.ledger.finish(
+                execution.execution_id, operation_id="complete-again", status="COMPLETED",
+                now_utc="2026-12-27T02:00:03Z", evidence_refs=["tests/report.txt"],
+            )
+        connection = sqlite3.connect(self.database)
+        try:
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute(
+                    "UPDATE execution_events SET event_type='TAMPERED' WHERE execution_id=?",
+                    (execution.execution_id,),
+                )
+        finally:
+            connection.close()
+
+    def test_concurrent_claim_race_has_exactly_one_winner(self):
+        barrier = threading.Barrier(2)
+        outcomes = []
+        lock = threading.Lock()
+
+        def worker(operation_id):
+            ledger = ExecutionLedger(self.database)
+            barrier.wait()
+            try:
+                record = ledger.claim(
+                    REGISTRY, expected_registry_version=self.version, project_id=PROJECT_ID,
+                    operation_id=operation_id, owner_role="worker", now_utc=T0,
+                )
+                outcome = ("success", record.execution_id)
+            except ClaimConflictError:
+                outcome = ("conflict", None)
+            with lock:
+                outcomes.append(outcome)
+
+        threads = [
+            threading.Thread(target=worker, args=("race-a",)),
+            threading.Thread(target=worker, args=("race-b",)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(sorted(item[0] for item in outcomes), ["conflict", "success"])
+        self.assertEqual(len({item[1] for item in outcomes if item[0] == "success"}), 1)
+
+    def test_invalid_lease_values_are_rejected(self):
+        for value in (True, 0, -1, 86401, 1.5):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.claim(operation_id=f"bad-{value}", lease_seconds=value)
+
+
+if __name__ == "__main__":
+    unittest.main()

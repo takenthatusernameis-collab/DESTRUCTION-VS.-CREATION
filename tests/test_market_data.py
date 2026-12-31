@@ -1,0 +1,367 @@
+import unittest
+from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+
+from paper_factory.market_data import (
+    Candle, Instrument, MarketDataError, MarketDataGateway, Quote,
+    UnconfiguredMarketDataAdapter,
+)
+
+NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+
+
+class Adapter:
+    def __init__(self, instruments=(), quotes=(), candles=()):
+        self._instruments = instruments
+        self._quotes = quotes
+        self._candles = candles
+
+    def get_instruments(self):
+        return self._instruments
+
+    def get_quotes(self, instrument_ids):
+        return self._quotes
+
+    def get_candles(self, instrument_id, interval, start, end):
+        return self._candles
+
+
+def quote(symbol="BTC-USDT", observed=NOW):
+    return Quote(symbol, Decimal("99"), Decimal("100"), observed)
+
+
+class MarketDataTests(unittest.TestCase):
+    def test_valid_catalogue_and_quote(self):
+        item = Instrument("BTC-USDT", "linear-perpetual", "BTC", "USDT", "active", Decimal("1"))
+        gateway = MarketDataGateway(Adapter([item], [quote()]), 30)
+        self.assertEqual(gateway.instruments(), (item,))
+        self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
+
+    def test_duplicate_catalogue_instrument_rejected(self):
+        item = Instrument("X", "linear", "X", "USDT", "active", Decimal("1"))
+        gateway = MarketDataGateway(Adapter([item, item]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.instruments()
+
+    def test_stale_quote_rejected(self):
+        old = quote(observed=NOW - timedelta(seconds=31))
+        gateway = MarketDataGateway(Adapter(quotes=[old]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_future_quote_rejected(self):
+        future = quote(observed=NOW + timedelta(seconds=1))
+        gateway = MarketDataGateway(Adapter(quotes=[future]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_inverted_quote_rejected(self):
+        inverted = Quote("BTC-USDT", Decimal("101"), Decimal("100"), NOW)
+        gateway = MarketDataGateway(Adapter(quotes=[inverted]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_quote_rejects_malformed_instrument_id(self):
+        malformed_quotes = (
+            Quote(["BTC-USDT"], Decimal("99"), Decimal("100"), NOW),
+            Quote("   ", Decimal("99"), Decimal("100"), NOW),
+        )
+        for malformed in malformed_quotes:
+            gateway = MarketDataGateway(Adapter(quotes=[malformed]), 30)
+            with self.subTest(instrument_id=malformed.instrument_id):
+                with self.assertRaisesRegex(
+                    MarketDataError, "quote instrument_id must be a non-empty string"
+                ):
+                    gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_missing_quote_fails_closed(self):
+        gateway = MarketDataGateway(Adapter(quotes=[]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_unexpected_and_duplicate_quotes_rejected(self):
+        gateway = MarketDataGateway(Adapter(quotes=[quote("OTHER")]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+        gateway = MarketDataGateway(Adapter(quotes=[quote(), quote()]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+
+    def test_quote_request_rejects_scalar_string_and_bytes(self):
+        for malformed in ("BTC-USDT", b"BTC-USDT", bytearray(b"BTC-USDT"), None, 42):
+            gateway = MarketDataGateway(Adapter(quotes=[quote()]), 30)
+            with self.subTest(value=malformed):
+                with self.assertRaisesRegex(
+                    MarketDataError, "requested instrument_ids must be a non-empty sequence"
+                ):
+                    gateway.quotes(malformed, now=NOW)
+
+    def test_duplicate_requested_symbols_rejected(self):
+        gateway = MarketDataGateway(Adapter(quotes=[quote()]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT", "BTC-USDT"], now=NOW)
+
+    def test_valid_candle(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("105"), Decimal("98"), Decimal("102"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        self.assertEqual(
+            gateway.candles("BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW),
+            (candle,),
+        )
+
+    def test_empty_candle_response_rejected(self):
+        gateway = MarketDataGateway(Adapter(candles=[]), 30)
+        with self.assertRaisesRegex(MarketDataError, "no candles returned"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_leading_candle_gap_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "leading requested interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_trailing_candle_gap_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW - timedelta(minutes=1),
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "trailing requested interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_candle_query_window_must_be_interval_aligned(self):
+        gateway = MarketDataGateway(Adapter(candles=[]), 30)
+        with self.assertRaisesRegex(MarketDataError, "whole number of intervals"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(seconds=90), NOW, now=NOW
+            )
+
+    def test_leading_gap_reports_boundary_before_incomplete_count(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "missing the leading requested interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_candle_rejects_malformed_identity_fields(self):
+        opened = NOW - timedelta(minutes=1)
+        closed = NOW
+        valid_values = (
+            Decimal("100"), Decimal("101"), Decimal("99"),
+            Decimal("100"), Decimal("10")
+        )
+        malformed_candles = (
+            Candle(["BTC-USDT"], "1m", opened, closed, *valid_values),
+            Candle("BTC-USDT", ["1m"], opened, closed, *valid_values),
+            Candle("BTC-USDT", "   ", opened, closed, *valid_values),
+        )
+        for malformed in malformed_candles:
+            with self.subTest(
+                instrument_id=malformed.instrument_id, interval=malformed.interval
+            ):
+                with self.assertRaisesRegex(
+                    MarketDataError,
+                    "candle instrument_id and interval must be non-empty strings",
+                ):
+                    malformed.validate(now=NOW)
+
+    def test_invalid_ohlc_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("99"), Decimal("98"), Decimal("102"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.candles("BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW)
+
+    def test_unfinished_candle_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW + timedelta(seconds=1),
+            Decimal("100"), Decimal("102"), Decimal("98"), Decimal("101"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.candles("BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW + timedelta(minutes=2), now=NOW)
+
+    def test_float_market_prices_are_rejected(self):
+        bad = Quote("BTC-USDT", 99.0, Decimal("100"), NOW)
+        gateway = MarketDataGateway(Adapter(quotes=[bad]), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_missing_candle_interval_rejected(self):
+        first = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=3), NOW - timedelta(minutes=2),
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        third = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[first, third]), 30)
+        with self.assertRaisesRegex(MarketDataError, "missing candle interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=3), NOW, now=NOW
+            )
+
+    def test_candle_duration_must_match_interval(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "duration does not match"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            )
+
+    def test_calendar_month_interval_is_rejected_until_normalized(self):
+        gateway = MarketDataGateway(Adapter(candles=[]), 30)
+        with self.assertRaisesRegex(MarketDataError, "unsupported candle interval"):
+            gateway.candles(
+                "BTC-USDT", "1M", NOW - timedelta(days=31), NOW, now=NOW
+            )
+
+    def test_contiguous_candles_are_accepted(self):
+        first = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW - timedelta(minutes=1),
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        second = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[first, second]), 30)
+        self.assertEqual(
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+            ),
+            (first, second),
+        )
+
+    def test_adapter_collection_contract_rejects_non_sequences(self):
+        for malformed in (None, "not-a-sequence", b"bytes", {"item": quote()}):
+            gateway = MarketDataGateway(Adapter(instruments=malformed), 30)
+            with self.subTest(value=malformed):
+                with self.assertRaisesRegex(MarketDataError, "must return a sequence"):
+                    gateway.instruments()
+
+    def test_adapter_collection_contract_rejects_wrong_item_types(self):
+        gateway = MarketDataGateway(Adapter(instruments=[quote()]), 30)
+        with self.assertRaisesRegex(MarketDataError, "item 0 must be Instrument"):
+            gateway.instruments()
+
+    def test_adapter_exceptions_are_normalized(self):
+        class RaisingAdapter:
+            def get_instruments(self):
+                raise RuntimeError("adapter internal detail")
+
+        gateway = MarketDataGateway(RaisingAdapter(), 30)
+        with self.assertRaisesRegex(MarketDataError, r"get_instruments failed \(RuntimeError\)") as caught:
+            gateway.instruments()
+        self.assertNotIn("adapter internal detail", str(caught.exception))
+
+    def test_quote_and_candle_adapter_contracts_are_checked(self):
+        quote_gateway = MarketDataGateway(Adapter(quotes=[object()]), 30)
+        with self.assertRaisesRegex(MarketDataError, "item 0 must be Quote"):
+            quote_gateway.quotes(["BTC-USDT"], now=NOW)
+
+        candle_gateway = MarketDataGateway(Adapter(candles=[object()]), 30)
+        with self.assertRaisesRegex(MarketDataError, "item 0 must be Candle"):
+            candle_gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+            )
+
+    def test_unconfigured_adapter_fails_closed(self):
+        gateway = MarketDataGateway(UnconfiguredMarketDataAdapter(), 30)
+        with self.assertRaises(MarketDataError):
+            gateway.instruments()
+
+
+    def test_adapter_sequences_that_fail_during_iteration_are_normalized(self):
+        class UnreadableSequence(Sequence):
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, index):
+                raise RuntimeError("private adapter detail")
+
+        class SequenceAdapter:
+            def get_instruments(self):
+                return UnreadableSequence()
+
+            def get_quotes(self, instrument_ids):
+                return UnreadableSequence()
+
+            def get_candles(self, instrument_id, interval, start, end):
+                return UnreadableSequence()
+
+        gateway = MarketDataGateway(SequenceAdapter(), 30)
+        checks = (
+            lambda: gateway.instruments(),
+            lambda: gateway.quotes(["BTC-USDT"], now=NOW),
+            lambda: gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+            ),
+        )
+        for check in checks:
+            with self.subTest(check=check):
+                with self.assertRaisesRegex(
+                    MarketDataError, r"returned an unreadable sequence \(RuntimeError\)"
+                ) as caught:
+                    check()
+                self.assertNotIn("private adapter detail", str(caught.exception))
+
+    def test_duplicate_candles_are_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle, candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "overlap"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+            )
+
+    def test_unexpected_candle_instrument_is_rejected(self):
+        candle = Candle(
+            "OTHER", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "unexpected instrument or interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+            )
+
+    def test_out_of_window_candle_is_rejected(self):
+        candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW - timedelta(minutes=1),
+            Decimal("100"), Decimal("101"), Decimal("99"), Decimal("100"), Decimal("10")
+        )
+        gateway = MarketDataGateway(Adapter(candles=[candle]), 30)
+        with self.assertRaisesRegex(MarketDataError, "leading requested interval"):
+            gateway.candles(
+                "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+            )
+
+if __name__ == "__main__":
+    unittest.main()

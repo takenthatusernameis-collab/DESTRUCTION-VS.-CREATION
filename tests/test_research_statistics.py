@@ -1,0 +1,500 @@
+import unittest
+from collections.abc import Mapping
+from itertools import count
+from unittest.mock import patch
+from decimal import Decimal, localcontext, ROUND_DOWN
+
+from paper_factory.research_statistics import (
+    ResearchStatisticsError,
+    adjust_p_values,
+    summarize_oos_robustness,
+)
+
+D = Decimal
+
+
+class MultipleTestingTests(unittest.TestCase):
+    def test_bonferroni_uses_declared_family_size(self):
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.04")},
+            method="bonferroni", family_size=5,
+        )
+        rows = {row.hypothesis_id: row for row in result.results}
+        self.assertEqual(rows["a"].adjusted_p_value, D("0.05"))
+        self.assertEqual(rows["b"].adjusted_p_value, D("0.20"))
+        self.assertEqual(result.unreported_count, 3)
+
+    def test_holm_step_down_adjustment(self):
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.02"), "c": D("0.20")},
+            method="holm",
+        )
+        rows = {row.hypothesis_id: row for row in result.results}
+        self.assertEqual(rows["a"].adjusted_p_value, D("0.03"))
+        self.assertEqual(rows["b"].adjusted_p_value, D("0.04"))
+        self.assertEqual(rows["c"].adjusted_p_value, D("0.20"))
+
+    def test_benjamini_hochberg_monotonic_adjusted_values(self):
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.04"), "c": D("0.20")},
+            method="benjamini-hochberg",
+        )
+        rows = {row.hypothesis_id: row for row in result.results}
+        self.assertEqual(rows["a"].adjusted_p_value, D("0.03"))
+        self.assertEqual(rows["b"].adjusted_p_value, D("0.06"))
+        self.assertEqual(rows["c"].adjusted_p_value, D("0.20"))
+
+    def test_bh_accounts_for_unreported_trials(self):
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.04")},
+            method="benjamini-hochberg", family_size=5,
+        )
+        rows = {row.hypothesis_id: row for row in result.results}
+        self.assertEqual(rows["a"].adjusted_p_value, D("0.05"))
+        self.assertEqual(rows["b"].adjusted_p_value, D("0.10"))
+        self.assertEqual(result.unreported_count, 3)
+
+    def test_input_order_does_not_change_results(self):
+        first = adjust_p_values(
+            [("a", D("0.01")), ("b", D("0.04")), ("c", D("0.2"))],
+            method="holm",
+        )
+        second = adjust_p_values(
+            [("c", D("0.2")), ("a", D("0.01")), ("b", D("0.04"))],
+            method="holm",
+        )
+        self.assertEqual(first.as_dict(), second.as_dict())
+
+    def test_invalid_or_incomplete_family_fails_closed(self):
+        with self.assertRaisesRegex(ResearchStatisticsError, "family_size"):
+            adjust_p_values({"a": D("0.1"), "b": D("0.2")},
+                            method="holm", family_size=1)
+        with self.assertRaisesRegex(ResearchStatisticsError, "exact finite Decimal"):
+            adjust_p_values({"a": 0.01}, method="holm")
+        with self.assertRaisesRegex(ResearchStatisticsError, "unique"):
+            adjust_p_values([("a", D("0.1")), ("a", D("0.2"))], method="holm")
+        with self.assertRaisesRegex(ResearchStatisticsError, "within"):
+            adjust_p_values({"a": D("1.1")}, method="holm")
+
+    def test_high_precision_values_above_alpha_never_round_down_to_rejection(self):
+        # With the default Decimal precision, multiplying this 29-digit p-value
+        # by two rounds 0.100000...0002 down to exactly 0.1.
+        p_value = D("0.050000000000000000000000000001")
+        for method in ("bonferroni", "holm", "benjamini-hochberg"):
+            with self.subTest(method=method):
+                result = adjust_p_values(
+                    {"candidate": p_value}, method=method, family_size=2,
+                    alpha=D("0.1"),
+                )
+                row = result.results[0]
+                self.assertGreater(row.adjusted_p_value, D("0.1"))
+                self.assertFalse(row.reject_null)
+
+    def test_exact_alpha_boundary_remains_rejected(self):
+        for method in ("bonferroni", "holm", "benjamini-hochberg"):
+            with self.subTest(method=method):
+                result = adjust_p_values(
+                    {"candidate": D("0.05")}, method=method, family_size=2,
+                    alpha=D("0.1"),
+                )
+                row = result.results[0]
+                self.assertEqual(row.adjusted_p_value, D("0.10"))
+                self.assertTrue(row.reject_null)
+
+    def test_unknown_or_unhashable_method_rejected(self):
+        for method in ("sidak", [], {}):
+            with self.subTest(method=method):
+                with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
+                    adjust_p_values({"a": D("0.1")}, method=method)
+
+    def test_subclassed_method_is_rejected_before_hashing(self):
+        class UnhashableMethod(str):
+            __hash__ = None
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "method must"):
+            adjust_p_values({"a": D("0.1")}, method=UnhashableMethod("holm"))
+
+    def test_subclassed_hypothesis_id_is_rejected_before_hashing(self):
+        class HostileId(str):
+            def __hash__(self):
+                raise AssertionError("subclassed ID reached duplicate tracking")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis IDs"):
+            adjust_p_values([(HostileId("candidate"), D("0.1"))], method="holm")
+
+    def test_decimal_subclass_is_rejected_at_exact_value_boundary(self):
+        class DecimalSubclass(Decimal):
+            pass
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "exact finite Decimal"):
+            adjust_p_values({"a": DecimalSubclass("0.1")}, method="holm")
+
+    def test_integer_subclass_is_rejected_for_family_size(self):
+        class IntegerSubclass(int):
+            pass
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "family_size"):
+            adjust_p_values(
+                {"a": D("0.1")}, method="holm", family_size=IntegerSubclass(2)
+            )
+
+    def test_oversized_family_size_does_not_retain_integer_conversion_context(self):
+        # Build the integer arithmetically so the test itself does not hit
+        # Python's decimal-string conversion limit.
+        family_size = 0
+        for _ in range(5_000):
+            family_size = family_size * 10 + 9
+
+        with self.assertRaisesRegex(
+            ResearchStatisticsError,
+            "family_size exceeds supported exact-arithmetic scale",
+        ) as caught:
+            adjust_p_values(
+                {"candidate": D("0.1")}, method="holm", family_size=family_size
+            )
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_mapping_items_override_cannot_bypass_observation_budget(self):
+        consumed = []
+
+        class HostileItemsMapping(Mapping):
+            def __iter__(self):
+                for index in count():
+                    consumed.append(index)
+                    yield f"h{index}"
+
+            def __getitem__(self, key):
+                return D("0.1")
+
+            def __len__(self):
+                return 0
+
+            def items(self):
+                raise AssertionError("overridable items() must not be called")
+
+        with patch("paper_factory.research_statistics.MAX_STATISTICAL_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchStatisticsError, "observation budget"):
+                adjust_p_values(HostileItemsMapping(), method="holm")
+        self.assertEqual(consumed, [0, 1, 2, 3])
+
+    def test_mapping_key_iterator_failures_do_not_retain_private_exception_context(self):
+        class BrokenKeysMapping(Mapping):
+            def __iter__(self):
+                raise RuntimeError("private mapping iterator detail")
+
+            def __getitem__(self, key):
+                return D("0.1")
+
+            def __len__(self):
+                return 1
+
+        with self.assertRaisesRegex(
+            ResearchStatisticsError, "p-value mapping keys must be iterable"
+        ) as caught:
+            adjust_p_values(BrokenKeysMapping(), method="holm")
+        self.assertNotIn("private mapping iterator detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_mapping_lookup_failures_do_not_retain_private_exception_context(self):
+        class BrokenLookupMapping(Mapping):
+            def __iter__(self):
+                yield "candidate"
+
+            def __getitem__(self, key):
+                raise RuntimeError("private mapping lookup detail")
+
+            def __len__(self):
+                return 1
+
+        with self.assertRaisesRegex(
+            ResearchStatisticsError, "p-value mapping lookup failed"
+        ) as caught:
+            adjust_p_values(BrokenLookupMapping(), method="holm")
+        self.assertNotIn("private mapping lookup detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_hypothesis_iterator_failures_are_normalized(self):
+        def broken():
+            yield ("candidate", D("0.1"))
+            raise RuntimeError("private iterator detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "p-value input iteration failed") as caught:
+            adjust_p_values(broken(), method="holm")
+        self.assertNotIn("private iterator detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_hypothesis_iterator_construction_failures_are_normalized(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private iterator-construction detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "p-value input must be iterable") as caught:
+            adjust_p_values(BrokenIterable(), method="holm")
+        self.assertNotIn("private iterator-construction detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_nested_pair_iterator_construction_failures_are_normalized(self):
+        class BrokenPair:
+            def __iter__(self):
+                raise RuntimeError("private pair-construction detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair") as caught:
+            adjust_p_values([BrokenPair()], method="holm")
+        self.assertNotIn("private pair-construction detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_nested_hypothesis_pair_iterator_failures_are_normalized(self):
+        def broken_pair():
+            yield "candidate"
+            yield D("0.1")
+            raise RuntimeError("private pair detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair") as caught:
+            adjust_p_values([broken_pair()], method="holm")
+        self.assertNotIn("private pair detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_unbounded_hypothesis_iterable_is_stopped_at_observation_budget(self):
+        consumed = []
+        def endless():
+            for index in count():
+                consumed.append(index)
+                yield (f"h{index}", D("0.1"))
+
+        with patch("paper_factory.research_statistics.MAX_STATISTICAL_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchStatisticsError, "observation budget"):
+                adjust_p_values(endless(), method="holm")
+        self.assertEqual(len(consumed), 4)
+
+    def test_unbounded_nested_pair_iterable_is_stopped_after_third_item(self):
+        consumed = []
+
+        def endless_pair():
+            yield "candidate"
+            yield D("0.1")
+            for index in count():
+                consumed.append(index)
+                yield D("0.1")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair"):
+            adjust_p_values([endless_pair()], method="holm")
+        self.assertEqual(consumed, [0])
+
+    def test_aggregate_decimal_budget_is_checked_before_fraction_expansion(self):
+        with patch("paper_factory.research_statistics.MAX_TOTAL_EXACT_DECIMAL_DIGITS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "aggregate decimal budget"):
+                adjust_p_values(
+                    [("a", D("0.0001")), ("b", D("0.01"))], method="holm"
+                )
+
+    def test_hypothesis_id_character_budget_is_checked_before_retention(self):
+        with patch("paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID character budget"):
+                adjust_p_values([("x" * 6, D("0.1"))], method="holm")
+
+    def test_individual_hypothesis_id_budget_is_enforced(self):
+        with patch("paper_factory.research_statistics.MAX_HYPOTHESIS_ID_LENGTH", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID exceeds supported length budget"):
+                adjust_p_values([("x" * 6, D("0.1"))], method="holm")
+
+    def test_hypothesis_id_character_budget_is_aggregate(self):
+        consumed = []
+        def identifiers():
+            for value in ("ab", "cd", "ef", "gh"):
+                consumed.append(value)
+                yield (value, D("0.1"))
+
+        with patch("paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "hypothesis ID character budget"):
+                adjust_p_values(identifiers(), method="holm")
+        self.assertEqual(consumed, ["ab", "cd", "ef"])
+
+    def test_extreme_decimal_scale_is_rejected_before_fraction_expansion(self):
+        with self.assertRaisesRegex(ResearchStatisticsError, "supported exact-decimal scale"):
+            adjust_p_values({"a": D("1E-100001")}, method="holm")
+        with self.assertRaisesRegex(ResearchStatisticsError, "supported exact-decimal scale"):
+            adjust_p_values(
+                {"a": D("0.1")}, method="holm", alpha=D("1E-100001")
+            )
+
+
+    def test_malformed_hypothesis_pairs_fail_with_domain_error(self):
+        malformed_pairs = (
+            (),
+            ("candidate",),
+            7,
+            ("candidate", D("0.1"), "unexpected"),
+        )
+        for pair in malformed_pairs:
+            with self.subTest(pair=pair):
+                with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair"):
+                    adjust_p_values([pair], method="holm")
+
+
+class OOSRobustnessTests(unittest.TestCase):
+    def test_fold_consistency_and_leave_one_out_sensitivity(self):
+        result = summarize_oos_robustness([D("0.10"), D("-0.05"), D("0.20")])
+        self.assertEqual(result.fold_count, 3)
+        self.assertEqual(result.positive_fold_count, 2)
+        # Repeating divisions retain the established 50-significant-digit
+        # HALF_EVEN contract; terminating divisions may use expanded precision.
+        self.assertEqual(
+            result.positive_fold_fraction,
+            D("0." + "6" * 49 + "7"),
+        )
+        self.assertEqual(result.median_fold_return, D("0.10"))
+        self.assertEqual(result.worst_fold_return, D("-0.05"))
+        self.assertEqual(result.best_fold_return, D("0.20"))
+        self.assertEqual(result.compounded_return, D("0.25400"))
+        self.assertEqual(result.leave_one_fold_out_min_compounded_return, D("0.045"))
+        self.assertEqual(result.leave_one_fold_out_max_compounded_return, D("0.32"))
+
+    def test_all_diagnostics_are_independent_of_process_decimal_context(self):
+        returns = [
+            D("0.12345678901234567890123456789"),
+            D("-0.00000000000000000000000000001"),
+        ]
+        expected = summarize_oos_robustness(returns)
+        with localcontext() as context:
+            context.prec = 3
+            context.rounding = ROUND_DOWN
+            actual = summarize_oos_robustness(returns)
+
+        self.assertEqual(actual, expected)
+        self.assertEqual(
+            actual.mean_fold_return,
+            D("0.06172839450617283945061728394"),
+        )
+        self.assertEqual(
+            actual.median_fold_return,
+            D("0.06172839450617283945061728394"),
+        )
+        self.assertEqual(actual.positive_fold_fraction, D("0.5"))
+        self.assertEqual(
+            actual.compounded_return,
+            D("0.1234567890123456789012345678787654321098765432109876543211"),
+        )
+
+    def test_extreme_fold_exponent_spread_preserves_small_terms(self):
+        returns = [D("1E+100"), D("1E-100")]
+        with localcontext() as context:
+            context.prec = 300
+            expected_mean = sum(returns, D(0)) / D(2)
+            expected_compounded = (D(1) + returns[0]) * (D(1) + returns[1]) - D(1)
+
+        with localcontext() as context:
+            context.prec = 3
+            context.rounding = ROUND_DOWN
+            actual = summarize_oos_robustness(returns)
+
+        self.assertEqual(actual.mean_fold_return, expected_mean)
+        self.assertEqual(actual.compounded_return, expected_compounded)
+        self.assertEqual(actual.leave_one_fold_out_min_compounded_return, D("1E-100"))
+        self.assertEqual(actual.leave_one_fold_out_max_compounded_return, D("1E+100"))
+
+    def test_many_carrying_return_factors_preserve_exact_compounding(self):
+        fold_count = 900
+        fold_return = D("9.999999999")
+        factor = D("10.999999999")
+        with localcontext() as context:
+            context.prec = 12000
+            expected_compounded = factor ** fold_count - D(1)
+            expected_leave_one_out = factor ** (fold_count - 1) - D(1)
+
+        with localcontext() as context:
+            context.prec = 3
+            context.rounding = ROUND_DOWN
+            result = summarize_oos_robustness([fold_return] * fold_count)
+
+        self.assertEqual(result.mean_fold_return, fold_return)
+        self.assertEqual(result.compounded_return, expected_compounded)
+        self.assertEqual(result.leave_one_fold_out_min_compounded_return, expected_leave_one_out)
+        self.assertEqual(result.leave_one_fold_out_max_compounded_return, expected_leave_one_out)
+
+    def test_single_fold_has_no_leave_one_out_diagnostic(self):
+        result = summarize_oos_robustness([D("0.05")])
+        self.assertIsNone(result.leave_one_fold_out_min_compounded_return)
+        self.assertIsNone(result.leave_one_fold_out_max_compounded_return)
+
+    def test_invalid_fold_returns_fail_closed(self):
+        with self.assertRaisesRegex(ResearchStatisticsError, "at least one"):
+            summarize_oos_robustness([])
+        with self.assertRaisesRegex(ResearchStatisticsError, "exact finite Decimal"):
+            summarize_oos_robustness([0.05])
+        with self.assertRaisesRegex(ResearchStatisticsError, "below -100%"):
+            summarize_oos_robustness([D("-1.01")])
+
+    def test_fold_iterator_construction_failures_are_normalized(self):
+        class BrokenIterable:
+            def __iter__(self):
+                raise RuntimeError("private fold-construction detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "OOS fold input must be iterable") as caught:
+            summarize_oos_robustness(BrokenIterable())
+        self.assertNotIn("private fold-construction detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_fold_iterator_failures_are_normalized(self):
+        def broken():
+            yield D("0.1")
+            raise RuntimeError("private fold detail")
+
+        with self.assertRaisesRegex(ResearchStatisticsError, "OOS fold input iteration failed") as caught:
+            summarize_oos_robustness(broken())
+        self.assertNotIn("private fold detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_unbounded_fold_iterable_is_stopped_at_observation_budget(self):
+        consumed = []
+        def endless():
+            for index in count():
+                consumed.append(index)
+                yield D("0")
+
+        with patch("paper_factory.research_statistics.MAX_STATISTICAL_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchStatisticsError, "observation budget"):
+                summarize_oos_robustness(endless())
+        self.assertEqual(len(consumed), 4)
+
+    def test_aggregate_fold_decimal_budget_is_enforced_during_collection(self):
+        with patch("paper_factory.research_statistics.MAX_TOTAL_EXACT_DECIMAL_DIGITS", 5):
+            with self.assertRaisesRegex(ResearchStatisticsError, "aggregate decimal budget"):
+                summarize_oos_robustness([D("0.0001"), D("0.01")])
+
+    def test_extreme_fold_scale_is_rejected_before_context_allocation(self):
+        with self.assertRaisesRegex(ResearchStatisticsError, "supported exact-decimal scale"):
+            summarize_oos_robustness([D("1E+100001")])
+
+    def test_derived_oos_precision_budget_is_bounded(self):
+        with self.assertRaisesRegex(ResearchStatisticsError, "supported precision budget"):
+            summarize_oos_robustness([D("9.999999999")] * 10_000)
+
+    def test_compounded_oos_returns_preserve_full_decimal_precision(self):
+        fold_return = D("0.12345678901234567890123456789")
+        result = summarize_oos_robustness([fold_return] * 3)
+        self.assertEqual(
+            result.compounded_return,
+            D("0.417976779669107204727736474398198238088763192829474466582507693797722198701224860897069"),
+        )
+        self.assertEqual(
+            result.leave_one_fold_out_min_compounded_return,
+            D("0.2621551567779301945529644873425361987875019051998750190521"),
+        )
+
+    def test_zero_and_full_loss_folds_keep_exact_compounding(self):
+        result = summarize_oos_robustness([D("0"), D("-1"), D("0.25")])
+        self.assertEqual(result.compounded_return, D("-1"))
+        self.assertEqual(result.leave_one_fold_out_min_compounded_return, D("-1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

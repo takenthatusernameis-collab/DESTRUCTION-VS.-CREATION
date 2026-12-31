@@ -1,0 +1,790 @@
+"""Regression tests for conflict-safe project-registry persistence."""
+
+import copy
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sqlite3
+from contextlib import closing
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+from paper_factory.project_registry_store import (
+    OperationIdentityConflictError,
+    ProjectRegistryStore,
+    RegistryConflictError,
+    RegistryNotInitializedError,
+    RegistryStoreError,
+    RegistryWriteResult,
+    SnapshotRecoveryError,
+    canonical_registry_bytes,
+    registry_version,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SEED = json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8"))
+
+
+def _utc(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def _format_utc(value):
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+PROJECT_TIME = max(
+    [_utc(SEED["generated_at_utc"])]
+    + [
+        _utc(project[field])
+        for project in SEED["projects"]
+        for field in ("created_at_utc", "updated_at_utc", "last_progress_at_utc")
+    ]
+)
+# Keep one minute of headroom so the store can reject a backwards generation
+# timestamp independently of the per-project timestamp monotonicity checks.
+SEED["generated_at_utc"] = _format_utc(PROJECT_TIME + timedelta(minutes=1))
+BASE_TIME = _utc(SEED["generated_at_utc"])
+CANDIDATE_TIME = _format_utc(BASE_TIME + timedelta(minutes=1))
+LATER_TIME = _format_utc(BASE_TIME + timedelta(minutes=2))
+STALE_TIME = _format_utc(PROJECT_TIME - timedelta(seconds=1))
+
+
+class ProjectRegistryStoreTests(unittest.TestCase):
+    def test_connect_closes_native_handle_when_pragma_setup_fails(self):
+        class FailingConnection:
+            def __init__(self):
+                self.row_factory = None
+                self.closed = False
+                self.statements = []
+
+            def execute(self, statement):
+                self.statements.append(statement)
+                if statement == "PRAGMA foreign_keys = ON":
+                    raise sqlite3.OperationalError("simulated connection setup failure")
+                return self
+
+            def close(self):
+                self.closed = True
+
+        connection = FailingConnection()
+        with patch(
+            "paper_factory.project_registry_store.sqlite3.connect",
+            return_value=connection,
+        ):
+            with self.assertRaisesRegex(
+                sqlite3.OperationalError, "simulated connection setup failure"
+            ):
+                self.store._connect()
+
+        self.assertTrue(connection.closed)
+        self.assertEqual(
+            connection.statements,
+            [
+                "PRAGMA busy_timeout = %d" % self.store._busy_timeout_milliseconds,
+                "PRAGMA foreign_keys = ON",
+            ],
+        )
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name)
+        self.database = root / "state" / "registry.sqlite3"
+        self.snapshot = root / "PROJECT_REGISTRY.json"
+        self.store = ProjectRegistryStore(self.database, self.snapshot)
+        self.initial = self.store.load(SEED)
+        self.candidate = copy.deepcopy(self.initial.registry)
+        self.candidate["generated_at_utc"] = CANDIDATE_TIME
+        self.candidate["projects"][0]["updated_at_utc"] = CANDIDATE_TIME
+        self.candidate["projects"][0]["last_progress_at_utc"] = CANDIDATE_TIME
+        self.candidate["projects"][0]["next_action"] = "Verify durable CAS persistence."
+
+    def test_database_and_snapshot_reject_identical_path_before_initialization(self):
+        root = self.database.parent / "aliased-path"
+        shared = root / "registry.sqlite3"
+        with self.assertRaisesRegex(ValueError, "must refer to different files"):
+            ProjectRegistryStore(shared, shared)
+        self.assertFalse(root.exists())
+
+    def test_database_and_snapshot_reject_symlink_alias_without_overwriting_database(self):
+        root = self.database.parent / "symlink-alias"
+        root.mkdir()
+        database = root / "registry.sqlite3"
+        sentinel = b"existing database bytes must remain untouched"
+        database.write_bytes(sentinel)
+        snapshot_alias = root / "snapshot.json"
+        snapshot_alias.symlink_to(database)
+        with self.assertRaisesRegex(ValueError, "must refer to different files"):
+            ProjectRegistryStore(database, snapshot_alias)
+        self.assertEqual(database.read_bytes(), sentinel)
+        self.assertTrue(snapshot_alias.is_symlink())
+
+    def test_database_and_snapshot_reject_hardlink_alias_without_overwriting_database(self):
+        root = self.database.parent / "hardlink-alias"
+        root.mkdir()
+        database = root / "registry.sqlite3"
+        sentinel = b"existing database bytes must remain untouched"
+        database.write_bytes(sentinel)
+        snapshot_alias = root / "snapshot.json"
+        try:
+            os.link(database, snapshot_alias)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"hard links are unavailable on this filesystem: {exc}")
+        with self.assertRaisesRegex(ValueError, "must refer to different files"):
+            ProjectRegistryStore(database, snapshot_alias)
+        self.assertEqual(database.read_bytes(), sentinel)
+        self.assertTrue(os.path.samefile(database, snapshot_alias))
+
+    def test_timeout_seconds_rejects_invalid_values_before_creating_paths(self):
+        invalid_values = (
+            ("boolean-true", True),
+            ("boolean-false", False),
+            ("zero", 0),
+            ("negative", -1),
+            ("nan", float("nan")),
+            ("positive-infinity", float("inf")),
+            ("negative-infinity", float("-inf")),
+            ("string", "30"),
+            ("none", None),
+            ("sub-millisecond", 0.0009),
+            ("above-sqlite-range", 2_147_484.0),
+            ("unrepresentable-integer", 10 ** 1000),
+        )
+        for label, timeout_seconds in invalid_values:
+            with self.subTest(label=label):
+                root = self.database.parent / f"invalid-timeout-{label}"
+                with self.assertRaisesRegex(ValueError, "timeout_seconds"):
+                    ProjectRegistryStore(
+                        root / "state" / "registry.sqlite3",
+                        root / "PROJECT_REGISTRY.json",
+                        timeout_seconds=timeout_seconds,
+                    )
+                self.assertFalse(root.exists())
+
+    def test_timeout_seconds_normalizes_sqlite_and_connection_timeouts(self):
+        root = self.database.parent / "normalized-timeout"
+        store = ProjectRegistryStore(
+            root / "state" / "registry.sqlite3",
+            root / "PROJECT_REGISTRY.json",
+            timeout_seconds=0.0014,
+        )
+        self.assertEqual(store._busy_timeout_milliseconds, 1)
+        self.assertEqual(store.timeout_seconds, 0.001)
+
+    def test_unsupported_registry_state_schema_version_fails_closed(self):
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                "UPDATE registry_state SET schema_version = ? WHERE singleton = 1",
+                (ProjectRegistryStore.SCHEMA_VERSION + 1,),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaises(RegistryStoreError):
+            self.store.load()
+
+    def test_unsupported_database_schema_version_is_rejected_before_schema_mutation(self):
+        database = self.database.parent / "unsupported-schema.sqlite3"
+        snapshot = self.snapshot.parent / "unsupported-schema.json"
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute("CREATE TABLE sentinel (value TEXT NOT NULL)")
+            connection.execute("PRAGMA user_version = 999")
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "unsupported store schema version: 999"
+        ):
+            ProjectRegistryStore(database, snapshot)
+
+        connection = sqlite3.connect(database)
+        try:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            self.assertEqual(tables, {"sentinel"})
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 999)
+            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+        finally:
+            connection.close()
+        self.assertFalse(snapshot.exists())
+
+    def test_unversioned_incompatible_registry_table_is_rejected_without_mutation(self):
+        database = self.database.parent / "unversioned-incompatible.sqlite3"
+        snapshot = self.snapshot.parent / "unversioned-incompatible.json"
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute("CREATE TABLE registry_state (wrong_column TEXT NOT NULL)")
+            connection.execute("CREATE TABLE sentinel (value TEXT NOT NULL)")
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(RegistryStoreError, "schema mismatch"):
+            ProjectRegistryStore(database, snapshot)
+
+        connection = sqlite3.connect(database)
+        try:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"registry_state", "sentinel"})
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 0)
+            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+        finally:
+            connection.close()
+        self.assertFalse(snapshot.exists())
+
+    def test_versioned_incomplete_registry_schema_is_rejected_without_mutation(self):
+        database = self.database.parent / "versioned-incomplete.sqlite3"
+        snapshot = self.snapshot.parent / "versioned-incomplete.json"
+        initialized = ProjectRegistryStore(database, snapshot)
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute("DROP TABLE registry_operations")
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(RegistryStoreError, "schema is incomplete"):
+            ProjectRegistryStore(database, snapshot)
+
+        connection = sqlite3.connect(database)
+        try:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"registry_state"})
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], initialized.SCHEMA_VERSION)
+            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+        finally:
+            connection.close()
+        self.assertFalse(snapshot.exists())
+
+    def test_unversioned_valid_partial_initialization_is_recovered_transactionally(self):
+        database = self.database.parent / "partial-initialization.sqlite3"
+        snapshot = self.snapshot.parent / "partial-initialization.json"
+        initialized = ProjectRegistryStore(database, snapshot)
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute("DROP TABLE registry_operations")
+            connection.execute("PRAGMA user_version = 0")
+            connection.commit()
+        finally:
+            connection.close()
+
+        recovered = ProjectRegistryStore(database, snapshot)
+        loaded = recovered.load(SEED)
+        self.assertEqual(loaded.registry, SEED)
+        connection = sqlite3.connect(database)
+        try:
+            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], initialized.SCHEMA_VERSION)
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"registry_state", "registry_operations"})
+        finally:
+            connection.close()
+
+    def test_seed_initializes_once_and_snapshot_is_written(self):
+        loaded = self.store.load(SEED)
+        self.assertEqual(loaded.version, self.initial.version)
+        self.assertEqual(json.loads(self.snapshot.read_text()), SEED)
+
+    def test_seed_commit_survives_snapshot_refresh_failure(self):
+        fresh_database = self.database.parent / "fresh" / "registry.sqlite3"
+        fresh_snapshot = self.snapshot.parent / "fresh" / "PROJECT_REGISTRY.json"
+        store = ProjectRegistryStore(fresh_database, fresh_snapshot)
+        original_snapshot = store._atomic_snapshot
+
+        def fail_snapshot(_payload):
+            raise OSError("simulated snapshot failure after seed commit")
+
+        store._atomic_snapshot = fail_snapshot
+        with self.assertRaises(SnapshotRecoveryError):
+            store.load(SEED)
+        store._atomic_snapshot = original_snapshot
+
+        # The seed is committed before snapshot I/O. A retry without a seed
+        # must recover the committed state and repair the missing snapshot.
+        recovered = store.load()
+        self.assertEqual(recovered.registry, SEED)
+        self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
+
+    def test_snapshot_refresh_preserves_registry_integrity_errors(self):
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute(
+                "UPDATE registry_state SET schema_version = 999 WHERE singleton = 1"
+            )
+        with self.assertRaisesRegex(RegistryStoreError, "unsupported registry state schema version"):
+            self.store._refresh_current_snapshot()
+
+    def test_stale_expected_version_cannot_overwrite_newer_state(self):
+        result = self.store.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="stale-writer"
+        )
+        stale_candidate = copy.deepcopy(self.candidate)
+        stale_candidate["projects"][0]["next_action"] = "Overwrite newer state."
+        with self.assertRaises(RegistryConflictError):
+            self.store.apply(
+                stale_candidate, expected_version=self.initial.version, operation_id="late-writer"
+            )
+        self.assertEqual(self.store.load().version, result.version)
+
+    def test_same_operation_is_idempotent_after_restart(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="operation-1"
+        )
+        restarted = ProjectRegistryStore(self.database, self.snapshot)
+        replay = restarted.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="operation-1"
+        )
+        self.assertFalse(first.replayed)
+        self.assertTrue(replay.replayed)
+        self.assertEqual(first.version, replay.version)
+        self.assertEqual(first.registry, replay.registry)
+
+    def test_old_operation_replay_does_not_regress_newer_snapshot(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="operation-old"
+        )
+        later = copy.deepcopy(self.candidate)
+        later["generated_at_utc"] = LATER_TIME
+        later["projects"][0]["updated_at_utc"] = LATER_TIME
+        later["projects"][0]["last_progress_at_utc"] = LATER_TIME
+        later["projects"][0]["next_action"] = "Later committed state."
+        second = self.store.apply(
+            later, expected_version=first.version, operation_id="operation-new"
+        )
+        replay = self.store.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="operation-old"
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.version, first.version)
+        self.assertEqual(self.store.load().version, second.version)
+        self.assertEqual(json.loads(self.snapshot.read_text()), later)
+
+    def test_reused_operation_id_with_different_payload_fails_closed(self):
+        self.store.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="operation-2"
+        )
+        different = copy.deepcopy(self.candidate)
+        different["projects"][0]["next_action"] = "Different payload."
+        with self.assertRaises(OperationIdentityConflictError):
+            self.store.apply(
+                different, expected_version=self.initial.version, operation_id="operation-2"
+            )
+
+    def test_snapshot_is_recovered_after_commit_before_acknowledgement(self):
+        self.store.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="operation-3"
+        )
+        self.snapshot.unlink()
+        restarted = ProjectRegistryStore(self.database, self.snapshot)
+        replay = restarted.apply(
+            self.candidate, expected_version=self.initial.version, operation_id="operation-3"
+        )
+        self.assertTrue(replay.replayed)
+        self.assertTrue(self.snapshot.exists())
+        self.assertEqual(json.loads(self.snapshot.read_text()), self.candidate)
+
+    def test_snapshot_failure_after_commit_is_recovered_by_same_operation_id(self):
+        original_snapshot = self.store._atomic_snapshot
+
+        def fail_snapshot(_payload):
+            raise OSError("simulated snapshot failure after database commit")
+
+        self.store._atomic_snapshot = fail_snapshot
+        with self.assertRaises(SnapshotRecoveryError):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="commit-before-acknowledgement",
+            )
+        self.store._atomic_snapshot = original_snapshot
+
+        restarted = ProjectRegistryStore(self.database, self.snapshot)
+        replay = restarted.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="commit-before-acknowledgement",
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.registry, self.candidate)
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate)
+
+    def test_post_commit_reconnect_failure_is_reported_as_recoverable(self):
+        original_connect = self.store._connect
+        calls = 0
+
+        def fail_snapshot_connection():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise sqlite3.OperationalError("simulated post-commit reconnect failure")
+            return original_connect()
+
+        self.store._connect = fail_snapshot_connection
+        with self.assertRaises(SnapshotRecoveryError):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="post-commit-reconnect-failure",
+            )
+        self.store._connect = original_connect
+
+        replay = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="post-commit-reconnect-failure",
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.registry, self.candidate)
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate)
+
+    def test_post_commit_writer_lock_failure_is_reported_as_recoverable(self):
+        original_connect = self.store._connect
+        calls = 0
+
+        class FailingBeginConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def execute(self, statement, *args):
+                if statement == "BEGIN IMMEDIATE":
+                    raise sqlite3.OperationalError("simulated snapshot writer-lock failure")
+                return self.connection.execute(statement, *args)
+
+            def rollback(self):
+                return self.connection.rollback()
+
+            def close(self):
+                return self.connection.close()
+
+        def fail_snapshot_lock():
+            nonlocal calls
+            calls += 1
+            connection = original_connect()
+            return FailingBeginConnection(connection) if calls == 2 else connection
+
+        self.store._connect = fail_snapshot_lock
+        with self.assertRaises(SnapshotRecoveryError):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version,
+                operation_id="post-commit-writer-lock-failure",
+            )
+        self.store._connect = original_connect
+
+        replay = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="post-commit-writer-lock-failure",
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.registry, self.candidate)
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate)
+
+    def test_invalid_candidate_does_not_partially_write(self):
+        invalid = copy.deepcopy(self.candidate)
+        invalid["projects"][0]["dependencies"] = ["missing-project"]
+        with self.assertRaises(RegistryStoreError):
+            self.store.apply(
+                invalid, expected_version=self.initial.version, operation_id="operation-4"
+            )
+        self.assertEqual(self.store.load().version, self.initial.version)
+
+    def test_interrupted_transaction_rolls_back_registry_and_operation_receipt(self):
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute(
+                "CREATE TRIGGER reject_operation BEFORE INSERT ON registry_operations "
+                "BEGIN SELECT RAISE(ABORT, 'simulated interruption'); END"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.apply(
+                self.candidate, expected_version=self.initial.version, operation_id="interrupted"
+            )
+        current = self.store.load()
+        self.assertEqual(current.version, self.initial.version)
+        self.assertEqual(json.loads(self.snapshot.read_text()), self.initial.registry)
+
+    def test_existing_project_identity_cannot_be_removed_or_recreated(self):
+        removed = copy.deepcopy(self.candidate)
+        removed["projects"].pop()
+        with self.assertRaises(RegistryStoreError):
+            self.store.apply(
+                removed, expected_version=self.initial.version, operation_id="operation-5"
+            )
+
+    def test_concurrent_writers_have_one_winner_and_one_stale_rejection(self):
+        barrier = threading.Barrier(2)
+        outcomes = []
+        lock = threading.Lock()
+
+        def writer(operation_id, action):
+            store = ProjectRegistryStore(self.database, self.snapshot)
+            barrier.wait()
+            try:
+                result = store.apply(
+                    action, expected_version=self.initial.version, operation_id=operation_id
+                )
+                outcome = ("success", result.version)
+            except RegistryConflictError:
+                outcome = ("conflict", None)
+            with lock:
+                outcomes.append(outcome)
+
+        left = copy.deepcopy(self.candidate)
+        right = copy.deepcopy(self.candidate)
+        left["projects"][0]["next_action"] = "Concurrent writer A."
+        right["projects"][0]["next_action"] = "Concurrent writer B."
+        threads = [
+            threading.Thread(target=writer, args=("concurrent-A", left)),
+            threading.Thread(target=writer, args=("concurrent-B", right)),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=10)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(sorted(item[0] for item in outcomes), ["conflict", "success"])
+        self.assertEqual(len({item[1] for item in outcomes if item[0] == "success"}), 1)
+
+    def test_registry_generation_timestamp_cannot_move_backwards(self):
+        stale = copy.deepcopy(self.initial.registry)
+        stale["generated_at_utc"] = _format_utc(PROJECT_TIME)
+        with self.assertRaises(RegistryStoreError):
+            self.store.apply(
+                stale, expected_version=self.initial.version,
+                operation_id="stale-registry-generation",
+            )
+        self.assertEqual(self.store.load().version, self.initial.version)
+        self.assertEqual(
+            json.loads(self.snapshot.read_text(encoding="utf-8")),
+            self.initial.registry,
+        )
+
+    def test_project_progress_timestamps_cannot_move_backwards(self):
+        stale = copy.deepcopy(self.candidate)
+        stale["generated_at_utc"] = CANDIDATE_TIME
+        stale["projects"][0]["updated_at_utc"] = STALE_TIME
+        stale["projects"][0]["last_progress_at_utc"] = STALE_TIME
+        with self.assertRaises(RegistryStoreError):
+            self.store.apply(
+                stale, expected_version=self.initial.version, operation_id="stale-timestamp"
+            )
+        self.assertEqual(self.store.load().version, self.initial.version)
+
+    def test_concurrent_commits_cannot_regress_the_json_snapshot(self):
+        writer_a = self.store
+        writer_b = ProjectRegistryStore(self.database, self.snapshot)
+        first_candidate = copy.deepcopy(self.candidate)
+        second_candidate = copy.deepcopy(first_candidate)
+        second_candidate["generated_at_utc"] = LATER_TIME
+        second_candidate["projects"][0]["updated_at_utc"] = LATER_TIME
+        second_candidate["projects"][0]["last_progress_at_utc"] = LATER_TIME
+        second_candidate["projects"][0]["next_action"] = "Second serialized registry write."
+        first_payload = canonical_registry_bytes(first_candidate)
+        entered_snapshot = threading.Event()
+        release_snapshot = threading.Event()
+        second_started = threading.Event()
+        original_snapshot = writer_a._atomic_snapshot
+
+        def delayed_snapshot(payload):
+            if payload == first_payload:
+                entered_snapshot.set()
+                if not release_snapshot.wait(timeout=5):
+                    raise TimeoutError("test did not release first snapshot writer")
+            original_snapshot(payload)
+
+        writer_a._atomic_snapshot = delayed_snapshot
+        errors = []
+
+        def first_write():
+            try:
+                writer_a.apply(
+                    first_candidate, expected_version=self.initial.version,
+                    operation_id="snapshot-writer-a",
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        def second_write():
+            second_started.set()
+            try:
+                writer_b.apply(
+                    second_candidate, expected_version=registry_version(first_candidate),
+                    operation_id="snapshot-writer-b",
+                )
+            except Exception as exc:
+                errors.append(exc)
+
+        thread_a = threading.Thread(target=first_write)
+        thread_a.start()
+        self.assertTrue(entered_snapshot.wait(timeout=5))
+        thread_b = threading.Thread(target=second_write)
+        thread_b.start()
+        self.assertTrue(second_started.wait(timeout=5))
+        time.sleep(0.05)
+        release_snapshot.set()
+        thread_a.join(timeout=10)
+        thread_b.join(timeout=10)
+        self.assertFalse(thread_a.is_alive())
+        self.assertFalse(thread_b.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), second_candidate)
+        self.assertEqual(writer_b.load().registry, second_candidate)
+
+    def test_write_result_registry_is_detached_from_input_and_each_read(self):
+        supplied = copy.deepcopy(self.initial.registry)
+        result = RegistryWriteResult(supplied, self.initial.version, False)
+
+        supplied["projects"].clear()
+        first_view = result.registry
+        first_view["projects"][0]["title"] = "mutated caller view"
+        first_view["projects"][0]["dependencies"].append("forged-dependency")
+
+        self.assertEqual(result.registry, self.initial.registry)
+        self.assertEqual(self.store.load().registry, self.initial.registry)
+        self.assertEqual(result.version, registry_version(result.registry))
+
+    def test_version_is_a_deterministic_sha256_of_validated_registry(self):
+        self.assertEqual(registry_version(self.initial.registry), self.initial.version)
+
+
+    def test_seeded_load_returns_latest_state_after_concurrent_writer(self):
+        fresh_database = self.database.parent / "seed-race" / "registry.sqlite3"
+        fresh_snapshot = self.snapshot.parent / "seed-race" / "PROJECT_REGISTRY.json"
+        loader = ProjectRegistryStore(fresh_database, fresh_snapshot)
+        writer = ProjectRegistryStore(fresh_database, fresh_snapshot)
+        seed = copy.deepcopy(SEED)
+        seed_version = registry_version(seed)
+        candidate = copy.deepcopy(seed)
+        candidate["generated_at_utc"] = CANDIDATE_TIME
+        candidate["projects"][0]["updated_at_utc"] = CANDIDATE_TIME
+        candidate["projects"][0]["last_progress_at_utc"] = CANDIDATE_TIME
+        candidate["projects"][0]["next_action"] = "Concurrent writer committed after initial seed."
+
+        refresh_entered = threading.Event()
+        allow_refresh = threading.Event()
+        original_refresh = loader._refresh_current_snapshot
+
+        def delayed_refresh():
+            refresh_entered.set()
+            if not allow_refresh.wait(timeout=10):
+                raise TimeoutError("test did not release initial-load snapshot refresh")
+            return original_refresh()
+
+        loader._refresh_current_snapshot = delayed_refresh
+        loaded = []
+        errors = []
+
+        def initialize():
+            try:
+                loaded.append(loader.load(seed))
+            except Exception as exc:
+                errors.append(exc)
+
+        thread = threading.Thread(target=initialize)
+        thread.start()
+        self.assertTrue(refresh_entered.wait(timeout=5))
+        applied = writer.apply(
+            candidate, expected_version=seed_version,
+            operation_id="concurrent-first-load-writer",
+        )
+        allow_refresh.set()
+        thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(errors, [])
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0].version, applied.version)
+        self.assertEqual(loaded[0].registry, candidate)
+        self.assertEqual(
+            json.loads(fresh_snapshot.read_text(encoding="utf-8")), candidate
+        )
+
+
+    def test_new_projects_must_start_in_proposed_state(self):
+        for status in ("READY", "ACTIVE", "BLOCKED", "VALIDATING", "COMPLETED", "ARCHIVED"):
+            with self.subTest(status=status):
+                candidate = copy.deepcopy(self.initial.registry)
+                candidate["generated_at_utc"] = CANDIDATE_TIME
+                project = copy.deepcopy(candidate["projects"][0])
+                project_id = _utc(CANDIDATE_TIME).strftime("%Y%m%d-%H%M%S") + "-003"
+                project.update({
+                    "project_id": project_id,
+                    "title": "New proposed workstream",
+                    "objective": "Validate lifecycle admission before scheduling work.",
+                    "created_at_utc": CANDIDATE_TIME,
+                    "updated_at_utc": CANDIDATE_TIME,
+                    "status": status,
+                    "priority": "P2",
+                    "parent_project_id": None,
+                    "dependencies": [],
+                    "next_action": "Review the proposal and its acceptance criteria.",
+                    "last_progress_at_utc": CANDIDATE_TIME,
+                    "last_execution_id": "proposal-creation",
+                    "owner_role": "research-maintainer",
+                    "branch": None,
+                    "archive_reason": "Invalid direct terminal admission." if status == "ARCHIVED" else None,
+                    "blocker": "Admission must not bypass proposal review." if status == "BLOCKED" else None,
+                    "independent_work": "Review the proposal lifecycle." if status == "BLOCKED" else None,
+                })
+                candidate["projects"].append(project)
+                with self.assertRaisesRegex(RegistryStoreError, "must start in PROPOSED"):
+                    self.store.apply(
+                        candidate, expected_version=self.initial.version,
+                        operation_id="new-project-" + status.lower(),
+                    )
+                self.assertEqual(self.store.load().version, self.initial.version)
+
+    def test_new_project_can_be_admitted_as_proposed(self):
+        candidate = copy.deepcopy(self.initial.registry)
+        candidate["generated_at_utc"] = CANDIDATE_TIME
+        project = copy.deepcopy(candidate["projects"][0])
+        project_id = _utc(CANDIDATE_TIME).strftime("%Y%m%d-%H%M%S") + "-003"
+        project.update({
+            "project_id": project_id,
+            "title": "New proposed workstream",
+            "objective": "Validate lifecycle admission before scheduling work.",
+            "created_at_utc": CANDIDATE_TIME,
+            "updated_at_utc": CANDIDATE_TIME,
+            "status": "PROPOSED",
+            "priority": "P2",
+            "parent_project_id": None,
+            "dependencies": [],
+            "next_action": "Review the proposal and its acceptance criteria.",
+            "last_progress_at_utc": CANDIDATE_TIME,
+            "last_execution_id": "proposal-creation",
+            "owner_role": "research-maintainer",
+            "branch": None,
+            "archive_reason": None,
+            "blocker": None,
+            "independent_work": None,
+        })
+        candidate["projects"].append(project)
+        result = self.store.apply(
+            candidate, expected_version=self.initial.version,
+            operation_id="new-project-proposed",
+        )
+        self.assertEqual(result.registry["projects"][-1]["status"], "PROPOSED")
+
+
+if __name__ == "__main__":
+    unittest.main()

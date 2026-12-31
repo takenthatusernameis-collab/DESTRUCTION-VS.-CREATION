@@ -1,0 +1,347 @@
+"""Leakage-resistant contracts for historical research and OOS promotion.
+
+This module deliberately does not fetch or fabricate market observations. It
+validates caller-supplied, provenance-bearing observations and enforces a
+chronological holdout boundary before a candidate can be considered for
+forward paper testing.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Iterable, Sequence
+
+
+class ResearchValidationError(ValueError):
+    """Raised when a research dataset or experiment violates its contract."""
+
+
+MAX_RESEARCH_OBSERVATIONS = 100_000
+
+
+def _bounded_observation_snapshot(
+    observations: Iterable[HistoricalObservation], name: str
+) -> tuple[HistoricalObservation, ...]:
+    """Consume at most the configured observation budget plus one sentinel row."""
+    try:
+        iterator = iter(observations)
+    except Exception:
+        raise ResearchValidationError(f"{name} must be iterable") from None
+    rows: list[HistoricalObservation] = []
+    while len(rows) <= MAX_RESEARCH_OBSERVATIONS:
+        try:
+            rows.append(next(iterator))
+        except StopIteration:
+            return tuple(rows)
+        except Exception:
+            raise ResearchValidationError(f"{name} iteration failed") from None
+    raise ResearchValidationError(
+        f"{name} exceeds supported observation budget ({MAX_RESEARCH_OBSERVATIONS})"
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalObservation:
+    market_id: str
+    token_id: str
+    observed_at: datetime
+    available_at: datetime
+    price: Decimal
+    source: str
+    source_hash: str
+    resolved: bool = False
+
+    def __post_init__(self) -> None:
+        for field_name, value in (
+            ("market_id", self.market_id), ("token_id", self.token_id),
+            ("source", self.source), ("source_hash", self.source_hash),
+        ):
+            if not isinstance(value, str) or not value.strip():
+                raise ResearchValidationError(f"{field_name} must be a non-empty string")
+        for field_name, value in (("observed_at", self.observed_at), ("available_at", self.available_at)):
+            if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
+                raise ResearchValidationError(f"{field_name} must be a timezone-aware datetime")
+        if self.available_at < self.observed_at:
+            raise ResearchValidationError("observation availability precedes observation")
+        if type(self.resolved) is not bool:
+            raise ResearchValidationError("resolved must be a boolean")
+        if type(self.price) is not Decimal or not self.price.is_finite():
+            raise ResearchValidationError("outcome-token price must be an exact finite Decimal")
+        if not Decimal("0") <= self.price <= Decimal("1"):
+            raise ResearchValidationError("outcome-token price must be finite and within [0, 1]")
+
+
+@dataclass(frozen=True, slots=True)
+class ExperimentManifest:
+    experiment_id: str
+    hypothesis: str
+    strategy_version: str
+    dataset_id: str
+    decision_cutoff: datetime
+    oos_start: datetime
+    oos_end: datetime
+    embargo: timedelta = timedelta(0)
+    fee_rate: Decimal = Decimal("0")
+    slippage_rate: Decimal = Decimal("0")
+
+    def __post_init__(self) -> None:
+        for name in ("experiment_id", "hypothesis", "strategy_version", "dataset_id"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ResearchValidationError(f"{name} must be a non-empty string")
+        for name, value in (("decision_cutoff", self.decision_cutoff), ("oos_start", self.oos_start), ("oos_end", self.oos_end)):
+            if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
+                raise ResearchValidationError(f"{name} must be a timezone-aware datetime")
+        if self.oos_start <= self.decision_cutoff:
+            raise ResearchValidationError("OOS must begin strictly after the training cutoff")
+        if self.oos_end <= self.oos_start:
+            raise ResearchValidationError("OOS end must be after OOS start")
+        if type(self.embargo) is not timedelta or self.embargo < timedelta(0):
+            raise ResearchValidationError("embargo must be a nonnegative timedelta")
+        for name, value in (("fee_rate", self.fee_rate), ("slippage_rate", self.slippage_rate)):
+            if type(value) is not Decimal or not value.is_finite():
+                raise ResearchValidationError(f"{name} must be an exact finite Decimal")
+            if not Decimal("0") <= value < Decimal("1"):
+                raise ResearchValidationError(f"{name} must be finite and in [0, 1)")
+
+
+@dataclass(frozen=True, slots=True)
+class ResearchSplit:
+    """Immutable, detached training and OOS partitions.
+
+    Snapshot both containers and their rows: frozen dataclasses do not protect
+    caller-owned lists, nor instances deliberately altered with object.__setattr__.
+    """
+    training: tuple[HistoricalObservation, ...]
+    out_of_sample: tuple[HistoricalObservation, ...]
+
+    def __post_init__(self) -> None:
+        for field_name in ("training", "out_of_sample"):
+            try:
+                supplied = _bounded_observation_snapshot(
+                    getattr(self, field_name), field_name
+                )
+            except TypeError as exc:
+                raise ResearchValidationError(
+                    f"{field_name} must be an iterable of historical observations"
+                ) from exc
+            detached: list[HistoricalObservation] = []
+            partition_keys: set[tuple[str, str, datetime]] = set()
+            for row in supplied:
+                if type(row) is not HistoricalObservation:
+                    raise ResearchValidationError(
+                        f"{field_name} must contain HistoricalObservation instances"
+                    )
+                try:
+                    validated_row = HistoricalObservation(
+                        market_id=row.market_id,
+                        token_id=row.token_id,
+                        observed_at=row.observed_at,
+                        available_at=row.available_at,
+                        price=row.price,
+                        source=row.source,
+                        source_hash=row.source_hash,
+                        resolved=row.resolved,
+                    )
+                except ResearchValidationError:
+                    raise
+                except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+                    raise ResearchValidationError(
+                        f"{field_name} contains an invalid historical observation"
+                    ) from exc
+                key = (
+                    validated_row.market_id,
+                    validated_row.token_id,
+                    validated_row.observed_at,
+                )
+                if key in partition_keys:
+                    raise ResearchValidationError(
+                        f"{field_name} contains duplicate observations"
+                    )
+                partition_keys.add(key)
+                detached.append(validated_row)
+            if not detached:
+                raise ResearchValidationError(f"{field_name} must not be empty")
+            previous: datetime | None = None
+            for row in detached:
+                if previous is not None and row.observed_at < previous:
+                    raise ResearchValidationError(
+                        f"{field_name} observations must be chronologically ordered"
+                    )
+                previous = row.observed_at
+            object.__setattr__(self, field_name, tuple(detached))
+
+        training = self.training
+        out_of_sample = self.out_of_sample
+        training_keys = {
+            (row.market_id, row.token_id, row.observed_at) for row in training
+        }
+        oos_keys = {
+            (row.market_id, row.token_id, row.observed_at) for row in out_of_sample
+        }
+        if training_keys.intersection(oos_keys):
+            raise ResearchValidationError(
+                "training and OOS partitions contain duplicate observations"
+            )
+        if max(row.observed_at for row in training) >= min(
+            row.observed_at for row in out_of_sample
+        ):
+            raise ResearchValidationError("training and OOS periods overlap")
+
+
+def validate_manifest(manifest: ExperimentManifest) -> ExperimentManifest:
+    """Reconstruct a manifest through its full constructor contract.
+
+    Frozen dataclasses can be deserialized or mutated after construction;
+    callers must not treat the original __post_init__ as a trust boundary.
+    """
+    if type(manifest) is not ExperimentManifest:
+        raise ResearchValidationError("manifest must be an ExperimentManifest instance")
+    try:
+        return ExperimentManifest(
+            experiment_id=manifest.experiment_id,
+            hypothesis=manifest.hypothesis,
+            strategy_version=manifest.strategy_version,
+            dataset_id=manifest.dataset_id,
+            decision_cutoff=manifest.decision_cutoff,
+            oos_start=manifest.oos_start,
+            oos_end=manifest.oos_end,
+            embargo=manifest.embargo,
+            fee_rate=manifest.fee_rate,
+            slippage_rate=manifest.slippage_rate,
+        )
+    except ResearchValidationError:
+        raise
+    except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+        raise ResearchValidationError("manifest fields violate the experiment contract") from exc
+
+
+def validate_observations(
+    observations: Iterable[HistoricalObservation], *, dataset_as_of: datetime
+) -> tuple[HistoricalObservation, ...]:
+    """Reconstruct and validate chronology, identity and point-in-time availability."""
+    if (type(dataset_as_of) is not datetime or dataset_as_of.tzinfo is None
+            or dataset_as_of.utcoffset() is None):
+        raise ResearchValidationError("dataset_as_of must be a timezone-aware datetime")
+    try:
+        supplied = _bounded_observation_snapshot(observations, "observations")
+    except TypeError as exc:
+        raise ResearchValidationError("observations must be iterable") from exc
+    if not supplied:
+        raise ResearchValidationError("dataset is empty")
+
+    rows_list: list[HistoricalObservation] = []
+    for row in supplied:
+        if type(row) is not HistoricalObservation:
+            raise ResearchValidationError(
+                "observations must contain HistoricalObservation instances"
+            )
+        try:
+            rows_list.append(HistoricalObservation(
+                market_id=row.market_id,
+                token_id=row.token_id,
+                observed_at=row.observed_at,
+                available_at=row.available_at,
+                price=row.price,
+                source=row.source,
+                source_hash=row.source_hash,
+                resolved=row.resolved,
+            ))
+        except ResearchValidationError:
+            raise
+        except (AttributeError, TypeError, ValueError, OverflowError) as exc:
+            raise ResearchValidationError(
+                "observation fields violate the historical observation contract"
+            ) from exc
+
+    rows = tuple(rows_list)
+    keys: set[tuple[str, str, datetime]] = set()
+    previous: datetime | None = None
+    for row in rows:
+        key = (row.market_id, row.token_id, row.observed_at)
+        if key in keys:
+            raise ResearchValidationError("duplicate market/token observation timestamp")
+        keys.add(key)
+        if row.available_at > dataset_as_of:
+            raise ResearchValidationError("observation was not available at dataset_as_of")
+        if previous is not None and row.observed_at < previous:
+            raise ResearchValidationError("observations must be chronologically ordered")
+        previous = row.observed_at
+    return rows
+
+
+def chronological_split(
+    observations: Sequence[HistoricalObservation], manifest: ExperimentManifest
+) -> ResearchSplit:
+    """Create non-overlapping train/OOS partitions with an explicit embargo.
+
+    Training rows must be observed no later than decision_cutoff and already
+    available at that cutoff. OOS rows must be observed inside [oos_start,
+    oos_end] and available by the OOS horizon. Consumers must use available_at
+    as the decision time rather than backdating delayed observations.
+    """
+    manifest = validate_manifest(manifest)
+    rows = validate_observations(observations, dataset_as_of=manifest.oos_end)
+    embargo_start = manifest.decision_cutoff + manifest.embargo
+    training = tuple(
+        row for row in rows
+        if row.observed_at <= manifest.decision_cutoff
+        and row.available_at <= manifest.decision_cutoff
+    )
+    oos = tuple(
+        row for row in rows
+        if row.observed_at >= manifest.oos_start
+        and row.observed_at <= manifest.oos_end
+        and row.observed_at >= embargo_start
+    )
+    if not training:
+        raise ResearchValidationError("no point-in-time eligible training observations")
+    if not oos:
+        raise ResearchValidationError("no strictly unseen OOS observations")
+    if max(row.observed_at for row in training) >= min(row.observed_at for row in oos):
+        raise ResearchValidationError("training and OOS periods overlap")
+    return ResearchSplit(training=training, out_of_sample=oos)
+
+
+@dataclass(frozen=True, slots=True)
+class PromotionEvidence:
+    """Evidence required before a strategy may enter forward paper testing."""
+    manifest_id: str
+    training_complete: bool
+    oos_complete: bool
+    costs_included: bool
+    leakage_checks_passed: bool
+    robustness_checks_passed: bool
+    multiple_testing_accounted_for: bool
+    oos_observations: int
+    oos_net_return: Decimal
+    oos_max_drawdown: Decimal
+
+    def eligible_for_forward_testing(self) -> bool:
+        # Malformed evidence must block promotion rather than leak AttributeError
+        # or coerce truthy non-boolean values into a passing gate.
+        if not isinstance(self.manifest_id, str) or not self.manifest_id.strip():
+            return False
+        for flag in (
+            self.training_complete, self.oos_complete, self.costs_included,
+            self.leakage_checks_passed, self.robustness_checks_passed,
+            self.multiple_testing_accounted_for,
+        ):
+            if type(flag) is not bool:
+                return False
+        if isinstance(self.oos_observations, bool) or not isinstance(self.oos_observations, int):
+            return False
+        if (type(self.oos_net_return) is not Decimal
+                or type(self.oos_max_drawdown) is not Decimal
+                or not self.oos_net_return.is_finite()
+                or not self.oos_max_drawdown.is_finite()):
+            return False
+        return all((
+            self.training_complete, self.oos_complete, self.costs_included,
+            self.leakage_checks_passed, self.robustness_checks_passed,
+            self.multiple_testing_accounted_for,
+            self.oos_observations > 0,
+            self.oos_net_return > Decimal("0"),
+            Decimal("0") <= self.oos_max_drawdown <= Decimal("1"),
+        ))

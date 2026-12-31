@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-12-27T01:43:30Z",
+  "projects": [
+    {
+      "project_id": "20261227-011421-001",
+      "title": "Persistent project orchestration foundation",
+      "objective": "Establish a validated, durable index and safe lifecycle controls for distinct factory workstreams without changing the existing scheduler or financial operating boundaries.",
+      "created_at_utc": "2026-12-27T01:14:21Z",
+      "updated_at_utc": "2026-12-27T01:43:30Z",
+      "status": "ACTIVE",
+      "priority": "P1",
+      "project_type": "infrastructure-reliability",
+      "parent_project_id": null,
+      "dependencies": [],
+      "next_action": "Continue independent red-team validation of ProjectRegistryStore beyond the newly fixed root-generation and persisted-row schema-version invariants: inspect CAS conflict behavior, idempotent operation replay, transaction/receipt atomicity, crash windows around JSON snapshot replacement, stale snapshot repair, and competing writers. Add focused failure-injection tests for any uncovered gap before integrating persistence with the read-only selector. Do not claim coordinator or task-launch operation.",
+      "acceptance_criteria": [
+        "The canonical registry conforms to the versioned schema and contains unique immutable project IDs.",
+        "Registry writes reject malformed records, duplicate IDs, unresolved dependencies, cycles and invalid lifecycle transitions.",
+        "Repeated invocations recover the same project state and do not duplicate projects or tasks.",
+        "A read-only dispatcher selects only eligible work and never changes the external Windows automation or bypasses repository safety boundaries.",
+        "Independent validation confirms registry state matches repository evidence and all reported resource usage distinguishes measured values from unknowns."
+      ],
+      "last_progress_at_utc": "2026-12-27T01:43:30Z",
+      "last_execution_id": "link-invocation-20261227T014330Z",
+      "owner_role": "orchestration-maintainer",
+      "branch": null,
+      "evidence_paths": [
+        "MASTER_PROMPT.md#19",
+        "AGENTS.md",
+        "EXECUTION_EFFICIENCY.md",
+        "governance/project-registry.schema.json",
+        "PROJECT_REGISTRY.json",
+        "tests/test_project_registry.py",
+        "paper_factory/project_registry.py",
+        "tests/test_project_registry_lifecycle.py",
+        "paper_factory/project_registry_store.py",
+        "tests/test_project_registry_store.py",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/21",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/33",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/b96a5ad2eaf7b8073e5ca09a14fe2f302337b23f037950d84fecb44e9941cddb",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039357667",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/32",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039298552"
+      ],
+      "risk_level": "medium",
+      "resource_budget": {
+        "max_non_archived_projects": 12,
+        "max_active_projects": 4,
+        "max_new_projects_per_invocation": 1,
+        "max_child_projects_per_invocation": 1,
+        "max_tasks_per_invocation": 1,
+        "max_consecutive_no_progress_cycles": 3,
+        "max_ci_runs_per_invocation": 1,
+        "compute_usage": "unmeasured",
+        "api_usage": "unmeasured",
+        "notes": "Limits are guardrails, not targets. Actual compute/API consumption is not currently metered; unknown usage must remain explicit."
+      },
+      "archive_reason": null,
+      "blocker": null,
+      "independent_work": null
+    },
+    {
+      "project_id": "20261227-011421-002",
+      "title": "Polymarket Gamma catalogue recovery",
+      "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
+      "created_at_utc": "2026-12-27T01:14:21Z",
+      "updated_at_utc": "2026-12-27T01:16:42Z",
+      "status": "BLOCKED",
+      "priority": "P0",
+      "project_type": "data-acquisition",
+      "parent_project_id": null,
+      "dependencies": [],
+      "next_action": "After the next natural 03:17 UTC scheduled opportunity (2026-12-27), inspect the exact Gamma run, terminal state, steps and artifact inventory; if an artifact exists, verify all eight partitions, cursor/page provenance, typed identities, rejected records, relationships, SQLite integrity/foreign keys and conflict-free completion. Do not dispatch, rerun, cancel or change workflow controls.",
+      "acceptance_criteria": [
+        "Reconcile the latest scheduled Gamma run and all equivalent active or queued runs using repository-wide Actions evidence.",
+        "Obtain an independently inspectable SQLite database/report from a terminal run, or document the precise external/technical blocker and durable progress.",
+        "Verify SQLite integrity and foreign keys, all eight event/market × v1/v2 × open/closed partitions, cursor continuity, per-page hashes/counts, rejected-record accounting, typed outcome identity, event-market relationships and zero unresolved conflicts/orphans.",
+        "Require ingestion_complete=true and conflict-free complete=true before calling the catalogue complete.",
+        "Keep CLOB integration and paper exposure disabled until the catalogue acceptance gate passes."
+      ],
+      "last_progress_at_utc": "2026-12-27T01:14:21Z",
+      "last_execution_id": "link-invocation-20261227T011421Z",
+      "owner_role": "data-acquisition",
+      "branch": null,
+      "evidence_paths": [
+        "tasks/GAMMA-CATALOGUE-RUN-RECOVERY-2026-12-25.md",
+        "MASTER_PROMPT.md",
+        "README.md",
+        "SESSION_LOG.md",
+        ".github/workflows/gamma-ingestion.yml",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11"
+      ],
+      "risk_level": "high",
+      "resource_budget": {
+        "max_concurrent_scans": 1,
+        "manual_dispatches_per_invocation": 0,
+        "reruns_per_invocation": 0,
+        "schedule_or_timeout_changes": 0,
+        "compute_usage": "unmeasured",
+        "api_usage": "unmeasured",
+        "notes": "The issue-level hard boundary prohibits dispatch, rerun, cancellation and workflow-control changes. Follow only the natural scheduled run."
+      },
+      "archive_reason": null,
+      "blocker": "The latest scheduled Gamma run (51930479734) and later push run (51957227821) both ended cancelled and have no inspectable artifact. Issue #11 prohibits manual dispatch, reruns, cancellation and workflow-control changes; the next natural scheduled run is the permitted recovery opportunity.",
+      "independent_work": "Continue independent orchestration-registry and lifecycle validation work. Preserve the Polymarket public-read-only and paper-only boundaries; do not start CLOB integration or paper exposure before catalogue acceptance."
+    }
+  ]
+}
