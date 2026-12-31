@@ -832,10 +832,14 @@ class ExecutionLedger:
             if paired is None or paired["occurred_at_utc"] != event_time:
                 raise ExecutionClaimError("execution recovery event pair is missing or inconsistent")
             paired_payload = self._validated_event_payload(paired, replacement_id)
-            if paired_payload["recovered_from"] != record.execution_id:
-                raise ExecutionClaimError("execution recovery event pair identity is inconsistent")
+            if (
+                paired_payload["recovered_from"] != record.execution_id
+                or paired_payload["reason"] != payload["reason"]
+            ):
+                raise ExecutionClaimError("execution recovery event pair is inconsistent")
             replacement_receipt = connection.execute(
-                "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
+                "SELECT request_hash, execution_id, result_json "
+                "FROM execution_operations WHERE operation_id = ?",
                 (latest["operation_id"],),
             ).fetchone()
             if replacement_receipt is None or replacement_receipt["execution_id"] != replacement_id:
@@ -847,12 +851,33 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "recovery receipt project identity does not match predecessor"
                 )
+            expected_replacement_expiry = _format(
+                _timestamp(event_time, "event occurred_at_utc")
+                + timedelta(seconds=paired_payload["lease_seconds"])
+            )
             if (
                 replacement_record.status != self.ACTIVE
                 or replacement_record.recovered_from_execution_id != record.execution_id
                 or replacement_record.started_at_utc != event_time
+                or replacement_record.last_heartbeat_at_utc != event_time
+                or replacement_record.lease_expires_at_utc != expected_replacement_expiry
             ):
                 raise ExecutionClaimError("recovery operation receipt does not match its event")
+            recovery_request = {
+                "kind": "recover",
+                "execution_id": record.execution_id,
+                "owner_role": replacement_record.owner_role,
+                "now_utc": event_time,
+                "lease_seconds": paired_payload["lease_seconds"],
+                "reason": paired_payload["reason"],
+            }
+            expected_recovery_hash = hashlib.sha256(
+                _json(recovery_request).encode("utf-8")
+            ).hexdigest()
+            if replacement_receipt["request_hash"] != expected_recovery_hash:
+                raise ExecutionClaimError(
+                    "execution event request hash does not match its immutable operation receipt"
+                )
             return record
 
         receipt = connection.execute(
