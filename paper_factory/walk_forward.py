@@ -934,7 +934,7 @@ class ImmutableExperimentStore:
         if (
             not isinstance(payload, dict)
             or type(schema_version) is not int
-            or schema_version not in {1, 2, 3}
+            or schema_version not in {1, 2, 3, 4}
             or (schema_version == 1 and not any(
                 payload_fields == allowed
                 for allowed in (legacy_expected, transitional_fields, current_fields)
@@ -981,21 +981,59 @@ class ImmutableExperimentStore:
             "timestamp", "market_id", "token_id", "side", "quantity", "price",
             "fee", "slippage_cost", "notional", "realized_pnl", "execution_basis",
         }
+        quote_fields = {
+            "market_id", "token_id", "observed_at", "available_at", "bid", "ask",
+            "bid_size", "ask_size", "source", "source_hash",
+        }
         for raw in raw_fills:
-            if not isinstance(raw, dict) or set(raw) != fill_fields:
+            expected_fill_fields = (
+                fill_fields | {"execution_quote"} if schema_version >= 4 else fill_fields
+            )
+            if not isinstance(raw, dict) or set(raw) != expected_fill_fields:
                 raise WalkForwardError("stored backtest fill schema is malformed")
-            fills.append(BacktestFill(
-                timestamp=cls._parse_timestamp(raw["timestamp"], "fill timestamp"),
-                market_id=raw["market_id"], token_id=raw["token_id"],
-                side=raw["side"],
-                quantity=decimal_field(raw["quantity"], "fill quantity"),
-                price=decimal_field(raw["price"], "fill price"),
-                fee=decimal_field(raw["fee"], "fill fee"),
-                slippage_cost=decimal_field(raw["slippage_cost"], "fill slippage_cost"),
-                notional=decimal_field(raw["notional"], "fill notional"),
-                realized_pnl=decimal_field(raw["realized_pnl"], "fill realized_pnl"),
-                execution_basis=raw["execution_basis"],
-            ))
+            raw_quote = raw.get("execution_quote") if schema_version >= 4 else None
+            if raw_quote is None:
+                execution_quote = None
+            else:
+                if not isinstance(raw_quote, dict) or set(raw_quote) != quote_fields:
+                    raise WalkForwardError("stored executable quote schema is malformed")
+                try:
+                    execution_quote = ExecutionQuote(
+                        market_id=raw_quote["market_id"],
+                        token_id=raw_quote["token_id"],
+                        observed_at=cls._parse_timestamp(
+                            raw_quote["observed_at"], "quote observed_at"
+                        ),
+                        available_at=cls._parse_timestamp(
+                            raw_quote["available_at"], "quote available_at"
+                        ),
+                        bid=decimal_field(raw_quote["bid"], "quote bid"),
+                        ask=decimal_field(raw_quote["ask"], "quote ask"),
+                        bid_size=decimal_field(raw_quote["bid_size"], "quote bid_size"),
+                        ask_size=decimal_field(raw_quote["ask_size"], "quote ask_size"),
+                        source=raw_quote["source"],
+                        source_hash=raw_quote["source_hash"],
+                    )
+                except BacktestError as exc:
+                    raise WalkForwardError(
+                        f"stored executable quote evidence is invalid: {exc}"
+                    ) from exc
+            try:
+                fills.append(BacktestFill(
+                    timestamp=cls._parse_timestamp(raw["timestamp"], "fill timestamp"),
+                    market_id=raw["market_id"], token_id=raw["token_id"],
+                    side=raw["side"],
+                    quantity=decimal_field(raw["quantity"], "fill quantity"),
+                    price=decimal_field(raw["price"], "fill price"),
+                    fee=decimal_field(raw["fee"], "fill fee"),
+                    slippage_cost=decimal_field(raw["slippage_cost"], "fill slippage_cost"),
+                    notional=decimal_field(raw["notional"], "fill notional"),
+                    realized_pnl=decimal_field(raw["realized_pnl"], "fill realized_pnl"),
+                    execution_basis=raw["execution_basis"],
+                    execution_quote=execution_quote,
+                ))
+            except BacktestError as exc:
+                raise WalkForwardError(f"stored backtest fill evidence is invalid: {exc}") from exc
 
         initial_cash = decimal_field(payload["initial_cash"], "initial_cash")
         ending_cash = decimal_field(payload["ending_cash"], "ending_cash")
