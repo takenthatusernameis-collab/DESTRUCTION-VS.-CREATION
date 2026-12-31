@@ -321,7 +321,7 @@ class PromotionEvidence:
     def eligible_for_forward_testing(self) -> bool:
         # Malformed evidence must block promotion rather than leak AttributeError
         # or coerce truthy non-boolean values into a passing gate.
-        if not isinstance(self.manifest_id, str) or not self.manifest_id.strip():
+        if type(self.manifest_id) is not str or not self.manifest_id.strip():
             return False
         for flag in (
             self.training_complete, self.oos_complete, self.costs_included,
@@ -330,7 +330,7 @@ class PromotionEvidence:
         ):
             if type(flag) is not bool:
                 return False
-        if isinstance(self.oos_observations, bool) or not isinstance(self.oos_observations, int):
+        if type(self.oos_observations) is not int:
             return False
         if (type(self.oos_net_return) is not Decimal
                 or type(self.oos_max_drawdown) is not Decimal
