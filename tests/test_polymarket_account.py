@@ -1,8 +1,9 @@
 import tempfile
 import unittest
-from decimal import Decimal, Inexact, ROUND_UP, localcontext
+from decimal import Decimal, Inexact, ROUND_HALF_EVEN, ROUND_UP, localcontext
 from pathlib import Path
 
+from paper_factory.decimal_safety import MAX_DECIMAL_ARITHMETIC_PRECISION, financial_precision
 from paper_factory.ledger import AppendOnlyLedger, LedgerEvent
 from paper_factory.polymarket_account import (
     PolymarketAccountIntegrityError,
@@ -509,6 +510,32 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             self.assertEqual(account.positions["token-yes"].cost_basis, debit)
             self.assertEqual(account.market_value, debit)
             self.assertEqual(account.equity, Decimal("1000"))
+
+    def test_shared_financial_context_ignores_ambient_rounding_traps_and_exponents(self):
+        @financial_precision
+        def one_third():
+            return Decimal("1") / Decimal("3")
+
+        with localcontext() as reference:
+            reference.prec = MAX_DECIMAL_ARITHMETIC_PRECISION
+            reference.rounding = ROUND_HALF_EVEN
+            reference.Emin = -999_999
+            reference.Emax = 999_999
+            expected = Decimal("1") / Decimal("3")
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            actual = one_third()
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        self.assertEqual(actual, expected)
 
     def test_decimal_rejects_extreme_exponents_and_oversized_text(self):
         for value in ("1e999999999", "1e-999999999", "0e999999999"):
