@@ -1341,8 +1341,8 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
     def test_backtest_decimal_budget_accepts_inclusive_limits(self):
-        self.assertEqual(config(initial_cash=D("1e400")).initial_cash, D("1e400"))
-        self.assertEqual(config(fee_rate=D("1e-400")).fee_rate, D("1e-400"))
+        self.assertEqual(config(initial_cash=D("1e1000")).initial_cash, D("1e1000"))
+        self.assertEqual(config(fee_rate=D("1e-1000")).fee_rate, D("1e-1000"))
         self.assertEqual(config(initial_cash=D("9" * 128)).initial_cash, D("9" * 128))
 
 
