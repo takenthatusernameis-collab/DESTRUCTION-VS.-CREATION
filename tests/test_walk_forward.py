@@ -744,6 +744,35 @@ class WalkForwardTests(unittest.TestCase):
                 with self.assertRaisesRegex(WalkForwardError, "insufficient_liquidity_policy"):
                     protocol(insufficient_liquidity_policy=invalid)
 
+    def test_store_rejects_duplicate_nested_backtest_json_keys_before_normalizing(self):
+        frozen = protocol()
+        result = run_walk_forward(
+            protocol=frozen, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        original = result.folds[0].result_json
+        # The duplicate key is hash-consistent at the enclosing experiment
+        # layer after serialization, but Python's default decoder would silently
+        # discard the first value and preserve only the last one.
+        ambiguous = original.replace(
+            '"net_return":', '"net_return":"-0.5","net_return":', 1
+        )
+        self.assertNotEqual(ambiguous, original)
+        tampered_fold = replace(result.folds[0], result_json=ambiguous)
+        tampered_result = replace(result, folds=(tampered_fold,))
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with self.assertRaisesRegex(
+                WalkForwardError, "duplicate JSON object keys"
+            ):
+                store.save(frozen, tampered_result)
+            self.assertIsNone(store.load(frozen.experiment_id))
+            with self.assertRaisesRegex(
+                WalkForwardError, "duplicate JSON object keys"
+            ):
+                tampered_result.to_json()
+
     def test_identical_replay_is_byte_identical_and_store_is_idempotent(self):
         p = protocol()
         kwargs = dict(protocol=p, observations=[obs(1), obs(2)],

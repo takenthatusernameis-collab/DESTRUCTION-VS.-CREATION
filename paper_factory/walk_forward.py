@@ -28,6 +28,30 @@ class WalkForwardError(ValueError):
     """Raised when a walk-forward protocol cannot be evaluated safely."""
 
 
+def _strict_canonical_json_object(raw: object, field: str) -> dict:
+    """Parse an immutable evidence object without accepting duplicate JSON keys."""
+    if type(raw) is not str:
+        raise WalkForwardError(f"{field} is not valid JSON")
+
+    def reject_duplicate_keys(pairs):
+        payload = {}
+        for key, value in pairs:
+            if key in payload:
+                raise WalkForwardError(f"{field} contains duplicate JSON object keys")
+            payload[key] = value
+        return payload
+
+    try:
+        payload = json.loads(raw, object_pairs_hook=reject_duplicate_keys)
+    except WalkForwardError:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise WalkForwardError(f"{field} is not valid JSON") from exc
+    if type(payload) is not dict:
+        raise WalkForwardError(f"{field} must be a JSON object")
+    return payload
+
+
 @financial_precision
 def _aggregate_fold_returns(values: Sequence[Decimal]) -> tuple[Decimal, Decimal]:
     """Aggregate fold returns under the repository's fixed financial context.
@@ -236,7 +260,7 @@ class FoldEvaluation:
             "oos_min_observed_at": _stamp(self.oos_min_observed_at),
             "oos_max_observed_at": _stamp(self.oos_max_observed_at),
             "oos_late_arrivals": self.oos_late_arrivals,
-            "backtest": json.loads(self.result_json),
+            "backtest": _strict_canonical_json_object(self.result_json, "backtest result"),
         }
 
 
@@ -528,11 +552,11 @@ def _validate_result_for_protocol(
                 or evaluation.oos_max_observed_at > spec.oos_end):
             raise WalkForwardError(f"fold {spec.fold_id}: OOS summary violates frozen fold boundaries")
         try:
-            backtest = json.loads(evaluation.result_json)
-        except (TypeError, ValueError) as exc:
-            raise WalkForwardError(f"fold {spec.fold_id}: backtest result is not valid JSON") from exc
-        if not isinstance(backtest, dict):
-            raise WalkForwardError(f"fold {spec.fold_id}: backtest result must be a JSON object")
+            backtest = _strict_canonical_json_object(
+                evaluation.result_json, "backtest result"
+            )
+        except WalkForwardError as exc:
+            raise WalkForwardError(f"fold {spec.fold_id}: {exc}") from exc
         if (backtest.get("experiment_id") != f"{protocol.experiment_id}:{spec.fold_id}"
                 or backtest.get("dataset_id") != protocol.dataset_id
                 or backtest.get("strategy_version") != protocol.strategy_family):
@@ -605,7 +629,9 @@ class ImmutableExperimentStore:
         # on load before allowing any bytes into the immutable experiment store.
         for evaluation in result.folds:
             try:
-                nested_payload = json.loads(evaluation.result_json)
+                nested_payload = _strict_canonical_json_object(
+                    evaluation.result_json, "nested backtest result"
+                )
                 self._decode_backtest(nested_payload)
             except WalkForwardError as exc:
                 raise WalkForwardError(
