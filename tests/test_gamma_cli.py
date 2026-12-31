@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -185,7 +186,7 @@ class GammaCliTests(unittest.TestCase):
             self.assertFalse(summary["catalogue_acceptance_verified"])
 
             read_only_store = GammaDiscoveryStore(database, read_only=True)
-            with read_only_store._connect() as connection:
+            with closing(read_only_store._connect()) as connection:
                 with self.assertRaises(sqlite3.OperationalError):
                     connection.execute("CREATE TABLE forbidden_write (id INTEGER)")
 

@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -305,7 +306,7 @@ class GammaTypedIdentityMigrationTests(unittest.TestCase):
             db.commit()
             db.close()
             GammaDiscoveryStore(path)
-            with sqlite3.connect(path) as migrated:
+            with closing(sqlite3.connect(path)) as migrated, migrated:
                 columns = {row[1] for row in migrated.execute("PRAGMA table_info(gamma_tokens)")}
                 row = migrated.execute("""SELECT identifier_kind,identifier_value,token_id
                     FROM gamma_tokens WHERE market_id='m1'""").fetchone()
@@ -336,7 +337,7 @@ class GammaTypedIdentityMigrationTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 GammaDiscoveryStore(path)
 
-            with sqlite3.connect(path) as after:
+            with closing(sqlite3.connect(path)) as after, after:
                 columns = {row[1] for row in after.execute("PRAGMA table_info(gamma_tokens)")}
                 row = after.execute("SELECT scan_id,market_id,outcome,token_id FROM gamma_tokens").fetchone()
                 legacy_table = after.execute(
