@@ -942,6 +942,51 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_result_serialization_revalidates_mutated_fields_before_callbacks(self):
+        calls = []
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, value):
+                calls.append("utcoffset")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+            def dst(self, value):
+                calls.append("dst")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        forged_fill = result.fills[0]
+        object.__setattr__(
+            forged_fill, "timestamp", datetime(2026, 1, 2, tzinfo=HostileTimezone())
+        )
+        with self.assertRaisesRegex(BacktestError, "fill timestamp must be timezone-aware"):
+            result.to_json()
+        self.assertEqual(calls, [])
+
+    def test_backtest_result_serialization_rejects_mutated_collection_types(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+
+        class HostileTuple(tuple):
+            def __iter__(self):
+                raise AssertionError("caller-controlled collection iteration must never execute")
+
+        object.__setattr__(result, "fills", HostileTuple(result.fills))
+        with self.assertRaisesRegex(BacktestError, "immutable built-in tuples"):
+            result.to_json()
+
+
     def test_completed_backtest_result_containers_are_immutable(self):
         result = run_backtest(
             manifest=manifest(),
