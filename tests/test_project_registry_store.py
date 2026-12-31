@@ -6,6 +6,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 import threading
 import time
@@ -292,7 +293,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
 
     def test_snapshot_refresh_preserves_registry_integrity_errors(self):
-        with sqlite3.connect(self.database) as connection:
+        with closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute(
                 "UPDATE registry_state SET schema_version = 999 WHERE singleton = 1"
             )
