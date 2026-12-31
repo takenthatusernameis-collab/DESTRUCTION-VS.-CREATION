@@ -930,6 +930,59 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.get(old.execution_id)
 
+    def test_recovery_rejects_active_receipt_with_terminal_evidence(self):
+        old = self.claim(
+            operation_id="recovery-active-evidence-claim", lease_seconds=5,
+        )
+        replacement = self.ledger.recover(
+            old.execution_id, operation_id="recovery-active-evidence-operation",
+            owner_role="recovery", now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30, reason="Lease expired; resume safely.",
+        )
+
+        # Simulate coordinated corruption of the immutable receipt and mutable
+        # projection. Both agree, but ACTIVE executions must never carry
+        # terminal evidence references.
+        forged_refs_json = '["tests/forged-terminal-evidence.json"]'
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id=?",
+                ("recovery-active-evidence-operation",),
+            ).fetchone()
+            receipt = json.loads(row[0])
+            receipt["evidence_refs_json"] = forged_refs_json
+            connection.execute(
+                "UPDATE execution_operations SET result_json=? WHERE operation_id=?",
+                (
+                    json.dumps(
+                        receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                    ),
+                    "recovery-active-evidence-operation",
+                ),
+            )
+            connection.execute(
+                "UPDATE executions SET evidence_refs_json=? WHERE execution_id=?",
+                (forged_refs_json, replacement.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        readers = (
+            lambda: self.ledger.get(old.execution_id),
+            lambda: self.ledger.get(replacement.execution_id),
+            lambda: self.ledger.events(old.execution_id),
+            lambda: self.ledger.events(replacement.execution_id),
+        )
+        for read in readers:
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "active execution record cannot contain terminal evidence references",
+            ):
+                read()
+
     def test_event_reader_rejects_recovered_project_identity_substitution(self):
         old = self.claim(
             operation_id="recovery-project-identity-claim", lease_seconds=5,
