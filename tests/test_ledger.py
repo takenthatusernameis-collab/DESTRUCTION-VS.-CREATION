@@ -174,6 +174,26 @@ class LedgerTests(unittest.TestCase):
                 payload={"value": 1.25},
             )
 
+    def test_rejects_hostile_datetime_subclasses_before_timezone_methods_run(self):
+        class HostileDateTime(datetime):
+            def utcoffset(self):
+                raise AssertionError("hostile utcoffset must not execute")
+
+            def astimezone(self, tz=None):
+                raise AssertionError("hostile astimezone must not execute")
+
+            def __bool__(self):
+                raise AssertionError("hostile truthiness must not execute")
+
+        hostile = HostileDateTime(2026, 12, 31, tzinfo=timezone.utc)
+        with self.assertRaisesRegex(ValueError, "exact datetime"):
+            self.ledger.append(
+                event_id="evt-hostile-time", account_id="paper-1",
+                event_type="observation", payload={}, occurred_at=hostile,
+            )
+        self.assertEqual(self.ledger.events(), [])
+        self.assertTrue(self.ledger.verify_integrity())
+
     def test_rejects_naive_event_timestamp(self):
         with self.assertRaises(ValueError):
             self.ledger.append(

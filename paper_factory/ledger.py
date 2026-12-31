@@ -94,7 +94,9 @@ class AppendOnlyLedger:
 
     @staticmethod
     def _timestamp(value: datetime | None) -> str:
-        timestamp = value or datetime.now(timezone.utc)
+        if value is not None and type(value) is not datetime:
+            raise ValueError("occurred_at must be an exact datetime")
+        timestamp = value if value is not None else datetime.now(timezone.utc)
         if timestamp.tzinfo is None or timestamp.utcoffset() is None:
             raise ValueError("occurred_at must be timezone-aware")
         return timestamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
