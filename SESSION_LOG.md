@@ -5739,3 +5739,14 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 ## 2026-12-31 03:48 UTC — correction: exact-main resolution-isolation CI completed
 
 - **Correction to the 03:46 UTC handoff above:** exact merged-main Foundation run [#52896425272](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52896425272) is now terminal **success** on exact main SHA `75588ae1a2183c4fc924b948948a7acf18a1d8dee8928bb22d1ba3114415e16c`; source/test compilation passed and **736 unit tests passed**. The earlier pending status was only the observation-time snapshot.
+
+
+## 2026-12-31 05:45 UTC — destruction: dependence-robust multiple-testing correction
+
+- **Starting main:** `75588ae1a2183c4fc924b948948a7acf18a1d8dee8928bb22d1ba3114415e16c`.
+- **Verified research-risk gap:** the frozen research-statistics API supported Bonferroni, Holm and Benjamini-Hochberg, but no Benjamini-Yekutieli option. Strategy hypotheses can share data, features and market exposures; BH's FDR guarantee requires independence or suitable positive dependence, which cannot be presumed for a correlated research family. The existing output disclosed dependence limitations but offered no dependence-robust FDR correction.
+- **Implementation on branch `research/add-benjamini-yekutieli-20261231`:** add exact-rational Benjamini-Yekutieli adjustment using the harmonic factor H_m, retain exact Fraction-based rejection decisions and conservative upward Decimal display, preserve p=1 treatment for unreported trials, and cap exact harmonic-factor construction at 10,000 family members. Update README's verified research-method inventory and add regressions for the dependence-sensitive rejection difference, unreported family members, the resource bound and precision-boundary behavior.
+- **Changed paths:** `paper_factory/research_statistics.py`, `tests/test_research_statistics.py`, `README.md`, `SESSION_LOG.md`.
+- **Verification boundary:** implementation and regression suite are prepared for PR CI; no local Python test execution is claimed. Foundation CI will be checked against the exact PR head before merge. This work does not touch Gamma scanner paths, workflow controls, active run #52873649033, issue #11, or draft PR #81.
+- **Safety:** no Polymarket request, ingestion dispatch/rerun/cancellation, wallet/signing, order submission, trading, paper-position mutation or external account mutation.
+- **Next action:** run exact-head Foundation CI, inspect the complete PR diff and merge only after the new tests and full suite pass.

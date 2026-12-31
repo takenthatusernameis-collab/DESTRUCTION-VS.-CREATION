@@ -54,6 +54,36 @@ class MultipleTestingTests(unittest.TestCase):
         self.assertEqual(rows["b"].adjusted_p_value, D("0.10"))
         self.assertEqual(result.unreported_count, 3)
 
+    def test_by_controls_fdr_under_arbitrary_dependence(self):
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.04"), "c": D("0.20")},
+            method="benjamini-yekutieli", alpha=D("0.05"),
+        )
+        rows = {row.hypothesis_id: row for row in result.results}
+        # H_3 = 1 + 1/2 + 1/3 = 11/6. Unlike BH's 0.03,
+        # the BY-adjusted first p-value is 0.055 and is not rejected.
+        self.assertEqual(rows["a"].adjusted_p_value, D("0.055"))
+        self.assertEqual(rows["b"].adjusted_p_value, D("0.11"))
+        self.assertGreater(rows["c"].adjusted_p_value, D("0.3666"))
+        self.assertFalse(rows["a"].reject_null)
+        self.assertIn("arbitrary dependence", result.as_dict()["interpretation"])
+
+    def test_by_accounts_for_unreported_trials_and_bounds_harmonic_work(self):
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.04")},
+            method="benjamini-yekutieli", family_size=5,
+        )
+        rows = {row.hypothesis_id: row for row in result.results}
+        self.assertEqual(rows["a"].adjusted_p_value, D("0.11416666666666666666666666666666666666666666666667"))
+        self.assertEqual(rows["b"].adjusted_p_value, D("0.22833333333333333333333333333333333333333333333334"))
+        self.assertEqual(result.unreported_count, 3)
+
+        with patch("paper_factory.research_statistics.MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE", 3):
+            with self.assertRaisesRegex(ResearchStatisticsError, "harmonic-factor budget"):
+                adjust_p_values(
+                    {"a": D("0.01")}, method="benjamini-yekutieli", family_size=4
+                )
+
     def test_input_order_does_not_change_results(self):
         first = adjust_p_values(
             [("a", D("0.01")), ("b", D("0.04")), ("c", D("0.2"))],
@@ -80,7 +110,7 @@ class MultipleTestingTests(unittest.TestCase):
         # With the default Decimal precision, multiplying this 29-digit p-value
         # by two rounds 0.100000...0002 down to exactly 0.1.
         p_value = D("0.050000000000000000000000000001")
-        for method in ("bonferroni", "holm", "benjamini-hochberg"):
+        for method in ("bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"):
             with self.subTest(method=method):
                 result = adjust_p_values(
                     {"candidate": p_value}, method=method, family_size=2,
@@ -100,6 +130,27 @@ class MultipleTestingTests(unittest.TestCase):
                 row = result.results[0]
                 self.assertEqual(row.adjusted_p_value, D("0.10"))
                 self.assertTrue(row.reject_null)
+
+    def test_by_accounts_for_dependence_when_family_has_unreported_member(self):
+        result = adjust_p_values(
+            {"candidate": D("0.05")}, method="benjamini-yekutieli",
+            family_size=2, alpha=D("0.1"),
+        )
+        row = result.results[0]
+        # H_2 = 3/2, so BY is 0.05 * 2 * 3/2 = 0.15,
+        # unlike BH/Bonferroni at 0.10 for this one reported hypothesis.
+        self.assertEqual(row.adjusted_p_value, D("0.15"))
+        self.assertFalse(row.reject_null)
+        self.assertEqual(result.unreported_count, 1)
+
+    def test_by_exact_alpha_boundary_remains_rejected(self):
+        result = adjust_p_values(
+            {"candidate": D("0.05")}, method="benjamini-yekutieli",
+            family_size=1, alpha=D("0.05"),
+        )
+        row = result.results[0]
+        self.assertEqual(row.adjusted_p_value, D("0.05"))
+        self.assertTrue(row.reject_null)
 
     def test_unknown_or_unhashable_method_rejected(self):
         for method in ("sidak", [], {}):
