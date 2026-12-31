@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from .decimal_safety import (MAX_DECIMAL_TEXT_LENGTH, is_risk_safe_decimal, is_supported_decimal)
+from .decimal_safety import MAX_DECIMAL_TEXT_LENGTH, is_supported_decimal
 
 
 class ConfigurationError(ValueError):
@@ -151,7 +151,7 @@ class RiskPolicy:
             ("risk.max_gross_notional", self.max_gross_notional),
             ("risk.max_position_notional", self.max_position_notional),
         ):
-            if not is_risk_safe_decimal(value) or value <= 0:
+            if not is_supported_decimal(value) or value <= 0:
                 blockers.append(f"{name} must be a finite Decimal greater than zero")
         if (type(self.max_position_notional) is Decimal
                 and type(self.max_gross_notional) is Decimal
@@ -162,7 +162,7 @@ class RiskPolicy:
             ("risk.max_daily_loss_fraction", self.max_daily_loss_fraction),
             ("risk.max_drawdown_fraction", self.max_drawdown_fraction),
         ):
-            if not is_risk_safe_decimal(value):
+            if not is_supported_decimal(value):
                 blockers.append(f"{name} must be a supported finite Decimal")
             elif not (Decimal("0") < value <= Decimal("1")):
                 blockers.append(f"{name} must be a Decimal greater than zero and at most one")
@@ -201,7 +201,7 @@ class PaperAccountConfig:
         if (type(self.account_id) is not str
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.account_id)):
             blockers.append("account.account_id must be an explicit stable identifier")
-        if not is_risk_safe_decimal(self.initial_capital) or self.initial_capital <= 0:
+        if not is_supported_decimal(self.initial_capital) or self.initial_capital <= 0:
             blockers.append("account.initial_capital must be a finite Decimal greater than zero")
         if (type(self.account_currency) is not str
                 or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{1,19}", self.account_currency)):

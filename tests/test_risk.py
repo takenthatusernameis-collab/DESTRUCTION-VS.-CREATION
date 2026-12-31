@@ -268,18 +268,50 @@ class RiskGateTests(unittest.TestCase):
         self.assertIn("out-of-budget", decision.violations[0])
 
     def test_boundary_magnitude_inputs_do_not_overflow_risk_arithmetic(self):
-        # The largest accepted magnitudes can be added and divided without
-        # overflowing the default Decimal context; policy limits still block.
+        # Exact rational comparisons safely preserve the full shared ±1,000
+        # exponent envelope without a second, narrower risk-only budget.
         result = evaluate(
-            account_equity=Decimal("1e-400"),
-            current_gross_notional=Decimal("1e400"),
-            current_instrument_notional=Decimal("1e400"),
-            proposed_additional_notional=Decimal("1e400"),
+            account_equity=Decimal("1e-1000"),
+            current_gross_notional=Decimal("1e1000"),
+            current_instrument_notional=Decimal("1e1000"),
+            proposed_additional_notional=Decimal("1e1000"),
         )
         self.assertFalse(result.allowed)
         self.assertTrue(result.violations)
-        self.assertFalse(evaluate(account_equity=Decimal("1e-401")).allowed)
-        self.assertFalse(evaluate(current_gross_notional=Decimal("1e401")).allowed)
+        self.assertFalse(evaluate(account_equity=Decimal("1e-1001")).allowed)
+        self.assertFalse(evaluate(current_gross_notional=Decimal("1e1001")).allowed)
+
+    def test_leverage_only_sub_ulp_breach_is_rejected_exactly(self):
+        from decimal import localcontext
+
+        policy = RiskPolicy(
+            max_gross_leverage=Decimal("1"),
+            max_gross_notional=Decimal("2"),
+            max_position_notional=Decimal("2"),
+            max_positions=3,
+            max_daily_loss_fraction=Decimal("0.05"),
+            max_drawdown_fraction=Decimal("0.15"),
+        )
+        with localcontext() as ambient:
+            ambient.prec = 9
+            decision = evaluate_additive_exposure(
+                policy,
+                account_equity=Decimal("1"),
+                current_gross_notional=Decimal("1"),
+                current_instrument_notional=Decimal("1"),
+                proposed_additional_notional=Decimal("1e-28"),
+                current_open_positions=1,
+                is_new_position=False,
+                daily_loss_fraction=Decimal("0.01"),
+                drawdown_fraction=Decimal("0.02"),
+            )
+            self.assertEqual(ambient.prec, 9)
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(
+            decision.violations,
+            ("proposed exposure exceeds maximum gross leverage",),
+        )
 
     def test_exact_additive_comparisons_reject_sub_ulp_limit_breaches(self):
         policy = RiskPolicy(

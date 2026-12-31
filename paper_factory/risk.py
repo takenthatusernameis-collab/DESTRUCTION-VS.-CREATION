@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
 from .configuration import RiskPolicy
-from .decimal_safety import is_risk_safe_decimal
+from .decimal_safety import is_supported_decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +20,7 @@ class RiskDecision:
 
 
 def _valid_nonnegative(value: Decimal, name: str, violations: list[str]) -> bool:
-    if not is_risk_safe_decimal(value) or value < 0:
+    if not is_supported_decimal(value) or value < 0:
         violations.append(
             f"{name} must be a supported finite nonnegative Decimal"
         )
@@ -56,7 +56,7 @@ def evaluate_additive_exposure(
         policy.max_daily_loss_fraction,
         policy.max_drawdown_fraction,
     )
-    if any(not is_risk_safe_decimal(value) for value in policy_values):
+    if any(not is_supported_decimal(value) for value in policy_values):
         return RiskDecision(
             False,
             ("risk policy contains unsupported or out-of-budget Decimal limits",),

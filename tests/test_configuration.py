@@ -7,7 +7,7 @@ from pathlib import Path
 from paper_factory.configuration import (
     ConfigurationError, MarketDataConfig, PaperAccountConfig, RiskPolicy,
 )
-from paper_factory.decimal_safety import is_risk_safe_decimal, is_supported_decimal
+from paper_factory.decimal_safety import is_supported_decimal
 
 
 def valid_config():
@@ -302,6 +302,17 @@ class ConfigurationTests(unittest.TestCase):
                 config,
                 risk=replace(config.risk, max_gross_notional=Decimal("1e1001")),
             ).validate()
+        supported_risk = replace(
+            config.risk,
+            max_gross_leverage=Decimal("1e1000"),
+            max_gross_notional=Decimal("1e1000"),
+            max_position_notional=Decimal("1e1000"),
+        )
+        replace(
+            config,
+            initial_capital=Decimal("1e1000"),
+            risk=supported_risk,
+        ).validate()
         for field in ("max_daily_loss_fraction", "max_drawdown_fraction"):
             with self.subTest(field=field):
                 invalid_risk = replace(config.risk, **{field: Decimal("1e-1001")})
@@ -315,10 +326,6 @@ class ConfigurationTests(unittest.TestCase):
         self.assertFalse(is_supported_decimal(Decimal("1e1001")))
         self.assertFalse(is_supported_decimal(Decimal("1e-1001")))
         self.assertFalse(is_supported_decimal(Decimal("9" * 129)))
-        self.assertTrue(is_risk_safe_decimal(Decimal("1e400")))
-        self.assertTrue(is_risk_safe_decimal(Decimal("1e-400")))
-        self.assertFalse(is_risk_safe_decimal(Decimal("1e401")))
-        self.assertFalse(is_risk_safe_decimal(Decimal("1e-401")))
 
     def test_toml_parse_errors_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:

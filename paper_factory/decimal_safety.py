@@ -1,7 +1,8 @@
 """Shared resource bounds for untrusted financial Decimal values.
 
 The limits keep caller-controlled coefficients and exponents bounded before
-financial arithmetic reaches the default Decimal context.
+financial arithmetic. Risk comparisons convert validated Decimals to exact
+rational values rather than relying on the ambient Decimal context.
 """
 from __future__ import annotations
 
@@ -12,24 +13,6 @@ MAX_DECIMAL_TEXT_LENGTH = 128
 # Keep accepted ratios inside Decimal's default exponent range, including
 # one carry digit from addition. ±1,000 allowed overflow in risk arithmetic.
 MAX_DECIMAL_EXPONENT = 1_000
-MAX_RISK_DECIMAL_EXPONENT = 400
-
-
-def is_risk_safe_decimal(value: object) -> bool:
-    """Return whether a finite Decimal is safe for risk-gate arithmetic.
-
-    The tighter ±400 adjusted-exponent envelope keeps ratios of accepted
-    magnitudes within the default Decimal context while preserving the wider
-    general-purpose budget used by historical backtests.
-    """
-    if not is_supported_decimal(value):
-        return False
-    _sign, _digits, exponent = value.as_tuple()
-    if type(exponent) is not int or abs(exponent) > MAX_RISK_DECIMAL_EXPONENT:
-        return False
-    return value.is_zero() or abs(value.adjusted()) <= MAX_RISK_DECIMAL_EXPONENT
-
-
 def is_supported_decimal(value: object) -> bool:
     """Return whether value is an exact finite Decimal within the resource budget."""
     if type(value) is not Decimal or not value.is_finite():
