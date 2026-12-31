@@ -546,9 +546,6 @@ class BacktestResult:
             ))
         settlement_snapshots.sort(key=lambda item: (item.settled_at, item.token_id))
         object.__setattr__(self, "settlements", tuple(settlement_snapshots))
-        curve_timestamps = {point[0] for point in curve}
-        if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
-            raise BacktestError("fill timestamps must be represented in equity_curve")
         if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
             raise BacktestError("fills must be chronologically ordered")
 
@@ -657,6 +654,13 @@ class BacktestResult:
             if fill.realized_pnl != realized_from_lots:
                 raise BacktestError("fill realized_pnl does not match FIFO lot accounting")
             fifo_lots[token_id] = remaining_lots
+
+        # Check the terminal-event lock before requiring fill timestamps
+        # to appear in the visible curve: a forged post-resolution fill must
+        # fail for its actual safety violation, not a secondary curve mismatch.
+        curve_timestamps = {point[0] for point in curve}
+        if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
+            raise BacktestError("fill timestamps must be represented in equity_curve")
 
         if self.settlement_cash != settlement_cash_from_evidence:
             raise BacktestError("result settlement_cash does not match settlement evidence")
@@ -969,10 +973,6 @@ def run_backtest(
     visible_timeline = (
         set(rows_by_available_at)
         | set(resolutions_by_available_at)
-        | {
-            item.resolved_at for item in resolution_rows
-            if item.available_at <= manifest.oos_end
-        }
         | {manifest.oos_end}
     )
     timeline = sorted(
@@ -1038,7 +1038,7 @@ def run_backtest(
                              "side": "buy" if delta > _ZERO else "sell",
                              "reason": (
                                  "market_resolved"
-                                 if resolution_by_token[token_id].available_at <= manifest.oos_end
+                                 if resolution_by_token[token_id].available_at <= timestamp
                                  else "execution_unavailable"
                              )})
             return

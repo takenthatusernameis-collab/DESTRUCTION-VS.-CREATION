@@ -589,7 +589,9 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertIn(late_observation, day_three.observations)
         self.assertEqual(day_three.positions, {"yes": D("1")})
         self.assertEqual(result.fills[0].side, "buy")
-        self.assertEqual(result.unfilled_orders[0]["reason"], "market_resolved")
+        # The result must not backdate the later-public resolution into this
+        # earlier decision's execution reason.
+        self.assertEqual(result.unfilled_orders[0]["reason"], "execution_unavailable")
         self.assertEqual(result.settled_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
 
