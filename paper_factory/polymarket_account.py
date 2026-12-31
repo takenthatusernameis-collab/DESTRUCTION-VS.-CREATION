@@ -107,12 +107,12 @@ class OutcomeTokenPosition:
 
     @property
     @financial_precision
-    def cost_basis -> Decimal:
+    def cost_basis(self) -> Decimal:
         return self.quantity * self.average_entry_price
 
     @property
     @financial_precision
-    def market_value -> Decimal:
+    def market_value(self) -> Decimal:
         if self.quantity == _ZERO:
             return _ZERO
         if self.mark_price is None:
@@ -123,7 +123,7 @@ class OutcomeTokenPosition:
 
     @property
     @financial_precision
-    def unrealized_pnl -> Decimal:
+    def unrealized_pnl(self) -> Decimal:
         if self.quantity == _ZERO:
             return _ZERO
         if self.mark_price is None:
@@ -534,7 +534,7 @@ class PolymarketPaperAccountProjection:
 
     @property
     @financial_precision
-    def market_value -> Decimal:
+    def market_value(self) -> Decimal:
         if not self.mark_coverage_complete:
             raise PolymarketAccountIntegrityError(
                 "cannot value token inventory without marks for: "
@@ -547,7 +547,7 @@ class PolymarketPaperAccountProjection:
 
     @property
     @financial_precision
-    def unrealized_pnl -> Decimal:
+    def unrealized_pnl(self) -> Decimal:
         if not self.mark_coverage_complete:
             raise PolymarketAccountIntegrityError(
                 "cannot calculate unrealized P&L without marks for: "
@@ -560,7 +560,7 @@ class PolymarketPaperAccountProjection:
 
     @property
     @financial_precision
-    def realized_pnl -> Decimal:
+    def realized_pnl(self) -> Decimal:
         return sum(
             (position.realized_pnl for position in self.positions.values()),
             _ZERO,
@@ -568,7 +568,7 @@ class PolymarketPaperAccountProjection:
 
     @property
     @financial_precision
-    def fees -> Decimal:
+    def fees(self) -> Decimal:
         return sum(
             (position.fees for position in self.positions.values()),
             _ZERO,
@@ -576,12 +576,12 @@ class PolymarketPaperAccountProjection:
 
     @property
     @financial_precision
-    def equity -> Decimal:
+    def equity(self) -> Decimal:
         return self.cash + self.market_value
 
     @property
     @financial_precision
-    def net_pnl -> Decimal:
+    def net_pnl(self) -> Decimal:
         """Net account P&L after all fees; requires complete marks."""
         return self.equity - self.initial_capital
 
