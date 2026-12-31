@@ -162,6 +162,40 @@ class RiskGateTests(unittest.TestCase):
         self.assertFalse(result.allowed)
         self.assertIn("exact RiskPolicy", result.violations[0])
 
+    def test_hostile_integer_subclasses_are_rejected_at_risk_boundary(self):
+        class HostileInt(int):
+            def __lt__(self, other):
+                raise AssertionError("hostile integer comparison must not execute")
+
+            def __ge__(self, other):
+                raise AssertionError("hostile integer comparison must not execute")
+
+        hostile_policy = RiskPolicy(
+            max_gross_leverage=Decimal("2"),
+            max_gross_notional=Decimal("20000"),
+            max_position_notional=Decimal("10000"),
+            max_positions=HostileInt(0),
+            max_daily_loss_fraction=Decimal("0.05"),
+            max_drawdown_fraction=Decimal("0.15"),
+        )
+        policy_result = evaluate_additive_exposure(
+            hostile_policy,
+            account_equity=Decimal("10000"),
+            current_gross_notional=Decimal("4000"),
+            current_instrument_notional=Decimal("0"),
+            proposed_additional_notional=Decimal("1000"),
+            current_open_positions=0,
+            is_new_position=True,
+            daily_loss_fraction=Decimal("0.01"),
+            drawdown_fraction=Decimal("0.02"),
+        )
+        self.assertFalse(policy_result.allowed)
+        self.assertIn("internally invalid", policy_result.violations[0])
+
+        positions_result = evaluate(current_open_positions=HostileInt(0))
+        self.assertFalse(positions_result.allowed)
+        self.assertIn("nonnegative integer", positions_result.violations[0])
+
     def test_invalid_policy_fails_closed(self):
         invalid = RiskPolicy(
             max_gross_leverage=Decimal("NaN"),
