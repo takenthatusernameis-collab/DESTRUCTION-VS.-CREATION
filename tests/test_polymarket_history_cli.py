@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from argparse import Namespace
@@ -19,7 +20,7 @@ class HistoryCliTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.catalogue = self.root / "gamma.sqlite"
         GammaDiscoveryStore(self.catalogue)
-        with sqlite3.connect(self.catalogue) as db:
+        with closing(sqlite3.connect(self.catalogue)) as db, db:
             for collection in ("events", "markets"):
                 for version in ("v1", "v2"):
                     for closed in (0, 1):
@@ -71,7 +72,7 @@ class HistoryCliTests(unittest.TestCase):
             verify_catalogue_token(self.catalogue, "unknown-token")
 
     def test_v2_position_id_is_not_accepted_as_history_token_id(self):
-        with sqlite3.connect(self.catalogue) as db:
+        with closing(sqlite3.connect(self.catalogue)) as db, db:
             db.execute("""INSERT INTO gamma_markets VALUES(?,?,?,?,?,?)""", (
                 "markets:v2:closed=0:limit=100", "v2-market", "v2", "v2-condition",
                 json.dumps({"id":"v2-market","version":"v2","conditionId":"v2-condition",
@@ -85,7 +86,7 @@ class HistoryCliTests(unittest.TestCase):
             verify_catalogue_token(self.catalogue, "position-77")
 
     def test_incomplete_catalogue_fails_closed(self):
-        with sqlite3.connect(self.catalogue) as db:
+        with closing(sqlite3.connect(self.catalogue)) as db, db:
             db.execute("UPDATE gamma_scans SET checkpoint_json='{}' WHERE scan_id=?",
                        ("markets:v2:closed=1:limit=100",))
         with self.assertRaisesRegex(ValueError, "not accepted"):
