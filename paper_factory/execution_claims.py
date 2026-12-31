@@ -52,8 +52,19 @@ class ExecutionRecord:
 
     def __post_init__(self) -> None:
         """Fail closed when persisted execution evidence is malformed or corrupted."""
-        for name in ("execution_id", "project_id", "owner_role"):
-            _require_text(getattr(self, name), name, non_empty=True)
+        try:
+            for name in ("execution_id", "project_id", "owner_role"):
+                _require_text(getattr(self, name), name, non_empty=True)
+            if self.recovered_from_execution_id is not None:
+                _require_text(
+                    self.recovered_from_execution_id,
+                    "recovered_from_execution_id",
+                    non_empty=True,
+                )
+        except ValueError:
+            raise ExecutionClaimError(
+                "execution record identifiers are invalid"
+            ) from None
         if type(self.status) is not str or self.status not in {
             "ACTIVE", "COMPLETED", "FAILED", "BLOCKED", "EXPIRED"
         }:
@@ -95,11 +106,6 @@ class ExecutionRecord:
                     "terminal execution completion must precede lease expiry"
                 )
         if self.recovered_from_execution_id is not None:
-            _require_text(
-                self.recovered_from_execution_id,
-                "recovered_from_execution_id",
-                non_empty=True,
-            )
             if self.recovered_from_execution_id == self.execution_id:
                 raise ExecutionClaimError(
                     "execution record cannot recover from itself"
