@@ -1442,10 +1442,6 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(result.registry["projects"][-1]["status"], "PROPOSED")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
     def test_trigger_cannot_replace_registry_payload_with_matching_digest(self):
         # A digest-only check would accept this coordinated payload+hash rewrite.
         replacement_hash = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
@@ -1516,3 +1512,7 @@ if __name__ == "__main__":
                 ).fetchone()[0],
                 0,
             )
+
+
+if __name__ == "__main__":
+    unittest.main()
