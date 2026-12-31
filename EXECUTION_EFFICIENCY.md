@@ -51,3 +51,13 @@ For long-running work, record measurable facts where available: throughput, late
 ## Durable handoff
 
 At a meaningful stopping boundary, record exact branch/main SHA, bounded outcome and acceptance criteria, changed paths/commits, tests and CI actually run, workflow/artifact evidence, measured progress or unavailable metrics, remaining blockers/risks, and the next concrete action. Report only the highest proven completion level: specified, implemented, unit-tested, integrated, failure-tested, operationally verified, or complete.
+
+
+## Execution-claim event lookup indexes
+
+- `execution_events(execution_id, sequence)` supports ordered per-execution history scans and latest/predecessor event lookups.
+- `execution_events(execution_id, event_type, sequence)` supports locating the original `RECOVERED` event without scanning unrelated event types.
+- `execution_events(execution_id, operation_id, event_type)` supports paired recovery-event lookups.
+- These indexes are created idempotently during `ExecutionLedger` initialization. The query-plan regression uses `EXPLAIN QUERY PLAN` to verify that latest, predecessor, recovery-origin and recovery-pair lookups use the intended indexes after fresh initialization and index recreation.
+- Current-projection `get()` validates the latest event and its immediate predecessor's immutable request hash, plus the original recovery origin where applicable. These are bounded indexed lookups, not a full-history scan. `events()` remains the complete historical audit and is linear in the selected execution's event count.
+- Do not move full-history validation into every `get()` or heartbeat without measured evidence: O(N) validation per transition can produce O(N²) cumulative work for a long-lived execution. Benchmark representative histories before considering a verified-prefix checkpoint; never weaken receipt validation silently.
