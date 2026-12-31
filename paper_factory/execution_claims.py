@@ -363,6 +363,12 @@ class ExecutionLedger:
     @staticmethod
     def _preflight_execution_origin_index(connection: sqlite3.Connection) -> None:
         """Require one immutable CLAIMED or RECOVERED origin per execution."""
+        table = connection.execute(
+            "SELECT type FROM sqlite_master WHERE name = 'execution_events' COLLATE NOCASE"
+        ).fetchone()
+        if table is None:
+            # First-time bootstrap creates the event table and its index below.
+            return
         duplicate = connection.execute(
             """
             SELECT execution_id FROM execution_events
