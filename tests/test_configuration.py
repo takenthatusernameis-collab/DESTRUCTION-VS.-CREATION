@@ -149,6 +149,23 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(ConfigurationError):
             PaperAccountConfig.from_mapping(raw)
 
+    def test_configuration_rejects_hostile_integer_subclasses(self):
+        class HostileInt(int):
+            def __lt__(self, other):
+                raise AssertionError("hostile integer comparison must not execute")
+
+        config = PaperAccountConfig.from_mapping(valid_config())
+        hostile_risk = RiskPolicy(
+            max_gross_leverage=Decimal("1.5"),
+            max_gross_notional=Decimal("15000"),
+            max_position_notional=Decimal("5000"),
+            max_positions=HostileInt(8),
+            max_daily_loss_fraction=Decimal("0.03"),
+            max_drawdown_fraction=Decimal("0.12"),
+        )
+        with self.assertRaises(ConfigurationError):
+            replace(config, risk=hostile_risk).validate()
+
     def test_configuration_rejects_hostile_decimal_subclasses(self):
         class HostileDecimal(Decimal):
             def is_finite(self):

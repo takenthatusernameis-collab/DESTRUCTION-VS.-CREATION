@@ -57,8 +57,7 @@ def evaluate_additive_exposure(
     if (policy.max_gross_leverage <= 0 or policy.max_gross_notional <= 0
             or policy.max_position_notional <= 0
             or policy.max_position_notional > policy.max_gross_notional
-            or not isinstance(policy.max_positions, int) or isinstance(policy.max_positions, bool)
-            or policy.max_positions < 1
+            or type(policy.max_positions) is not int or policy.max_positions < 1
             or not (Decimal("0") < policy.max_daily_loss_fraction <= Decimal("1"))
             or not (Decimal("0") < policy.max_drawdown_fraction <= Decimal("1"))):
         return RiskDecision(False, ("risk policy is internally invalid",))
@@ -73,7 +72,7 @@ def evaluate_additive_exposure(
     valid = True
     for value, name in values:
         valid = _valid_nonnegative(value, name, violations) and valid
-    if isinstance(current_open_positions, bool) or not isinstance(current_open_positions, int) or current_open_positions < 0:
+    if type(current_open_positions) is not int or current_open_positions < 0:
         violations.append("current_open_positions must be a nonnegative integer")
         valid = False
     if not isinstance(is_new_position, bool):
