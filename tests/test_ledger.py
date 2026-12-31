@@ -435,6 +435,98 @@ class LedgerTests(unittest.TestCase):
                 payload={"price": "21.00"},
             )
 
+    def test_integrity_rejects_invalid_persisted_identity_and_timestamp(self):
+        event = self.ledger.append(
+            event_id="evt-persisted-value-contract",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "20.00"},
+        )
+
+        # A privileged/offline writer can bypass SQL guards and recompute the
+        # public digest. Integrity must still enforce the same value contract
+        # as append(), rather than treating a valid hash as valid domain data.
+        for field_name, invalid_value, diagnostic in (
+            ("event_id", "", "invalid event_id value at sequence 1"),
+            ("account_id", "  ", "invalid account_id value at sequence 1"),
+            ("event_type", "\\t", "invalid event_type value at sequence 1"),
+            ("occurred_at", "not-a-timestamp", "invalid occurred_at at sequence 1"),
+            ("occurred_at", "2026-01-02T03:04:05+01:00", "invalid occurred_at at sequence 1"),
+        ):
+            with self.subTest(field=field_name, value=invalid_value):
+                with closing(sqlite3.connect(self.db)) as connection, connection:
+                    connection.row_factory = sqlite3.Row
+                    original = connection.execute(
+                        "SELECT * FROM ledger_events WHERE sequence = ?",
+                        (event.sequence,),
+                    ).fetchone()
+                    original_values = dict(original)
+                    connection.execute("DROP TRIGGER ledger_events_reject_update")
+                    connection.execute(
+                        f"UPDATE ledger_events SET {field_name} = ? WHERE sequence = ?",
+                        (invalid_value, event.sequence),
+                    )
+                    changed = connection.execute(
+                        "SELECT * FROM ledger_events WHERE sequence = ?",
+                        (event.sequence,),
+                    ).fetchone()
+                    digest = AppendOnlyLedger._hash_event(
+                        changed["sequence"], changed["event_id"], changed["account_id"],
+                        changed["event_type"], changed["occurred_at"], changed["payload_json"],
+                        changed["previous_hash"],
+                    )
+                    connection.execute(
+                        "UPDATE ledger_events SET event_hash = ? WHERE sequence = ?",
+                        (digest, event.sequence),
+                    )
+                    connection.execute(
+                        """
+                        CREATE TRIGGER ledger_events_reject_update
+                        BEFORE UPDATE ON ledger_events
+                        BEGIN
+                            SELECT RAISE(ABORT, 'ledger_events is append-only');
+                        END
+                        """
+                    )
+
+                with self.assertRaisesRegex(LedgerIntegrityError, diagnostic):
+                    self.ledger.verify_integrity()
+                with self.assertRaisesRegex(LedgerIntegrityError, diagnostic):
+                    self.ledger.events()
+                with self.assertRaisesRegex(LedgerIntegrityError, diagnostic):
+                    self.ledger.append(
+                        event_id="evt-after-invalid-persisted-value",
+                        account_id="paper-1",
+                        event_type="observation",
+                        payload={"price": "21.00"},
+                    )
+
+                with closing(sqlite3.connect(self.db)) as connection, connection:
+                    connection.execute("DROP TRIGGER ledger_events_reject_update")
+                    connection.execute(
+                        """
+                        UPDATE ledger_events
+                        SET event_id = ?, account_id = ?, event_type = ?,
+                            occurred_at = ?, event_hash = ?
+                        WHERE sequence = ?
+                        """,
+                        (
+                            original_values["event_id"], original_values["account_id"],
+                            original_values["event_type"], original_values["occurred_at"],
+                            original_values["event_hash"], event.sequence,
+                        ),
+                    )
+                    connection.execute(
+                        """
+                        CREATE TRIGGER ledger_events_reject_update
+                        BEFORE UPDATE ON ledger_events
+                        BEGIN
+                            SELECT RAISE(ABORT, 'ledger_events is append-only');
+                        END
+                        """
+                    )
+                self.assertTrue(self.ledger.verify_integrity())
+
     def test_integrity_rejects_non_text_storage_classes(self):
         event = self.ledger.append(
             event_id="evt-blob-text-field",
