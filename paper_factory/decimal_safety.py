@@ -5,7 +5,8 @@ financial arithmetic reaches the default Decimal context.
 """
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, localcontext
+from functools import wraps
 
 MAX_DECIMAL_COEFFICIENT_DIGITS = 128
 MAX_DECIMAL_TEXT_LENGTH = 128
@@ -13,6 +14,23 @@ MAX_DECIMAL_TEXT_LENGTH = 128
 # one carry digit from addition. ±1,000 allowed overflow in risk arithmetic.
 MAX_DECIMAL_EXPONENT = 1_000
 MAX_RISK_DECIMAL_EXPONENT = 400
+# The accepted input exponents span ±1,000. Four chained input magnitudes,
+# their full exponent alignment, and bounded aggregation fit inside this
+# isolated working context without inheriting the process-wide 28-digit default.
+MAX_DECIMAL_ARITHMETIC_PRECISION = (
+    MAX_DECIMAL_EXPONENT * 4 + MAX_DECIMAL_COEFFICIENT_DIGITS * 4 + 32
+)
+
+
+def financial_precision(function):
+    """Run one financial calculation under a bounded, isolated Decimal context."""
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with localcontext() as context:
+            context.prec = MAX_DECIMAL_ARITHMETIC_PRECISION
+            return function(*args, **kwargs)
+    return wrapped
+
 
 
 def is_risk_safe_decimal(value: object) -> bool:
