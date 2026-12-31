@@ -183,10 +183,13 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         for market_id in market_ids:
             if market_id not in markets:
                 orphan_refs.add(f"event:{event_id}->market:{market_id}")
+    event_market_link_count = 0
     for market_id, event_ids in market_event_refs.items():
         for event_id in event_ids:
             if event_id not in events:
                 orphan_refs.add(f"market:{market_id}->event:{event_id}")
+            else:
+                event_market_link_count += 1
 
     return CatalogueReconciliation(
         partitions_expected=len(expected_keys),
@@ -196,10 +199,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         events=len(events),
         markets=len(markets),
         outcome_tokens=len(token_to_identities),
-        event_market_links=sum(
-            len(event_ids & set(events))
-            for event_ids in market_event_refs.values()
-        ),
+        event_market_links=event_market_link_count,
         orphan_event_market_references=tuple(sorted(orphan_refs)),
         event_identity_conflicts=tuple(sorted(event_conflicts)),
         market_condition_conflicts=tuple(sorted(condition_conflicts)),

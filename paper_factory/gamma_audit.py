@@ -559,7 +559,8 @@ def _audit_partition(
                ORDER BY market_id, outcome""",
             (scan_id,),
         )
-        remaining_expected_tokens = set(expected_tokens)
+        # Consume the expected set in place; do not make a second full token copy.
+        remaining_expected_tokens = expected_tokens
         for row in token_rows:
             observed_token_count += 1
             token = (
