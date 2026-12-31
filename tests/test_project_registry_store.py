@@ -2119,5 +2119,37 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 self.assertFalse(Path(str(database) + "-shm").exists())
 
 
+    def test_registry_preserves_delete_mode_when_reader_blocks_exclusive_lock(self):
+        with closing(sqlite3.connect(self.database)) as setup, setup:
+            setup.execute("PRAGMA journal_mode = DELETE")
+
+        reader = sqlite3.connect(self.database, isolation_level=None)
+        try:
+            reader.execute("BEGIN")
+            reader.execute(
+                "SELECT singleton FROM registry_state LIMIT 1"
+            ).fetchone()
+            with self.assertRaises(sqlite3.OperationalError):
+                ProjectRegistryStore(
+                    self.database, self.snapshot, timeout_seconds=0.001
+                )
+            with closing(sqlite3.connect(self.database)) as verification:
+                self.assertEqual(
+                    verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+        finally:
+            reader.rollback()
+            reader.close()
+
+        # Once the reader releases its lock, initialization can proceed normally.
+        ProjectRegistryStore(self.database, self.snapshot)
+        with closing(sqlite3.connect(self.database)) as verification:
+            self.assertEqual(
+                verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "wal",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
