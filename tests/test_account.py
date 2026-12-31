@@ -4,7 +4,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from paper_factory.account import AccountIntegrityError, PaperAccountProjection
-from paper_factory.ledger import AppendOnlyLedger
+from paper_factory.ledger import AppendOnlyLedger, LedgerEvent
 
 
 class PaperAccountProjectionTests(unittest.TestCase):
@@ -243,6 +243,51 @@ class PaperAccountProjectionTests(unittest.TestCase):
         p = PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
         self.assertTrue(p.account_initialized)
         self.assertEqual(p.cash, Decimal("100"))
+
+
+    def test_account_rejects_hostile_scalar_subclasses_before_calling_overrides(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled strip must not execute")
+
+        with self.assertRaisesRegex(ValueError, "account_id must be a non-empty string"):
+            PaperAccountProjection(HostileString("paper-1"), "USDT")
+
+    def test_event_sequence_rejects_hostile_integer_subclass_before_comparison(self):
+        class HostileInt(int):
+            def __lt__(self, other):
+                raise AssertionError("caller-controlled comparison must not execute")
+
+        payload = {"initial_capital": "100", "account_currency": "USDT"}
+        payload_json = AppendOnlyLedger._canonical_payload(payload)
+        sequence = HostileInt(-1)
+        event_id = "forged-negative-sequence"
+        account_id = "paper-1"
+        event_type = "paper_account_initialized"
+        occurred_at = "2026-12-31T00:00:00+00:00"
+        previous_hash = "0" * 64
+        digest = AppendOnlyLedger._hash_event(
+            -1, event_id, account_id, event_type, occurred_at, payload_json, previous_hash
+        )
+        event = LedgerEvent(
+            sequence, event_id, account_id, event_type, occurred_at,
+            payload, previous_hash, digest,
+        )
+        with self.assertRaisesRegex(
+            AccountIntegrityError, "ledger event sequence must be a positive integer"
+        ):
+            PaperAccountProjection("paper-1", "USDT").apply(event)
+
+    def test_event_record_subclasses_are_rejected_before_property_access(self):
+        class HostileLedgerEvent(LedgerEvent):
+            @property
+            def sequence(self):
+                raise AssertionError("caller-controlled event property must not execute")
+
+        with self.assertRaisesRegex(
+            AccountIntegrityError, "requires exact LedgerEvent records"
+        ):
+            PaperAccountProjection._verify_event_digest(object.__new__(HostileLedgerEvent))
 
     def test_unknown_event_type_fails_closed(self):
         self.add("mystery", {})
