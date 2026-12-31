@@ -1116,7 +1116,10 @@ class DeterministicBacktestTests(unittest.TestCase):
         with self.assertRaisesRegex(BacktestError, "fill quantity exceeds executable quote visible depth"):
             replace(fill, execution_quote=replace(evidence, ask_size=D("1")))
 
-        stale = replace(evidence, observed_at=dt(0), available_at=dt(0))
+        stale_timestamp = dt(1) - timedelta(days=1)
+        stale = replace(
+            evidence, observed_at=stale_timestamp, available_at=stale_timestamp,
+        )
         with self.assertRaisesRegex(BacktestError, "exceeds configured max age"):
             replace(result, fills=[replace(fill, execution_quote=stale)])
 
@@ -1150,6 +1153,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
         valid_sell = replace(
             result.fills[0], side="sell", execution_basis="bid_depth",
+            execution_quote=replace(result.fills[0].execution_quote, bid=result.fills[0].price),
             realized_pnl=D("0"),
         )
         for impossible_pnl in (D("10.0001"), D("-10.0001")):
