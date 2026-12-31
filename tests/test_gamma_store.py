@@ -105,7 +105,7 @@ class GammaStoreTests(unittest.TestCase):
                              {"pages": 1, "events": 0, "markets": 1, "tokens": 2, "rejected_records": 0})
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
             self.assertFalse(restored.compact_storage)
-            self.assertTrue(page.checkpoint.compact_storage)
+            self.assertFalse(page.checkpoint.compact_storage)
             self.assertEqual(restored.pages_completed, page.checkpoint.pages_completed)
             self.assertEqual(restored.records_seen, page.checkpoint.records_seen)
             self.assertEqual(restored.page_hashes, (page.receipt.page_sha256,))
@@ -398,7 +398,7 @@ class GammaStoreTests(unittest.TestCase):
             self.assertLess(len(encoded.encode("utf-8")), 512)
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
             self.assertFalse(restored.compact_storage)
-            self.assertTrue(page.checkpoint.compact_storage)
+            self.assertFalse(page.checkpoint.compact_storage)
             self.assertEqual(page.checkpoint.page_hashes, ())
             self.assertEqual(page.checkpoint.seen_fingerprints, ())
             self.assertEqual(page.checkpoint.cursor_history, ())
@@ -422,7 +422,7 @@ class GammaStoreTests(unittest.TestCase):
             clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
         )
         scanned = 0
-        for page in adapter.iter_keyset("events", "v1", closed=False):
+        for page in adapter.iter_keyset("events", "v1", closed=False, on_page=lambda _page: None, compact_checkpoint_storage=True):
             scanned += 1
             self.assertTrue(page.checkpoint.compact_storage)
             self.assertEqual(page.checkpoint.seen_fingerprints, ())
@@ -662,7 +662,7 @@ class GammaStoreTests(unittest.TestCase):
                 db.commit()
             finally:
                 db.close()
-            with self.assertRaisesRegex(GammaStoreError, "identity hash mismatch"):
+            with self.assertRaisesRegex(GammaStoreError, "raw pages do not reconcile with normalized identity ledger"):
                 store.load_checkpoint("markets", "v1", closed=False, page_size=2)
 
     def test_compact_restore_rejects_rehashed_raw_page_detached_from_identity_ledger(self):
