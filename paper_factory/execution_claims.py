@@ -1234,8 +1234,13 @@ class ExecutionLedger:
                 and result.started_at_utc == prior.started_at_utc
                 and result.recovered_from_execution_id
                 == prior.recovered_from_execution_id
-                and result.completed_at_utc == prior.completed_at_utc
-                and result.evidence_refs == prior.evidence_refs
+            )
+            preserves_active_history = (
+                event_type != "HEARTBEAT"
+                or (
+                    result.completed_at_utc == prior.completed_at_utc
+                    and result.evidence_refs == prior.evidence_refs
+                )
             )
             preserves_lease_for_terminal = (
                 event_type == "HEARTBEAT"
@@ -1245,7 +1250,11 @@ class ExecutionLedger:
                     == prior.last_heartbeat_at_utc
                 )
             )
-            if not preserves_identity_and_history or not preserves_lease_for_terminal:
+            if (
+                not preserves_identity_and_history
+                or not preserves_active_history
+                or not preserves_lease_for_terminal
+            ):
                 raise ExecutionClaimError(
                     "execution event receipt does not preserve prior execution state"
                 )
