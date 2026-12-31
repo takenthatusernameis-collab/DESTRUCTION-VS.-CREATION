@@ -685,6 +685,67 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 0,
             )
 
+    def test_trigger_cannot_delete_prior_operation_receipts_during_cas_commit(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="prior-operation",
+        )
+        later = copy.deepcopy(first.registry)
+        later["generated_at_utc"] = LATER_TIME
+        later["projects"][0]["updated_at_utc"] = LATER_TIME
+        later["projects"][0]["last_progress_at_utc"] = LATER_TIME
+        later["projects"][0]["next_action"] = "Preserve prior idempotency receipts."
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER delete_prior_operation_receipts_after_insert
+                AFTER INSERT ON registry_operations
+                BEGIN
+                    DELETE FROM registry_operations
+                    WHERE operation_id != NEW.operation_id;
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "prior operation receipts changed during write"
+        ):
+            self.store.apply(
+                later, expected_version=first.version,
+                operation_id="trigger-deletes-prior-receipt",
+            )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "DROP TRIGGER delete_prior_operation_receipts_after_insert"
+            )
+            connection.commit()
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations WHERE operation_id = ?",
+                    ("trigger-deletes-prior-receipt",),
+                ).fetchone()[0],
+                0,
+            )
+
+        current = self.store.load()
+        self.assertEqual(current.version, first.version)
+        self.assertEqual(current.registry, first.registry)
+        self.assertEqual(
+            json.loads(self.snapshot.read_text(encoding="utf-8")),
+            first.registry,
+        )
+
+        replay = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="prior-operation",
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.version, first.version)
+        self.assertEqual(replay.registry, first.registry)
+
     def test_existing_project_identity_cannot_be_removed_or_recreated(self):
         removed = copy.deepcopy(self.candidate)
         removed["projects"].pop()

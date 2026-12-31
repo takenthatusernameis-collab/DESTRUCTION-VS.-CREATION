@@ -251,6 +251,37 @@ class ProjectRegistryStore:
             raise RegistryStoreError("stored registry payload is invalid") from exc
         return registry
 
+    @staticmethod
+    def _operation_ledger_digest(
+        connection: sqlite3.Connection, *, exclude_operation_id: str | None = None
+    ) -> str:
+        """Hash prior operation receipts incrementally without materializing the ledger."""
+        if exclude_operation_id is None:
+            rows = connection.execute(
+                "SELECT operation_id, request_hash, result_payload, result_version, committed_at_utc "
+                "FROM registry_operations ORDER BY operation_id"
+            )
+        else:
+            rows = connection.execute(
+                "SELECT operation_id, request_hash, result_payload, result_version, committed_at_utc "
+                "FROM registry_operations WHERE operation_id != ? ORDER BY operation_id",
+                (exclude_operation_id,),
+            )
+        digest = hashlib.sha256()
+        for row in rows:
+            for value in row:
+                if type(value) is str:
+                    encoded = value.encode("utf-8")
+                elif type(value) is bytes:
+                    encoded = value
+                else:
+                    raise RegistryStoreError(
+                        "operation receipt ledger contains an unsupported field value"
+                    )
+                digest.update(len(encoded).to_bytes(8, "big"))
+                digest.update(encoded)
+        return digest.hexdigest()
+
     def _atomic_snapshot(self, payload: bytes) -> None:
         self.snapshot_path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary_name = tempfile.mkstemp(
@@ -472,6 +503,7 @@ class ProjectRegistryStore:
                         "registry generated_at_utc cannot move backwards"
                     )
                 self._validate_identity_continuity(current_registry, candidate)
+                prior_receipts_digest = self._operation_ledger_digest(connection)
                 connection.execute(
                     "UPDATE registry_state SET payload = ?, version = ? WHERE singleton = 1",
                     (candidate_payload, candidate_version),
@@ -522,6 +554,14 @@ class ProjectRegistryStore:
                         "operation receipt changed during write; refusing commit"
                     )
                 self._decode(bytes(receipt["result_payload"]))
+                if (
+                    self._operation_ledger_digest(
+                        connection, exclude_operation_id=operation_id
+                    ) != prior_receipts_digest
+                ):
+                    raise RegistryStoreError(
+                        "prior operation receipts changed during write; refusing commit"
+                    )
                 payload, version = candidate_payload, candidate_version
             connection.commit()
         except Exception:
