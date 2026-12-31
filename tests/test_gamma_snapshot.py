@@ -24,6 +24,7 @@ class GammaSnapshotTests(unittest.TestCase):
             snapshot = root / "snapshot.sqlite"
             manifest = root / "manifest.json"
             db = sqlite3.connect(source)
+            self.addCleanup(db.close)
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
             db.execute("INSERT INTO sample VALUES ('committed-in-wal')")
@@ -149,6 +150,7 @@ class GammaSnapshotTests(unittest.TestCase):
             root = Path(tmp)
             source = root / "source.sqlite"
             db = sqlite3.connect(source)
+            self.addCleanup(db.close)
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("CREATE TABLE sample (value INTEGER)")
             db.execute("INSERT INTO sample VALUES (1)")
@@ -177,6 +179,7 @@ class GammaSnapshotTests(unittest.TestCase):
             root = Path(tmp)
             source = root / "source.sqlite"
             writer = sqlite3.connect(source)
+            self.addCleanup(writer.close)
             writer.execute("PRAGMA journal_mode=WAL")
             writer.execute("CREATE TABLE sample (value INTEGER)")
             writer.execute("INSERT INTO sample VALUES (1)")
@@ -221,6 +224,7 @@ class GammaSnapshotTests(unittest.TestCase):
             root = Path(tmp)
             source = root / "source.sqlite"
             writer = sqlite3.connect(source)
+            self.addCleanup(writer.close)
             writer.execute("PRAGMA journal_mode=WAL")
             writer.execute("CREATE TABLE sample (value INTEGER)")
             writer.execute("INSERT INTO sample VALUES (1)")
@@ -354,6 +358,7 @@ class GammaSnapshotTests(unittest.TestCase):
             root = Path(tmp)
             source = root / "source.sqlite"
             writer = sqlite3.connect(source)
+            self.addCleanup(writer.close)
             writer.execute("PRAGMA journal_mode=WAL")
             writer.execute("CREATE TABLE sample (value TEXT)")
             writer.execute("INSERT INTO sample VALUES ('checkpoint')")
