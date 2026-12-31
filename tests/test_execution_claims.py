@@ -1862,9 +1862,9 @@ class ExecutionLedgerTests(unittest.TestCase):
                         "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE",
                         (table_name,),
                     ).fetchone()
-                    self.assertEqual(stored["type"], "table")
+                    self.assertEqual(stored[0], "table")
                     self.assertEqual(
-                        " ".join(stored["sql"].split()).casefold(),
+                        " ".join(stored[1].split()).casefold(),
                         f"create table {table_name} (unexpected text)",
                     )
 
