@@ -170,10 +170,13 @@ class ProjectRegistryContractTests(unittest.TestCase):
 
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
         projects = []
-        previous_id = None
-        for index in range(1100):
+        project_ids = [
+            f"{(start + timedelta(seconds=index)).strftime('%Y%m%d-%H%M%S')}-000"
+            for index in range(1100)
+        ]
+        for index, project_id in enumerate(project_ids):
             created = start + timedelta(seconds=index)
-            project_id = f"{created.strftime('%Y%m%d-%H%M%S')}-000"
+            next_id = project_ids[index + 1] if index + 1 < len(project_ids) else None
             projects.append({
                 "project_id": project_id,
                 "title": f"Project {index}",
@@ -183,8 +186,8 @@ class ProjectRegistryContractTests(unittest.TestCase):
                 "status": "READY",
                 "priority": "P3",
                 "project_type": "research",
-                "parent_project_id": previous_id,
-                "dependencies": [] if previous_id is None else [previous_id],
+                "parent_project_id": next_id,
+                "dependencies": [] if next_id is None else [next_id],
                 "next_action": "Validate graph traversal.",
                 "acceptance_criteria": ["Deep graph validates without recursion failure."],
                 "last_progress_at_utc": created.isoformat().replace("+00:00", "Z"),
@@ -198,7 +201,6 @@ class ProjectRegistryContractTests(unittest.TestCase):
                 "blocker": None,
                 "independent_work": None,
             })
-            previous_id = project_id
 
         generated = start + timedelta(seconds=1100)
         registry = {
@@ -209,7 +211,7 @@ class ProjectRegistryContractTests(unittest.TestCase):
         validate_registry(registry)
 
         cyclic = deepcopy(registry)
-        cyclic["projects"][0]["dependencies"] = [previous_id]
+        cyclic["projects"][-1]["dependencies"] = [project_ids[0]]
         with self.assertRaisesRegex(RegistryValidationError, "dependency cycle detected"):
             validate_registry(cyclic)
 
