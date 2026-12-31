@@ -194,6 +194,64 @@ class PolymarketAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(PolymarketAuditError, "missing or weakened"):
             self.audit(path, expected_database_sha256=file_hash(path))
 
+    def test_rejects_wal_or_shm_sidecars(self):
+        sidecar = Path(str(self.snapshot) + "-wal")
+        sidecar.write_bytes(b"")
+        with self.assertRaisesRegex(PolymarketAuditError, "without WAL/SHM sidecars"):
+            self.audit()
+
+    def test_independent_replay_matches_sell_and_resolution_settlement(self):
+        source = self.root / "settlement-writer.sqlite"
+        ledger = AppendOnlyLedger(source)
+        base = datetime(2026, 12, 31, 13, 0, tzinfo=timezone.utc)
+
+        def append(event_id, event_type, payload, minute):
+            ledger.append(
+                event_id=event_id, account_id=ACCOUNT, event_type=event_type,
+                payload=payload, occurred_at=base.replace(minute=minute),
+            )
+
+        append("settle-init", "polymarket_paper_account_initialized", {
+            "initial_capital": "1000", "account_currency": CURRENCY,
+        }, 0)
+        append("settle-buy", "polymarket_token_fill", {
+            "market_id": "market-2", "token_id": "token-no", "outcome": "No",
+            "side": "buy", "quantity": "10", "price": "0.40",
+            "fee": "0.10", "fee_currency": CURRENCY,
+        }, 1)
+        append("settle-sell", "polymarket_token_fill", {
+            "market_id": "market-2", "token_id": "token-no", "outcome": "No",
+            "side": "sell", "quantity": "2", "price": "0.50",
+            "fee": "0.02", "fee_currency": CURRENCY,
+        }, 2)
+        append("settle-resolve", "polymarket_token_settlement", {
+            "market_id": "market-2", "token_id": "token-no", "outcome": "No",
+            "resolution_id": "resolution-2", "payout_per_token": "1",
+        }, 3)
+
+        events = ledger.events()
+        primary = PolymarketPaperAccountProjection.from_ledger(
+            ACCOUNT, CURRENCY, ledger,
+        )
+        snapshot = self.root / "settlement-snapshot.sqlite"
+        snapshot_database(source, snapshot)
+        report = audit_polymarket_database(
+            snapshot,
+            account_id=ACCOUNT,
+            account_currency=CURRENCY,
+            expected_database_sha256=file_hash(snapshot),
+            expected_final_sequence=events[-1].sequence,
+            expected_final_hash=events[-1].event_hash,
+            expected_account_snapshot=primary.snapshot(),
+        )
+        position = report.account_snapshot["positions"]["token-no"]
+        self.assertEqual(report.account_snapshot["cash"], "1004.88")
+        self.assertEqual(report.account_snapshot["realized_pnl"], "5.00")
+        self.assertEqual(report.account_snapshot["net_pnl"], "4.88")
+        self.assertEqual(position["settled_quantity"], "8")
+        self.assertEqual(position["settlement_payout"], "1")
+        self.assertEqual(position["resolution_id"], "resolution-2")
+
     def test_audit_does_not_mutate_snapshot(self):
         before = file_hash(self.snapshot)
         self.audit()
