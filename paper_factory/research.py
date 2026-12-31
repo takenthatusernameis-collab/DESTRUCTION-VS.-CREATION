@@ -156,6 +156,10 @@ class ResearchSplit:
                     raise ResearchValidationError(
                         f"{field_name} contains an invalid historical observation"
                     ) from exc
+                if validated_row.resolved:
+                    raise ResearchValidationError(
+                        f"{field_name} must not contain resolved observations"
+                    )
                 key = (
                     validated_row.market_id,
                     validated_row.token_id,
@@ -284,7 +288,9 @@ def chronological_split(
 
     Training rows must be observed no later than decision_cutoff and already
     available at that cutoff. OOS rows must be observed inside [oos_start,
-    oos_end] and available by the OOS horizon. Consumers must use available_at
+    oos_end] and available by the OOS horizon. Resolved rows are excluded from
+    both partitions because current resolution status is not point-in-time
+    evidence and can leak terminal outcomes. Consumers must use available_at
     as the decision time rather than backdating delayed observations.
     """
     manifest = validate_manifest(manifest)
@@ -292,12 +298,14 @@ def chronological_split(
     embargo_start = manifest.decision_cutoff + manifest.embargo
     training = tuple(
         row for row in rows
-        if row.observed_at <= manifest.decision_cutoff
+        if not row.resolved
+        and row.observed_at <= manifest.decision_cutoff
         and row.available_at <= manifest.decision_cutoff
     )
     oos = tuple(
         row for row in rows
-        if row.observed_at >= manifest.oos_start
+        if not row.resolved
+        and row.observed_at >= manifest.oos_start
         and row.observed_at <= manifest.oos_end
         and row.observed_at >= embargo_start
     )
