@@ -241,6 +241,11 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, r"\[0, 1\]"):
             obs(1, price="1.01")
 
+    def test_outcome_price_rejects_out_of_budget_decimal(self):
+        with self.assertRaisesRegex(ResearchValidationError, "precision/exponent budget"):
+            obs(1, price="1e-1001")
+        self.assertEqual(obs(1, price="1e-1000").price, Decimal("1e-1000"))
+
     def test_no_oos_data_fails_closed(self):
         with self.assertRaisesRegex(ResearchValidationError, "unseen OOS"):
             chronological_split([obs(1), obs(2), obs(3)], manifest())
@@ -320,6 +325,17 @@ class HistoricalResearchContractTests(unittest.TestCase):
     def test_manifest_rejects_float_cost_assumptions(self):
         with self.assertRaisesRegex(ResearchValidationError, "exact finite Decimal"):
             manifest(fee_rate=0.01)
+
+    def test_manifest_rejects_out_of_budget_decimal_cost_assumptions(self):
+        for field, value in (
+            ("fee_rate", Decimal("1e-1001")),
+            ("slippage_rate", Decimal("1e1001")),
+        ):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(
+                    ResearchValidationError, "precision/exponent budget"
+                ):
+                    manifest(**{field: value})
 
 
 
@@ -428,6 +444,12 @@ class HistoricalResearchContractTests(unittest.TestCase):
             "exp", True, True, True, True, True, True, 50,
             Decimal("0.05"), Decimal("0.1")
         )
+        self.assertFalse(replace(
+            evidence, oos_net_return=Decimal("1e1001")
+        ).eligible_for_forward_testing())
+        self.assertFalse(replace(
+            evidence, oos_max_drawdown=Decimal("1e-1001")
+        ).eligible_for_forward_testing())
         self.assertFalse(replace(evidence, oos_net_return=0.05).eligible_for_forward_testing())
         self.assertFalse(replace(evidence, oos_observations=True).eligible_for_forward_testing())
         self.assertFalse(replace(evidence, costs_included=1).eligible_for_forward_testing())
