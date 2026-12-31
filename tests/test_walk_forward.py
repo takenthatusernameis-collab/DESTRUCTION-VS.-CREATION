@@ -194,32 +194,29 @@ class WalkForwardTests(unittest.TestCase):
         self.assertIsNone(raised.exception.__cause__)
         self.assertTrue(raised.exception.__suppress_context__)
 
-    def test_resolved_observations_are_excluded_from_training_and_oos(self):
-        fold = WalkForwardFold("fold-1", dt(2), dt(3), dt(4), timedelta(0))
-        fitted_rows = []
+    def test_resolved_observations_fail_closed_before_training_or_oos_selection(self):
+        callback_calls = []
 
-        def fit(training, _fold):
-            fitted_rows.extend(training)
+        def fit(training, fold):
+            callback_calls.append((training, fold))
             return FixedStrategy()
 
-        result = run_walk_forward(
-            protocol=protocol(folds=(fold,)),
-            observations=[
-                obs(1),
-                replace(obs(2), resolved=True),
-                replace(obs(3), resolved=True),
-                obs(4),
-            ],
-            strategy_factory=fit,
+        cases = (
+            ("training", [replace(obs(1), resolved=True), obs(2)]),
+            ("OOS", [obs(1), replace(obs(2), resolved=True)]),
         )
-
-        self.assertEqual([(row.observed_at, row.resolved) for row in fitted_rows],
-                         [(dt(1), False)])
-        self.assertEqual(
-            (result.folds[0].training_observations, result.folds[0].oos_observations),
-            (1, 1),
-        )
-        self.assertEqual(result.folds[0].oos_min_observed_at, dt(4))
+        for partition, observations in cases:
+            with self.subTest(partition=partition):
+                callback_calls.clear()
+                with self.assertRaisesRegex(
+                    WalkForwardError,
+                    "resolved observations lack point-in-time resolution availability",
+                ):
+                    run_walk_forward(
+                        protocol=protocol(), observations=observations,
+                        strategy_factory=fit,
+                    )
+                self.assertEqual(callback_calls, [])
 
     def test_training_callback_never_receives_oos_and_fold_reconciles(self):
         seen = []
