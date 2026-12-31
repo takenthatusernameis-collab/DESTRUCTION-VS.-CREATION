@@ -52,7 +52,7 @@ class InvalidTransitionError(ValueError):
 
 
 def _utc(value: Any, field: str) -> datetime:
-    if type(value) is not str or not value.endswith("Z"): 
+    if type(value) is not str or not value.endswith("Z"):
         raise RegistryValidationError(f"{field} must be a UTC timestamp ending in Z")
     try:
         parsed = datetime.fromisoformat(value[:-1] + "+00:00")
@@ -199,7 +199,7 @@ def validate_registry(registry: Mapping[str, Any]) -> None:
         status = project["status"]
         if status == "BLOCKED":
             if not all(type(project[field]) is str and project[field].strip()
-                       for field in ("blocker", "independent_work")): 
+                       for field in ("blocker", "independent_work")):
                 raise RegistryValidationError(f"{prefix} blocked state needs blocker and independent_work")
         elif project["blocker"] is not None or project["independent_work"] is not None:
             raise RegistryValidationError(f"{prefix} non-blocked state cannot retain blocker fields")
