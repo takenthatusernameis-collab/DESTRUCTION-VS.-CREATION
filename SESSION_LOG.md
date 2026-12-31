@@ -5124,3 +5124,12 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Concurrency/safety:** Gamma run #52873649033 remains the controlling active scan; no ingestion dispatch, rerun or cancellation occurred. PR #81 remains isolated and unmerged. Catalogue acceptance remains `NOT_ESTABLISHED`; CLOB integration and paper exposure remain disabled. No venue endpoint, wallet, live order, paper position or external account was changed.
 - **Acceptance:** the risk enforcement helper rejects non-`RiskDecision` objects and subclasses before attribute access, rejects malformed or contradictory exact-class instances, and preserves normal allow/block behavior for valid evaluator outputs. Focused risk tests and exact-head Foundation CI must pass before merge.
 - **Next action:** inspect exact-head CI and complete diff; merge only if exact-head tests pass and current-main/branch state remains compatible. Continue observing the existing Gamma run without intervention.
+
+
+### Exact-head and exact-main verification correction — 2026-12-31 01:29 UTC
+
+- PR [#291](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/291) was squash-merged as main commit `f81e4a46644823249e717cd8206cac98b54e0ca4c89ba4243d5a05481890df93`.
+- Exact final PR head `62219ae6471e623793a9a1d0ebbe1a502cd0b796df07e56a55afa9cbae6a92a8` passed Foundation run [#52878844229](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52878844229): compilation and all **667 unit tests** passed.
+- Exact merged main SHA `f81e4a46644823249e717cd8206cac98b54e0ca4c89ba4243d5a05481890df93` passed Foundation push run [#52878907702](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52878907702): compilation and all **667 unit tests** passed. This supersedes the earlier pending-verification handoff above.
+- The merged change touches only `paper_factory/risk.py`, `tests/test_risk.py`, and `SESSION_LOG.md`; none match the Gamma workflow's watched paths. Gamma run #52873649033 remains `in_progress` on immutable scan head `83432155464a6271a50cba9fa4cb4c9a8799365673388a952866a541894f9522`; it was not dispatched, rerun, cancelled or modified. Issue #11 remains the controlling catalogue-recovery task; catalogue acceptance remains `NOT_ESTABLISHED`. PR #81 remains open/draft and unmerged.
+- No local Python test run is claimed. CLOB integration and paper exposure remain disabled; no venue endpoint, wallet, live order, paper position or external account was changed.
