@@ -61,6 +61,10 @@ class HostileString(str):
     def endswith(self, *args, **kwargs):
         raise AssertionError("hostile string endswith executed")
 
+class HostileList(list):
+    def __bool__(self):
+        raise AssertionError("hostile evidence-list truthiness executed")
+
 
 class ExecutionLedgerTests(unittest.TestCase):
     def setUp(self):
@@ -492,6 +496,12 @@ class ExecutionLedgerTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "execution_id must be"):
             self.ledger.get(hostile)
+        with self.assertRaisesRegex(ValueError, "evidence_refs must contain"):
+            self.ledger.finish(
+                execution.execution_id, operation_id="hostile-evidence-list",
+                status="COMPLETED", now_utc="2026-12-27T02:00:02Z",
+                evidence_refs=HostileList(["tests/report.txt"]),
+            )
 
 if __name__ == "__main__":
     unittest.main()
