@@ -466,6 +466,27 @@ class DeterministicBacktestTests(unittest.TestCase):
                 quotes=[stale],
             )
 
+    def test_late_arriving_quote_is_indexed_only_when_available(self):
+        delayed = quote(1, available_hour=3)
+        strategy = FixedTarget(
+            lambda context: {"yes": D("1")} if context.decision_at == dt(2) else {}
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2)],
+            strategy=strategy,
+            config=config(
+                require_executable=True,
+                max_quote_age=timedelta(days=2),
+            ),
+            quotes=[delayed],
+        )
+        self.assertEqual(len(result.fills), 1)
+        self.assertEqual(result.fills[0].timestamp, dt(2))
+        self.assertEqual(result.fills[0].price, D("0.52"))
+        # Quote availability alone does not add an artificial equity sample.
+        self.assertNotIn(dt(1, 3), [timestamp for timestamp, _ in result.equity_curve])
+
     def test_late_arriving_observation_is_not_visible_before_available_at(self):
         late = observation(1, "0.5", available_day=3)
         strategy = FixedTarget(lambda c: {"yes": D("1")})
