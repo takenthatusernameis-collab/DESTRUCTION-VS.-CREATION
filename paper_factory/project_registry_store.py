@@ -53,16 +53,16 @@ class SnapshotRecoveryError(RegistryStoreError):
 
 @dataclass(frozen=True, init=False)
 class RegistryWriteResult:
-    """Immutable receipt whose registry view is detached on every access."""
+    """Immutable receipt whose public views revalidate their shared integrity binding."""
 
     _registry_payload: bytes
-    version: str
-    replayed: bool
+    _version: str
+    _replayed: bool
 
     def __init__(self, registry: Mapping[str, Any], version: str, replayed: bool) -> None:
-        # A frozen dataclass does not freeze nested dict/list values. Retain the
-        # canonical validated bytes instead, so neither the caller's input nor
-        # a returned registry view can mutate this receipt after construction.
+        # A frozen dataclass does not prevent deliberate object.__setattr__ calls.
+        # Keep the canonical bytes and validate the complete receipt again at
+        # every public read boundary, not only while constructing the object.
         payload = canonical_registry_bytes(registry)
         if (
             type(version) is not str
@@ -76,12 +76,45 @@ class RegistryWriteResult:
         if type(replayed) is not bool:
             raise RegistryStoreError("registry receipt replayed flag must be a boolean")
         object.__setattr__(self, "_registry_payload", payload)
-        object.__setattr__(self, "version", version)
-        object.__setattr__(self, "replayed", replayed)
+        object.__setattr__(self, "_version", version)
+        object.__setattr__(self, "_replayed", replayed)
+
+    def _validated_state(self) -> tuple[dict[str, Any], str, bool]:
+        payload = self._registry_payload
+        version = self._version
+        replayed = self._replayed
+        if type(payload) is not bytes:
+            raise RegistryStoreError("registry receipt payload has an invalid type")
+        if (
+            type(version) is not str
+            or len(version) != 64
+            or any(character not in "0123456789abcdef" for character in version)
+        ):
+            raise RegistryStoreError("registry receipt version is invalid")
+        if type(replayed) is not bool:
+            raise RegistryStoreError("registry receipt replayed flag is invalid")
+        if hashlib.sha256(payload).hexdigest() != version:
+            raise RegistryStoreError("registry receipt payload/hash mismatch")
+        try:
+            registry = json.loads(payload.decode("utf-8"))
+            canonical = canonical_registry_bytes(registry)
+        except (UnicodeDecodeError, json.JSONDecodeError, RegistryStoreError) as exc:
+            raise RegistryStoreError("registry receipt payload is invalid") from exc
+        if canonical != payload:
+            raise RegistryStoreError("registry receipt payload is not canonical")
+        return registry, version, replayed
 
     @property
     def registry(self) -> dict[str, Any]:
-        return json.loads(self._registry_payload.decode("utf-8"))
+        return self._validated_state()[0]
+
+    @property
+    def version(self) -> str:
+        return self._validated_state()[1]
+
+    @property
+    def replayed(self) -> bool:
+        return self._validated_state()[2]
 
 
 def canonical_registry_bytes(registry: Mapping[str, Any]) -> bytes:
