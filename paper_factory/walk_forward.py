@@ -132,9 +132,23 @@ class WalkForwardProtocol:
         # A frozen dataclass does not freeze a caller-owned list. Snapshot the
         # iterable before validation and hashing so later mutation cannot
         # silently change the experiment protocol.
-        frozen_folds = _bounded_input_snapshot(self.folds, "folds")
-        if any(type(fold) is not WalkForwardFold for fold in frozen_folds):
+        supplied_folds = _bounded_input_snapshot(self.folds, "folds")
+        if any(type(fold) is not WalkForwardFold for fold in supplied_folds):
             raise WalkForwardError("folds must contain only exact WalkForwardFold values")
+        # Exact dataclass instances can still be mutated with object.__setattr__
+        # after their own constructor has run. Reconstruct each nested fold
+        # before reading IDs, sorting timestamps, or comparing fold windows so
+        # corrupted fields fail their exact-type/value checks at this boundary.
+        frozen_folds = tuple(
+            WalkForwardFold(
+                fold_id=fold.fold_id,
+                training_cutoff=fold.training_cutoff,
+                oos_start=fold.oos_start,
+                oos_end=fold.oos_end,
+                embargo=fold.embargo,
+            )
+            for fold in supplied_folds
+        )
         object.__setattr__(self, "folds", frozen_folds)
         for name in ("experiment_id", "hypothesis", "dataset_id", "strategy_family"):
             value = getattr(self, name)

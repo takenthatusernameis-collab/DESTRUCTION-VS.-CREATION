@@ -164,6 +164,18 @@ class WalkForwardTests(unittest.TestCase):
         ):
             protocol(folds=(hostile,))
 
+    def test_protocol_reconstructs_mutated_exact_fold_before_using_fields(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled fold string method must never execute")
+
+        mutated = WalkForwardFold(
+            "fold-1", dt(1), dt(2), dt(3), timedelta(0)
+        )
+        object.__setattr__(mutated, "fold_id", HostileString("fold-1"))
+        with self.assertRaisesRegex(WalkForwardError, "fold_id must be non-empty"):
+            protocol(folds=(mutated,))
+
     def test_observation_iterator_failures_are_normalized(self):
         class BrokenIterator:
             def __iter__(self):
@@ -569,6 +581,11 @@ class WalkForwardTests(unittest.TestCase):
         # Frozen dataclasses are not a security boundary against reconstructed
         # or deliberately altered persisted objects.
         object.__setattr__(fold, "oos_start", dt(1))
+        # Protocol construction now detaches nested folds from caller-owned
+        # instances; mutate the protocol's own copy to exercise its runtime
+        # revalidation boundary.
+        self.assertEqual(frozen.folds[0].oos_start, dt(2))
+        object.__setattr__(frozen.folds[0], "oos_start", dt(1))
         fitted = []
         with self.assertRaisesRegex(WalkForwardError, "chronological"):
             run_walk_forward(
@@ -596,6 +613,8 @@ class WalkForwardTests(unittest.TestCase):
             strategy_factory=lambda rows, spec: FixedStrategy(),
         )
         object.__setattr__(fold, "oos_end", dt(1))
+        self.assertEqual(frozen.folds[0].oos_end, dt(3))
+        object.__setattr__(frozen.folds[0], "oos_end", dt(1))
         with tempfile.TemporaryDirectory() as directory:
             store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
             with self.assertRaisesRegex(WalkForwardError, "chronological"):
