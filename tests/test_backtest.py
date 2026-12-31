@@ -1003,7 +1003,10 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertIsNot(detached.fills[0], caller_owned_fill)
         object.__setattr__(caller_owned_fill, "price", D("0.99"))
         self.assertEqual(detached.to_json(), original_json)
-        self.assertNotEqual(result.to_json(), original_json)
+        with self.assertRaisesRegex(
+            BacktestError, "fill notional must equal quantity multiplied by price"
+        ):
+            result.to_json()
 
     def test_backtest_result_rejects_non_fill_entries(self):
         result = run_backtest(
@@ -1616,6 +1619,92 @@ class DeterministicBacktestTests(unittest.TestCase):
         # fail before invoking extension code with an over-budget context.
         self.assertEqual(len(strategy.contexts), 1)
         self.assertEqual(len(strategy.contexts[0].observations), 1)
+
+
+    def test_backtest_result_serialization_revalidates_mutated_outer_fields(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled strip must never execute")
+
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise AssertionError("caller-controlled is_finite must never execute")
+
+            def __str__(self):
+                raise AssertionError("caller-controlled __str__ must never execute")
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        invalid_fields = (
+            ("experiment_id", HostileString("tampered"),
+             "experiment_id must be a non-empty string"),
+            ("ending_cash", HostileDecimal("10"),
+             "result ending_cash must be a finite Decimal"),
+            ("accounting_reconciled", 1,
+             "accounting_reconciled must be true"),
+            ("equity_curve", ((dt(1), D("1")),),
+             "equity_curve final value must equal ending_equity"),
+            ("assumptions", {"nested": {"mutable": "value"}},
+             "assumptions must contain only string keys and values"),
+            ("fills", [object()], "result collections must remain immutable built-in tuples"),
+        )
+        for field, value, message in invalid_fields:
+            with self.subTest(field=field):
+                corrupted = replace(result)
+                object.__setattr__(corrupted, field, value)
+                with self.assertRaisesRegex(BacktestError, message):
+                    corrupted.to_json()
+
+
+    def test_backtest_result_serialization_rejects_hostile_timezone_before_callback(self):
+        calls = []
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, value):
+                calls.append("utcoffset")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+            def dst(self, value):
+                calls.append("dst")
+                raise AssertionError("caller-controlled timezone callback must never execute")
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        forged_fill = result.fills[0]
+        object.__setattr__(
+            forged_fill, "timestamp", datetime(2026, 1, 2, tzinfo=HostileTimezone())
+        )
+        with self.assertRaisesRegex(BacktestError, "fill timestamp must be timezone-aware"):
+            result.to_json()
+        self.assertEqual(calls, [])
+
+
+    def test_backtest_result_serialization_rejects_hostile_collection_before_iteration(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+
+        class HostileTuple(tuple):
+            def __iter__(self):
+                raise AssertionError("caller-controlled collection iteration must never execute")
+
+        object.__setattr__(result, "fills", HostileTuple(result.fills))
+        with self.assertRaisesRegex(BacktestError, "immutable built-in tuples"):
+            result.to_json()
 
 
 if __name__ == "__main__":
