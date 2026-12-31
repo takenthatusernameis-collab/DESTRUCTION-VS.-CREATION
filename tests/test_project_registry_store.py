@@ -598,6 +598,39 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             )
         self.assertEqual(self.snapshot.read_bytes(), committed_snapshot)
 
+    def test_noncanonical_hash_consistent_prior_receipt_blocks_load(self):
+        first = self.store.apply(
+            self.candidate, expected_version=self.initial.version,
+            operation_id="prior-operation",
+        )
+        canonical_payload = canonical_registry_bytes(first.registry)
+        noncanonical_payload = canonical_payload.replace(b"{", b"{ ", 1)
+        self.assertNotEqual(noncanonical_payload, canonical_payload)
+
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute(
+                "UPDATE registry_operations SET result_payload = ?, result_version = ? "
+                "WHERE operation_id = ?",
+                (
+                    noncanonical_payload,
+                    hashlib.sha256(noncanonical_payload).hexdigest(),
+                    "prior-operation",
+                ),
+            )
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "stored registry payload is not canonical JSON"
+        ):
+            self.store.load()
+
+        self.assertEqual(self.snapshot.read_bytes(), canonical_payload)
+        with closing(sqlite3.connect(self.database)) as connection:
+            state = connection.execute(
+                "SELECT payload, version FROM registry_state WHERE singleton = 1"
+            ).fetchone()
+            self.assertEqual(bytes(state[0]), canonical_payload)
+            self.assertEqual(state[1], first.version)
+
     def test_replay_rejects_valid_but_substituted_operation_receipt_payload(self):
         self.store.apply(
             self.candidate, expected_version=self.initial.version,
