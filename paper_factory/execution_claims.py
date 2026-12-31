@@ -473,6 +473,13 @@ class ExecutionLedger:
             self._preflight_protection_triggers(connection)
             self._preflight_active_execution_index(connection)
             self._preflight_event_lookup_indexes(connection)
+            # Existing orphan rows must be rejected before the shared database's
+            # journal mode changes. Keep the post-bootstrap check below as well:
+            # it validates the locked state after schema creation and any race.
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ExecutionClaimError(
+                    "execution ledger SQLite foreign-key check failed"
+                )
 
             # The transaction serializes every schema/bootstrap step across
             # first-time workers; metadata is re-read under this writer lock.
