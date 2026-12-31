@@ -172,9 +172,11 @@ class MultipleTestingResult:
                 raise ResearchStatisticsError(
                     "multiple-testing result does not match its declared correction"
                 )
-        if tuple(row.hypothesis_id for row in self.results) != tuple(sorted(seen)):
+        if tuple(row.hypothesis_id for row in self.results) != tuple(
+            row.hypothesis_id for row in expected.results
+        ):
             raise ResearchStatisticsError(
-                "multiple-testing result rows are not in canonical ID order"
+                "multiple-testing result rows are not in canonical correction order"
             )
         return expected
 

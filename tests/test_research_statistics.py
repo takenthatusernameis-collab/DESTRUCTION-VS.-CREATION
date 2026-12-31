@@ -414,6 +414,34 @@ class MultipleTestingTests(unittest.TestCase):
         ):
             result.as_dict()
 
+    def test_serialization_accepts_canonical_p_value_order_not_alphabetical_id_order(self):
+        result = adjust_p_values(
+            {"a": D("0.04"), "b": D("0.01")},
+            method="holm", family_size=2,
+        )
+        self.assertEqual(
+            tuple(row.hypothesis_id for row in result.results), ("b", "a")
+        )
+        payload = result.as_dict()
+        self.assertEqual(
+            tuple(row["hypothesis_id"] for row in payload["results"]), ("b", "a")
+        )
+        self.assertEqual(
+            tuple(row["adjusted_p_value"] for row in payload["results"]),
+            ("0.02", "0.04"),
+        )
+
+    def test_serialization_rejects_noncanonical_correction_order(self):
+        result = adjust_p_values(
+            {"a": D("0.04"), "b": D("0.01")},
+            method="holm", family_size=2,
+        )
+        object.__setattr__(result, "results", tuple(reversed(result.results)))
+        with self.assertRaisesRegex(
+            ResearchStatisticsError, "canonical correction order"
+        ):
+            result.as_dict()
+
     def test_serialization_rejects_mutated_multiple_testing_family_metadata(self):
         corruptions = (
             ("method", "bonferroni"),
