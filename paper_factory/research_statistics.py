@@ -84,13 +84,108 @@ class MultipleTestingResult:
     unreported_count: int
     results: tuple[AdjustedPValue, ...]
 
+    def _validated_copy(self) -> "MultipleTestingResult":
+        """Recompute the correction before serializing mutable frozen evidence.
+
+        Frozen dataclasses are shallow and can be altered with object.__setattr__.
+        The raw p-values are retained, so the declared family correction and every
+        reject/null decision can be independently recomputed at this boundary.
+        """
+        methods = {
+            "bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"
+        }
+        if type(self) is not MultipleTestingResult:
+            raise ResearchStatisticsError(
+                "multiple-testing result must be an exact MultipleTestingResult"
+            )
+        if type(self.method) is not str or self.method not in methods:
+            raise ResearchStatisticsError("multiple-testing result method is invalid")
+        if type(self.family_size) is not int or self.family_size < 1:
+            raise ResearchStatisticsError("multiple-testing result family_size is invalid")
+        alpha = _decimal(self.alpha, "multiple-testing result alpha")
+        if not Decimal(0) < alpha < Decimal(1):
+            raise ResearchStatisticsError("multiple-testing result alpha is invalid")
+        if type(self.tested_count) is not int or self.tested_count < 1:
+            raise ResearchStatisticsError("multiple-testing result tested_count is invalid")
+        if type(self.unreported_count) is not int or self.unreported_count < 0:
+            raise ResearchStatisticsError("multiple-testing result unreported_count is invalid")
+        if (
+            type(self.results) is not tuple
+            or len(self.results) > MAX_STATISTICAL_OBSERVATIONS
+            or len(self.results) != self.tested_count
+            or self.family_size < self.tested_count
+            or self.unreported_count != self.family_size - self.tested_count
+        ):
+            raise ResearchStatisticsError(
+                "multiple-testing result counts or result container are inconsistent"
+            )
+
+        raw_rows: list[tuple[str, Decimal]] = []
+        seen: set[str] = set()
+        for row in self.results:
+            if type(row) is not AdjustedPValue:
+                raise ResearchStatisticsError(
+                    "multiple-testing result rows must be exact AdjustedPValue values"
+                )
+            hypothesis_id = row.hypothesis_id
+            if (
+                type(hypothesis_id) is not str
+                or not hypothesis_id
+                or hypothesis_id.isspace()
+                or len(hypothesis_id) > MAX_HYPOTHESIS_ID_LENGTH
+            ):
+                raise ResearchStatisticsError(
+                    "multiple-testing result hypothesis IDs are invalid"
+                )
+            if hypothesis_id in seen:
+                raise ResearchStatisticsError(
+                    "multiple-testing result hypothesis IDs are not unique"
+                )
+            seen.add(hypothesis_id)
+            raw = _decimal(row.raw_p_value, "multiple-testing result raw p-value")
+            adjusted = _decimal(
+                row.adjusted_p_value, "multiple-testing result adjusted p-value"
+            )
+            if (
+                not Decimal(0) <= raw <= Decimal(1)
+                or not Decimal(0) <= adjusted <= Decimal(1)
+                or type(row.reject_null) is not bool
+            ):
+                raise ResearchStatisticsError(
+                    "multiple-testing result row values are invalid"
+                )
+            raw_rows.append((hypothesis_id, raw))
+
+        expected = adjust_p_values(
+            raw_rows,
+            method=self.method,
+            family_size=self.family_size,
+            alpha=alpha,
+        )
+        expected_by_id = {row.hypothesis_id: row for row in expected.results}
+        for row in self.results:
+            canonical = expected_by_id[row.hypothesis_id]
+            if (
+                row.adjusted_p_value != canonical.adjusted_p_value
+                or row.reject_null is not canonical.reject_null
+            ):
+                raise ResearchStatisticsError(
+                    "multiple-testing result does not match its declared correction"
+                )
+        if tuple(row.hypothesis_id for row in self.results) != tuple(sorted(seen)):
+            raise ResearchStatisticsError(
+                "multiple-testing result rows are not in canonical ID order"
+            )
+        return expected
+
     def as_dict(self) -> dict:
+        result = self._validated_copy()
         return {
-            "method": self.method,
-            "family_size": self.family_size,
-            "alpha": str(self.alpha),
-            "tested_count": self.tested_count,
-            "unreported_count": self.unreported_count,
+            "method": result.method,
+            "family_size": result.family_size,
+            "alpha": str(result.alpha),
+            "tested_count": result.tested_count,
+            "unreported_count": result.unreported_count,
             "unreported_trials_assumed_p_value": "1",
             "results": [
                 {
@@ -99,7 +194,7 @@ class MultipleTestingResult:
                     "adjusted_p_value": str(row.adjusted_p_value),
                     "reject_null": row.reject_null,
                 }
-                for row in self.results
+                for row in result.results
             ],
             "interpretation": (
                 "Adjustment applies to the declared family size. Unreported trials "
