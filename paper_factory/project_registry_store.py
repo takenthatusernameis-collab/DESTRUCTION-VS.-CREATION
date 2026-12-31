@@ -435,6 +435,7 @@ class ProjectRegistryStore:
                 encoded = (
                     value.encode("utf-8") if type(value) is str
                     else bytes((255,)) if value is None
+                    else value.to_bytes(8, "big", signed=False) if type(value) is int
                     else value
                 )
                 digest.update(len(encoded).to_bytes(8, "big"))
