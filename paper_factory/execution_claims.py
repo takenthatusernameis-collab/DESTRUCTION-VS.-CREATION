@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sqlite3
 import uuid
@@ -58,9 +59,16 @@ def _require_text(value: Any, field: str, *, non_empty: bool = False) -> str:
     return value
 
 
+_RFC3339_UTC_TIMESTAMP_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?Z"
+)
+
+
 def _timestamp(value: str, field: str) -> datetime:
-    if type(value) is not str or not value.endswith("Z"):
-        raise ValueError(f"{field} must be a UTC timestamp ending in Z")
+    if type(value) is not str or _RFC3339_UTC_TIMESTAMP_RE.fullmatch(value) is None:
+        raise ValueError(
+            f"{field} must be an RFC3339 UTC timestamp with seconds and a Z suffix"
+        )
     try:
         parsed = datetime.fromisoformat(value[:-1] + "+00:00")
     except ValueError as exc:
