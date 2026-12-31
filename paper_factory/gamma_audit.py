@@ -66,14 +66,31 @@ def _table_names(db: sqlite3.Connection) -> set[str]:
 def _audit_partition(
     db: sqlite3.Connection, scan: sqlite3.Row
 ) -> dict[str, Any]:
-    collection = str(scan["collection"])
-    version = str(scan["protocol_version"])
-    closed = bool(scan["closed"])
-    page_size = int(scan["page_size"])
-    scan_id = str(scan["scan_id"])
+    errors: list[str] = []
+    raw_collection = scan["collection"]
+    raw_version = scan["protocol_version"]
+    raw_closed = scan["closed"]
+    raw_page_size = scan["page_size"]
+    raw_scan_id = scan["scan_id"]
+
+    if type(raw_collection) is not str or raw_collection not in {"events", "markets"}:
+        errors.append("gamma_scans collection must be an exact supported string")
+    if type(raw_version) is not str or raw_version not in {"v1", "v2"}:
+        errors.append("gamma_scans protocol_version must be an exact supported string")
+    if type(raw_closed) is not int or raw_closed not in (0, 1):
+        errors.append("gamma_scans closed must be the integer 0 or 1")
+    if type(raw_page_size) is not int or raw_page_size <= 0:
+        errors.append("gamma_scans page_size must be a positive exact integer")
+    if type(raw_scan_id) is not str:
+        errors.append("gamma_scans scan_id must be an exact string")
+
+    collection = raw_collection if type(raw_collection) is str else ""
+    version = raw_version if type(raw_version) is str else ""
+    closed = raw_closed == 1 if type(raw_closed) is int and raw_closed in (0, 1) else False
+    page_size = raw_page_size if type(raw_page_size) is int and raw_page_size > 0 else 0
+    scan_id = raw_scan_id if type(raw_scan_id) is str else ""
     expected_scan_id = f"{collection}:{version}:closed={int(closed)}:limit={page_size}"
     endpoint = f"/{collection}/keyset"
-    errors: list[str] = []
     result: dict[str, Any] = {
         "scan_id": scan_id,
         "collection": collection,
