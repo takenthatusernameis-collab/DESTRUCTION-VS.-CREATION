@@ -467,13 +467,20 @@ class GammaDiscoveryAdapter:
     def iter_keyset(self, collection: str, protocol_version: str, *,
                     closed: bool, checkpoint: GammaCheckpoint | None = None,
                     on_page: Callable[[GammaScanPage], Any] | None = None,
-                    on_checkpoint: Callable[[GammaCheckpoint], None] | None = None) -> Iterator[GammaScanPage]:
+                    on_checkpoint: Callable[[GammaCheckpoint], None] | None = None,
+                    compact_checkpoint_storage: bool = False) -> Iterator[GammaScanPage]:
         if collection not in self.ROUTES or protocol_version not in {"v1", "v2"}:
             raise ValueError("collection must be events/markets and version must be v1/v2")
         if type(closed) is not bool:
             raise ValueError("closed must be explicitly true or false")
         if checkpoint is not None and type(checkpoint) is not GammaCheckpoint:
             raise GammaDiscoveryError("checkpoint has the wrong type")
+        if type(compact_checkpoint_storage) is not bool:
+            raise GammaDiscoveryError("compact_checkpoint_storage must be a boolean")
+        if compact_checkpoint_storage and on_page is None:
+            raise GammaDiscoveryError(
+                "compact checkpoint storage requires a durable page persistence callback"
+            )
         state = checkpoint if checkpoint is not None else GammaCheckpoint(
             collection, protocol_version, closed, self.page_size
         )
@@ -549,6 +556,7 @@ class GammaDiscoveryAdapter:
 
         seen = dict(state.seen_fingerprints)
         cursor_history = set(state.cursor_history)
+        page_hashes = [] if compact_checkpoint_storage else list(state.page_hashes)
         cursor = state.after_cursor
         effective_page_size = state.effective_page_size or self.page_size
         while True:
@@ -697,14 +705,27 @@ class GammaDiscoveryAdapter:
             complete = next_cursor is None
             if next_cursor is not None:
                 cursor_history.add(next_cursor)
-            new_state = GammaCheckpoint(
-                collection, protocol_version, closed, self.page_size, next_cursor,
-                state.pages_completed + 1, len(seen), state.duplicate_records + duplicate_count,
-                complete=complete,
-                rejected_records=state.rejected_records + len(rejected),
-                effective_page_size=effective_page_size,
-                compact_storage=True,
-            )
+            if compact_checkpoint_storage:
+                new_state = GammaCheckpoint(
+                    collection, protocol_version, closed, self.page_size, next_cursor,
+                    state.pages_completed + 1, len(seen), state.duplicate_records + duplicate_count,
+                    complete=complete,
+                    rejected_records=state.rejected_records + len(rejected),
+                    effective_page_size=effective_page_size,
+                    compact_storage=True,
+                )
+            else:
+                page_hashes.append(page_hash)
+                new_state = GammaCheckpoint(
+                    collection, protocol_version, closed, self.page_size, next_cursor,
+                    state.pages_completed + 1, len(seen), state.duplicate_records + duplicate_count,
+                    seen_fingerprints=tuple(sorted(seen.items())),
+                    page_hashes=tuple(page_hashes),
+                    cursor_history=tuple(sorted(cursor_history)),
+                    complete=complete,
+                    rejected_records=state.rejected_records + len(rejected),
+                    effective_page_size=effective_page_size,
+                )
             receipt = GammaPageReceipt(
                 source_host="gamma-api.polymarket.com",
                 endpoint=self.ROUTES[collection],
