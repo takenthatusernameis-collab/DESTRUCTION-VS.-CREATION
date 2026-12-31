@@ -431,6 +431,15 @@ class MultipleTestingTests(unittest.TestCase):
             ("0.02", "0.04"),
         )
 
+        tied = adjust_p_values(
+            {"z": D("0.01"), "a": D("0.01")},
+            method="holm", family_size=2,
+        )
+        self.assertEqual(
+            tuple(row["hypothesis_id"] for row in tied.as_dict()["results"]),
+            ("a", "z"),
+        )
+
     def test_serialization_rejects_noncanonical_correction_order(self):
         result = adjust_p_values(
             {"a": D("0.04"), "b": D("0.01")},
