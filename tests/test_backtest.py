@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from unittest.mock import patch
+from collections.abc import Mapping
 
 from paper_factory.backtest import (
     BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, ExecutionQuote,
@@ -77,6 +78,68 @@ def resolution(day, payout="1", token="yes", available_day=None):
 
 
 class DeterministicBacktestTests(unittest.TestCase):
+    def test_strategy_target_mapping_is_bounded_before_lookup_or_sort(self):
+        consumed = []
+
+        class EndlessTargets(Mapping):
+            def __iter__(self):
+                for token_id in ("yes", "no", "unbounded-extra"):
+                    consumed.append(token_id)
+                    yield token_id
+                while True:
+                    consumed.append("more")
+                    yield "more"
+
+            def __len__(self):
+                raise AssertionError("target mapping length must not be trusted")
+
+            def __getitem__(self, token_id):
+                return D("0")
+
+        with self.assertRaisesRegex(
+            BacktestError, "strategy target mapping exceeds visible token budget"
+        ):
+            run_backtest(
+                manifest=manifest(),
+                observations=[observation(1, token="yes"), observation(1, token="no")],
+                strategy=FixedTarget(EndlessTargets()), config=config(),
+            )
+        self.assertEqual(consumed, ["yes", "no", "unbounded-extra"])
+
+    def test_strategy_target_decimal_rejects_hostile_subclasses(self):
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                raise RuntimeError("private decimal implementation detail")
+
+        with self.assertRaisesRegex(
+            BacktestError, "target quantity for yes must be an exact finite Decimal"
+        ):
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget({"yes": HostileDecimal("1")}), config=config(),
+            )
+
+    def test_strategy_target_mapping_iteration_failure_is_normalized(self):
+        class BrokenTargets(Mapping):
+            def __iter__(self):
+                raise RuntimeError("private mapping iterator detail")
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, token_id):
+                return D("0")
+
+        with self.assertRaisesRegex(
+            BacktestError, "strategy target mapping keys must be iterable"
+        ) as raised:
+            run_backtest(
+                manifest=manifest(), observations=[observation(1)],
+                strategy=FixedTarget(BrokenTargets()), config=config(),
+            )
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
     def test_run_backtest_bounds_observation_iterables_before_materialization(self):
         consumed = []
 
