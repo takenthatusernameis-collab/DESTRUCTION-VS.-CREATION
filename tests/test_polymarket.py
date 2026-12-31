@@ -199,8 +199,33 @@ class KeysetTests(unittest.TestCase):
         self.assertEqual(client.calls[1][1]["after_cursor"], "next-1")
         self.assertEqual(result[-1].checkpoint.pages_completed, 2)
         self.assertTrue(result[-1].checkpoint.complete)
+        self.assertFalse(result[-1].checkpoint.compact_storage)
         self.assertEqual(len(result[-1].checkpoint.page_hashes), 2)
+        self.assertEqual(result[-1].checkpoint.pages_completed, 2)
         self.assertEqual(result[-1].receipt.unique_count, 1)
+        self.assertEqual(saved, result)
+
+    def test_compact_checkpoint_mode_requires_durable_page_callback(self):
+        pages = {("events", "v1", False, None): {
+            "events": [{"id": "e1", "markets": []}], "next_cursor": None,
+        }}
+        _, adapter = self.adapter(pages)
+        with self.assertRaisesRegex(
+            GammaDiscoveryError,
+            "compact checkpoint storage requires a page persistence callback",
+        ):
+            next(adapter.iter_keyset(
+                "events", "v1", closed=False, compact_checkpoint_storage=True,
+            ))
+
+        _, adapter = self.adapter(pages)
+        saved = []
+        result = list(adapter.iter_keyset(
+            "events", "v1", closed=False, on_page=saved.append,
+            compact_checkpoint_storage=True,
+        ))
+        self.assertTrue(result[0].checkpoint.compact_storage)
+        self.assertEqual(result[0].checkpoint.page_hashes, ())
         self.assertEqual(saved, result)
 
     def test_checkpoint_round_trip_resumes_and_deduplicates(self):
@@ -209,7 +234,9 @@ class KeysetTests(unittest.TestCase):
         }}
         _, adapter1 = self.adapter(pages1)
         page1 = next(adapter1.iter_keyset("markets", "v1", closed=False))
-        checkpoint = GammaCheckpoint.from_json(page1.checkpoint.to_json())
+        checkpoint = page1.checkpoint
+        self.assertFalse(checkpoint.compact_storage)
+        self.assertEqual(checkpoint.page_hashes, (page1.receipt.page_sha256,))
         pages2 = {("markets", "v1", False, "next-1"): {
             "markets": [sample_market(), sample_market("m2")], "next_cursor": None,
         }}

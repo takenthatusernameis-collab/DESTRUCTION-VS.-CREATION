@@ -51,7 +51,7 @@ def run_gamma_partition(
     for _page in adapter.iter_keyset(
         collection, protocol_version, closed=closed,
         checkpoint=checkpoint, on_page=store.save_page,
-        on_checkpoint=store.save_checkpoint,
+        on_checkpoint=store.save_checkpoint, compact_checkpoint_storage=True,
     ):
         pass
 
