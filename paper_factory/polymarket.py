@@ -472,7 +472,11 @@ class GammaDiscoveryAdapter:
             raise ValueError("collection must be events/markets and version must be v1/v2")
         if type(closed) is not bool:
             raise ValueError("closed must be explicitly true or false")
-        state = checkpoint or GammaCheckpoint(collection, protocol_version, closed, self.page_size)
+        if checkpoint is not None and type(checkpoint) is not GammaCheckpoint:
+            raise GammaDiscoveryError("checkpoint has the wrong type")
+        state = checkpoint if checkpoint is not None else GammaCheckpoint(
+            collection, protocol_version, closed, self.page_size
+        )
         state.validate()
         if state.compact_storage:
             raise GammaDiscoveryError(
