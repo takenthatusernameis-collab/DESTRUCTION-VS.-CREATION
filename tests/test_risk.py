@@ -303,6 +303,53 @@ class RiskGateTests(unittest.TestCase):
         )
         self.assertFalse(decision.allowed)
 
+    def test_risk_addition_does_not_round_away_small_increment(self):
+        policy = RiskPolicy(
+            max_gross_leverage=Decimal("2"),
+            max_gross_notional=Decimal("1e28"),
+            max_position_notional=Decimal("1e28"),
+            max_positions=3,
+            max_daily_loss_fraction=Decimal("0.05"),
+            max_drawdown_fraction=Decimal("0.15"),
+        )
+        decision = evaluate_additive_exposure(
+            policy,
+            account_equity=Decimal("1e28"),
+            current_gross_notional=Decimal("1e28"),
+            current_instrument_notional=Decimal("1e28"),
+            proposed_additional_notional=Decimal("1"),
+            current_open_positions=1,
+            is_new_position=False,
+            daily_loss_fraction=Decimal("0.01"),
+            drawdown_fraction=Decimal("0.02"),
+        )
+        self.assertFalse(decision.allowed)
+        self.assertIn("maximum gross notional", " ".join(decision.violations))
+        self.assertIn("maximum per-position notional", " ".join(decision.violations))
+
+    def test_risk_leverage_comparison_does_not_round_away_small_increment(self):
+        policy = RiskPolicy(
+            max_gross_leverage=Decimal("1"),
+            max_gross_notional=Decimal("1e29"),
+            max_position_notional=Decimal("1e29"),
+            max_positions=3,
+            max_daily_loss_fraction=Decimal("0.05"),
+            max_drawdown_fraction=Decimal("0.15"),
+        )
+        decision = evaluate_additive_exposure(
+            policy,
+            account_equity=Decimal("1e28"),
+            current_gross_notional=Decimal("1e28"),
+            current_instrument_notional=Decimal("0"),
+            proposed_additional_notional=Decimal("1"),
+            current_open_positions=0,
+            is_new_position=True,
+            daily_loss_fraction=Decimal("0.01"),
+            drawdown_fraction=Decimal("0.02"),
+        )
+        self.assertFalse(decision.allowed)
+        self.assertIn("maximum gross leverage", " ".join(decision.violations))
+
 
 if __name__ == "__main__":
     unittest.main()
