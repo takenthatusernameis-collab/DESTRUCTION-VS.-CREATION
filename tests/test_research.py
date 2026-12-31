@@ -322,6 +322,43 @@ class HistoricalResearchContractTests(unittest.TestCase):
             manifest(fee_rate=0.01)
 
 
+
+    def test_datetime_and_timedelta_subclasses_cannot_override_research_validation(self):
+        class HostileDateTime(datetime):
+            def utcoffset(self):
+                raise AssertionError("caller-controlled utcoffset must never execute")
+
+            def __lt__(self, other):
+                return False
+
+            def __le__(self, other):
+                return False
+
+            def __gt__(self, other):
+                return True
+
+            def __ge__(self, other):
+                return True
+
+        hostile_stamp = HostileDateTime(2026, 1, 1, tzinfo=UTC)
+        with self.assertRaisesRegex(ResearchValidationError, "observed_at"):
+            obs(1).__class__(
+                "market-1", "yes", hostile_stamp, dt(1), Decimal("0.5"),
+                "official-polymarket-public-data", "sha256:hostile"
+            )
+        with self.assertRaisesRegex(ResearchValidationError, "decision_cutoff"):
+            manifest(decision_cutoff=hostile_stamp)
+
+        with self.assertRaisesRegex(ResearchValidationError, "dataset_as_of"):
+            validate_observations([obs(1)], dataset_as_of=hostile_stamp)
+
+        class HostileTimedelta(timedelta):
+            def __lt__(self, other):
+                return False
+
+        with self.assertRaisesRegex(ResearchValidationError, "nonnegative timedelta"):
+            manifest(embargo=HostileTimedelta(days=-1))
+
     def test_manifest_rejects_non_string_metadata(self):
         with self.assertRaisesRegex(ResearchValidationError, "experiment_id"):
             manifest(experiment_id=None)
