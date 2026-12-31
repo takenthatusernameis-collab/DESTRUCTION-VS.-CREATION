@@ -91,6 +91,20 @@ class GammaStoreTests(unittest.TestCase):
             ):
                 store._encode_checkpoint_head(checkpoint)
 
+    def test_compact_encoder_still_validates_scalar_checkpoint_fields(self):
+        checkpoint = GammaCheckpoint(
+            collection="markets",
+            protocol_version="v1",
+            closed=False,
+            page_size=0,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            with self.assertRaisesRegex(
+                GammaStoreError, "checkpoint page_size must be a positive integer"
+            ):
+                store._encode_checkpoint_head(checkpoint)
+
     def test_atomic_page_storage_and_checkpoint_resume(self):
         page = self._page(FakeGammaClient({
             ("markets", "v1", False, None): {
@@ -488,6 +502,76 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(restored.records_seen, page_count)
             self.assertEqual(len(restored.page_hashes), page_count)
             self.assertEqual(len(restored.cursor_history), page_count - 1)
+
+    def test_compact_restore_streams_sqlite_ledgers_without_fetchall(self):
+        page_count = 64
+        pages = {}
+        for index in range(page_count):
+            cursor = None if index == 0 else f"cursor-{index - 1}"
+            pages[("events", "v1", False, cursor)] = {
+                "events": [{"id": f"event-{index}", "markets": []}, {}],
+                "next_cursor": f"cursor-{index}" if index + 1 < page_count else None,
+            }
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "gamma.sqlite")
+            adapter = GammaDiscoveryAdapter(
+                FakeGammaClient(pages),
+                page_size=2,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            )
+            self.assertEqual(sum(
+                1 for _ in adapter.iter_keyset(
+                    "events", "v1", closed=False, on_page=store.save_page
+                )
+            ), page_count)
+
+            original_connect = store._connect
+
+            class NoFetchAllCursor:
+                def __init__(self, cursor):
+                    self.cursor = cursor
+
+                def __iter__(self):
+                    return self
+
+                def __next__(self):
+                    return next(self.cursor)
+
+                def fetchone(self):
+                    return self.cursor.fetchone()
+
+                def fetchall(self):
+                    raise AssertionError("compact restore must stream SQLite rows, not fetchall()")
+
+                def __getattr__(self, name):
+                    return getattr(self.cursor, name)
+
+            class NoFetchAllConnection:
+                def __init__(self, connection):
+                    self.connection = connection
+
+                def execute(self, *args, **kwargs):
+                    return NoFetchAllCursor(self.connection.execute(*args, **kwargs))
+
+                def close(self):
+                    self.connection.close()
+
+                def __getattr__(self, name):
+                    return getattr(self.connection, name)
+
+            store._connect = lambda: NoFetchAllConnection(original_connect())
+            try:
+                restored = store.load_checkpoint(
+                    "events", "v1", closed=False, page_size=2
+                )
+            finally:
+                store._connect = original_connect
+
+            self.assertTrue(restored.complete)
+            self.assertEqual(restored.pages_completed, page_count)
+            self.assertEqual(restored.records_seen, page_count)
+            self.assertEqual(len(restored.seen_fingerprints), page_count)
+            self.assertEqual(restored.rejected_records, page_count)
 
     def test_compact_checkpoint_serialized_size_does_not_scale_with_history(self):
         digest = "a" * 64

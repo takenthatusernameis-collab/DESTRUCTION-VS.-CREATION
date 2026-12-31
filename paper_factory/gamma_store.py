@@ -211,18 +211,39 @@ class GammaDiscoveryStore:
             raise GammaStoreError(str(exc)) from exc
 
     def _restore_compact_checkpoint(self, db: sqlite3.Connection, scan_id: str, head):
-        """Rebuild the in-memory checkpoint from append-only normalized ledgers."""
+        """Rebuild the in-memory checkpoint while keeping catalogue payload staging disk-backed."""
         from .polymarket import GammaCheckpoint
 
-        pages = db.execute(
-            """SELECT page_number, request_cursor, next_cursor, raw_json,
-                      raw_sha256, receipt_json, retrieved_at
-               FROM gamma_pages WHERE scan_id=? ORDER BY page_number""",
-            (scan_id,),
-        ).fetchall()
-        if len(pages) != head.pages_completed:
+        # Compact restore must not materialize every raw page and normalized
+        # identity payload in Python at once. SQLite's file-backed TEMP tables
+        # provide an independently reconciled staging area for expected rows.
+        db.execute("PRAGMA temp_store=FILE")
+        db.execute("""
+            CREATE TEMP TABLE gamma_restore_expected_identities (
+                record_id TEXT PRIMARY KEY,
+                raw_json TEXT NOT NULL,
+                raw_sha256 TEXT NOT NULL
+            )
+        """)
+        db.execute("""
+            CREATE TEMP TABLE gamma_restore_expected_rejections (
+                page_number INTEGER NOT NULL,
+                item_index INTEGER NOT NULL,
+                raw_json TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                PRIMARY KEY (page_number, item_index)
+            )
+        """)
+
+        page_count = int(db.execute(
+            "SELECT COUNT(*) FROM gamma_pages WHERE scan_id=?", (scan_id,)
+        ).fetchone()[0])
+        if page_count != head.pages_completed:
             raise GammaStoreError("compact checkpoint page count differs from normalized page ledger")
 
+        page_query = """SELECT page_number, request_cursor, next_cursor, raw_json,
+                               raw_sha256, receipt_json, retrieved_at
+                        FROM gamma_pages WHERE scan_id=? ORDER BY page_number"""
         page_hashes: list[str] = []
         cursor_history: list[str] = []
         cursor_history_set: set[str] = set()
@@ -232,7 +253,8 @@ class GammaDiscoveryStore:
         last_complete = False
         last_request_limit = head.page_size
         previous_request_limit = head.page_size
-        for expected_page, page in enumerate(pages, start=1):
+
+        for expected_page, page in enumerate(db.execute(page_query, (scan_id,)), start=1):
             if page["page_number"] != expected_page:
                 raise GammaStoreError("compact checkpoint page sequence is not contiguous")
             if page["request_cursor"] != expected_cursor:
@@ -263,7 +285,6 @@ class GammaDiscoveryStore:
             has_attempts = "request_attempts" in receipt
             has_failures = "size_limit_failures" in receipt
             if not has_attempts and not has_failures:
-                # Legacy full-checkpoint page receipts predate adaptive-attempt telemetry.
                 attempts, failures = [request_limit], 0
             elif has_attempts and has_failures:
                 attempts = receipt.get("request_attempts")
@@ -332,9 +353,9 @@ class GammaDiscoveryStore:
 
         if expected_cursor != head.after_cursor:
             raise GammaStoreError("compact checkpoint cursor differs from normalized page ledger")
-        if bool(pages) and last_complete != head.complete:
+        if page_count and last_complete != head.complete:
             raise GammaStoreError("compact checkpoint completion differs from final page receipt")
-        if not pages and (head.complete or head.after_cursor is not None):
+        if not page_count and (head.complete or head.after_cursor is not None):
             raise GammaStoreError("empty compact checkpoint cannot be complete or have a cursor")
         if duplicate_total != head.duplicate_records:
             raise GammaStoreError("compact checkpoint duplicate count differs from page receipts")
@@ -349,14 +370,10 @@ class GammaDiscoveryStore:
                 "compact checkpoint effective page size is not a safe persisted reduction from final page receipt"
             )
 
-        # Re-parse every retained raw page and derive the exact identity and
-        # rejection ledgers that the adapter would have persisted. Hash checks
-        # alone are insufficient: a coordinated edit to raw_json, raw_sha256
-        # and receipt.page_sha256 must not detach source evidence from rows.
-        expected_identities: dict[str, tuple[str, str]] = {}
-        expected_rejections: list[tuple[int, int, str, str]] = []
-        seen_hashes: dict[str, str] = {}
-        for page_number, page in enumerate(pages, start=1):
+        # Re-parse one raw page at a time. Expected identity/rejection evidence
+        # is staged in SQLite rather than retained as Python dictionaries/lists.
+        seen_pages = db.execute(page_query, (scan_id,))
+        for page_number, page in enumerate(seen_pages, start=1):
             try:
                 raw_page = json.loads(page["raw_json"])
             except (TypeError, ValueError, json.JSONDecodeError) as exc:
@@ -393,30 +410,41 @@ class GammaDiscoveryStore:
                         raise GammaStoreError(
                             f"compact checkpoint raw page {page_number} item {item_index} cannot be canonicalized"
                         ) from encode_exc
-                    expected_rejections.append((
-                        page_number, item_index, item_json,
-                        f"{type(exc).__name__}: {exc}",
-                    ))
+                    db.execute(
+                        """INSERT INTO temp.gamma_restore_expected_rejections
+                           (page_number, item_index, raw_json, reason) VALUES (?, ?, ?, ?)""",
+                        (page_number, item_index, item_json, f"{type(exc).__name__}: {exc}"),
+                    )
                     page_rejected += 1
                     continue
                 record_id = (
                     record.event_id if isinstance(record, EventIdentity)
                     else record.market_id
                 )
-                prior_hash = seen_hashes.get(record_id)
-                if prior_hash is not None:
-                    if prior_hash == record.raw_sha256:
+                prior = db.execute(
+                    "SELECT raw_sha256 FROM temp.gamma_restore_expected_identities WHERE record_id=?",
+                    (record_id,),
+                ).fetchone()
+                if prior is not None:
+                    if prior["raw_sha256"] == record.raw_sha256:
                         page_duplicates += 1
                     else:
-                        expected_rejections.append((
-                            page_number, item_index, record.raw_json,
-                            f"GammaDiscoveryError: duplicate {head.collection[:-1]} ID "
-                            f"has conflicting raw payload: {record_id}",
-                        ))
+                        db.execute(
+                            """INSERT INTO temp.gamma_restore_expected_rejections
+                               (page_number, item_index, raw_json, reason) VALUES (?, ?, ?, ?)""",
+                            (
+                                page_number, item_index, record.raw_json,
+                                f"GammaDiscoveryError: duplicate {head.collection[:-1]} ID "
+                                f"has conflicting raw payload: {record_id}",
+                            ),
+                        )
                         page_rejected += 1
                     continue
-                seen_hashes[record_id] = record.raw_sha256
-                expected_identities[record_id] = (record.raw_json, record.raw_sha256)
+                db.execute(
+                    """INSERT INTO temp.gamma_restore_expected_identities
+                       (record_id, raw_json, raw_sha256) VALUES (?, ?, ?)""",
+                    (record_id, record.raw_json, record.raw_sha256),
+                )
                 page_unique += 1
             if (
                 page_unique != receipt["unique_count"]
@@ -427,38 +455,70 @@ class GammaDiscoveryStore:
                     f"compact checkpoint raw page {page_number} records do not reconcile with receipt"
                 )
 
-        persisted_rejections = db.execute(
+        expected_rejection_count = int(db.execute(
+            "SELECT COUNT(*) FROM temp.gamma_restore_expected_rejections"
+        ).fetchone()[0])
+        actual_rejection_count = int(db.execute(
+            "SELECT COUNT(*) FROM gamma_rejected_records WHERE scan_id=?", (scan_id,)
+        ).fetchone()[0])
+        missing_rejection = db.execute(
+            """SELECT page_number, item_index, raw_json, reason
+               FROM temp.gamma_restore_expected_rejections
+               EXCEPT
+               SELECT page_number, item_index, raw_json, reason
+               FROM gamma_rejected_records WHERE scan_id=?
+               LIMIT 1""",
+            (scan_id,),
+        ).fetchone()
+        extra_rejection = db.execute(
             """SELECT page_number, item_index, raw_json, reason
                FROM gamma_rejected_records WHERE scan_id=?
-               ORDER BY page_number, item_index""",
+               EXCEPT
+               SELECT page_number, item_index, raw_json, reason
+               FROM temp.gamma_restore_expected_rejections
+               LIMIT 1""",
             (scan_id,),
-        ).fetchall()
-        actual_rejections = [
-            (int(row["page_number"]), int(row["item_index"]),
-             str(row["raw_json"]), str(row["reason"]))
-            for row in persisted_rejections
-        ]
-        if actual_rejections != expected_rejections:
+        ).fetchone()
+        if (expected_rejection_count != actual_rejection_count
+                or missing_rejection is not None or extra_rejection is not None):
             raise GammaStoreError(
                 "compact checkpoint raw pages do not reconcile with normalized rejection ledger"
             )
 
         if head.collection == "events":
-            identity_rows = db.execute(
-                "SELECT event_id AS record_id, raw_json, raw_sha256 FROM gamma_events WHERE scan_id=? ORDER BY event_id",
-                (scan_id,),
-            ).fetchall()
+            identity_table, identity_column = "gamma_events", "event_id"
         else:
-            identity_rows = db.execute(
-                "SELECT market_id AS record_id, raw_json, raw_sha256 FROM gamma_markets WHERE scan_id=? ORDER BY market_id",
-                (scan_id,),
-            ).fetchall()
-        persisted_identity_ids = {str(row["record_id"]) for row in identity_rows}
-        if persisted_identity_ids != set(expected_identities):
+            identity_table, identity_column = "gamma_markets", "market_id"
+        actual_identity_count = int(db.execute(
+            f"SELECT COUNT(*) FROM {identity_table} WHERE scan_id=?", (scan_id,)
+        ).fetchone()[0])
+        expected_identity_count = int(db.execute(
+            "SELECT COUNT(*) FROM temp.gamma_restore_expected_identities"
+        ).fetchone()[0])
+        missing_identity = db.execute(
+            f"""SELECT record_id FROM temp.gamma_restore_expected_identities
+                EXCEPT SELECT {identity_column} FROM {identity_table} WHERE scan_id=?
+                LIMIT 1""",
+            (scan_id,),
+        ).fetchone()
+        extra_identity = db.execute(
+            f"""SELECT {identity_column} FROM {identity_table} WHERE scan_id=?
+                EXCEPT SELECT record_id FROM temp.gamma_restore_expected_identities
+                LIMIT 1""",
+            (scan_id,),
+        ).fetchone()
+        if (actual_identity_count != expected_identity_count
+                or missing_identity is not None or extra_identity is not None):
             raise GammaStoreError(
                 "compact checkpoint raw pages do not reconcile with normalized identity ledger"
             )
+
         fingerprints_list = []
+        identity_rows = db.execute(
+            f"""SELECT {identity_column} AS record_id, raw_json, raw_sha256
+                FROM {identity_table} WHERE scan_id=? ORDER BY {identity_column}""",
+            (scan_id,),
+        )
         for row in identity_rows:
             raw_text = str(row["raw_json"])
             identity_digest = self._canonical_hash(raw_text)
@@ -466,8 +526,14 @@ class GammaDiscoveryStore:
                 raise GammaStoreError(
                     f"compact checkpoint identity hash mismatch: {row['record_id']}"
                 )
-            expected_identity = expected_identities.get(str(row["record_id"]))
-            if expected_identity != (raw_text, identity_digest):
+            expected_identity = db.execute(
+                """SELECT raw_json, raw_sha256
+                   FROM temp.gamma_restore_expected_identities WHERE record_id=?""",
+                (str(row["record_id"]),),
+            ).fetchone()
+            if expected_identity is None or (
+                expected_identity["raw_json"], expected_identity["raw_sha256"]
+            ) != (raw_text, identity_digest):
                 raise GammaStoreError(
                     "compact checkpoint raw pages do not reconcile with normalized identity ledger"
                 )
