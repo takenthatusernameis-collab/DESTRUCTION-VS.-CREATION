@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -609,6 +610,14 @@ class WalkForwardTests(unittest.TestCase):
             store.save(p, first)
             with self.assertRaisesRegex(WalkForwardError, "immutable experiment conflict"):
                 store.save(p, changed)
+
+    def test_store_connection_context_closes_connection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            with store._connect() as db:
+                self.assertEqual(db.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute("SELECT 1")
 
     def test_store_round_trips_settlement_accounting_fields(self):
         p = protocol()
