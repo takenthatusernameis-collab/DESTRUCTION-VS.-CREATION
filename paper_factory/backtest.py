@@ -6,6 +6,7 @@ paper-account events. Chart-price executions are explicitly exploratory.
 """
 from __future__ import annotations
 
+import gc
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -819,13 +820,23 @@ class BacktestResult:
             raise BacktestError("result settlements must contain only BacktestSettlement values")
 
         mapping_proxy_type = type(MappingProxyType({}))
+
+        def has_builtin_mapping_backing(value) -> bool:
+            if type(value) is not mapping_proxy_type:
+                return False
+            # MappingProxyType can wrap a dict subclass whose keys()/iteration
+            # methods are caller-controlled. Inspect its direct referent before
+            # passing it to dict() in the constructor.
+            referents = gc.get_referents(value)
+            return len(referents) == 1 and type(referents[0]) is dict
+
         for name in ("unresolved_inventory", "settled_inventory", "assumptions"):
-            if type(getattr(self, name)) is not mapping_proxy_type:
+            if not has_builtin_mapping_backing(getattr(self, name)):
                 raise BacktestError(
                     f"result {name} must remain an immutable mapping snapshot"
                 )
         for name in ("unfilled_orders", "provenance"):
-            if any(type(item) is not mapping_proxy_type for item in getattr(self, name)):
+            if any(not has_builtin_mapping_backing(item) for item in getattr(self, name)):
                 raise BacktestError(
                     f"result {name} entries must remain immutable mapping snapshots"
                 )
