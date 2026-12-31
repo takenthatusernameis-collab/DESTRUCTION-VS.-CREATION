@@ -37,13 +37,6 @@ from .polymarket_audit import (
     PolymarketAuditReport,
     audit_polymarket_database,
 )
-from .polymarket_clob import (
-    BookLevel,
-    PolymarketClobClient,
-    PolymarketClobError,
-    PolymarketOrderBook,
-    parse_order_book,
-)
 from .risk import RiskDecision, evaluate_additive_exposure, require_allowed
 from .sessions import Orientation, SessionAssignment, SessionStore
 from .simulation_policy import (
@@ -55,7 +48,6 @@ from .simulation_policy import (
 __all__ = [
     "AccountIntegrityError",
     "AppendOnlyLedger",
-    "BookLevel",
     "Candle",
     "ConfigurationError",
     "ExecutionConfig",
@@ -79,9 +71,6 @@ __all__ = [
     "PolymarketAccountIntegrityError",
     "PolymarketAuditError",
     "PolymarketAuditReport",
-    "PolymarketClobClient",
-    "PolymarketClobError",
-    "PolymarketOrderBook",
     "PolymarketPaperAccountProjection",
     "Position",
     "PublicDataTransportError",
@@ -96,7 +85,6 @@ __all__ = [
     "audit_polymarket_database",
     "evaluate_additive_exposure",
     "load_simulation_policy",
-    "parse_order_book",
     "require_allowed",
     "validate_simulation_policy",
 ]
