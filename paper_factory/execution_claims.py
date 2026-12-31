@@ -121,6 +121,10 @@ class ExecutionRecord:
             raise ExecutionClaimError(
                 "execution record evidence references must be unique"
             )
+        if self.status == "ACTIVE" and self.evidence_refs:
+            raise ExecutionClaimError(
+                "active execution record cannot contain terminal evidence references"
+            )
         if self.status == "COMPLETED" and not self.evidence_refs:
             raise ExecutionClaimError(
                 "completed execution record requires evidence references"
