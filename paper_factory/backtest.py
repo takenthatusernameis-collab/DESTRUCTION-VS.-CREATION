@@ -47,10 +47,19 @@ def _bounded_input_snapshot(values, name: str):
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
-# Four times the accepted coefficient budget covers chained quantity × price ×
-# fee arithmetic plus bounded aggregation without inheriting the process-wide
-# Decimal context (whose default precision is only 28 digits).
-_FINANCIAL_PRECISION = MAX_DECIMAL_COEFFICIENT_DIGITS * 4 + 16
+# Raw positive quantities may reach 1e±1000; outcome prices and fee/slippage
+# rates are bounded to [0, 1] and may be as small as 1e-1000. Exact cash
+# reconciliation can therefore align a 1e1000 balance with 1e-3000 costs
+# (4,000 places). Four input coefficients cover chained products, and the
+# bounded observation × visible-token count contributes at most ten carry
+# digits. One isolated context preserves the entire derived accounting span.
+_MAX_FILL_AGGREGATION_DIGITS = len(str(MAX_RESEARCH_OBSERVATIONS ** 2)) - 1
+_FINANCIAL_PRECISION = (
+    MAX_DECIMAL_COEFFICIENT_DIGITS * 4
+    + MAX_DECIMAL_EXPONENT * 4
+    + _MAX_FILL_AGGREGATION_DIGITS
+    + 16
+)
 
 
 _FINANCIAL_CONTEXT = Context(
@@ -148,7 +157,7 @@ def _derived_decimal(value: object, field_name: str, *,
     if type(value) is not Decimal or not value.is_finite():
         raise BacktestError(f"{field_name} must be a finite Decimal")
     _sign, digits, exponent = value.as_tuple()
-    exponent_limit = MAX_DECIMAL_EXPONENT * 4
+    exponent_limit = max(MAX_DECIMAL_EXPONENT * 4, _FINANCIAL_PRECISION)
     if (type(exponent) is not int
             or len(digits) > _FINANCIAL_PRECISION
             or abs(exponent) > exponent_limit
