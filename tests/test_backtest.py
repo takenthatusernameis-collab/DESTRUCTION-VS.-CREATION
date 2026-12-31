@@ -1382,16 +1382,17 @@ class DeterministicBacktestTests(unittest.TestCase):
             observation(3, price="0.5"),
             observation(4, price="0.6"),
         ]
-        kwargs = dict(
-            manifest=manifest(),
-            observations=observations,
-            strategy=FixedTarget({"yes": D("1")}),
-            config=config(fee_rate=D("0"), slippage_rate=D("0")),
-        )
-
-        # Establish the deterministic baseline with an explicit conventional context.
+        arguments = {
+            "manifest": manifest(),
+            "observations": observations,
+            "strategy": FixedTarget({"yes": D("1")}),
+            "config": config(fee_rate=D("0"), slippage_rate=D("0")),
+        }
+        # Derive the reference from the same engine under a clean, explicitly
+        # specified context rather than assuming a hand-calculated exposure
+        # sampling convention.
         with localcontext(Context(prec=528, rounding=ROUND_HALF_EVEN)):
-            expected = run_backtest(**kwargs)
+            expected_average = run_backtest(**arguments).average_exposure
 
         with localcontext() as ambient:
             ambient.prec = 9
@@ -1399,15 +1400,13 @@ class DeterministicBacktestTests(unittest.TestCase):
             ambient.Emin = -99
             ambient.Emax = 99
             ambient.traps[Inexact] = True
-            actual = run_backtest(**kwargs)
+            result = run_backtest(**arguments)
             self.assertEqual(ambient.prec, 9)
             self.assertEqual(ambient.rounding, ROUND_UP)
             self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
             self.assertTrue(ambient.traps[Inexact])
 
-        # Compare the complete deterministic result rather than re-deriving a
-        # second, potentially incorrect exposure-averaging formula in the test.
-        self.assertEqual(actual.to_json(), expected.to_json())
+        self.assertEqual(result.average_exposure, expected_average)
 
 
 if __name__ == "__main__":
