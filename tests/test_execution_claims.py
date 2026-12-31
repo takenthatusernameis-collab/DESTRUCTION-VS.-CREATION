@@ -2581,5 +2581,51 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "wal",
                 )
 
+
+    def test_initialize_serializes_competing_writer_during_existing_wal_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
+
+            original = ExecutionLedger._preflight_protection_triggers
+            attempted = False
+
+            def verify_exclusion(connection):
+                nonlocal attempted
+                original(connection)
+                if not attempted:
+                    attempted = True
+                    with closing(sqlite3.connect(database, timeout=0.01)) as adversary:
+                        with self.assertRaises(sqlite3.OperationalError):
+                            adversary.execute(
+                                "CREATE TRIGGER raced_wal_execution_trigger "
+                                "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
+                            )
+
+            with patch.object(
+                ExecutionLedger,
+                "_preflight_protection_triggers",
+                side_effect=verify_exclusion,
+            ):
+                ExecutionLedger(database)
+
+            self.assertTrue(attempted)
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                        "AND name='raced_wal_execution_trigger'"
+                    ).fetchone()
+                )
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
+
 if __name__ == "__main__":
     unittest.main()
