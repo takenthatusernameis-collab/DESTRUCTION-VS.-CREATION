@@ -486,10 +486,10 @@ class BacktestFill:
                 "fill fields violate the immutable execution evidence contract"
             ) from None
 
-    def as_dict(self) -> dict[str, str]:
+    def as_dict(self) -> dict[str, object]:
         return self._validated_copy()._as_dict_validated()
 
-    def _as_dict_validated(self) -> dict[str, str]:
+    def _as_dict_validated(self) -> dict[str, object]:
         return {
             "timestamp": self.timestamp.isoformat(),
             "market_id": self.market_id,
