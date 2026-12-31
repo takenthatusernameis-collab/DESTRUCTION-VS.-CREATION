@@ -1102,6 +1102,88 @@ class WalkForwardTests(unittest.TestCase):
             self.assertEqual(D(actual_backtest["settlement_realized_pnl"]), D("0.49"))
             self.assertTrue(store.integrity_check())
 
+    def test_store_round_trips_quote_bound_fill_evidence_and_rejects_tampering(self):
+        p = protocol()
+        executable_quote = ExecutionQuote(
+            "m1", "yes", dt(2), dt(2), D("0.4"), D("0.5"),
+            D("10"), D("10"), "fixture", "quote-evidence-hash",
+        )
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+            quotes=[executable_quote],
+        )
+        expected_backtest = result.folds[0].as_dict()["backtest"]
+        self.assertEqual(expected_backtest["schema_version"], 4)
+        fill_evidence = expected_backtest["fills"][0]["execution_quote"]
+        self.assertEqual(fill_evidence["source_hash"], "quote-evidence-hash")
+        self.assertEqual(fill_evidence["market_id"], "m1")
+        self.assertEqual(fill_evidence["token_id"], "yes")
+        self.assertEqual(fill_evidence["ask"], "0.5")
+        self.assertEqual(fill_evidence["ask_size"], "10")
+        quote_provenance = next(
+            item for item in expected_backtest["provenance"]
+            if item.get("record_type") == "execution_quote"
+        )
+        self.assertEqual(quote_provenance["source_hash"], "quote-evidence-hash")
+        self.assertEqual(quote_provenance["ask"], "0.5")
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            self.assertTrue(store.save(p, result))
+            loaded = store.load(p.experiment_id)
+            self.assertEqual(
+                loaded["result"]["folds"][0]["backtest"], expected_backtest
+            )
+
+            with store._connect() as db:
+                payload = json.loads(db.execute(
+                    "SELECT result_json FROM experiments WHERE experiment_id=?",
+                    (p.experiment_id,),
+                ).fetchone()[0])
+                nested = payload["folds"][0]["backtest"]
+                nested["fills"][0]["execution_quote"]["ask"] = "0.51"
+                db.execute(
+                    "UPDATE experiments SET result_json=? WHERE experiment_id=?",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                )
+            with self.assertRaisesRegex(
+                WalkForwardError, "fill price does not match executable quote side"
+            ):
+                store.load(p.experiment_id)
+
+    def test_store_load_rejects_legacy_quote_fill_without_quote_snapshot(self):
+        p = protocol()
+        executable_quote = ExecutionQuote(
+            "m1", "yes", dt(2), dt(2), D("0.4"), D("0.5"),
+            D("10"), D("10"), "fixture", "legacy-quote-hash",
+        )
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+            quotes=[executable_quote],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            store.save(p, result)
+            with store._connect() as db:
+                payload = json.loads(db.execute(
+                    "SELECT result_json FROM experiments WHERE experiment_id=?",
+                    (p.experiment_id,),
+                ).fetchone()[0])
+                nested = payload["folds"][0]["backtest"]
+                nested["schema_version"] = 3
+                for fill in nested["fills"]:
+                    fill.pop("execution_quote")
+                db.execute(
+                    "UPDATE experiments SET result_json=? WHERE experiment_id=?",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                )
+            with self.assertRaisesRegex(
+                WalkForwardError, "requires an exact executable quote snapshot"
+            ):
+                store.load(p.experiment_id)
+
+
     def test_store_load_rejects_tampered_settlement_fifo_cost_basis(self):
         p = protocol()
         result = run_walk_forward(
