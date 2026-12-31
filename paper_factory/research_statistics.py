@@ -8,7 +8,7 @@ arbitrary dependence between hypotheses cannot be ruled out.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Context, Decimal, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
 from fractions import Fraction
 from typing import Iterable, Mapping
@@ -84,13 +84,108 @@ class MultipleTestingResult:
     unreported_count: int
     results: tuple[AdjustedPValue, ...]
 
+    def _validated_copy(self) -> "MultipleTestingResult":
+        """Recompute the correction before serializing mutable frozen evidence.
+
+        Frozen dataclasses are shallow and can be altered with object.__setattr__.
+        The raw p-values are retained, so the declared family correction and every
+        reject/null decision can be independently recomputed at this boundary.
+        """
+        methods = {
+            "bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"
+        }
+        if type(self) is not MultipleTestingResult:
+            raise ResearchStatisticsError(
+                "multiple-testing result must be an exact MultipleTestingResult"
+            )
+        if type(self.method) is not str or self.method not in methods:
+            raise ResearchStatisticsError("multiple-testing result method is invalid")
+        if type(self.family_size) is not int or self.family_size < 1:
+            raise ResearchStatisticsError("multiple-testing result family_size is invalid")
+        alpha = _decimal(self.alpha, "multiple-testing result alpha")
+        if not Decimal(0) < alpha < Decimal(1):
+            raise ResearchStatisticsError("multiple-testing result alpha is invalid")
+        if type(self.tested_count) is not int or self.tested_count < 1:
+            raise ResearchStatisticsError("multiple-testing result tested_count is invalid")
+        if type(self.unreported_count) is not int or self.unreported_count < 0:
+            raise ResearchStatisticsError("multiple-testing result unreported_count is invalid")
+        if (
+            type(self.results) is not tuple
+            or len(self.results) > MAX_STATISTICAL_OBSERVATIONS
+            or len(self.results) != self.tested_count
+            or self.family_size < self.tested_count
+            or self.unreported_count != self.family_size - self.tested_count
+        ):
+            raise ResearchStatisticsError(
+                "multiple-testing result counts or result container are inconsistent"
+            )
+
+        raw_rows: list[tuple[str, Decimal]] = []
+        seen: set[str] = set()
+        for row in self.results:
+            if type(row) is not AdjustedPValue:
+                raise ResearchStatisticsError(
+                    "multiple-testing result rows must be exact AdjustedPValue values"
+                )
+            hypothesis_id = row.hypothesis_id
+            if (
+                type(hypothesis_id) is not str
+                or not hypothesis_id
+                or hypothesis_id.isspace()
+                or len(hypothesis_id) > MAX_HYPOTHESIS_ID_LENGTH
+            ):
+                raise ResearchStatisticsError(
+                    "multiple-testing result hypothesis IDs are invalid"
+                )
+            if hypothesis_id in seen:
+                raise ResearchStatisticsError(
+                    "multiple-testing result hypothesis IDs are not unique"
+                )
+            seen.add(hypothesis_id)
+            raw = _decimal(row.raw_p_value, "multiple-testing result raw p-value")
+            adjusted = _decimal(
+                row.adjusted_p_value, "multiple-testing result adjusted p-value"
+            )
+            if (
+                not Decimal(0) <= raw <= Decimal(1)
+                or not Decimal(0) <= adjusted <= Decimal(1)
+                or type(row.reject_null) is not bool
+            ):
+                raise ResearchStatisticsError(
+                    "multiple-testing result row values are invalid"
+                )
+            raw_rows.append((hypothesis_id, raw))
+
+        expected = adjust_p_values(
+            raw_rows,
+            method=self.method,
+            family_size=self.family_size,
+            alpha=alpha,
+        )
+        expected_by_id = {row.hypothesis_id: row for row in expected.results}
+        for row in self.results:
+            canonical = expected_by_id[row.hypothesis_id]
+            if (
+                row.adjusted_p_value != canonical.adjusted_p_value
+                or row.reject_null is not canonical.reject_null
+            ):
+                raise ResearchStatisticsError(
+                    "multiple-testing result does not match its declared correction"
+                )
+        if tuple(row.hypothesis_id for row in self.results) != tuple(sorted(seen)):
+            raise ResearchStatisticsError(
+                "multiple-testing result rows are not in canonical ID order"
+            )
+        return expected
+
     def as_dict(self) -> dict:
+        result = self._validated_copy()
         return {
-            "method": self.method,
-            "family_size": self.family_size,
-            "alpha": str(self.alpha),
-            "tested_count": self.tested_count,
-            "unreported_count": self.unreported_count,
+            "method": result.method,
+            "family_size": result.family_size,
+            "alpha": str(result.alpha),
+            "tested_count": result.tested_count,
+            "unreported_count": result.unreported_count,
             "unreported_trials_assumed_p_value": "1",
             "results": [
                 {
@@ -99,7 +194,7 @@ class MultipleTestingResult:
                     "adjusted_p_value": str(row.adjusted_p_value),
                     "reject_null": row.reject_null,
                 }
-                for row in self.results
+                for row in result.results
             ],
             "interpretation": (
                 "Adjustment applies to the declared family size. Unreported trials "
@@ -287,24 +382,66 @@ class OOSRobustnessSummary:
     compounded_return: Decimal
     leave_one_fold_out_min_compounded_return: Decimal | None
     leave_one_fold_out_max_compounded_return: Decimal | None
+    # Retain immutable source observations so serialized diagnostics can be
+    # recomputed rather than trusting shallow-frozen, caller-mutable summaries.
+    _fold_returns: tuple[Decimal, ...] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
+    def _validated_copy(self) -> "OOSRobustnessSummary":
+        if type(self) is not OOSRobustnessSummary:
+            raise ResearchStatisticsError(
+                "OOS robustness result must be an exact OOSRobustnessSummary"
+            )
+        if type(self._fold_returns) is not tuple:
+            raise ResearchStatisticsError(
+                "OOS robustness source fold returns are unavailable or malformed"
+            )
+        if type(self.fold_count) is not int or type(self.positive_fold_count) is not int:
+            raise ResearchStatisticsError("OOS robustness fold counts are invalid")
+        decimal_fields = (
+            "positive_fold_fraction", "mean_fold_return", "median_fold_return",
+            "worst_fold_return", "best_fold_return", "compounded_return",
+        )
+        for name in decimal_fields:
+            _decimal(getattr(self, name), f"OOS robustness {name}")
+        for name in (
+            "leave_one_fold_out_min_compounded_return",
+            "leave_one_fold_out_max_compounded_return",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                _decimal(value, f"OOS robustness {name}")
+        expected = summarize_oos_robustness(self._fold_returns)
+        for name in (
+            "fold_count", "positive_fold_count", *decimal_fields,
+            "leave_one_fold_out_min_compounded_return",
+            "leave_one_fold_out_max_compounded_return",
+        ):
+            if getattr(self, name) != getattr(expected, name):
+                raise ResearchStatisticsError(
+                    f"OOS robustness {name} does not match retained fold returns"
+                )
+        return expected
 
     def as_dict(self) -> dict:
+        result = self._validated_copy()
         return {
-            "fold_count": self.fold_count,
-            "positive_fold_count": self.positive_fold_count,
-            "positive_fold_fraction": str(self.positive_fold_fraction),
-            "mean_fold_return": str(self.mean_fold_return),
-            "median_fold_return": str(self.median_fold_return),
-            "worst_fold_return": str(self.worst_fold_return),
-            "best_fold_return": str(self.best_fold_return),
-            "compounded_return": str(self.compounded_return),
+            "fold_count": result.fold_count,
+            "positive_fold_count": result.positive_fold_count,
+            "positive_fold_fraction": str(result.positive_fold_fraction),
+            "mean_fold_return": str(result.mean_fold_return),
+            "median_fold_return": str(result.median_fold_return),
+            "worst_fold_return": str(result.worst_fold_return),
+            "best_fold_return": str(result.best_fold_return),
+            "compounded_return": str(result.compounded_return),
             "leave_one_fold_out_min_compounded_return": (
-                None if self.leave_one_fold_out_min_compounded_return is None
-                else str(self.leave_one_fold_out_min_compounded_return)
+                None if result.leave_one_fold_out_min_compounded_return is None
+                else str(result.leave_one_fold_out_min_compounded_return)
             ),
             "leave_one_fold_out_max_compounded_return": (
-                None if self.leave_one_fold_out_max_compounded_return is None
-                else str(self.leave_one_fold_out_max_compounded_return)
+                None if result.leave_one_fold_out_max_compounded_return is None
+                else str(result.leave_one_fold_out_max_compounded_return)
             ),
             "interpretation": (
                 "Descriptive fold-stability diagnostics only. Folds may be dependent; "
@@ -397,7 +534,7 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
             mean = total_return / Decimal(count)
         loo_min = min(loo) if loo else None
         loo_max = max(loo) if loo else None
-    return OOSRobustnessSummary(
+    summary = OOSRobustnessSummary(
         fold_count=count,
         positive_fold_count=positive,
         positive_fold_fraction=positive_fraction,
@@ -409,3 +546,5 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
         leave_one_fold_out_min_compounded_return=loo_min,
         leave_one_fold_out_max_compounded_return=loo_max,
     )
+    object.__setattr__(summary, "_fold_returns", values)
+    return summary
