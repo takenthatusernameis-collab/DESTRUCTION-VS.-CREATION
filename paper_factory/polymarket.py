@@ -539,7 +539,7 @@ class GammaDiscoveryAdapter:
             "page_size": self.page_size,
             "effective_page_size": state.effective_page_size or self.page_size,
             "starting_pages": state.pages_completed,
-            "starting_page_hash_count": len(state.page_hashes),
+            "starting_page_hash_count": state.pages_completed,
             "starting_records": state.records_seen,
             "starting_duplicates": state.duplicate_records,
             "starting_rejected": state.rejected_records,
@@ -700,10 +700,10 @@ class GammaDiscoveryAdapter:
             new_state = GammaCheckpoint(
                 collection, protocol_version, closed, self.page_size, next_cursor,
                 state.pages_completed + 1, len(seen), state.duplicate_records + duplicate_count,
-                tuple(seen.items()), state.page_hashes + (page_hash,),
-                tuple(sorted(cursor_history)), complete,
+                complete=complete,
                 rejected_records=state.rejected_records + len(rejected),
                 effective_page_size=effective_page_size,
+                compact_storage=True,
             )
             receipt = GammaPageReceipt(
                 source_host="gamma-api.polymarket.com",
@@ -789,7 +789,7 @@ class GammaDiscoveryAdapter:
                     "protocol_version": protocol_version,
                     "closed": closed,
                     "pages": new_state.pages_completed,
-                    "page_hash_count": len(new_state.page_hashes),
+                    "page_hash_count": new_state.pages_completed,
                     "records": new_state.records_seen,
                     "duplicates": new_state.duplicate_records,
                     "rejected": new_state.rejected_records,
