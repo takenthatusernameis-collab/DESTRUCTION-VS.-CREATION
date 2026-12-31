@@ -162,8 +162,9 @@ class RiskPolicy:
             ("risk.max_daily_loss_fraction", self.max_daily_loss_fraction),
             ("risk.max_drawdown_fraction", self.max_drawdown_fraction),
         ):
-            if (type(value) is not Decimal or not value.is_finite()
-                    or not (Decimal("0") < value <= Decimal("1"))):
+            if not is_supported_decimal(value):
+                blockers.append(f"{name} must be a supported finite Decimal")
+            elif not (Decimal("0") < value <= Decimal("1")):
                 blockers.append(f"{name} must be a Decimal greater than zero and at most one")
 
 
