@@ -124,6 +124,11 @@ class AppendOnlyLedger:
                 "WHERE type = 'trigger' AND tbl_name = 'ledger_events'"
             )
         }
+        unexpected = sorted(set(actual) - set(expected))
+        if unexpected:
+            raise LedgerIntegrityError(
+                "unexpected trigger attached to ledger_events: " + ", ".join(unexpected)
+            )
         missing = sorted(set(expected) - set(actual))
         if missing and not allow_missing:
             raise LedgerIntegrityError(
