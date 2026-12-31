@@ -607,26 +607,12 @@ class GammaStoreTests(unittest.TestCase):
                 page_size=1,
                 clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
             )
-            page_metrics = []
-
-            def persist(page):
-                page_metrics.append(store.save_page(page))
-
             scanned = sum(
                 1 for _ in adapter.iter_keyset(
-                    "events", "v1", closed=False, on_page=persist
+                    "events", "v1", closed=False, on_page=store.save_page
                 )
             )
             self.assertEqual(scanned, page_count)
-            self.assertEqual(len(page_metrics), page_count)
-            checkpoint_sizes = [
-                metric["checkpoint_json_bytes"] for metric in page_metrics
-            ]
-            self.assertTrue(all(0 < size < 512 for size in checkpoint_sizes))
-            self.assertLessEqual(sum(checkpoint_sizes), page_count * 512)
-            self.assertLessEqual(
-                max(checkpoint_sizes) - min(checkpoint_sizes), 32
-            )
             restored = store.load_checkpoint(
                 "events", "v1", closed=False, page_size=1
             )

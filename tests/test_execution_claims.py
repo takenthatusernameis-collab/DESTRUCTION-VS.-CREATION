@@ -983,6 +983,51 @@ class ExecutionLedgerTests(unittest.TestCase):
             ):
                 read()
 
+    def test_recovery_readers_reject_predecessor_request_hash_tampering(self):
+        old = self.claim(
+            operation_id="recovery-predecessor-hash-claim", lease_seconds=5,
+        )
+        self.ledger.heartbeat(
+            old.execution_id,
+            operation_id="recovery-predecessor-hash-heartbeat",
+            now_utc="2026-12-27T02:00:02Z",
+            lease_seconds=5,
+        )
+        replacement = self.ledger.recover(
+            old.execution_id,
+            operation_id="recovery-predecessor-hash-operation",
+            owner_role="recovery",
+            now_utc="2026-12-27T02:00:07Z",
+            lease_seconds=30,
+            reason="Lease expired; resume safely.",
+        )
+
+        # A database-level mutation can bypass immutable triggers. The
+        # predecessor record remains valid, but its request hash no longer
+        # authenticates the HEARTBEAT event that produced it.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            connection.execute(
+                "UPDATE execution_operations SET request_hash=? WHERE operation_id=?",
+                ("0" * 64, "recovery-predecessor-hash-heartbeat"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        readers = (
+            lambda: self.ledger.get(old.execution_id),
+            lambda: self.ledger.events(old.execution_id),
+            lambda: self.ledger.events(replacement.execution_id),
+        )
+        for read in readers:
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "execution event request hash does not match its immutable operation receipt",
+            ):
+                read()
+
     def test_event_reader_rejects_recovered_project_identity_substitution(self):
         old = self.claim(
             operation_id="recovery-project-identity-claim", lease_seconds=5,
