@@ -789,7 +789,58 @@ class BacktestResult:
     assumptions: Mapping[str, str]
     settlements: tuple[BacktestSettlement, ...] = ()
 
+    def _validated_snapshot(self) -> "BacktestResult":
+        """Reconstruct the complete immutable result before serialization.
+
+        Frozen dataclasses can still be altered with object.__setattr__ after
+        construction. Serialization is a trust boundary: do not let mutated
+        summary fields or evidence containers bypass the accounting checks
+        performed by __post_init__.
+        """
+        if type(self) is not BacktestResult:
+            raise BacktestError("result must be an exact BacktestResult instance")
+        try:
+            return BacktestResult(
+                experiment_id=self.experiment_id,
+                strategy_version=self.strategy_version,
+                dataset_id=self.dataset_id,
+                initial_cash=self.initial_cash,
+                ending_cash=self.ending_cash,
+                ending_equity=self.ending_equity,
+                net_return=self.net_return,
+                realized_pnl=self.realized_pnl,
+                unrealized_pnl=self.unrealized_pnl,
+                accounting_reconciled=self.accounting_reconciled,
+                max_drawdown=self.max_drawdown,
+                turnover=self.turnover,
+                total_fees=self.total_fees,
+                total_slippage_cost=self.total_slippage_cost,
+                maximum_exposure=self.maximum_exposure,
+                average_exposure=self.average_exposure,
+                fills=self.fills,
+                equity_curve=self.equity_curve,
+                unresolved_inventory=self.unresolved_inventory,
+                settled_inventory=self.settled_inventory,
+                settlement_cash=self.settlement_cash,
+                settlement_realized_pnl=self.settlement_realized_pnl,
+                unfilled_orders=self.unfilled_orders,
+                execution_classification=self.execution_classification,
+                provenance=self.provenance,
+                assumptions=self.assumptions,
+                settlements=self.settlements,
+            )
+        except BacktestError:
+            raise
+        except Exception:
+            raise BacktestError(
+                "result fields violate the immutable backtest result contract"
+            ) from None
+
     def as_dict(self) -> dict:
+        """Serialize only a freshly reconstructed, fully validated snapshot."""
+        return self._validated_snapshot()._as_dict_validated()
+
+    def _as_dict_validated(self) -> dict:
         return {
             "schema_version": 3,
             "experiment_id": self.experiment_id,
