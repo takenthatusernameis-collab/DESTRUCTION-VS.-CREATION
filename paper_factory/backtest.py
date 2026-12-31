@@ -9,7 +9,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal, localcontext
+from decimal import (
+    Context, Decimal, DivisionByZero, InvalidOperation, Overflow,
+    ROUND_HALF_EVEN, localcontext,
+)
 from functools import wraps
 from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
@@ -50,11 +53,25 @@ _ONE = Decimal("1")
 _FINANCIAL_PRECISION = MAX_DECIMAL_COEFFICIENT_DIGITS * 4 + 16
 
 
+_FINANCIAL_CONTEXT = Context(
+    prec=_FINANCIAL_PRECISION,
+    rounding=ROUND_HALF_EVEN,
+    Emin=-999_999,
+    Emax=999_999,
+    capitals=1,
+    clamp=0,
+    traps=[InvalidOperation, DivisionByZero, Overflow],
+)
+
+
 def _financial_precision(function):
     @wraps(function)
     def wrapped(*args, **kwargs):
-        with localcontext() as context:
-            context.prec = _FINANCIAL_PRECISION
+        # A bare localcontext() clones the caller's context, including its
+        # rounding mode, traps and exponent bounds. Use a fixed financial
+        # context so backtest results are deterministic and caller settings
+        # cannot change arithmetic or turn valid runs into exceptions.
+        with localcontext(_FINANCIAL_CONTEXT):
             return function(*args, **kwargs)
     return wrapped
 

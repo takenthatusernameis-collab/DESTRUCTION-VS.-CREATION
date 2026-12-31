@@ -1373,5 +1373,40 @@ class DeterministicBacktestTests(unittest.TestCase):
             self.assertEqual(result.net_return, D("0"))
 
 
+    def test_backtest_arithmetic_ignores_ambient_rounding_traps_and_exponent_bounds(self):
+        from decimal import Context, Inexact, ROUND_HALF_EVEN, ROUND_UP, localcontext
+
+        observations = [
+            observation(1, price="0.5"),
+            observation(2, price="0.5"),
+            observation(3, price="0.5"),
+            observation(4, price="0.6"),
+        ]
+        arguments = {
+            "manifest": manifest(),
+            "observations": observations,
+            "strategy": FixedTarget({"yes": D("1")}),
+            "config": config(fee_rate=D("0"), slippage_rate=D("0")),
+        }
+        # Derive a full-result reference using a clean, explicitly specified
+        # context. This avoids encoding assumptions about exposure sampling.
+        with localcontext(Context(prec=528, rounding=ROUND_HALF_EVEN)):
+            expected = run_backtest(**arguments)
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            actual = run_backtest(**arguments)
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        self.assertEqual(actual.to_json(), expected.to_json())
+
+
 if __name__ == "__main__":
     unittest.main()
