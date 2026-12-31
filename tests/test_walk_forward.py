@@ -1,4 +1,5 @@
 import json
+import sys
 import sqlite3
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ from pathlib import Path
 
 from paper_factory.backtest import BacktestConfig, BacktestError, ExecutionQuote, Resolution
 from paper_factory.research import MAX_RESEARCH_OBSERVATIONS, HistoricalObservation
-from paper_factory.research_statistics import MAX_FAMILY_SIZE
+from paper_factory.walk_forward import MAX_WALK_FORWARD_HYPOTHESES
 from paper_factory.walk_forward import (
     ImmutableExperimentStore, WalkForwardError, WalkForwardFold,
     WalkForwardProtocol, run_walk_forward,
@@ -734,7 +735,7 @@ class WalkForwardTests(unittest.TestCase):
             ("experiment_id", HostileString("wf-001"), "experiment_id"),
             ("protocol_sha256", "not-a-digest", "protocol_sha256"),
             ("hypotheses_tested", True, "hypotheses_tested"),
-            ("hypotheses_tested", MAX_FAMILY_SIZE + 1, "hypotheses_tested"),
+            ("hypotheses_tested", MAX_WALK_FORWARD_HYPOTHESES + 1, "hypotheses_tested"),
             ("compounded_oos_return", Decimal("1e1001"), "compounded_oos_return"),
             ("mean_fold_return", Decimal("1e-1001"), "mean_fold_return"),
             ("mean_fold_return", Decimal("1" * 129), "mean_fold_return"),
@@ -920,15 +921,33 @@ class WalkForwardTests(unittest.TestCase):
         accepted = protocol(
             min_training_observations=MAX_RESEARCH_OBSERVATIONS,
             min_oos_observations=MAX_RESEARCH_OBSERVATIONS,
-            hypotheses_tested=MAX_FAMILY_SIZE,
+            hypotheses_tested=MAX_WALK_FORWARD_HYPOTHESES,
         )
-        self.assertEqual(accepted.hypotheses_tested, MAX_FAMILY_SIZE)
+        self.assertEqual(accepted.hypotheses_tested, MAX_WALK_FORWARD_HYPOTHESES)
         for field in ("min_training_observations", "min_oos_observations"):
             with self.subTest(field=field):
                 with self.assertRaisesRegex(WalkForwardError, "observation budget"):
                     protocol(**{field: MAX_RESEARCH_OBSERVATIONS + 1})
         with self.assertRaisesRegex(WalkForwardError, "hypothesis-family budget"):
-            protocol(hypotheses_tested=MAX_FAMILY_SIZE + 1)
+            protocol(hypotheses_tested=MAX_WALK_FORWARD_HYPOTHESES + 1)
+
+    def test_hypothesis_count_serialization_survives_minimum_integer_digit_limit(self):
+        previous_limit = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(640)
+        try:
+            result = run_walk_forward(
+                protocol=protocol(hypotheses_tested=MAX_WALK_FORWARD_HYPOTHESES),
+                observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+            )
+            self.assertIn(
+                f'"hypotheses_tested":{MAX_WALK_FORWARD_HYPOTHESES}',
+                result.to_json(),
+            )
+            with self.assertRaisesRegex(WalkForwardError, "hypothesis-family budget"):
+                protocol(hypotheses_tested=MAX_WALK_FORWARD_HYPOTHESES + 1)
+        finally:
+            sys.set_int_max_str_digits(previous_limit)
 
     def test_backtest_configuration_rejects_hostile_subclasses_before_callbacks(self):
         class HostileBacktestConfig(BacktestConfig):
