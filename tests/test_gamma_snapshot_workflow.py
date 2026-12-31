@@ -111,7 +111,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertLess(audit.index("Download immutable primary Gamma artifact"), recovery_at)
         self.assertLess(recovery_at, audit_at)
         recovery_step = audit[recovery_at:audit_at]
-        self.assertIn("runtime/audit-input/gamma-source-fallback/polymarket-gamma.sqlite", recovery_step)
+        self.assertIn("runtime/audit-input/polymarket-gamma.sqlite", recovery_step)
         self.assertIn("python -m paper_factory.gamma_snapshot", recovery_step)
         self.assertIn("--snapshot runtime/audit-input/polymarket-gamma-snapshot.sqlite", recovery_step)
         self.assertIn("--manifest runtime/audit-input/polymarket-gamma-snapshot-manifest.json", recovery_step)
