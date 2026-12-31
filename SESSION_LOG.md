@@ -5157,3 +5157,14 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Verification at handoff creation:** pending exact-head Foundation CI and final diff review. No local test run is claimed.
 - **Next action:** verify exact-head CI and full diff. Merge only if tests pass and normal GitHub protections permit. Keep issue #11 open and do not reintroduce CLOB decoding until all eight catalogue partitions, independent audit and completion gates pass.
 - **Safety:** no CLOB network request, authenticated venue access, wallet/signing, order submission, trading, paper-position mutation, external account mutation, Gamma dispatch/rerun/cancellation or workflow-control change occurred.
+
+
+## 2026-12-31 — destruction: bound Polymarket paper-account decimal inputs
+
+- **Starting main SHA:** `e987512bf95ec02c862e630fd32bf6cf3d4687844cee54b9943a6e6abd061098`.
+- **Verified defect:** the Polymarket paper-account parser accepted arbitrarily large finite Decimal exponents. A quantity of `1e-999999999` multiplied by a valid positive price of `0.5` under the default Decimal context silently underflowed to zero; the buy path could therefore accept positive token inventory while recording zero cost and no cash debit. A value such as `1e999999999` can instead raise an uncaught Decimal overflow during accounting arithmetic.
+- **Repair:** reject decimal text longer than 128 characters and Decimal tuple/adjusted exponents outside ±1000 before account arithmetic. This envelope is intentionally broad for paper-account values while keeping products of the smallest accepted magnitudes inside the Decimal context's exponent range. Existing exact-string and finite-value checks remain in force.
+- **Regression acceptance:** extreme positive/negative exponents and oversized text fail with `PolymarketAccountIntegrityError`; a tiny positive buy cannot silently underflow into free inventory; normal accounting behavior remains unchanged.
+- **Changed paths:** `paper_factory/polymarket_account.py`, `tests/test_polymarket_account.py`, and this append-only handoff.
+- **Verification:** exact-head Foundation CI is required; no local test execution or pass is claimed. Gamma ingestion run [#52873649033](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52873649033) remains active on immutable scan head `83432155464a6271a50cba9fa4cb4c9a8799365673388a952866a541894f9522`, job `163695932768`, scan step 7. These changed paths are outside the workflow's watched-path set. No scan dispatch/rerun/cancellation, scanner-path edit, workflow-control change, CLOB integration or paper exposure occurred.
+- **Next action:** obtain exact-head Foundation CI, inspect the complete diff and test outcome, then merge only if exact-head checks pass and normal repository protections permit. Keep issue #11 and the catalogue acceptance gate unchanged.

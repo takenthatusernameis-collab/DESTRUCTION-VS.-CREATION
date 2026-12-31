@@ -483,6 +483,27 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(projection.cash, Decimal("0"))
 
 
+    def test_decimal_rejects_extreme_exponents_and_oversized_text(self):
+        for value in ("1e999999999", "1e-999999999", "0e999999999"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(
+                    PolymarketAccountIntegrityError, "decimal exponent range"
+                ):
+                    _decimal(value, "amount")
+
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "representation length"
+        ):
+            _decimal("1" * 129, "amount")
+
+    def test_extreme_tiny_fill_is_rejected_before_underflow_can_erase_cost(self):
+        self.initialize()
+        self.fill("buy", "1e-999999999", "0.5")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "decimal exponent range"
+        ):
+            self.projection()
+
     def test_decimal_and_required_text_reject_hostile_string_subclasses(self):
         class HostileString(str):
             def strip(self):
