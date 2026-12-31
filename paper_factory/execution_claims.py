@@ -209,6 +209,55 @@ class ExecutionLedger:
         connection.execute("PRAGMA synchronous = FULL")
         return connection
 
+    @staticmethod
+    def _preflight_protection_triggers(connection: sqlite3.Connection) -> None:
+        """Reject same-name triggers that no longer enforce immutable history."""
+        expected = {
+            "execution_events_no_update": (
+                "execution_events",
+                "CREATE TRIGGER execution_events_no_update BEFORE UPDATE ON execution_events "
+                "BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END",
+            ),
+            "execution_events_no_delete": (
+                "execution_events",
+                "CREATE TRIGGER execution_events_no_delete BEFORE DELETE ON execution_events "
+                "BEGIN SELECT RAISE(ABORT, 'execution events are append-only'); END",
+            ),
+            "execution_operations_no_update": (
+                "execution_operations",
+                "CREATE TRIGGER execution_operations_no_update BEFORE UPDATE ON execution_operations "
+                "BEGIN SELECT RAISE(ABORT, 'execution operation receipts are immutable'); END",
+            ),
+            "execution_operations_no_delete": (
+                "execution_operations",
+                "CREATE TRIGGER execution_operations_no_delete BEFORE DELETE ON execution_operations "
+                "BEGIN SELECT RAISE(ABORT, 'execution operation receipts are immutable'); END",
+            ),
+        }
+        for name, (table_name, definition) in expected.items():
+            rows = connection.execute(
+                "SELECT name, tbl_name, sql FROM sqlite_master "
+                "WHERE type = 'trigger' AND name = ? COLLATE NOCASE",
+                (name,),
+            ).fetchall()
+            if len(rows) > 1:
+                raise ExecutionClaimError(
+                    f"execution-ledger protection trigger is ambiguous: {name}"
+                )
+            if not rows:
+                # Missing guards are installed by the normal bootstrap below.
+                continue
+            row = rows[0]
+            actual_sql = " ".join((row["sql"] or "").split()).casefold()
+            expected_sql = " ".join(definition.split()).casefold()
+            if (
+                row["tbl_name"].casefold() != table_name.casefold()
+                or actual_sql != expected_sql
+            ):
+                raise ExecutionClaimError(
+                    f"execution-ledger protection trigger is invalid: {name}"
+                )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
@@ -271,6 +320,10 @@ class ExecutionLedger:
                         "unsupported execution-ledger schema version: "
                         f"{existing_meta['schema_version']}"
                     )
+
+            # Validate existing guards before journal-mode mutation. IF NOT EXISTS
+            # would otherwise preserve a same-name trigger whose body was replaced.
+            self._preflight_protection_triggers(connection)
 
             # The transaction serializes every schema/bootstrap step across
             # first-time workers; metadata is re-read under this writer lock.

@@ -1827,5 +1827,46 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "EXECUTION_META",
                 )
 
+    def test_initialize_rejects_replaced_protection_triggers_before_wal(self):
+        trigger_cases = (
+            ("execution_events_no_update", "execution_events", "UPDATE"),
+            ("execution_events_no_delete", "execution_events", "DELETE"),
+            ("execution_operations_no_update", "execution_operations", "UPDATE"),
+            ("execution_operations_no_delete", "execution_operations", "DELETE"),
+        )
+        for trigger_name, table_name, operation in trigger_cases:
+            with self.subTest(trigger=trigger_name), tempfile.TemporaryDirectory() as tmp:
+                database = Path(tmp) / "execution.sqlite3"
+                ExecutionLedger(database)
+                with closing(sqlite3.connect(database)) as connection, connection:
+                    connection.execute("PRAGMA journal_mode = DELETE")
+                    connection.execute(f"DROP TRIGGER {trigger_name}")
+                    connection.execute(
+                        f"CREATE TRIGGER {trigger_name} BEFORE {operation} ON {table_name} "
+                        "BEGIN SELECT 1; END"
+                    )
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+
+                with self.assertRaisesRegex(
+                    ExecutionClaimError,
+                    f"protection trigger is invalid: {trigger_name}",
+                ):
+                    ExecutionLedger(database)
+
+                # Rejected preflight must not switch the shared DB to WAL.
+                with closing(sqlite3.connect(database)) as connection:
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+                    stored_sql = connection.execute(
+                        "SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?",
+                        (trigger_name,),
+                    ).fetchone()[0]
+                    self.assertTrue(stored_sql.endswith("BEGIN SELECT 1; END"))
+
 if __name__ == "__main__":
     unittest.main()
