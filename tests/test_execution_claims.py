@@ -775,7 +775,7 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(execution.execution_id)
 
-    def test_event_reader_rejects_historical_receipt_state_substitution(self):
+    def test_current_and_event_readers_reject_historical_receipt_state_substitution(self):
         execution = self.claim(operation_id="history-state-claim")
         self.ledger.heartbeat(
             execution.execution_id, operation_id="history-state-heartbeat-1",
@@ -811,7 +811,13 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
-        self.assertEqual(self.ledger.get(execution.execution_id).status, "ACTIVE")
+        # Current projection reads must also validate the latest heartbeat
+        # transition against its predecessor receipt, not just the latest result.
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "does not preserve prior execution state",
+        ):
+            self.ledger.get(execution.execution_id)
         with self.assertRaisesRegex(
             ExecutionClaimError,
             "does not preserve prior execution state",
@@ -982,6 +988,36 @@ class ExecutionLedgerTests(unittest.TestCase):
                 "active execution record cannot contain terminal evidence references",
             ):
                 read()
+
+    def test_get_rejects_latest_heartbeat_request_hash_tampering(self):
+        execution = self.claim(
+            operation_id="get-heartbeat-request-hash-claim", lease_seconds=10,
+        )
+        self.ledger.heartbeat(
+            execution.execution_id,
+            operation_id="get-heartbeat-request-hash-heartbeat",
+            now_utc="2026-12-27T02:00:02Z",
+            lease_seconds=10,
+        )
+
+        # The projection and receipt result remain equal; only the immutable
+        # operation hash is corrupted after bypassing its database trigger.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            connection.execute(
+                "UPDATE execution_operations SET request_hash=? WHERE operation_id=?",
+                ("0" * 64, "get-heartbeat-request-hash-heartbeat"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "execution event request hash does not match its immutable operation receipt",
+        ):
+            self.ledger.get(execution.execution_id)
 
     def test_recovery_readers_reject_predecessor_request_hash_tampering(self):
         old = self.claim(
