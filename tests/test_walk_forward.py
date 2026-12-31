@@ -143,6 +143,27 @@ class WalkForwardTests(unittest.TestCase):
                         **supplied,
                     )
 
+    def test_protocol_rejects_hostile_fold_subclasses_before_attribute_access(self):
+        class HostileFold(WalkForwardFold):
+            armed = False
+
+            def __getattribute__(self, name):
+                if type(self).armed:
+                    raise AssertionError(
+                        "caller-controlled fold attribute access must never execute"
+                    )
+                return object.__getattribute__(self, name)
+
+        hostile = HostileFold(
+            "hostile-fold", dt(1), dt(2), dt(3), timedelta(0)
+        )
+        HostileFold.armed = True
+        with self.assertRaisesRegex(
+            WalkForwardError,
+            "folds must contain only exact WalkForwardFold values",
+        ):
+            protocol(folds=(hostile,))
+
     def test_observation_iterator_failures_are_normalized(self):
         class BrokenIterator:
             def __iter__(self):
