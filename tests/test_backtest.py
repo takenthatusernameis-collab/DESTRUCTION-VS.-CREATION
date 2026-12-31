@@ -1319,5 +1319,32 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result, fills=(result.fills[0], ambiguous_sell))
 
 
+    def test_all_backtest_decimal_boundaries_reject_extreme_coefficients_and_exponents(self):
+        for value in (D("1e1001"), D("1e-1001"), D("9" * 129)):
+            with self.subTest(value=str(value)):
+                with self.assertRaisesRegex(
+                    BacktestError, "precision/exponent budget"
+                ):
+                    config(initial_cash=value)
+
+        with self.assertRaisesRegex(BacktestError, "precision/exponent budget"):
+            quote(1, bid_size="1e1001")
+        with self.assertRaisesRegex(BacktestError, "precision/exponent budget"):
+            resolution(4, payout="1e-1001")
+
+        with self.assertRaisesRegex(BacktestError, "precision/exponent budget"):
+            run_backtest(
+                manifest=manifest(),
+                observations=[observation(1)],
+                strategy=FixedTarget({"yes": D("1e1001")}),
+                config=config(),
+            )
+
+    def test_backtest_decimal_budget_accepts_inclusive_limits(self):
+        self.assertEqual(config(initial_cash=D("1e1000")).initial_cash, D("1e1000"))
+        self.assertEqual(config(fee_rate=D("1e-1000")).fee_rate, D("1e-1000"))
+        self.assertEqual(config(initial_cash=D("9" * 128)).initial_cash, D("9" * 128))
+
+
 if __name__ == "__main__":
     unittest.main()
