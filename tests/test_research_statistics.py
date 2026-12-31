@@ -575,9 +575,9 @@ class OOSRobustnessTests(unittest.TestCase):
             result.as_dict()
 
         result = summarize_oos_robustness([D("0.1"), D("-0.05")])
-        object.__setattr__(result, "_fold_returns", (D("0.2"), D("-0.05")))
+        object.__setattr__(result, "_fold_returns", (D("0.2"), D("0.3")))
         with self.assertRaisesRegex(
-            ResearchStatisticsError, "positive_fold_fraction does not match retained fold returns"
+            ResearchStatisticsError, "positive_fold_count does not match retained fold returns"
         ):
             result.as_dict()
 
