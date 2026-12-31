@@ -681,6 +681,45 @@ class WalkForwardTests(unittest.TestCase):
             protocol(max_quote_age=hostile_age)
 
 
+    def test_walk_forward_result_serialization_revalidates_mutated_outer_fields(self):
+        class HostileString(str):
+            def strip(self):
+                raise AssertionError("caller-controlled string method must never execute")
+
+        calls = []
+
+        class HostileDecimal(Decimal):
+            def is_finite(self):
+                calls.append("is_finite")
+                raise AssertionError("caller-controlled Decimal method must never execute")
+
+            def __str__(self):
+                calls.append("str")
+                raise AssertionError("caller-controlled Decimal serialization must never execute")
+
+        def fresh_result():
+            return run_walk_forward(
+                protocol=protocol(), observations=[obs(1), obs(2)],
+                strategy_factory=lambda rows, fold: FixedStrategy(),
+            )
+
+        cases = (
+            ("experiment_id", HostileString("wf-001"), "experiment_id"),
+            ("protocol_sha256", "not-a-digest", "protocol_sha256"),
+            ("hypotheses_tested", True, "hypotheses_tested"),
+            ("compounded_oos_return", HostileDecimal("0"), "compounded_oos_return"),
+            ("execution_classification", HostileString("valid"), "execution_classification"),
+            ("promotion_eligible", True, "promotion eligibility"),
+            ("folds", [], "result folds"),
+        )
+        for field, value, message in cases:
+            with self.subTest(field=field):
+                result = fresh_result()
+                object.__setattr__(result, field, value)
+                with self.assertRaisesRegex(WalkForwardError, message):
+                    result.to_json()
+        self.assertEqual(calls, [])
+
     def test_walk_forward_result_detaches_and_revalidates_nested_fold_evaluations(self):
         class HostileDateTime(datetime):
             def isoformat(self, *args, **kwargs):
