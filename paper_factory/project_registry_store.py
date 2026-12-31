@@ -12,6 +12,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import math
@@ -262,15 +263,32 @@ class ProjectRegistryStore:
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary_name, self.snapshot_path)
+            unsupported_directory_fsync_errors = {
+                errno.EBADF,
+                errno.EINVAL,
+                getattr(errno, "ENOSYS", errno.EINVAL),
+                getattr(errno, "ENOTSUP", errno.EINVAL),
+                getattr(errno, "EOPNOTSUPP", errno.EINVAL),
+            }
             try:
                 directory_fd = os.open(self.snapshot_path.parent, os.O_RDONLY)
+            except OSError as exc:
+                # Windows does not provide the POSIX directory-handle fsync
+                # contract. On POSIX, ignore only explicit "unsupported"
+                # errors; permission and I/O failures must remain visible.
+                if not (
+                    os.name == "nt" and exc.errno in {errno.EACCES, errno.EPERM}
+                ) and exc.errno not in unsupported_directory_fsync_errors:
+                    raise
+            else:
                 try:
-                    os.fsync(directory_fd)
+                    try:
+                        os.fsync(directory_fd)
+                    except OSError as exc:
+                        if exc.errno not in unsupported_directory_fsync_errors:
+                            raise
                 finally:
                     os.close(directory_fd)
-            except OSError:
-                # Some platforms do not support fsync on directory handles.
-                pass
         finally:
             try:
                 os.unlink(temporary_name)
