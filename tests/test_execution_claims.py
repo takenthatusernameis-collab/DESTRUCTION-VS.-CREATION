@@ -922,6 +922,82 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(replacement.execution_id)
 
+    def test_event_reader_rejects_deleted_event_with_orphaned_receipt(self):
+        execution = self.claim(operation_id="orphan-check-claim")
+        self.ledger.heartbeat(
+            execution.execution_id, operation_id="orphan-check-heartbeat-1",
+            now_utc="2026-12-27T02:00:02Z",
+        )
+        self.ledger.heartbeat(
+            execution.execution_id, operation_id="orphan-check-heartbeat-2",
+            now_utc="2026-12-27T02:00:04Z",
+        )
+
+        # Delete an intermediate event while retaining its immutable receipt.
+        # The latest event and current projection remain mutually consistent.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_delete")
+            connection.execute(
+                "DELETE FROM execution_events WHERE operation_id=?",
+                ("orphan-check-heartbeat-1",),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        self.assertEqual(self.ledger.get(execution.execution_id).status, "ACTIVE")
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "operation receipt has no matching event",
+        ):
+            self.ledger.events(execution.execution_id)
+
+    def test_event_reader_does_not_match_orphan_receipt_to_other_execution(self):
+        first = self.claim(operation_id="cross-execution-first-claim")
+        self.ledger.heartbeat(
+            first.execution_id, operation_id="cross-execution-heartbeat-1",
+            now_utc="2026-12-27T02:00:02Z",
+        )
+        self.ledger.heartbeat(
+            first.execution_id, operation_id="cross-execution-heartbeat-2",
+            now_utc="2026-12-27T02:00:04Z",
+        )
+        self.ledger.finish(
+            first.execution_id, operation_id="cross-execution-finish",
+            status="COMPLETED", now_utc="2026-12-27T02:00:06Z",
+            evidence_refs=["tests/execution-history.txt"],
+        )
+        second = self.ledger.claim(
+            REGISTRY,
+            expected_registry_version=self.version,
+            project_id=PROJECT_ID,
+            operation_id="cross-execution-second-claim",
+            owner_role="research",
+            now_utc="2026-12-27T02:00:10Z",
+            lease_seconds=10,
+        )
+
+        # Move the intermediate event to another valid execution after bypassing
+        # append-only protection. A matching operation ID elsewhere is not proof
+        # that the owning execution still has its event.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            connection.execute(
+                "UPDATE execution_events SET execution_id=? WHERE operation_id=?",
+                (second.execution_id, "cross-execution-heartbeat-1"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "operation receipt has no matching event",
+        ):
+            self.ledger.events(first.execution_id)
+
     def test_event_reader_rejects_corrupted_persisted_payloads(self):
         execution = self.claim()
         connection = sqlite3.connect(self.database)
