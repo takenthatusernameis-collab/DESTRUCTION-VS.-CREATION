@@ -14,9 +14,28 @@ from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
 from .research import (
-    HistoricalObservation, ResearchValidationError, validate_manifest,
-    validate_observations,
+    MAX_RESEARCH_OBSERVATIONS, HistoricalObservation, ResearchValidationError,
+    validate_manifest, validate_observations,
 )
+
+
+def _bounded_input_snapshot(values, name: str):
+    """Snapshot an untrusted iterable with one-row overflow detection."""
+    try:
+        iterator = iter(values)
+    except Exception:
+        raise BacktestError(f"{name} must be iterable") from None
+    rows = []
+    while len(rows) <= MAX_RESEARCH_OBSERVATIONS:
+        try:
+            rows.append(next(iterator))
+        except StopIteration:
+            return tuple(rows)
+        except Exception:
+            raise BacktestError(f"{name} iteration failed") from None
+    raise BacktestError(
+        f"{name} exceeds supported input budget ({MAX_RESEARCH_OBSERVATIONS})"
+    )
 
 
 _ZERO = Decimal("0")
@@ -725,7 +744,7 @@ def run_backtest(
         manifest = validate_manifest(manifest)
     except ResearchValidationError as exc:
         raise BacktestError(str(exc)) from exc
-    rows = tuple(observations)
+    rows = _bounded_input_snapshot(observations, "observations")
     if not rows:
         raise BacktestError("observations are empty")
     decision_cutoff = manifest.decision_cutoff
@@ -752,7 +771,7 @@ def run_backtest(
     # mutated with object.__setattr__; constructor-time checks alone are not a
     # durable guarantee that supplied execution evidence is valid.
     quote_rows_list = []
-    for quote in quotes:
+    for quote in _bounded_input_snapshot(quotes, "execution quotes"):
         if not isinstance(quote, ExecutionQuote):
             raise BacktestError("execution quotes must be ExecutionQuote instances")
         quote_rows_list.append(ExecutionQuote(
@@ -787,7 +806,7 @@ def run_backtest(
     ))
 
     resolution_rows_list = []
-    for item in resolutions:
+    for item in _bounded_input_snapshot(resolutions, "resolutions"):
         if not isinstance(item, Resolution):
             raise BacktestError("resolutions must be Resolution instances")
         resolution_rows_list.append(Resolution(
