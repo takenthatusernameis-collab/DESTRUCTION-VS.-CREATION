@@ -498,7 +498,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 connection.execute(
                     "SELECT COUNT(*) FROM registry_operations"
                 ).fetchone()[0],
-                1,
+                2,
             )
         self.assertEqual(self.snapshot.read_bytes(), snapshot_before)
 
@@ -1565,6 +1565,10 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             operation_id="legacy-before-v2",
         )
         with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "DELETE FROM registry_operations WHERE operation_id = ?",
+                (ProjectRegistryStore.GENESIS_OPERATION_ID,),
+            )
             connection.execute("ALTER TABLE registry_operations DROP COLUMN request_schema_version")
             connection.execute("ALTER TABLE registry_operations DROP COLUMN expected_version")
             connection.execute(
@@ -1614,6 +1618,53 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             self.assertEqual(tuple(receipt), (first.version, 2))
 
 
+
+    def test_v2_store_migration_anchors_the_verified_current_head(self):
+        first = self.store.apply(
+            self.candidate,
+            expected_version=self.initial.version,
+            operation_id="v2-before-genesis-migration",
+        )
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "DELETE FROM registry_operations WHERE operation_id = ?",
+                (ProjectRegistryStore.GENESIS_OPERATION_ID,),
+            )
+            connection.execute(
+                "UPDATE registry_state SET schema_version = 2 WHERE singleton = 1"
+            )
+            connection.execute("PRAGMA user_version = 2")
+            connection.commit()
+
+        migrated = ProjectRegistryStore(self.database, self.snapshot)
+        self.assertEqual(migrated.load().version, first.version)
+        with closing(sqlite3.connect(self.database)) as connection:
+            anchor = connection.execute(
+                "SELECT expected_version, result_version, request_schema_version "
+                "FROM registry_operations WHERE operation_id = ?",
+                (ProjectRegistryStore.GENESIS_OPERATION_ID,),
+            ).fetchone()
+            self.assertEqual(
+                tuple(anchor), (first.version, first.version, 0)
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA user_version").fetchone()[0],
+                ProjectRegistryStore.SCHEMA_VERSION,
+            )
+
+        later = copy.deepcopy(first.registry)
+        later["generated_at_utc"] = LATER_TIME
+        later["projects"][0]["updated_at_utc"] = LATER_TIME
+        later["projects"][0]["last_progress_at_utc"] = LATER_TIME
+        later["projects"][0]["next_action"] = "Continue from the migrated registry anchor."
+        self.assertEqual(
+            migrated.apply(
+                later,
+                expected_version=first.version,
+                operation_id="v2-migrated-followup",
+            ).registry,
+            later,
+        )
 
     def test_valid_self_hashed_seed_substitution_is_rejected_before_first_cas(self):
         substituted = copy.deepcopy(self.initial.registry)
