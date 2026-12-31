@@ -54,8 +54,57 @@ class AppendOnlyLedger:
         connection.execute("PRAGMA recursive_triggers = ON")
         return connection
 
+    @staticmethod
+    def _preflight_existing_schema(connection: sqlite3.Connection) -> None:
+        """Reject an incompatible ledger object before changing database journal mode."""
+        existing = connection.execute(
+            "SELECT type FROM sqlite_master WHERE name = 'ledger_events'"
+        ).fetchone()
+        if existing is None:
+            return
+        if existing["type"] != "table":
+            raise LedgerIntegrityError("ledger_events object is not a table")
+
+        columns = {
+            row["name"]: row for row in connection.execute("PRAGMA table_info(ledger_events)")
+        }
+        expected = {
+            "sequence": ("INTEGER", 0, 1),
+            "event_id": ("TEXT", 1, 0),
+            "account_id": ("TEXT", 1, 0),
+            "event_type": ("TEXT", 1, 0),
+            "occurred_at": ("TEXT", 1, 0),
+            "payload_json": ("TEXT", 1, 0),
+            "previous_hash": ("TEXT", 1, 0),
+            "event_hash": ("TEXT", 1, 0),
+        }
+        if set(columns) != set(expected) or any(
+            (
+                columns[name]["type"].upper(),
+                columns[name]["notnull"],
+                columns[name]["pk"],
+            ) != shape
+            for name, shape in expected.items()
+        ):
+            raise LedgerIntegrityError("ledger_events schema is incomplete or invalid")
+
+        unique_single_columns: set[str] = set()
+        for index in connection.execute("PRAGMA index_list(ledger_events)"):
+            if not index["unique"] or index["partial"]:
+                continue
+            indexed_columns = [
+                row["name"] for row in connection.execute(
+                    f"PRAGMA index_info({json.dumps(index['name'])})"
+                )
+            ]
+            if len(indexed_columns) == 1 and indexed_columns[0] is not None:
+                unique_single_columns.add(indexed_columns[0])
+        if not {"event_id", "event_hash"}.issubset(unique_single_columns):
+            raise LedgerIntegrityError("ledger_events uniqueness constraints are incomplete")
+
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:
+            self._preflight_existing_schema(connection)
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = FULL")
             connection.execute(
