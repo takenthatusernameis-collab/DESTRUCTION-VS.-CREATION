@@ -1976,43 +1976,44 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
 
 
-    def test_registry_trigger_added_during_preflight_race_is_rejected(self):
-        original = ProjectRegistryStore._validate_registry_trigger_inventory
-        injected = False
-
-        def inject_between_preflight_and_lock(connection):
-            nonlocal injected
-            original(connection)
-            if not injected:
-                injected = True
-                with closing(sqlite3.connect(self.database)) as adversary, adversary:
-                    adversary.execute(
-                        "CREATE TRIGGER raced_registry_trigger "
-                        "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
-                    )
-
+    def test_registry_serializes_competing_schema_writer_before_preflight(self):
         with closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute("PRAGMA journal_mode = DELETE")
+
+        original = ProjectRegistryStore._validate_registry_trigger_inventory
+        attempted = False
+
+        def verify_exclusion(connection):
+            nonlocal attempted
+            original(connection)
+            if not attempted:
+                attempted = True
+                with closing(sqlite3.connect(self.database, timeout=0.01)) as adversary:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        adversary.execute(
+                            "CREATE TRIGGER raced_registry_trigger "
+                            "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
+                        )
 
         with patch.object(
             ProjectRegistryStore,
             "_validate_registry_trigger_inventory",
-            side_effect=inject_between_preflight_and_lock,
+            side_effect=verify_exclusion,
         ):
-            with self.assertRaisesRegex(
-                RegistryStoreError,
-                "unexpected triggers on registry-owned tables: raced_registry_trigger",
-            ):
-                ProjectRegistryStore(self.database, self.snapshot)
+            ProjectRegistryStore(self.database, self.snapshot)
 
-        self.assertTrue(injected)
+        self.assertTrue(attempted)
         with closing(sqlite3.connect(self.database)) as connection:
-            trigger = connection.execute(
-                "SELECT tbl_name FROM sqlite_master "
-                "WHERE type='trigger' AND name='raced_registry_trigger'"
-            ).fetchone()
-            self.assertEqual(trigger[0], "registry_state")
-
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                    "AND name='raced_registry_trigger'"
+                ).fetchone()
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "wal",
+            )
 
     def test_unexpected_registry_triggers_are_rejected_before_wal_mutation(self):
         cases = (
@@ -2072,6 +2073,112 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 self.assertFalse(Path(str(database) + "-wal").exists())
                 self.assertFalse(Path(str(database) + "-shm").exists())
 
+
+    def test_registry_retains_exclusive_writer_reservation_through_wal_switch(self):
+        original = ProjectRegistryStore._enable_wal
+        writer_blocked = False
+
+        def verify_writer_exclusion(connection):
+            nonlocal writer_blocked
+            # This hook runs after the preflight transaction committed but
+            # immediately before WAL conversion: EXCLUSIVE mode must still
+            # exclude a competing schema writer across that boundary.
+            with closing(sqlite3.connect(self.database, timeout=0.01)) as adversary:
+                with self.assertRaises(sqlite3.OperationalError):
+                    adversary.execute(
+                        "CREATE TRIGGER raced_after_locked_preflight "
+                        "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
+                    )
+            writer_blocked = True
+            return original(connection)
+
+        with patch.object(
+            ProjectRegistryStore,
+            "_enable_wal",
+            side_effect=verify_writer_exclusion,
+        ):
+            ProjectRegistryStore(self.database, self.snapshot)
+
+        self.assertTrue(writer_blocked)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "wal",
+            )
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                    "AND name='raced_after_locked_preflight'"
+                ).fetchone()
+            )
+
+    def test_registry_preserves_delete_mode_when_reader_blocks_exclusive_lock(self):
+        with closing(sqlite3.connect(self.database)) as setup, setup:
+            setup.execute("PRAGMA journal_mode = DELETE")
+
+        reader = sqlite3.connect(self.database, isolation_level=None)
+        try:
+            reader.execute("BEGIN")
+            reader.execute(
+                "SELECT singleton FROM registry_state LIMIT 1"
+            ).fetchone()
+            with self.assertRaises(sqlite3.OperationalError):
+                ProjectRegistryStore(
+                    self.database, self.snapshot, timeout_seconds=0.001
+                )
+            with closing(sqlite3.connect(self.database)) as verification:
+                self.assertEqual(
+                    verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+        finally:
+            reader.rollback()
+            reader.close()
+
+        # Once the reader releases its lock, initialization can proceed normally.
+        ProjectRegistryStore(self.database, self.snapshot)
+        with closing(sqlite3.connect(self.database)) as verification:
+            self.assertEqual(
+                verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "wal",
+            )
+
+
+    def test_registry_serializes_competing_writer_during_existing_wal_preflight(self):
+        original = ProjectRegistryStore._validate_registry_trigger_inventory
+        attempted = False
+
+        def verify_exclusion(connection):
+            nonlocal attempted
+            original(connection)
+            if not attempted:
+                attempted = True
+                with closing(sqlite3.connect(self.database, timeout=0.01)) as adversary:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        adversary.execute(
+                            "CREATE TRIGGER raced_wal_registry_trigger "
+                            "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
+                        )
+
+        with patch.object(
+            ProjectRegistryStore,
+            "_validate_registry_trigger_inventory",
+            side_effect=verify_exclusion,
+        ):
+            ProjectRegistryStore(self.database, self.snapshot)
+
+        self.assertTrue(attempted)
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertIsNone(
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                    "AND name='raced_wal_registry_trigger'"
+                ).fetchone()
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                "wal",
+            )
 
 if __name__ == "__main__":
     unittest.main()

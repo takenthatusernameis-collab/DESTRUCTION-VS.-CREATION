@@ -1902,7 +1902,7 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "EXECUTION_META",
                 )
 
-    def test_initialize_rechecks_trigger_inventory_after_acquiring_write_lock(self):
+    def test_initialize_serializes_competing_schema_writer_before_preflight(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = Path(tmp) / "execution.sqlite3"
             ExecutionLedger(database)
@@ -1910,38 +1910,39 @@ class ExecutionLedgerTests(unittest.TestCase):
                 connection.execute("PRAGMA journal_mode = DELETE")
 
             original = ExecutionLedger._preflight_protection_triggers
-            injected = False
+            attempted = False
 
-            def inject_between_preflight_and_lock(connection):
-                nonlocal injected
+            def verify_exclusion(connection):
+                nonlocal attempted
                 original(connection)
-                if not injected:
-                    injected = True
-                    with closing(sqlite3.connect(database)) as adversary, adversary:
-                        adversary.execute(
-                            "CREATE TRIGGER raced_unexpected_execution_trigger "
-                            "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
-                        )
+                if not attempted:
+                    attempted = True
+                    with closing(sqlite3.connect(database, timeout=0.01)) as adversary:
+                        with self.assertRaises(sqlite3.OperationalError):
+                            adversary.execute(
+                                "CREATE TRIGGER raced_unexpected_execution_trigger "
+                                "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
+                            )
 
             with patch.object(
                 ExecutionLedger,
                 "_preflight_protection_triggers",
-                side_effect=inject_between_preflight_and_lock,
+                side_effect=verify_exclusion,
             ):
-                with self.assertRaisesRegex(
-                    ExecutionClaimError,
-                    "unexpected execution-ledger trigger: raced_unexpected_execution_trigger",
-                ):
-                    ExecutionLedger(database)
+                ExecutionLedger(database)
 
-            self.assertTrue(injected)
+            self.assertTrue(attempted)
             with closing(sqlite3.connect(database)) as connection:
-                trigger = connection.execute(
-                    "SELECT tbl_name FROM sqlite_master "
-                    "WHERE type='trigger' AND name='raced_unexpected_execution_trigger'"
-                ).fetchone()
-                self.assertEqual(trigger[0], "execution_events")
-
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                        "AND name='raced_unexpected_execution_trigger'"
+                    ).fetchone()
+                )
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
 
     def test_initialize_rejects_malformed_ledger_tables_before_wal(self):
         for table_name in (
@@ -2503,6 +2504,128 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.get(recovered.execution_id)
 
+
+    def test_initialize_retains_exclusive_writer_reservation_through_wal_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("PRAGMA journal_mode = DELETE")
+
+            original = ExecutionLedger._enable_wal
+            writer_blocked = False
+
+            def verify_writer_exclusion(connection):
+                nonlocal writer_blocked
+                # This hook runs after the preflight transaction committed but
+                # immediately before WAL conversion: EXCLUSIVE mode must still
+                # exclude a competing schema writer across that boundary.
+                with closing(sqlite3.connect(database, timeout=0.01)) as adversary:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        adversary.execute(
+                            "CREATE TRIGGER raced_after_locked_preflight "
+                            "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
+                        )
+                writer_blocked = True
+                return original(connection)
+
+            with patch.object(
+                ExecutionLedger,
+                "_enable_wal",
+                side_effect=verify_writer_exclusion,
+            ):
+                ExecutionLedger(database)
+
+            self.assertTrue(writer_blocked)
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                        "AND name='raced_after_locked_preflight'"
+                    ).fetchone()
+                )
+
+    def test_initialize_preserves_delete_mode_when_reader_blocks_exclusive_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as setup, setup:
+                setup.execute("PRAGMA journal_mode = DELETE")
+
+            reader = sqlite3.connect(database, isolation_level=None)
+            try:
+                reader.execute("BEGIN")
+                reader.execute(
+                    "SELECT execution_id FROM executions LIMIT 1"
+                ).fetchone()
+                with self.assertRaises(sqlite3.OperationalError):
+                    ExecutionLedger(database, timeout_seconds=0.001)
+                with closing(sqlite3.connect(database)) as verification:
+                    self.assertEqual(
+                        verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+            finally:
+                reader.rollback()
+                reader.close()
+
+            # Once the reader releases its lock, initialization can proceed normally.
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as verification:
+                self.assertEqual(
+                    verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
+
+
+    def test_initialize_serializes_competing_writer_during_existing_wal_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
+
+            original = ExecutionLedger._preflight_protection_triggers
+            attempted = False
+
+            def verify_exclusion(connection):
+                nonlocal attempted
+                original(connection)
+                if not attempted:
+                    attempted = True
+                    with closing(sqlite3.connect(database, timeout=0.01)) as adversary:
+                        with self.assertRaises(sqlite3.OperationalError):
+                            adversary.execute(
+                                "CREATE TRIGGER raced_wal_execution_trigger "
+                                "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
+                            )
+
+            with patch.object(
+                ExecutionLedger,
+                "_preflight_protection_triggers",
+                side_effect=verify_exclusion,
+            ):
+                ExecutionLedger(database)
+
+            self.assertTrue(attempted)
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                        "AND name='raced_wal_execution_trigger'"
+                    ).fetchone()
+                )
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
 
 if __name__ == "__main__":
     unittest.main()

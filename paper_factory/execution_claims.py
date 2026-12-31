@@ -510,35 +510,29 @@ class ExecutionLedger:
                     f"{existing_meta['schema_version']}"
                 )
 
+    @staticmethod
+    def _enable_wal(connection: sqlite3.Connection) -> None:
+        mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        if type(mode) is not str or mode.lower() != "wal":
+            raise ExecutionClaimError(
+                "execution-ledger SQLite WAL mode could not be enabled"
+            )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
-            # Reject an incompatible existing ledger before changing the shared
-            # database journal mode. ProjectRegistryStore uses the same
-            # preflight-before-WAL rule for its independently versioned schema.
-            self._preflight_execution_metadata(connection)
-            # Validate existing tables and guards before journal-mode mutation.
-            self._preflight_ledger_tables(connection)
-            # IF NOT EXISTS would otherwise preserve a same-name trigger whose body was replaced.
-            self._preflight_protection_triggers(connection)
-            self._preflight_active_execution_index(connection)
-            self._preflight_event_lookup_indexes(connection)
-            self._preflight_execution_origin_index(connection)
-            # Existing orphan rows must be rejected before the shared database's
-            # journal mode changes. Keep the post-bootstrap check below as well:
-            # it validates the locked state after schema creation and any race.
-            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
-                raise ExecutionClaimError(
-                    "execution ledger SQLite foreign-key check failed"
-                )
-
-            # The transaction serializes every schema/bootstrap step across
-            # first-time workers; metadata is re-read under this writer lock.
-            connection.execute("PRAGMA journal_mode = WAL")
+            # Reserve the writer before reading schema. This serializes
+            # concurrent initializers without shared-lock upgrade deadlocks.
             connection.execute("BEGIN IMMEDIATE")
-            # Revalidate under the write lock: the pre-WAL checks above can race
-            # with another SQLite writer that changes schema objects before this
-            # transaction acquires its lock.
+            locking_mode = connection.execute(
+                "PRAGMA locking_mode = EXCLUSIVE"
+            ).fetchone()[0]
+            if type(locking_mode) is not str or locking_mode.lower() != "exclusive":
+                raise ExecutionClaimError(
+                    "execution-ledger exclusive initialization lock unavailable"
+                )
+            # Validate every owned object and foreign-key invariant while the
+            # writer reservation excludes competing schema writers.
             self._preflight_execution_metadata(connection)
             self._preflight_ledger_tables(connection)
             self._preflight_protection_triggers(connection)
@@ -549,6 +543,32 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution ledger SQLite foreign-key check failed"
                 )
+            journal_mode = connection.execute(
+                "PRAGMA journal_mode"
+            ).fetchone()[0]
+            if type(journal_mode) is not str:
+                raise ExecutionClaimError(
+                    "execution-ledger SQLite journal mode is invalid"
+                )
+            if journal_mode.lower() == "wal":
+                # In WAL mode BEGIN IMMEDIATE already serializes writers.
+                # Keep this same transaction open through bootstrap; journal
+                # mode is already correct and no commit-to-WAL gap exists.
+                self._enable_wal(connection)
+            else:
+                # In rollback-journal mode BEGIN IMMEDIATE holds only RESERVED.
+                # Rewriting the existing user_version value (owned by
+                # ProjectRegistryStore) is a semantic no-op that forces the
+                # EXCLUSIVE lock needed across COMMIT and WAL conversion.
+                shared_user_version = connection.execute(
+                    "PRAGMA user_version"
+                ).fetchone()[0]
+                connection.execute(
+                    f"PRAGMA user_version = {shared_user_version}"
+                )
+                connection.commit()
+                self._enable_wal(connection)
+                connection.execute("BEGIN IMMEDIATE")
             # Keep this ledger's schema version separate from PRAGMA user_version,
             # which is owned by ProjectRegistryStore in the shared database.
             connection.execute("""
