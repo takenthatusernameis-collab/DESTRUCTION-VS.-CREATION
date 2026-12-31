@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
+from .decimal_safety import financial_precision
 from .ledger import AppendOnlyLedger, LedgerEvent
 
 
@@ -106,11 +107,13 @@ class OutcomeTokenPosition:
     resolution_id: str | None = None
 
     @property
-    def cost_basis(self) -> Decimal:
+    @financial_precision
+    def cost_basis -> Decimal:
         return self.quantity * self.average_entry_price
 
     @property
-    def market_value(self) -> Decimal:
+    @financial_precision
+    def market_value -> Decimal:
         if self.quantity == _ZERO:
             return _ZERO
         if self.mark_price is None:
@@ -120,7 +123,8 @@ class OutcomeTokenPosition:
         return self.quantity * self.mark_price
 
     @property
-    def unrealized_pnl(self) -> Decimal:
+    @financial_precision
+    def unrealized_pnl -> Decimal:
         if self.quantity == _ZERO:
             return _ZERO
         if self.mark_price is None:
@@ -313,6 +317,7 @@ class PolymarketPaperAccountProjection:
         if expected_hash != event.event_hash:
             raise PolymarketAccountIntegrityError("ledger event digest mismatch")
 
+    @financial_precision
     def apply(self, event: LedgerEvent) -> None:
         self._verify_event_digest(event)
         expected_sequence = self._last_sequence + 1
@@ -529,7 +534,8 @@ class PolymarketPaperAccountProjection:
         return not self.unmarked_tokens
 
     @property
-    def market_value(self) -> Decimal:
+    @financial_precision
+    def market_value -> Decimal:
         if not self.mark_coverage_complete:
             raise PolymarketAccountIntegrityError(
                 "cannot value token inventory without marks for: "
@@ -541,7 +547,8 @@ class PolymarketPaperAccountProjection:
         )
 
     @property
-    def unrealized_pnl(self) -> Decimal:
+    @financial_precision
+    def unrealized_pnl -> Decimal:
         if not self.mark_coverage_complete:
             raise PolymarketAccountIntegrityError(
                 "cannot calculate unrealized P&L without marks for: "
@@ -553,28 +560,33 @@ class PolymarketPaperAccountProjection:
         )
 
     @property
-    def realized_pnl(self) -> Decimal:
+    @financial_precision
+    def realized_pnl -> Decimal:
         return sum(
             (position.realized_pnl for position in self.positions.values()),
             _ZERO,
         )
 
     @property
-    def fees(self) -> Decimal:
+    @financial_precision
+    def fees -> Decimal:
         return sum(
             (position.fees for position in self.positions.values()),
             _ZERO,
         )
 
     @property
-    def equity(self) -> Decimal:
+    @financial_precision
+    def equity -> Decimal:
         return self.cash + self.market_value
 
     @property
-    def net_pnl(self) -> Decimal:
+    @financial_precision
+    def net_pnl -> Decimal:
         """Net account P&L after all fees; requires complete marks."""
         return self.equity - self.initial_capital
 
+    @financial_precision
     def snapshot(self) -> dict[str, str | int | bool | None | dict | list]:
         marks_complete = self.mark_coverage_complete
         return {
