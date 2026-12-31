@@ -266,6 +266,21 @@ class ProjectRegistryStore:
         return registry
 
     @staticmethod
+    def _validate_operation_commit_timestamp(committed_at: Any) -> None:
+        if type(committed_at) is not str or not committed_at.endswith("Z"):
+            raise RegistryStoreError("operation receipt commit timestamp is malformed")
+        try:
+            committed_time = datetime.fromisoformat(
+                committed_at[:-1] + "+00:00"
+            )
+        except ValueError as exc:
+            raise RegistryStoreError(
+                "operation receipt commit timestamp is malformed"
+            ) from exc
+        if committed_time.utcoffset() is None or committed_time.utcoffset().total_seconds() != 0:
+            raise RegistryStoreError("operation receipt commit timestamp is not UTC")
+
+    @staticmethod
     def _operation_ledger_digest(
         connection: sqlite3.Connection, *, exclude_operation_id: str | None = None
     ) -> str:
@@ -302,18 +317,7 @@ class ProjectRegistryStore:
             ):
                 raise RegistryStoreError("operation receipt payload/hash mismatch")
             ProjectRegistryStore._decode(result_payload)
-            if type(committed_at) is not str or not committed_at.endswith("Z"):
-                raise RegistryStoreError("operation receipt commit timestamp is malformed")
-            try:
-                committed_time = datetime.fromisoformat(
-                    committed_at[:-1] + "+00:00"
-                )
-            except ValueError as exc:
-                raise RegistryStoreError(
-                    "operation receipt commit timestamp is malformed"
-                ) from exc
-            if committed_time.utcoffset() is None or committed_time.utcoffset().total_seconds() != 0:
-                raise RegistryStoreError("operation receipt commit timestamp is not UTC")
+            ProjectRegistryStore._validate_operation_commit_timestamp(committed_at)
             for value in row:
                 encoded = value.encode("utf-8") if type(value) is str else value
                 digest.update(len(encoded).to_bytes(8, "big"))
@@ -627,7 +631,7 @@ class ProjectRegistryStore:
                 self._decode(bytes(persisted["payload"]))
 
                 receipt = connection.execute(
-                    "SELECT request_hash, result_payload, result_version "
+                    "SELECT request_hash, result_payload, result_version, committed_at_utc "
                     "FROM registry_operations WHERE operation_id = ?",
                     (operation_id,),
                 ).fetchone()
@@ -643,6 +647,10 @@ class ProjectRegistryStore:
                         "operation receipt changed during write; refusing commit"
                     )
                 self._decode(bytes(receipt["result_payload"]))
+                # Validate the new receipt's timestamp as well as its payload.
+                # The prior-ledger digest intentionally excludes this row so a
+                # trigger must not be able to commit a malformed timestamp here.
+                self._validate_operation_commit_timestamp(receipt["committed_at_utc"])
                 if (
                     self._operation_ledger_digest(
                         connection, exclude_operation_id=operation_id
