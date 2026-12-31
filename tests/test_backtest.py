@@ -128,6 +128,54 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result)
         self.assertEqual(calls, [])
 
+    def test_standalone_fill_and_settlement_serialization_revalidate_mutated_evidence(self):
+        calls = []
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, value):
+                calls.append("utcoffset")
+                raise AssertionError("untrusted timezone callback must not execute")
+
+            def dst(self, value):
+                calls.append("dst")
+                raise AssertionError("untrusted timezone callback must not execute")
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        fill = result.fills[0]
+        self.assertEqual(fill.as_dict()["price"], str(fill.price))
+        object.__setattr__(fill, "price", D("1.01"))
+        with self.assertRaisesRegex(BacktestError, "fill price"):
+            fill.as_dict()
+
+        valid_settlement = BacktestSettlement(
+            market_id="m1", token_id="yes", resolved_at=dt(4),
+            available_at=dt(4), settled_at=dt(4), payout_per_token=D("1"),
+            quantity=D("1"), cost_basis=D("0.5"), resolution_id="res-4",
+            source="fixture-resolution", source_hash="settlement-hash",
+        )
+        self.assertEqual(
+            valid_settlement.as_dict()["payout_per_token"],
+            str(valid_settlement.payout_per_token),
+        )
+        object.__setattr__(valid_settlement, "payout_per_token", D("0.5"))
+        with self.assertRaisesRegex(BacktestError, "payout must be exactly zero or one"):
+            valid_settlement.as_dict()
+
+        hostile = datetime(2026, 1, 2, tzinfo=HostileTimezone())
+        object.__setattr__(fill, "timestamp", hostile)
+        with self.assertRaisesRegex(BacktestError, "fill timestamp must be a timezone-aware datetime"):
+            fill.as_dict()
+        object.__setattr__(valid_settlement, "available_at", hostile)
+        with self.assertRaisesRegex(BacktestError, "available_at must be a timezone-aware datetime"):
+            valid_settlement.as_dict()
+        self.assertEqual(calls, [])
+
     def test_backtest_accepts_standard_zoneinfo_timestamps(self):
         stamp = datetime(2026, 1, 1, tzinfo=ZoneInfo("UTC"))
         item = replace(quote(1), observed_at=stamp, available_at=stamp)

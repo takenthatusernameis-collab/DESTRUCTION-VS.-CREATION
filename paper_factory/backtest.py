@@ -286,7 +286,34 @@ class BacktestSettlement:
     def realized_pnl(self) -> Decimal:
         return self.settlement_cash - self.cost_basis
 
+    def _validated_copy(self) -> "BacktestSettlement":
+        if type(self) is not BacktestSettlement:
+            raise BacktestError("settlement must be an exact BacktestSettlement instance")
+        try:
+            return BacktestSettlement(
+                market_id=self.market_id,
+                token_id=self.token_id,
+                resolved_at=self.resolved_at,
+                available_at=self.available_at,
+                settled_at=self.settled_at,
+                payout_per_token=self.payout_per_token,
+                quantity=self.quantity,
+                cost_basis=self.cost_basis,
+                resolution_id=self.resolution_id,
+                source=self.source,
+                source_hash=self.source_hash,
+            )
+        except BacktestError:
+            raise
+        except Exception:
+            raise BacktestError(
+                "settlement fields violate the immutable settlement evidence contract"
+            ) from None
+
     def as_dict(self) -> dict:
+        return self._validated_copy()._as_dict_validated()
+
+    def _as_dict_validated(self) -> dict:
         return {
             "market_id": self.market_id,
             "token_id": self.token_id,
@@ -389,7 +416,34 @@ class BacktestFill:
         if self.execution_basis != "chart_mark_with_slippage" and self.slippage_cost != _ZERO:
             raise BacktestError("quote-backed fills cannot include modeled slippage")
 
+    def _validated_copy(self) -> "BacktestFill":
+        if type(self) is not BacktestFill:
+            raise BacktestError("fill must be an exact BacktestFill instance")
+        try:
+            return BacktestFill(
+                timestamp=self.timestamp,
+                market_id=self.market_id,
+                token_id=self.token_id,
+                side=self.side,
+                quantity=self.quantity,
+                price=self.price,
+                fee=self.fee,
+                slippage_cost=self.slippage_cost,
+                notional=self.notional,
+                realized_pnl=self.realized_pnl,
+                execution_basis=self.execution_basis,
+            )
+        except BacktestError:
+            raise
+        except Exception:
+            raise BacktestError(
+                "fill fields violate the immutable execution evidence contract"
+            ) from None
+
     def as_dict(self) -> dict[str, str]:
+        return self._validated_copy()._as_dict_validated()
+
+    def _as_dict_validated(self) -> dict[str, str]:
         return {
             "timestamp": self.timestamp.isoformat(),
             "market_id": self.market_id,
