@@ -1115,6 +1115,65 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.get(replacement.execution_id)
 
+    def test_expired_recovered_projection_rejects_origin_tampering_after_heartbeat(self):
+        old = self.claim(
+            operation_id="recovery-origin-chain-claim", lease_seconds=5,
+        )
+        replacement = self.ledger.recover(
+            old.execution_id,
+            operation_id="recovery-origin-chain-first-recovery",
+            owner_role="recovery",
+            now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30,
+            reason="First recovery.",
+        )
+        self.ledger.heartbeat(
+            replacement.execution_id,
+            operation_id="recovery-origin-chain-heartbeat",
+            now_utc="2026-12-27T02:00:10Z",
+            lease_seconds=5,
+        )
+        self.ledger.recover(
+            replacement.execution_id,
+            operation_id="recovery-origin-chain-second-recovery",
+            owner_role="recovery",
+            now_utc="2026-12-27T02:00:16Z",
+            lease_seconds=30,
+            reason="Second recovery.",
+        )
+
+        # The latest EXPIRED_FOR_RECOVERY event follows a HEARTBEAT, so checking
+        # only its immediate predecessor would miss corruption of the first
+        # RECOVERED event unless the original recovery pair is also validated.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            row = connection.execute(
+                "SELECT payload_json FROM execution_events "
+                "WHERE execution_id=? AND event_type='RECOVERED' ORDER BY sequence LIMIT 1",
+                (replacement.execution_id,),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["reason"] = "Forged first recovery rationale."
+            connection.execute(
+                "UPDATE execution_events SET payload_json=? "
+                "WHERE execution_id=? AND event_type='RECOVERED'",
+                (
+                    json.dumps(
+                        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                    ),
+                    replacement.execution_id,
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "execution recovery event pair is inconsistent"
+        ):
+            self.ledger.get(replacement.execution_id)
+
     def test_event_reader_rejects_recovered_project_identity_substitution(self):
         old = self.claim(
             operation_id="recovery-project-identity-claim", lease_seconds=5,
