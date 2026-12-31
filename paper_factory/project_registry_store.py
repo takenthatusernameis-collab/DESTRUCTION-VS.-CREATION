@@ -467,6 +467,45 @@ class ProjectRegistryStore:
                     "VALUES (?, ?, ?, ?, ?)",
                     (operation_id, request_hash, candidate_payload, candidate_version, committed_at),
                 )
+
+                # SQLite triggers and other schema-level side effects execute
+                # inside this transaction. Verify both durable records before
+                # COMMIT so a trigger cannot silently detach the CAS state from
+                # its idempotency receipt.
+                persisted = connection.execute(
+                    "SELECT schema_version, payload, version FROM registry_state "
+                    "WHERE singleton = 1"
+                ).fetchone()
+                if (
+                    persisted is None
+                    or persisted["schema_version"] != self.SCHEMA_VERSION
+                    or bytes(persisted["payload"]) != candidate_payload
+                    or persisted["version"] != candidate_version
+                    or hashlib.sha256(bytes(persisted["payload"])).hexdigest()
+                    != persisted["version"]
+                ):
+                    raise RegistryStoreError(
+                        "registry state changed during write; refusing commit"
+                    )
+                self._decode(bytes(persisted["payload"]))
+
+                receipt = connection.execute(
+                    "SELECT request_hash, result_payload, result_version "
+                    "FROM registry_operations WHERE operation_id = ?",
+                    (operation_id,),
+                ).fetchone()
+                if (
+                    receipt is None
+                    or receipt["request_hash"] != request_hash
+                    or bytes(receipt["result_payload"]) != candidate_payload
+                    or receipt["result_version"] != candidate_version
+                    or hashlib.sha256(bytes(receipt["result_payload"])).hexdigest()
+                    != receipt["result_version"]
+                ):
+                    raise RegistryStoreError(
+                        "operation receipt changed during write; refusing commit"
+                    )
+                self._decode(bytes(receipt["result_payload"]))
                 payload, version = candidate_payload, candidate_version
             connection.commit()
         except Exception:
