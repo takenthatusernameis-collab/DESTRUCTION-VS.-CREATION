@@ -620,5 +620,35 @@ class PolymarketPaperAccountTests(unittest.TestCase):
 
         self.assertEqual(actual, expected)
 
+
+    def test_full_supported_exponent_span_preserves_tiny_debit_against_maximum_cash(self):
+        self.initialize("1e1000")
+        self.fill("buy", "1e-1000", "1e-1000")
+        self.mark("1e-1000")
+
+        with localcontext() as ambient:
+            ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
+            account = self.projection()
+            self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
+
+        with localcontext(Context(
+            prec=MAX_DECIMAL_ARITHMETIC_PRECISION,
+            rounding=ROUND_HALF_EVEN,
+        )):
+            debit = Decimal("1e-1000") * Decimal("1e-1000")
+            expected_cash = Decimal("1e1000") - debit
+            self.assertEqual(account.cash, expected_cash)
+            self.assertNotEqual(account.cash, Decimal("1e1000"))
+            self.assertEqual(account.positions["token-yes"].cost_basis, debit)
+            self.assertEqual(account.market_value, debit)
+            self.assertEqual(account.equity, Decimal("1e1000"))
+
 if __name__ == "__main__":
     unittest.main()
