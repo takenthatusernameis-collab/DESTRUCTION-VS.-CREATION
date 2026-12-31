@@ -537,6 +537,29 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             self.assertEqual(account.market_value, debit)
             self.assertEqual(account.equity, Decimal("1000"))
 
+        # Exercise public computed properties directly. Protecting apply() and
+        # snapshot() alone does not isolate arithmetic performed by getters.
+        with localcontext() as hostile:
+            hostile.prec = 9
+            hostile.rounding = ROUND_UP
+            hostile.Emin = -99
+            hostile.Emax = 99
+            hostile.traps[Inexact] = True
+            position = account.positions["token-yes"]
+            self.assertEqual(position.cost_basis, debit)
+            self.assertEqual(position.market_value, debit)
+            self.assertEqual(position.unrealized_pnl, Decimal("0"))
+            self.assertEqual(account.market_value, debit)
+            self.assertEqual(account.unrealized_pnl, Decimal("0"))
+            self.assertEqual(account.realized_pnl, Decimal("0"))
+            self.assertEqual(account.fees, Decimal("0"))
+            self.assertEqual(account.equity, Decimal("1000"))
+            self.assertEqual(account.net_pnl, Decimal("0"))
+            self.assertEqual(hostile.prec, 9)
+            self.assertEqual(hostile.rounding, ROUND_UP)
+            self.assertEqual((hostile.Emin, hostile.Emax), (-99, 99))
+            self.assertTrue(hostile.traps[Inexact])
+
     def test_decimal_rejects_extreme_exponents_and_oversized_text(self):
         for value in ("1e999999999", "1e-999999999", "0e999999999"):
             with self.subTest(value=value):
