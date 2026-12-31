@@ -510,6 +510,14 @@ class ExecutionLedger:
                     f"{existing_meta['schema_version']}"
                 )
 
+    @staticmethod
+    def _enable_wal(connection: sqlite3.Connection) -> None:
+        mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        if type(mode) is not str or mode.lower() != "wal":
+            raise ExecutionClaimError(
+                "execution-ledger SQLite WAL mode could not be enabled"
+            )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
@@ -558,7 +566,7 @@ class ExecutionLedger:
                 )
             connection.commit()
             # EXCLUSIVE locking mode retains the writer reservation after COMMIT.
-            connection.execute("PRAGMA journal_mode = WAL")
+            self._enable_wal(connection)
             connection.execute("BEGIN IMMEDIATE")
             # Keep the locked checks adjacent to bootstrap as defense in depth.
             self._preflight_execution_metadata(connection)

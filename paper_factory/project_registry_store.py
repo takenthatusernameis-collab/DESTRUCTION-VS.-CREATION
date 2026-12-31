@@ -302,6 +302,14 @@ class ProjectRegistryStore:
                 "unexpected triggers on registry-owned tables: " + details
             )
 
+    @staticmethod
+    def _enable_wal(connection: sqlite3.Connection) -> None:
+        mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        if type(mode) is not str or mode.lower() != "wal":
+            raise RegistryStoreError(
+                "registry SQLite WAL mode could not be enabled"
+            )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
@@ -332,7 +340,7 @@ class ProjectRegistryStore:
             self._validate_existing_schema(connection, version)
             self._validate_registry_trigger_inventory(connection)
             connection.commit()
-            connection.execute("PRAGMA journal_mode = WAL")
+            self._enable_wal(connection)
             # DDL and user_version move together. A process interruption cannot
             # leave a partially created registry schema marked as version 2.
             connection.execute("BEGIN IMMEDIATE")

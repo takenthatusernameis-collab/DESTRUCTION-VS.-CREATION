@@ -2022,31 +2022,30 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         with closing(sqlite3.connect(self.database)) as connection, connection:
             connection.execute("PRAGMA journal_mode = DELETE")
 
-        original = ProjectRegistryStore._validate_registry_trigger_inventory
-        calls = 0
+        original = ProjectRegistryStore._enable_wal
         writer_blocked = False
 
         def verify_writer_exclusion(connection):
-            nonlocal calls, writer_blocked
-            original(connection)
-            calls += 1
-            if calls == 2:
-                with closing(sqlite3.connect(self.database, timeout=0.01)) as adversary:
-                    with self.assertRaises(sqlite3.OperationalError):
-                        adversary.execute(
-                            "CREATE TRIGGER raced_after_locked_preflight "
-                            "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
-                        )
-                writer_blocked = True
+            nonlocal writer_blocked
+            # This hook runs after the preflight transaction committed but
+            # immediately before WAL conversion: EXCLUSIVE mode must still
+            # exclude a competing schema writer across that boundary.
+            with closing(sqlite3.connect(self.database, timeout=0.01)) as adversary:
+                with self.assertRaises(sqlite3.OperationalError):
+                    adversary.execute(
+                        "CREATE TRIGGER raced_after_locked_preflight "
+                        "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
+                    )
+            writer_blocked = True
+            return original(connection)
 
         with patch.object(
             ProjectRegistryStore,
-            "_validate_registry_trigger_inventory",
+            "_enable_wal",
             side_effect=verify_writer_exclusion,
         ):
             ProjectRegistryStore(self.database, self.snapshot)
 
-        self.assertEqual(calls, 3)
         self.assertTrue(writer_blocked)
         with closing(sqlite3.connect(self.database)) as connection:
             self.assertEqual(
