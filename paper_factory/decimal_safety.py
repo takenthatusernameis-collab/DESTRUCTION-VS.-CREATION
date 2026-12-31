@@ -9,8 +9,8 @@ from decimal import Decimal
 
 MAX_DECIMAL_COEFFICIENT_DIGITS = 128
 MAX_DECIMAL_TEXT_LENGTH = 128
-# Keep accepted ratios inside Decimal's default exponent range, including
-# one carry digit from addition. ±1,000 allowed overflow in risk arithmetic.
+# Retain the general-purpose envelope used by historical backtests.
+# The risk gate applies a separate, tighter arithmetic budget below.
 MAX_DECIMAL_EXPONENT = 1_000
 MAX_RISK_DECIMAL_EXPONENT = 400
 # Exact addition can align accepted values across an 800-place exponent span.
