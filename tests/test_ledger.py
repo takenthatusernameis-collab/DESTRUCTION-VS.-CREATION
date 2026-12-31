@@ -21,19 +21,21 @@ class LedgerTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_verify_integrity_checks_schema_inside_one_read_transaction(self):
+        transaction_states = []
+        original_preflight = AppendOnlyLedger._preflight_existing_schema
+
+        def inspect_transaction(connection):
+            transaction_states.append(connection.in_transaction)
+            return original_preflight(connection)
+
         with mock.patch.object(
             AppendOnlyLedger,
             "_preflight_existing_schema",
-            wraps=AppendOnlyLedger._preflight_existing_schema,
-        ) as preflight:
+            side_effect=inspect_transaction,
+        ):
             self.assertTrue(self.ledger.verify_integrity())
 
-        preflight.assert_called_once()
-        connection = preflight.call_args.args[0]
-        self.assertTrue(
-            connection.in_transaction,
-            "schema preflight must share the read transaction with trigger and hash checks",
-        )
+        self.assertEqual(transaction_states, [True])
 
     def test_incompatible_existing_schema_is_rejected_before_wal_mutation(self):
         malformed_db = Path(self.temp_dir.name) / "malformed-ledger.sqlite3"
