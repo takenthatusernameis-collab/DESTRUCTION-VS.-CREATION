@@ -231,5 +231,32 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
 
 
+    def test_rejects_hostile_text_subclasses_before_string_methods_run(self):
+        class HostileString(str):
+            def strip(self):
+                raise AssertionError("hostile strip must not execute")
+
+            def __str__(self):
+                raise AssertionError("hostile string conversion must not execute")
+
+        base = {
+            "event_id": "evt-hostile-text",
+            "account_id": "paper-1",
+            "event_type": "observation",
+            "payload": {},
+        }
+        for field_name in ("event_id", "account_id", "event_type"):
+            with self.subTest(field=field_name):
+                args = dict(base)
+                args[field_name] = HostileString(args[field_name])
+                with self.assertRaisesRegex(
+                    ValueError, f"{field_name} must be a non-empty string"
+                ):
+                    self.ledger.append(**args)
+
+        self.assertEqual(self.ledger.events(), [])
+        self.assertTrue(self.ledger.verify_integrity())
+
+
 if __name__ == "__main__":
     unittest.main()
