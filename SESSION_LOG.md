@@ -6143,6 +6143,16 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Next action:** verify Foundation CI on the exact final main SHA after this documentation commit, then continue observing the same Gamma run non-invasively and independently audit its terminal snapshot/artifact against all eight partition and integrity/provenance gates.
 
 
+## 2026-12-31 17:54 UTC — destruction: rebase receipt integrity repair onto current main
+
+- **Current main at restart:** `31e1c7de94dc9c9b2676e585e3aabb97b3d9563f3a7523fc7e07c4ebd97bbb13`, which adds fail-closed validation of persisted execution-event evidence. Its exact-main Foundation run [#53011875308](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53011875308) completed successfully.
+- **Concurrency response:** the first receipt-integrity PR branch was one commit behind main and overlapped `paper_factory/execution_claims.py`. Rather than merge a stale branch or overwrite concurrent work, recreated the change on fresh branch `agent/destruction-operation-receipt-identity-20261231-v2` from the new main and preserved the persisted-event validation.
+- **Receipt repair:** canonical JSON and duplicate-key validation; compare receipt JSON's execution ID to the immutable `execution_operations.execution_id` column on idempotent replay and immediate post-write reconstruction in claim, transition and recovery.
+- **Regression coverage:** malformed/non-array and inconsistent-state receipt parsing remains covered using writer-canonical fixtures; added duplicate-key, non-canonical encoding and tampered JSON-vs-column identity cases.
+- **Changed source/test paths:** `paper_factory/execution_claims.py`, `tests/test_execution_claims.py`; this handoff is append-only. No Gamma scanner/workflow paths or external trading/account capabilities changed.
+- **Verification boundary:** current main's prior Foundation run passed, but it does not verify this branch. Local clone/test execution remains blocked by container DNS failure resolving `github.com`. Exact-head Foundation CI for this branch is required; no passing test claim.
+- **Next action:** open the rebuilt PR against current main, inspect the complete diff, and obtain exact-head Foundation CI before merge. Continue the same Gamma run without dispatch, rerun, cancellation or scanner-path changes; catalogue acceptance remains `NOT_ESTABLISHED`.
+
 ## 2026-12-31 17:53 UTC — destruction: rebase receipt-integrity repair onto current main
 
 - **Starting main SHA:** `5208db8194bc29fcdf4ff3bb5880408d81fc4fc4c58a69d14265084c1f53979c`. The original PR #399 branch diverged from current main after the execution-event integrity merge; its base/head comparison was `diverged` (5 ahead, 2 behind), so it was not safe to merge as-is.
