@@ -532,6 +532,10 @@ class ExecutionLedger:
             # first-time workers; metadata is re-read under this writer lock.
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("BEGIN IMMEDIATE")
+            # Close the preflight-to-lock race: a concurrent writer may have
+            # installed an unexpected trigger before this transaction acquired
+            # its reservation. Recheck the immutable-history guard inventory now.
+            self._preflight_protection_triggers(connection)
             # Keep this ledger's schema version separate from PRAGMA user_version,
             # which is owned by ProjectRegistryStore in the shared database.
             connection.execute("""

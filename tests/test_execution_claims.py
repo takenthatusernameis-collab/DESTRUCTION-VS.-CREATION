@@ -2113,6 +2113,59 @@ class ExecutionLedgerTests(unittest.TestCase):
                     )
 
 
+    def test_initialize_rejects_trigger_added_after_preflight_under_writer_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            trigger_name = "raced_unexpected_execution_trigger"
+            original_connect = ExecutionLedger._connect
+            injected = {"done": False}
+
+            class RacingConnection:
+                def __init__(self, connection):
+                    self.connection = connection
+
+                def execute(self, statement, *args, **kwargs):
+                    cursor = self.connection.execute(statement, *args, **kwargs)
+                    if statement == "PRAGMA journal_mode = WAL" and not injected["done"]:
+                        cursor.fetchone()
+                        cursor.close()
+                        injected["done"] = True
+                        with closing(sqlite3.connect(database)) as racer:
+                            racer.execute(
+                                "CREATE TRIGGER " + trigger_name +
+                                " AFTER INSERT ON execution_events BEGIN SELECT 1; END"
+                            )
+                            racer.commit()
+                    return cursor
+
+                def __getattr__(self, name):
+                    return getattr(self.connection, name)
+
+            def connect_with_race(ledger):
+                return RacingConnection(original_connect(ledger))
+
+            with patch.object(ExecutionLedger, "_connect", connect_with_race):
+                with self.assertRaisesRegex(
+                    ExecutionClaimError,
+                    "unexpected execution-ledger trigger: " + trigger_name,
+                ):
+                    ExecutionLedger(database)
+
+            self.assertTrue(injected["done"])
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
+                stored = connection.execute(
+                    "SELECT tbl_name, sql FROM sqlite_master "
+                    "WHERE type='trigger' AND name=?",
+                    (trigger_name,),
+                ).fetchone()
+                self.assertEqual(stored[0], "execution_events")
+                self.assertTrue(stored[1].endswith("BEGIN SELECT 1; END"))
+
     def test_initialize_rejects_unexpected_triggers_on_owned_tables_before_wal(self):
         for table_name in (
             "execution_meta",
