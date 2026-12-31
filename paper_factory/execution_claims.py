@@ -450,69 +450,73 @@ class ExecutionLedger:
                     f"execution-ledger lookup index is invalid: {name}"
                 )
 
+    @staticmethod
+    def _preflight_execution_metadata(connection: sqlite3.Connection) -> None:
+        """Reject a malformed existing metadata table before ledger initialization."""
+        metadata_object = connection.execute(
+            "SELECT type FROM sqlite_master WHERE name = 'execution_meta' COLLATE NOCASE"
+        ).fetchone()
+        if metadata_object is not None:
+            if metadata_object["type"] != "table":
+                raise ExecutionClaimError(
+                    "execution-ledger metadata object is not a table"
+                )
+            metadata_info = {
+                row["name"]: row
+                for row in connection.execute("PRAGMA table_info(execution_meta)")
+            }
+            metadata_definition = connection.execute(
+                "SELECT sql FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'execution_meta' COLLATE NOCASE"
+            ).fetchone()
+            singleton_column = metadata_info.get("singleton")
+            version_column = metadata_info.get("schema_version")
+            if (
+                set(metadata_info) != {"singleton", "schema_version"}
+                or singleton_column is None
+                or singleton_column["type"].upper() != "INTEGER"
+                or singleton_column["pk"] != 1
+                or metadata_definition is None
+                or type(metadata_definition["sql"]) is not str
+                or re.fullmatch(
+                    r"\s*CREATE\s+TABLE\s+execution_meta\s*\(\s*singleton\s+INTEGER\s+PRIMARY\s+KEY\s+CHECK\s*\(\s*singleton\s*=\s*1\s*\)\s*,\s*schema_version\s+INTEGER\s+NOT\s+NULL\s*\)\s*",
+                    metadata_definition["sql"],
+                    re.IGNORECASE,
+                ) is None
+                or version_column is None
+                or version_column["type"].upper() != "INTEGER"
+                or version_column["notnull"] != 1
+                or version_column["pk"] != 0
+            ):
+                raise ExecutionClaimError(
+                    "execution-ledger metadata schema is incomplete or invalid"
+                )
+            metadata_rows = connection.execute(
+                "SELECT singleton, schema_version FROM execution_meta"
+            ).fetchall()
+            if len(metadata_rows) > 1 or any(
+                row["singleton"] != 1 for row in metadata_rows
+            ):
+                raise ExecutionClaimError(
+                    "execution-ledger metadata rows are invalid"
+                )
+            existing_meta = metadata_rows[0] if metadata_rows else None
+            if (
+                existing_meta is not None
+                and existing_meta["schema_version"] != ExecutionLedger.SCHEMA_VERSION
+            ):
+                raise ExecutionClaimError(
+                    "unsupported execution-ledger schema version: "
+                    f"{existing_meta['schema_version']}"
+                )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
             # Reject an incompatible existing ledger before changing the shared
             # database journal mode. ProjectRegistryStore uses the same
             # preflight-before-WAL rule for its independently versioned schema.
-            metadata_object = connection.execute(
-                "SELECT type FROM sqlite_master WHERE name = 'execution_meta' COLLATE NOCASE"
-            ).fetchone()
-            if metadata_object is not None:
-                if metadata_object["type"] != "table":
-                    raise ExecutionClaimError(
-                        "execution-ledger metadata object is not a table"
-                    )
-                metadata_info = {
-                    row["name"]: row
-                    for row in connection.execute("PRAGMA table_info(execution_meta)")
-                }
-                metadata_definition = connection.execute(
-                    "SELECT sql FROM sqlite_master "
-                    "WHERE type = 'table' AND name = 'execution_meta' COLLATE NOCASE"
-                ).fetchone()
-                singleton_column = metadata_info.get("singleton")
-                version_column = metadata_info.get("schema_version")
-                if (
-                    set(metadata_info) != {"singleton", "schema_version"}
-                    or singleton_column is None
-                    or singleton_column["type"].upper() != "INTEGER"
-                    or singleton_column["pk"] != 1
-                    or metadata_definition is None
-                    or type(metadata_definition["sql"]) is not str
-                    or re.fullmatch(
-                        r"\s*CREATE\s+TABLE\s+execution_meta\s*\(\s*singleton\s+INTEGER\s+PRIMARY\s+KEY\s+CHECK\s*\(\s*singleton\s*=\s*1\s*\)\s*,\s*schema_version\s+INTEGER\s+NOT\s+NULL\s*\)\s*",
-                        metadata_definition["sql"],
-                        re.IGNORECASE,
-                    ) is None
-                    or version_column is None
-                    or version_column["type"].upper() != "INTEGER"
-                    or version_column["notnull"] != 1
-                    or version_column["pk"] != 0
-                ):
-                    raise ExecutionClaimError(
-                        "execution-ledger metadata schema is incomplete or invalid"
-                    )
-                metadata_rows = connection.execute(
-                    "SELECT singleton, schema_version FROM execution_meta"
-                ).fetchall()
-                if len(metadata_rows) > 1 or any(
-                    row["singleton"] != 1 for row in metadata_rows
-                ):
-                    raise ExecutionClaimError(
-                        "execution-ledger metadata rows are invalid"
-                    )
-                existing_meta = metadata_rows[0] if metadata_rows else None
-                if (
-                    existing_meta is not None
-                    and existing_meta["schema_version"] != self.SCHEMA_VERSION
-                ):
-                    raise ExecutionClaimError(
-                        "unsupported execution-ledger schema version: "
-                        f"{existing_meta['schema_version']}"
-                    )
-
+            self._preflight_execution_metadata(connection)
             # Validate existing tables and guards before journal-mode mutation.
             self._preflight_ledger_tables(connection)
             # IF NOT EXISTS would otherwise preserve a same-name trigger whose body was replaced.
@@ -532,10 +536,19 @@ class ExecutionLedger:
             # first-time workers; metadata is re-read under this writer lock.
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("BEGIN IMMEDIATE")
-            # Close the preflight-to-lock race: a concurrent writer may have
-            # installed an unexpected trigger before this transaction acquired
-            # its reservation. Recheck the immutable-history guard inventory now.
+            # Revalidate under the write lock: the pre-WAL checks above can race
+            # with another SQLite writer that changes schema objects before this
+            # transaction acquires its lock.
+            self._preflight_execution_metadata(connection)
+            self._preflight_ledger_tables(connection)
             self._preflight_protection_triggers(connection)
+            self._preflight_active_execution_index(connection)
+            self._preflight_event_lookup_indexes(connection)
+            self._preflight_execution_origin_index(connection)
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ExecutionClaimError(
+                    "execution ledger SQLite foreign-key check failed"
+                )
             # Keep this ledger's schema version separate from PRAGMA user_version,
             # which is owned by ProjectRegistryStore in the shared database.
             connection.execute("""

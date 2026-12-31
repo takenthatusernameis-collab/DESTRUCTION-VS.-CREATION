@@ -1976,60 +1976,43 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
 
 
-    def test_trigger_added_after_preflight_is_rejected_under_writer_lock(self):
-        fresh_database = self.database.parent / "trigger-race" / "registry.sqlite3"
-        fresh_snapshot = self.snapshot.parent / "trigger-race" / "PROJECT_REGISTRY.json"
-        ProjectRegistryStore(fresh_database, fresh_snapshot).load(SEED)
-        trigger_name = "raced_unexpected_registry_trigger"
-        original_connect = ProjectRegistryStore._connect
-        injected = {"done": False}
+    def test_registry_trigger_added_during_preflight_race_is_rejected(self):
+        original = ProjectRegistryStore._validate_registry_trigger_inventory
+        injected = False
 
-        class RacingConnection:
-            def __init__(self, connection):
-                self.connection = connection
+        def inject_between_preflight_and_lock(connection):
+            nonlocal injected
+            original(connection)
+            if not injected:
+                injected = True
+                with closing(sqlite3.connect(self.database)) as adversary, adversary:
+                    adversary.execute(
+                        "CREATE TRIGGER raced_registry_trigger "
+                        "AFTER UPDATE ON registry_state BEGIN SELECT 1; END"
+                    )
 
-            def execute(self, statement, *args, **kwargs):
-                cursor = self.connection.execute(statement, *args, **kwargs)
-                if statement == "PRAGMA journal_mode = WAL" and not injected["done"]:
-                    # Finish the PRAGMA statement before the competing writer
-                    # installs its trigger in the pre-BEGIN window.
-                    cursor.fetchone()
-                    cursor.close()
-                    injected["done"] = True
-                    with closing(sqlite3.connect(fresh_database)) as racer:
-                        racer.execute(
-                            "CREATE TRIGGER " + trigger_name +
-                            " AFTER INSERT ON registry_state BEGIN SELECT 1; END"
-                        )
-                        racer.commit()
-                return cursor
+        with closing(sqlite3.connect(self.database)) as connection, connection:
+            connection.execute("PRAGMA journal_mode = DELETE")
 
-            def __getattr__(self, name):
-                return getattr(self.connection, name)
-
-        def connect_with_race(store):
-            return RacingConnection(original_connect(store))
-
-        with patch.object(ProjectRegistryStore, "_connect", connect_with_race):
+        with patch.object(
+            ProjectRegistryStore,
+            "_validate_registry_trigger_inventory",
+            side_effect=inject_between_preflight_and_lock,
+        ):
             with self.assertRaisesRegex(
-                RegistryStoreError, "unexpected triggers on registry-owned tables"
+                RegistryStoreError,
+                "unexpected triggers on registry-owned tables: raced_registry_trigger",
             ):
-                ProjectRegistryStore(fresh_database, fresh_snapshot)
+                ProjectRegistryStore(self.database, self.snapshot)
 
-        self.assertTrue(injected["done"])
-        with closing(sqlite3.connect(fresh_database)) as connection:
-            self.assertEqual(
-                connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
-                "wal",
-            )
-            self.assertEqual(connection.execute("PRAGMA user_version").fetchone()[0], 3)
-            stored = connection.execute(
-                "SELECT tbl_name, sql FROM sqlite_master "
-                "WHERE type='trigger' AND name=?",
-                (trigger_name,),
+        self.assertTrue(injected)
+        with closing(sqlite3.connect(self.database)) as connection:
+            trigger = connection.execute(
+                "SELECT tbl_name FROM sqlite_master "
+                "WHERE type='trigger' AND name='raced_registry_trigger'"
             ).fetchone()
-            self.assertEqual(stored[0], "registry_state")
-            self.assertTrue(stored[1].endswith("BEGIN SELECT 1; END"))
+            self.assertEqual(trigger[0], "registry_state")
+
 
     def test_unexpected_registry_triggers_are_rejected_before_wal_mutation(self):
         cases = (
