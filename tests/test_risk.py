@@ -128,6 +128,40 @@ class RiskGateTests(unittest.TestCase):
         self.assertFalse(evaluate(account_equity=HostileDecimal("0")).allowed)
         self.assertFalse(evaluate(proposed_additional_notional=HostileDecimal("100000")).allowed)
 
+    def test_hostile_risk_policy_subclasses_are_rejected_before_attribute_access(self):
+        class HostileRiskPolicy(RiskPolicy):
+            armed = False
+
+            def __getattribute__(self, name):
+                if type(self).armed:
+                    raise AssertionError("hostile policy attribute access must never execute")
+                return object.__getattribute__(self, name)
+
+        hostile_policy = HostileRiskPolicy(
+            max_gross_leverage=Decimal("2"),
+            max_gross_notional=Decimal("20000"),
+            max_position_notional=Decimal("10000"),
+            max_positions=3,
+            max_daily_loss_fraction=Decimal("0.05"),
+            max_drawdown_fraction=Decimal("0.15"),
+        )
+        HostileRiskPolicy.armed = True
+        result = evaluate_additive_exposure(
+            hostile_policy,
+            account_equity=Decimal("10000"),
+            current_gross_notional=Decimal("4000"),
+            current_instrument_notional=Decimal("1000"),
+            proposed_additional_notional=Decimal("1000"),
+            current_open_positions=1,
+            is_new_position=False,
+            daily_loss_fraction=Decimal("0.01"),
+            drawdown_fraction=Decimal("0.02"),
+        )
+        HostileRiskPolicy.armed = False
+
+        self.assertFalse(result.allowed)
+        self.assertIn("exact RiskPolicy", result.violations[0])
+
     def test_invalid_policy_fails_closed(self):
         invalid = RiskPolicy(
             max_gross_leverage=Decimal("NaN"),
