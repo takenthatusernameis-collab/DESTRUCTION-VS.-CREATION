@@ -498,6 +498,35 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(page.checkpoint.pages_completed, scanned)
         self.assertEqual(scanned, page_count)
 
+    def test_compact_restore_rejects_malformed_receipt_counter_before_comparison(self):
+        page = self._page(FakeGammaClient({
+            ("markets", "v1", False, None): {
+                "markets": [sample_market()], "next_cursor": None,
+            },
+        }))
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            with sqlite3.connect(database) as db:
+                encoded = db.execute(
+                    "SELECT receipt_json FROM gamma_pages"
+                ).fetchone()[0]
+                receipt = json.loads(encoded)
+                receipt["item_count"] = "1"
+                tampered = json.dumps(
+                    receipt, sort_keys=True, separators=(",", ":")
+                )
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=?", (tampered,)
+                )
+            with self.assertRaisesRegex(
+                GammaStoreError, "receipt item_count is invalid"
+            ):
+                store.load_checkpoint(
+                    "markets", "v1", closed=False, page_size=2
+                )
+
     def test_compact_restore_rejects_repeated_cursor(self):
         pages = {
             ("events", "v1", False, None): {

@@ -345,8 +345,12 @@ class GammaDiscoveryStore:
                 raise GammaStoreError(
                     f"compact checkpoint page {expected_page} request attempts do not follow safe halving from prior effective limit"
                 )
+            for key in ("duplicate_count", "rejected_count", "unique_count", "item_count"):
+                value = receipt.get(key)
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise GammaStoreError(f"compact checkpoint page {expected_page} receipt {key} is invalid")
             previous_request_limit = request_limit
-            if receipt.get("item_count", -1) > request_limit:
+            if receipt["item_count"] > request_limit:
                 raise GammaStoreError(
                     f"compact checkpoint page {expected_page} item count exceeds request limit"
                 )
@@ -355,10 +359,6 @@ class GammaDiscoveryStore:
                     or receipt.get("next_cursor") != page["next_cursor"]
                     or receipt.get("retrieved_at") != page["retrieved_at"]):
                 raise GammaStoreError(f"compact checkpoint page {expected_page} receipt provenance mismatch")
-            for key in ("duplicate_count", "rejected_count", "unique_count", "item_count"):
-                value = receipt.get(key)
-                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-                    raise GammaStoreError(f"compact checkpoint page {expected_page} receipt {key} is invalid")
             next_cursor = page["next_cursor"]
             if receipt.get("scan_complete") is not (next_cursor is None):
                 raise GammaStoreError(f"compact checkpoint page {expected_page} completion flag mismatch")

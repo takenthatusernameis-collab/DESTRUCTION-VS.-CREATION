@@ -5910,3 +5910,11 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Repair:** require all three history containers to be exact tuples before any adaptive-checkpoint truthiness or equality operations; compact checkpoints must contain empty tuples, while legacy full checkpoints additionally validate exact string-pair/hash/cursor contents. Added a regression proving a hostile compact history container is rejected before a database row is created.
 - **Verification:** exact-head Foundation CI for the preceding head remains pending/failed as recorded above; the additional repair and regression are queued for fresh full-suite verification. No source test result is claimed for this newest commit.
 - **Next action:** inspect exact-head CI for this commit and red-team the full compact save/restore path before merge. No Gamma workflow dispatch or rerun.
+
+
+## 2026-12-31 16:55 UTC — destruction: validate receipt counters before numeric comparisons during compact restore
+
+- **Verified fail-closed error-path defect:** compact restore compared persisted `receipt.item_count` with the request limit before validating the JSON value's type. A tampered string counter therefore raised an unclassified Python `TypeError` instead of the store's explicit `GammaStoreError`. The data was rejected, but the boundary did not preserve its typed diagnostic contract.
+- **Repair:** validate every persisted receipt counter as a nonnegative integer (excluding booleans) before using `item_count` in a numeric comparison. Added a database-tampering regression that changes the canonical receipt's item_count to a string and asserts a precise `GammaStoreError` on restore.
+- **Verification:** the latest earlier exact-head Foundation run [#53003267802](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53003267802) passed compile and all unit tests on its own SHA, but did not include this subsequent hardening or the later compact-history guard. The newest merged-head CI remains required; no result is inferred from the earlier green run.
+- **Next action:** inspect exact-head CI for the complete current-main-reconciled branch, then red-team full restore and review the current PR diff before merge. Do not start a new Gamma scan.
