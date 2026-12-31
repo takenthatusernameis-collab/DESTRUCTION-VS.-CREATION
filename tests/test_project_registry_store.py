@@ -443,6 +443,56 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             )
         self.assertEqual(self.snapshot.read_bytes(), snapshot_before)
 
+    def test_seed_trigger_cannot_create_operation_receipts(self):
+        fresh_database = self.database.parent / "seed-receipt-trigger" / "registry.sqlite3"
+        fresh_snapshot = self.snapshot.parent / "seed-receipt-trigger" / "PROJECT_REGISTRY.json"
+        store = ProjectRegistryStore(fresh_database, fresh_snapshot)
+        zero_hash = "0" * 64
+
+        with closing(sqlite3.connect(fresh_database)) as connection:
+            connection.execute(
+                f"""
+                CREATE TRIGGER add_receipt_after_seed
+                AFTER INSERT ON registry_state
+                BEGIN
+                    INSERT INTO registry_operations
+                    (operation_id, request_hash, result_payload, result_version, committed_at_utc)
+                    VALUES (
+                        'trigger-seed-receipt',
+                        '{zero_hash}',
+                        X'7B7D',
+                        '{zero_hash}',
+                        '2026-12-31T03:08:00Z'
+                    );
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "operation receipts appeared during seed initialization",
+        ):
+            store.load(SEED)
+
+        with closing(sqlite3.connect(fresh_database)) as connection:
+            self.assertIsNone(connection.execute(
+                "SELECT 1 FROM registry_state WHERE singleton = 1"
+            ).fetchone())
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations"
+                ).fetchone()[0],
+                0,
+            )
+            connection.execute("DROP TRIGGER add_receipt_after_seed")
+            connection.commit()
+
+        self.assertFalse(fresh_snapshot.exists())
+        recovered = store.load(SEED)
+        self.assertEqual(recovered.registry, SEED)
+        self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
+
     def test_seed_commit_survives_snapshot_refresh_failure(self):
         fresh_database = self.database.parent / "fresh" / "registry.sqlite3"
         fresh_snapshot = self.snapshot.parent / "fresh" / "PROJECT_REGISTRY.json"
