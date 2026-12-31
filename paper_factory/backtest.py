@@ -964,6 +964,13 @@ def run_backtest(
         if resolution is not None and quote.observed_at >= resolution.resolved_at:
             raise BacktestError("execution quote observed_at must precede resolved_at")
 
+    # Resolution event times are retained internally as execution locks,
+    # but only publicly available events may create observable result timestamps.
+    visible_timeline = (
+        set(rows_by_available_at)
+        | set(resolutions_by_available_at)
+        | {manifest.oos_end}
+    )
     timeline = sorted(
         timestamp for timestamp in (
             set(rows_by_available_at)
@@ -1244,8 +1251,9 @@ def run_backtest(
                 raise BacktestError(f"open inventory has no point-in-time mark: {token_id}")
             marked_value += quantity * mark.price
         equity = cash + marked_value
-        curve.append((timestamp, equity))
-        exposure_values.append(marked_value)
+        if timestamp in visible_timeline:
+            curve.append((timestamp, equity))
+            exposure_values.append(marked_value)
 
     ending_equity = curve[-1][1] if curve else cash
     peak = config.initial_cash
