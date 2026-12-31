@@ -88,19 +88,29 @@ class AppendOnlyLedger:
         ):
             raise LedgerIntegrityError("ledger_events schema is incomplete or invalid")
 
-        unique_single_columns: set[str] = set()
+        unique_index_columns: list[tuple[str | None, ...] | None] = []
         for index in connection.execute("PRAGMA index_list(ledger_events)"):
-            if not index["unique"] or index["partial"]:
+            if not index["unique"]:
                 continue
-            indexed_columns = [
+            if index["partial"]:
+                unique_index_columns.append(None)
+                continue
+            indexed_columns = tuple(
                 row["name"] for row in connection.execute(
                     "SELECT name FROM pragma_index_info(?)", (index["name"],)
                 )
-            ]
-            if len(indexed_columns) == 1 and indexed_columns[0] is not None:
-                unique_single_columns.add(indexed_columns[0])
-        if not {"event_id", "event_hash"}.issubset(unique_single_columns):
+            )
+            unique_index_columns.append(indexed_columns)
+
+        required_unique_indexes = {("event_id",), ("event_hash",)}
+        observed_unique_indexes = set(unique_index_columns)
+        if not required_unique_indexes.issubset(observed_unique_indexes):
             raise LedgerIntegrityError("ledger_events uniqueness constraints are incomplete")
+        if (
+            len(unique_index_columns) != len(required_unique_indexes)
+            or observed_unique_indexes != required_unique_indexes
+        ):
+            raise LedgerIntegrityError("ledger_events has unexpected unique indexes")
 
         # Column/index metadata does not expose every SQLite table semantic.
         # In particular, COLLATE NOCASE on account_id changes filtered-read
