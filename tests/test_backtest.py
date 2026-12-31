@@ -611,6 +611,17 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.ending_equity, D("99.995"))
         self.assertEqual(result.settled_inventory, {})
         self.assertEqual(result.unresolved_inventory, {"yes": D("1")})
+        # A future resolution may lock execution at its actual event time,
+        # but its identity and payload must not enter an OOS artifact before
+        # the resolution became publicly available.
+        self.assertFalse(any(
+            item.get("record_type") == "resolution" for item in result.provenance
+        ))
+        self.assertNotIn(
+            "resolution-hash-4-yes",
+            {item.get("source_hash") for item in result.provenance},
+        )
+        self.assertNotIn("resolution-4-yes", repr(result.provenance))
         self.assertTrue(result.accounting_reconciled)
 
     def test_observations_before_oos_start_are_rejected(self):

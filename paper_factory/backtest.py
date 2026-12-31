@@ -1291,6 +1291,7 @@ def run_backtest(
             ),
         )
         for item in resolution_rows
+        if item.available_at <= manifest.oos_end
     }
     return BacktestResult(
         experiment_id=manifest.experiment_id,
