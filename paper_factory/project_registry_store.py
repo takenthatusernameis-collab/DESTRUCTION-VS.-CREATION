@@ -643,6 +643,29 @@ class ProjectRegistryStore:
                         "operation receipt changed during write; refusing commit"
                     )
                 self._decode(bytes(receipt["result_payload"]))
+
+                # An AFTER INSERT trigger on registry_operations runs after the
+                # earlier registry-state check. Re-read the state after all
+                # receipt-insert side effects so a trigger cannot commit a
+                # different valid registry beside the acknowledged receipt.
+                persisted_after_receipt = connection.execute(
+                    "SELECT schema_version, payload, version FROM registry_state "
+                    "WHERE singleton = 1"
+                ).fetchone()
+                if (
+                    persisted_after_receipt is None
+                    or persisted_after_receipt["schema_version"] != self.SCHEMA_VERSION
+                    or bytes(persisted_after_receipt["payload"]) != candidate_payload
+                    or persisted_after_receipt["version"] != candidate_version
+                    or hashlib.sha256(
+                        bytes(persisted_after_receipt["payload"])
+                    ).hexdigest() != persisted_after_receipt["version"]
+                ):
+                    raise RegistryStoreError(
+                        "registry state changed during receipt insertion; refusing commit"
+                    )
+                self._decode(bytes(persisted_after_receipt["payload"]))
+
                 if (
                     self._operation_ledger_digest(
                         connection, exclude_operation_id=operation_id
