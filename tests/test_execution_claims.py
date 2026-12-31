@@ -2084,5 +2084,56 @@ class ExecutionLedgerTests(unittest.TestCase):
                     self.assertTrue(stored[1].endswith("BEGIN SELECT 1; END"))
 
 
+    def test_initialize_rejects_existing_foreign_key_violations_before_wal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("PRAGMA journal_mode = DELETE")
+                connection.execute("PRAGMA foreign_keys = OFF")
+                connection.execute(
+                    "INSERT INTO execution_events("
+                    "execution_id, operation_id, event_type, occurred_at_utc, payload_json"
+                    ") VALUES (?, ?, ?, ?, ?)",
+                    (
+                        "missing-execution",
+                        "orphan-operation",
+                        "CLAIMED",
+                        T0,
+                        "{}",
+                    ),
+                )
+                violation = connection.execute(
+                    "PRAGMA foreign_key_check"
+                ).fetchone()
+                self.assertIsNotNone(violation)
+                self.assertEqual(violation[0], "execution_events")
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+
+            with self.assertRaisesRegex(
+                ExecutionClaimError, "SQLite foreign-key check failed"
+            ):
+                ExecutionLedger(database)
+
+            # A pre-existing orphan must be rejected without switching the
+            # shared registry/ledger database to WAL or altering the evidence.
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT execution_id FROM execution_events "
+                        "WHERE operation_id = ?",
+                        ("orphan-operation",),
+                    ).fetchone()[0],
+                    "missing-execution",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
