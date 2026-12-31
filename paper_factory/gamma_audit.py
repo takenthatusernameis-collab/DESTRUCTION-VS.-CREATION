@@ -66,14 +66,31 @@ def _table_names(db: sqlite3.Connection) -> set[str]:
 def _audit_partition(
     db: sqlite3.Connection, scan: sqlite3.Row
 ) -> dict[str, Any]:
-    collection = str(scan["collection"])
-    version = str(scan["protocol_version"])
-    closed = bool(scan["closed"])
-    page_size = int(scan["page_size"])
-    scan_id = str(scan["scan_id"])
+    errors: list[str] = []
+    raw_collection = scan["collection"]
+    raw_version = scan["protocol_version"]
+    raw_closed = scan["closed"]
+    raw_page_size = scan["page_size"]
+    raw_scan_id = scan["scan_id"]
+
+    if type(raw_collection) is not str or raw_collection not in {"events", "markets"}:
+        errors.append("gamma_scans collection must be an exact supported string")
+    if type(raw_version) is not str or raw_version not in {"v1", "v2"}:
+        errors.append("gamma_scans protocol_version must be an exact supported string")
+    if type(raw_closed) is not int or raw_closed not in (0, 1):
+        errors.append("gamma_scans closed must be the integer 0 or 1")
+    if type(raw_page_size) is not int or raw_page_size <= 0:
+        errors.append("gamma_scans page_size must be a positive exact integer")
+    if type(raw_scan_id) is not str:
+        errors.append("gamma_scans scan_id must be an exact string")
+
+    collection = raw_collection if type(raw_collection) is str else ""
+    version = raw_version if type(raw_version) is str else ""
+    closed = raw_closed == 1 if type(raw_closed) is int and raw_closed in (0, 1) else False
+    page_size = raw_page_size if type(raw_page_size) is int and raw_page_size > 0 else 0
+    scan_id = raw_scan_id if type(raw_scan_id) is str else ""
     expected_scan_id = f"{collection}:{version}:closed={int(closed)}:limit={page_size}"
     endpoint = f"/{collection}/keyset"
-    errors: list[str] = []
     result: dict[str, Any] = {
         "scan_id": scan_id,
         "collection": collection,
@@ -125,7 +142,25 @@ def _audit_partition(
     ).fetchall()
     rejected_by_page: dict[int, list[sqlite3.Row]] = defaultdict(list)
     for rejected in rejected_rows:
-        rejected_by_page[int(rejected["page_number"])].append(rejected)
+        rejected_page = rejected["page_number"]
+        if type(rejected_page) is not int or rejected_page < 1:
+            errors.append(
+                "gamma_rejected_records page_number must be a positive exact integer"
+            )
+            continue
+        rejected_index = rejected["item_index"]
+        if type(rejected_index) is not int or rejected_index < 0:
+            errors.append(
+                "gamma_rejected_records item_index must be a nonnegative exact integer"
+            )
+            continue
+        if type(rejected["raw_json"]) is not str:
+            errors.append("gamma_rejected_records raw_json must be exact text")
+            continue
+        if type(rejected["reason"]) is not str:
+            errors.append("gamma_rejected_records reason must be exact text")
+            continue
+        rejected_by_page[rejected_page].append(rejected)
 
     seen: dict[str, str] = {}
     page_hashes: list[str] = []
@@ -144,7 +179,12 @@ def _audit_partition(
     expected_tokens: set[tuple[str, str, str, str, str | None]] = set()
 
     for expected_page_number, page in enumerate(pages, start=1):
-        page_number = int(page["page_number"])
+        raw_page_number = page["page_number"]
+        if type(raw_page_number) is not int or raw_page_number < 1:
+            errors.append("gamma_pages page_number must be a positive exact integer")
+            page_number = expected_page_number
+        else:
+            page_number = raw_page_number
         if page_number != expected_page_number:
             errors.append(
                 f"page sequence gap: expected {expected_page_number}, found {page_number}"
@@ -241,10 +281,12 @@ def _audit_partition(
         persisted_rejected = rejected_by_page.pop(page_number, [])
         persisted_by_index: dict[int, tuple[str, str]] = {}
         for item in persisted_rejected:
-            item_index = int(item["item_index"])
+            # Scalar types were checked before rows entered rejected_by_page.
+            # Preserve those exact SQLite values; do not normalize evidence here.
+            item_index = item["item_index"]
             if item_index in persisted_by_index:
                 errors.append(f"page {page_number} has duplicate rejected item index {item_index}")
-            persisted_by_index[item_index] = (str(item["raw_json"]), str(item["reason"]))
+            persisted_by_index[item_index] = (item["raw_json"], item["reason"])
         if persisted_by_index != expected_rejected:
             errors.append(f"page {page_number} rejected-record rows do not match raw response validation")
 
