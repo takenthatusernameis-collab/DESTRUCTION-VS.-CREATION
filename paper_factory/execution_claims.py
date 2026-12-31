@@ -1244,6 +1244,7 @@ class ExecutionLedger:
                 (execution_id,),
             ).fetchall()
             result = []
+            receipt_rows = []
             seen_operations: set[str] = set()
             previous_sequence = 0
             previous_event_time: datetime | None = None
@@ -1256,15 +1257,19 @@ class ExecutionLedger:
                 event_time = _timestamp(row["occurred_at_utc"], "event occurred_at_utc")
                 if previous_event_time is not None and event_time < previous_event_time:
                     raise ExecutionClaimError("execution event timestamps are not chronological")
-                self._validate_event_receipt_binding(connection, row, execution_id, payload)
                 previous_sequence = row["sequence"]
                 previous_event_time = event_time
                 seen_operations.add(row["operation_id"])
+                receipt_rows.append((row, payload))
                 result.append({
                     "sequence": row["sequence"], "operation_id": row["operation_id"],
                     "event_type": row["event_type"], "occurred_at_utc": row["occurred_at_utc"],
                     "payload": payload,
                 })
+            # Complete structural and chronology validation before receipt
+            # reconciliation so established diagnostics remain deterministic.
+            for row, payload in receipt_rows:
+                self._validate_event_receipt_binding(connection, row, execution_id, payload)
             current = connection.execute(
                 "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
             ).fetchone()
