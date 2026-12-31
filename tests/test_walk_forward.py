@@ -1260,5 +1260,34 @@ class WalkForwardTests(unittest.TestCase):
                 store.save(altered, result)
 
 
+    def test_walk_forward_protocol_rejects_hostile_string_subclasses_before_strip(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("caller-controlled strip must never execute")
+
+        cases = (
+            (WalkForwardFold, "fold_id", "fold_id must be non-empty"),
+            (lambda **kw: protocol(**kw), "experiment_id", "experiment_id must be non-empty"),
+            (lambda **kw: protocol(**kw), "hypothesis", "hypothesis must be non-empty"),
+            (lambda **kw: protocol(**kw), "dataset_id", "dataset_id must be non-empty"),
+            (lambda **kw: protocol(**kw), "strategy_family", "strategy_family must be non-empty"),
+            (
+                lambda **kw: protocol(**kw),
+                "insufficient_liquidity_policy",
+                "insufficient_liquidity_policy must be reject or partial",
+            ),
+        )
+        for factory, field, message in cases:
+            with self.subTest(field=field):
+                hostile = HostileString("hostile")
+                with self.assertRaisesRegex(WalkForwardError, message):
+                    if factory is WalkForwardFold:
+                        factory(
+                            hostile, dt(1), dt(2), dt(3), timedelta(0)
+                        )
+                    else:
+                        factory(**{field: hostile})
+
+
 if __name__ == "__main__":
     unittest.main()
