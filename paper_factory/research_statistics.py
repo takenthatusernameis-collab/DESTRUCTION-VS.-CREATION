@@ -397,7 +397,7 @@ class OOSRobustnessSummary:
             raise ResearchStatisticsError(
                 "OOS robustness source fold returns are unavailable or malformed"
             )
-        if type(self.fold_count) is not int or type(self.positive_fold_count) is not int:
+        if type(result.fold_count) is not int or type(result.positive_fold_count) is not int:
             raise ResearchStatisticsError("OOS robustness fold counts are invalid")
         decimal_fields = (
             "positive_fold_fraction", "mean_fold_return", "median_fold_return",
@@ -427,21 +427,21 @@ class OOSRobustnessSummary:
     def as_dict(self) -> dict:
         result = self._validated_copy()
         return {
-            "fold_count": self.fold_count,
-            "positive_fold_count": self.positive_fold_count,
-            "positive_fold_fraction": str(self.positive_fold_fraction),
-            "mean_fold_return": str(self.mean_fold_return),
-            "median_fold_return": str(self.median_fold_return),
-            "worst_fold_return": str(self.worst_fold_return),
-            "best_fold_return": str(self.best_fold_return),
-            "compounded_return": str(self.compounded_return),
+            "fold_count": result.fold_count,
+            "positive_fold_count": result.positive_fold_count,
+            "positive_fold_fraction": str(result.positive_fold_fraction),
+            "mean_fold_return": str(result.mean_fold_return),
+            "median_fold_return": str(result.median_fold_return),
+            "worst_fold_return": str(result.worst_fold_return),
+            "best_fold_return": str(result.best_fold_return),
+            "compounded_return": str(result.compounded_return),
             "leave_one_fold_out_min_compounded_return": (
-                None if self.leave_one_fold_out_min_compounded_return is None
-                else str(self.leave_one_fold_out_min_compounded_return)
+                None if result.leave_one_fold_out_min_compounded_return is None
+                else str(result.leave_one_fold_out_min_compounded_return)
             ),
             "leave_one_fold_out_max_compounded_return": (
-                None if self.leave_one_fold_out_max_compounded_return is None
-                else str(self.leave_one_fold_out_max_compounded_return)
+                None if result.leave_one_fold_out_max_compounded_return is None
+                else str(result.leave_one_fold_out_max_compounded_return)
             ),
             "interpretation": (
                 "Descriptive fold-stability diagnostics only. Folds may be dependent; "
