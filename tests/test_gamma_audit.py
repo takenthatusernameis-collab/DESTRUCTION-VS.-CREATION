@@ -1,6 +1,7 @@
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -98,7 +99,7 @@ def make_snapshot(root: Path, mutation=None):
     if not report.complete:
         raise AssertionError("synthetic eight-partition catalogue must reconcile")
     if mutation is not None:
-        with sqlite3.connect(database) as db:
+        with closing(sqlite3.connect(database)) as db, db:
             mutation(db)
     snapshot = root / "polymarket-gamma-snapshot.sqlite"
     manifest = root / "polymarket-gamma-snapshot-manifest.json"
@@ -252,7 +253,7 @@ class GammaAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             snapshot, manifest = make_snapshot(root)
-            with sqlite3.connect(snapshot) as db:
+            with closing(sqlite3.connect(snapshot)) as db:
                 db.execute("PRAGMA journal_mode=WAL")
             result = audit_gamma_database(snapshot, manifest_path=None)
             self.assertFalse(result["accepted"])
