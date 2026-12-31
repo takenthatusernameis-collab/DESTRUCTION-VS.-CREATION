@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
+from functools import wraps
 from types import MappingProxyType
 from typing import Mapping, Protocol, Sequence
 
@@ -17,7 +18,9 @@ from .research import (
     MAX_RESEARCH_OBSERVATIONS, HistoricalObservation, ResearchValidationError,
     validate_manifest, validate_observations,
 )
-from .decimal_safety import is_supported_decimal
+from .decimal_safety import (
+    MAX_DECIMAL_COEFFICIENT_DIGITS, MAX_DECIMAL_EXPONENT, is_supported_decimal,
+)
 
 
 def _bounded_input_snapshot(values, name: str):
@@ -41,6 +44,19 @@ def _bounded_input_snapshot(values, name: str):
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
+# Four times the accepted coefficient budget covers chained quantity × price ×
+# fee arithmetic plus bounded aggregation without inheriting the process-wide
+# Decimal context (whose default precision is only 28 digits).
+_FINANCIAL_PRECISION = MAX_DECIMAL_COEFFICIENT_DIGITS * 4 + 16
+
+
+def _financial_precision(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with localcontext() as context:
+            context.prec = _FINANCIAL_PRECISION
+            return function(*args, **kwargs)
+    return wrapped
 
 
 class BacktestError(ValueError):
@@ -101,6 +117,26 @@ def _decimal(value: object, field_name: str, *, minimum: Decimal | None = None,
         raise BacktestError(
             f"{field_name} must be an exact finite Decimal within the precision/exponent budget"
         )
+    if minimum is not None and value < minimum:
+        raise BacktestError(f"{field_name} must be at least {minimum}")
+    if maximum is not None and value > maximum:
+        raise BacktestError(f"{field_name} must be at most {maximum}")
+    return value
+
+
+def _derived_decimal(value: object, field_name: str, *,
+                     minimum: Decimal | None = None,
+                     maximum: Decimal | None = None) -> Decimal:
+    """Bound arithmetic outputs separately from raw caller-supplied Decimal inputs."""
+    if type(value) is not Decimal or not value.is_finite():
+        raise BacktestError(f"{field_name} must be a finite Decimal")
+    _sign, digits, exponent = value.as_tuple()
+    exponent_limit = MAX_DECIMAL_EXPONENT * 4
+    if (type(exponent) is not int
+            or len(digits) > _FINANCIAL_PRECISION
+            or abs(exponent) > exponent_limit
+            or (not value.is_zero() and abs(value.adjusted()) > exponent_limit)):
+        raise BacktestError(f"{field_name} exceeds the derived Decimal budget")
     if minimum is not None and value < minimum:
         raise BacktestError(f"{field_name} must be at least {minimum}")
     if maximum is not None and value > maximum:
@@ -196,13 +232,15 @@ class BacktestSettlement:
         _decimal(self.payout_per_token, "settlement payout_per_token", minimum=_ZERO, maximum=_ONE)
         if self.payout_per_token not in {_ZERO, _ONE}:
             raise BacktestError("settlement payout must be exactly zero or one")
-        _decimal(self.cost_basis, "settlement cost_basis", minimum=_ZERO, maximum=self.quantity)
+        _derived_decimal(self.cost_basis, "settlement cost_basis", minimum=_ZERO, maximum=self.quantity)
 
     @property
+    @_financial_precision
     def settlement_cash(self) -> Decimal:
         return self.quantity * self.payout_per_token
 
     @property
+    @_financial_precision
     def realized_pnl(self) -> Decimal:
         return self.settlement_cash - self.cost_basis
 
@@ -277,6 +315,7 @@ class BacktestFill:
     realized_pnl: Decimal
     execution_basis: str
 
+    @_financial_precision
     def __post_init__(self) -> None:
         _aware(self.timestamp, "fill timestamp")
         for name in ("market_id", "token_id"):
@@ -289,12 +328,12 @@ class BacktestFill:
         if self.quantity == _ZERO:
             raise BacktestError("fill quantity must be greater than zero")
         _decimal(self.price, "fill price", minimum=_ZERO, maximum=_ONE)
-        _decimal(self.fee, "fill fee", minimum=_ZERO)
-        _decimal(self.slippage_cost, "fill slippage_cost", minimum=_ZERO)
-        _decimal(self.notional, "fill notional", minimum=_ZERO)
+        _derived_decimal(self.fee, "fill fee", minimum=_ZERO)
+        _derived_decimal(self.slippage_cost, "fill slippage_cost", minimum=_ZERO)
+        _derived_decimal(self.notional, "fill notional", minimum=_ZERO)
         if self.notional != self.quantity * self.price:
             raise BacktestError("fill notional must equal quantity multiplied by price")
-        _decimal(self.realized_pnl, "fill realized_pnl")
+        _derived_decimal(self.realized_pnl, "fill realized_pnl")
         if abs(self.realized_pnl) > self.quantity:
             raise BacktestError("fill realized_pnl must be within the binary per-token payoff bounds")
         if self.side == "buy" and self.realized_pnl != _ZERO:
@@ -326,6 +365,7 @@ class BacktestFill:
 
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
+    @_financial_precision
     def __post_init__(self) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
         for name in ("experiment_id", "strategy_version", "dataset_id"):
@@ -341,7 +381,8 @@ class BacktestResult:
             "average_exposure",
         )
         for name in decimal_fields:
-            _decimal(getattr(self, name), f"result {name}")
+            validator = _decimal if name == "initial_cash" else _derived_decimal
+            validator(getattr(self, name), f"result {name}")
         if self.initial_cash <= _ZERO:
             raise BacktestError("result initial_cash must be greater than zero")
         for name in (
@@ -382,7 +423,7 @@ class BacktestResult:
                 raise BacktestError("equity_curve entries must be timestamp/equity pairs")
             timestamp, equity = point
             _aware(timestamp, "equity_curve timestamp")
-            _decimal(equity, "equity_curve equity", minimum=_ZERO)
+            _derived_decimal(equity, "equity_curve equity", minimum=_ZERO)
             if previous_timestamp is not None and timestamp <= previous_timestamp:
                 raise BacktestError("equity_curve timestamps must be strictly increasing")
             previous_timestamp = timestamp
@@ -744,6 +785,7 @@ class BacktestResult:
         return json.dumps(self.as_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+@_financial_precision
 def run_backtest(
     *,
     manifest,
