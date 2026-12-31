@@ -230,7 +230,7 @@ class ExecutionLedgerTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             ExecutionClaimError,
-            "execution recovery lease expiry does not match its immutable event",
+            "execution recovery event lease does not match its receipt",
         ):
             self.ledger.get(recovered.execution_id)
 
