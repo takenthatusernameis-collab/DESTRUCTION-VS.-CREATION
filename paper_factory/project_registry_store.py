@@ -496,6 +496,10 @@ class ProjectRegistryStore:
                     )
                 payload = bytes(prior["result_payload"])
                 version = prior["result_version"]
+                if payload != candidate_payload or version != candidate_version:
+                    raise RegistryStoreError(
+                        "operation receipt result does not match the requested candidate"
+                    )
                 if hashlib.sha256(payload).hexdigest() != version:
                     raise RegistryStoreError("operation receipt payload/hash mismatch")
                 self._decode(payload)
