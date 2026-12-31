@@ -582,7 +582,7 @@ class ExecutionLedgerTests(unittest.TestCase):
                 ProjectRegistryStore.SCHEMA_VERSION,
             )
             connection.execute(
-                "CREATE TABLE execution_meta (singleton INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL)"
+                "CREATE TABLE execution_meta (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), schema_version INTEGER NOT NULL)"
             )
             connection.execute(
                 "INSERT INTO execution_meta(singleton, schema_version) VALUES (1, 999)"
@@ -608,7 +608,7 @@ class ExecutionLedgerTests(unittest.TestCase):
         future_db = Path(self.temp.name) / "future-execution-journal.sqlite3"
         with closing(sqlite3.connect(future_db)) as connection, connection:
             connection.execute(
-                "CREATE TABLE execution_meta (singleton INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL)"
+                "CREATE TABLE execution_meta (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), schema_version INTEGER NOT NULL)"
             )
             connection.execute(
                 "INSERT INTO execution_meta(singleton, schema_version) VALUES (1, 999)"
