@@ -1374,7 +1374,8 @@ class ExecutionLedger:
                 "SELECT operation_id FROM execution_operations AS receipt "
                 "WHERE receipt.execution_id = ? AND NOT EXISTS ("
                 "SELECT 1 FROM execution_events AS event "
-                "WHERE event.operation_id = receipt.operation_id) LIMIT 1",
+                "WHERE event.operation_id = receipt.operation_id "
+                "AND event.execution_id = receipt.execution_id) LIMIT 1",
                 (execution_id,),
             ).fetchone()
             if orphaned_receipt is not None:
