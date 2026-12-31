@@ -319,6 +319,10 @@ class ProjectRegistryStore:
             # DDL and user_version move together. A process interruption cannot
             # leave a partially created registry schema marked as version 2.
             connection.execute("BEGIN IMMEDIATE")
+            # Repeat the trigger inventory while holding the SQLite write lock.
+            # Otherwise a concurrent schema writer can add a trigger after the
+            # initial pre-WAL check and before this transaction begins.
+            self._validate_registry_trigger_inventory(connection)
             version = connection.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 1, 2, self.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
