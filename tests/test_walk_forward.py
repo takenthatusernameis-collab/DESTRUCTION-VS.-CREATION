@@ -532,8 +532,8 @@ class WalkForwardTests(unittest.TestCase):
 
         cases = (
             ("initial_cash", HostileDecimal("100"), "positive exact Decimal"),
-            ("fee_rate", HostileDecimal("0.01"), "exact Decimal in [0, 1)"),
-            ("slippage_rate", HostileDecimal("0.02"), "exact Decimal in [0, 1)"),
+            ("fee_rate", HostileDecimal("0.01"), "exact Decimal"),
+            ("slippage_rate", HostileDecimal("0.02"), "exact Decimal"),
         )
         for field, hostile_value, message in cases:
             with self.subTest(field=field):
