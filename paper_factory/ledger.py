@@ -94,7 +94,7 @@ class AppendOnlyLedger:
                 continue
             indexed_columns = [
                 row["name"] for row in connection.execute(
-                    f"PRAGMA index_info({json.dumps(index['name'])})"
+                    "SELECT name FROM pragma_index_info(?)", (index["name"],)
                 )
             ]
             if len(indexed_columns) == 1 and indexed_columns[0] is not None:
