@@ -19,7 +19,7 @@ from .research import (
     validate_manifest, validate_observations,
 )
 from .decimal_safety import (
-    MAX_DECIMAL_COEFFICIENT_DIGITS, is_supported_decimal,
+    MAX_DECIMAL_COEFFICIENT_DIGITS, MAX_DECIMAL_EXPONENT, is_supported_decimal,
 )
 
 
