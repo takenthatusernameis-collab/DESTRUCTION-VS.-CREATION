@@ -24,7 +24,7 @@ _ONE = Decimal("1")
 
 
 def _decimal(value: object, field_name: str, *, must_be_positive: bool = False) -> Decimal:
-    if not isinstance(value, str):
+    if type(value) is not str:
         raise AccountIntegrityError(f"{field_name} must be a decimal string")
     try:
         parsed = Decimal(value)
@@ -39,7 +39,7 @@ def _decimal(value: object, field_name: str, *, must_be_positive: bool = False) 
 
 def _required_text(payload: dict, key: str) -> str:
     value = payload.get(key)
-    if not isinstance(value, str) or not value.strip():
+    if type(value) is not str or not value.strip():
         raise AccountIntegrityError(f"{key} must be a non-empty string")
     return value
 
@@ -108,9 +108,9 @@ class PaperAccountProjection:
     processed_sequences: list[int] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.account_id, str) or not self.account_id.strip():
+        if type(self.account_id) is not str or not self.account_id.strip():
             raise ValueError("account_id must be a non-empty string")
-        if not isinstance(self.account_currency, str) or not self.account_currency.strip():
+        if type(self.account_currency) is not str or not self.account_currency.strip():
             raise ValueError("account_currency must be a non-empty string")
         self.account_currency = self.account_currency.upper()
 
@@ -142,10 +142,18 @@ class PaperAccountProjection:
     @staticmethod
     def _verify_event_digest(event: LedgerEvent) -> None:
         """Reject caller-mutated or malformed event snapshots before projection."""
-        if not isinstance(event, LedgerEvent):
-            raise AccountIntegrityError("account projection requires LedgerEvent records")
-        if isinstance(event.sequence, bool) or not isinstance(event.sequence, int) or event.sequence < 1:
+        if type(event) is not LedgerEvent:
+            raise AccountIntegrityError("account projection requires exact LedgerEvent records")
+        if type(event.sequence) is not int or event.sequence < 1:
             raise AccountIntegrityError("ledger event sequence must be a positive integer")
+        for field_name in (
+            "event_id", "account_id", "event_type", "occurred_at",
+            "previous_hash", "event_hash",
+        ):
+            if type(getattr(event, field_name)) is not str:
+                raise AccountIntegrityError(
+                    f"ledger event {field_name} must be an exact string"
+                )
         try:
             payload_json = AppendOnlyLedger._canonical_payload(event.payload)
             expected_hash = AppendOnlyLedger._hash_event(
