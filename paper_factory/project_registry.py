@@ -14,6 +14,9 @@ import re
 from typing import Any, Mapping
 
 PROJECT_ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9]{3}$")
+RFC3339_UTC_TIMESTAMP_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,6})?Z"
+)
 STATUSES = {
     "PROPOSED", "READY", "ACTIVE", "BLOCKED",
     "VALIDATING", "COMPLETED", "ARCHIVED",
@@ -52,8 +55,10 @@ class InvalidTransitionError(ValueError):
 
 
 def _utc(value: Any, field: str) -> datetime:
-    if type(value) is not str or not value.endswith("Z"):
-        raise RegistryValidationError(f"{field} must be a UTC timestamp ending in Z")
+    if type(value) is not str or RFC3339_UTC_TIMESTAMP_RE.fullmatch(value) is None:
+        raise RegistryValidationError(
+            f"{field} must be a UTC RFC 3339 timestamp ending in Z"
+        )
     try:
         parsed = datetime.fromisoformat(value[:-1] + "+00:00")
     except ValueError as exc:
