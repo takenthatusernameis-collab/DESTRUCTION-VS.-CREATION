@@ -1901,6 +1901,47 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "EXECUTION_META",
                 )
 
+    def test_initialize_rechecks_trigger_inventory_after_acquiring_write_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("PRAGMA journal_mode = DELETE")
+
+            original = ExecutionLedger._preflight_protection_triggers
+            injected = False
+
+            def inject_between_preflight_and_lock(connection):
+                nonlocal injected
+                original(connection)
+                if not injected:
+                    injected = True
+                    with closing(sqlite3.connect(database)) as adversary, adversary:
+                        adversary.execute(
+                            "CREATE TRIGGER raced_unexpected_execution_trigger "
+                            "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
+                        )
+
+            with patch.object(
+                ExecutionLedger,
+                "_preflight_protection_triggers",
+                side_effect=inject_between_preflight_and_lock,
+            ):
+                with self.assertRaisesRegex(
+                    ExecutionClaimError,
+                    "unexpected execution-ledger trigger: raced_unexpected_execution_trigger",
+                ):
+                    ExecutionLedger(database)
+
+            self.assertTrue(injected)
+            with closing(sqlite3.connect(database)) as connection:
+                trigger = connection.execute(
+                    "SELECT tbl_name FROM sqlite_master "
+                    "WHERE type='trigger' AND name='raced_unexpected_execution_trigger'"
+                ).fetchone()
+                self.assertEqual(trigger[0], "execution_events")
+
+
     def test_initialize_rejects_malformed_ledger_tables_before_wal(self):
         for table_name in (
             "executions",
