@@ -191,7 +191,7 @@ class GammaDiscoveryStore:
 
     def _encode_checkpoint_head(self, checkpoint) -> str:
         from .polymarket import GammaCheckpoint
-        if not isinstance(checkpoint, GammaCheckpoint):
+        if type(checkpoint) is not GammaCheckpoint:
             raise GammaStoreError("checkpoint has the wrong type")
         try:
             checkpoint.validate()
@@ -538,7 +538,7 @@ class GammaDiscoveryStore:
     def save_checkpoint(self, checkpoint) -> None:
         """Persist a reduced request limit without advancing durable scan progress."""
         from .polymarket import GammaCheckpoint
-        if not isinstance(checkpoint, GammaCheckpoint):
+        if type(checkpoint) is not GammaCheckpoint:
             raise GammaStoreError("adaptive checkpoint has the wrong type")
         encoded = self._encode_checkpoint_head(checkpoint)
         scan_id = self.scan_id(
@@ -621,7 +621,7 @@ class GammaDiscoveryStore:
         from .polymarket import GammaCheckpoint
         receipt = page.receipt
         checkpoint = page.checkpoint
-        if not isinstance(checkpoint, GammaCheckpoint):
+        if type(checkpoint) is not GammaCheckpoint:
             raise GammaStoreError("page checkpoint has the wrong type")
         if checkpoint.compact_storage:
             raise GammaStoreError(
