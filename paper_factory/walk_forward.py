@@ -392,6 +392,23 @@ def run_walk_forward(
             "resolved observations lack point-in-time resolution availability; "
             "refusing survivorship-biased sample exclusion"
         )
+    # HistoricalObservation.resolved is a present-day status flag, not a
+    # point-in-time feature. The validated Resolution records above are the
+    # sole source of resolution chronology and availability. Strip the
+    # snapshot flag before any strategy callback or backtest can observe it;
+    # otherwise a pre-resolution row can disclose a future outcome even when
+    # its matching resolution is not public until after the fold decision.
+    if any(row.resolved for row in rows):
+        rows = tuple(HistoricalObservation(
+            market_id=row.market_id,
+            token_id=row.token_id,
+            observed_at=row.observed_at,
+            available_at=row.available_at,
+            price=row.price,
+            source=row.source,
+            source_hash=row.source_hash,
+            resolved=False,
+        ) for row in rows)
 
     def is_pre_resolution(token_id: str, observed_at) -> bool:
         resolution = resolution_by_token.get(token_id)
