@@ -637,6 +637,23 @@ class BacktestResult:
                 execution_quote=fill.execution_quote,
             ))
         object.__setattr__(self, "fills", tuple(fill_snapshots))
+        assumptions_snapshot = freeze_string_mapping(self.assumptions, "assumptions")
+        try:
+            fee_rate = Decimal(assumptions_snapshot["fee_rate"])
+            max_quote_age_seconds = Decimal(assumptions_snapshot["max_quote_age_seconds"])
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            raise BacktestError("result assumptions lack valid fee and quote-age parameters") from None
+        if (not fee_rate.is_finite() or not _ZERO <= fee_rate < _ONE
+                or not max_quote_age_seconds.is_finite() or max_quote_age_seconds < _ZERO):
+            raise BacktestError("result fee and quote-age assumptions are outside supported bounds")
+        for fill in fill_snapshots:
+            if fill.fee != fill.notional * fee_rate:
+                raise BacktestError("fill fee does not match the recorded fee-rate assumption")
+            quote = fill.execution_quote
+            if quote is not None:
+                quote_age_seconds = Decimal(str((fill.timestamp - quote.observed_at).total_seconds()))
+                if quote_age_seconds < _ZERO or quote_age_seconds > max_quote_age_seconds:
+                    raise BacktestError("fill executable quote exceeds configured max age")
         try:
             supplied_settlements = tuple(self.settlements)
         except TypeError as exc:
@@ -861,29 +878,14 @@ class BacktestResult:
             raise BacktestError(
                 "settlement resolution identity does not match result provenance ledger"
             )
-        assumptions_snapshot = freeze_string_mapping(self.assumptions, "assumptions")
-        try:
-            fee_rate = Decimal(assumptions_snapshot["fee_rate"])
-            max_quote_age_seconds = Decimal(assumptions_snapshot["max_quote_age_seconds"])
-        except (KeyError, TypeError, ValueError, InvalidOperation):
-            raise BacktestError("result assumptions lack valid fee and quote-age parameters") from None
-        if (not fee_rate.is_finite() or not _ZERO <= fee_rate < _ONE
-                or not max_quote_age_seconds.is_finite() or max_quote_age_seconds < _ZERO):
-            raise BacktestError("result fee and quote-age assumptions are outside supported bounds")
         quote_provenance = {
             (item.get("source"), item.get("source_hash"))
             for item in provenance_snapshots
         }
         for fill in fill_snapshots:
-            if fill.fee != fill.notional * fee_rate:
-                raise BacktestError("fill fee does not match the recorded fee-rate assumption")
             quote = fill.execution_quote
-            if quote is not None:
-                if (quote.source, quote.source_hash) not in quote_provenance:
-                    raise BacktestError("fill executable quote is missing from result provenance")
-                quote_age_seconds = Decimal(str((fill.timestamp - quote.observed_at).total_seconds()))
-                if quote_age_seconds < _ZERO or quote_age_seconds > max_quote_age_seconds:
-                    raise BacktestError("fill executable quote exceeds configured max age")
+            if quote is not None and (quote.source, quote.source_hash) not in quote_provenance:
+                raise BacktestError("fill executable quote is missing from result provenance")
         object.__setattr__(self, "provenance", provenance_snapshots)
         object.__setattr__(self, "assumptions", assumptions_snapshot)
         object.__setattr__(self, "settlements", tuple(settlement_snapshots))
