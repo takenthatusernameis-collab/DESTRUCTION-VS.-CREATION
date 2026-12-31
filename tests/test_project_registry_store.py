@@ -674,9 +674,13 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 operation_id="tampered-replay",
             )
 
-        current = self.store.load()
-        self.assertEqual(current.registry, self.candidate)
-        self.assertEqual(current.version, registry_version(self.candidate))
+        # The stronger ledger validator rejects the corrupted receipt on
+        # every read boundary, not only when the operation ID is replayed.
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "request hash does not match its expected version and result",
+        ):
+            self.store.load()
         self.assertEqual(
             json.loads(self.snapshot.read_text(encoding="utf-8")), self.candidate
         )
