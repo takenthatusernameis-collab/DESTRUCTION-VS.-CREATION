@@ -2445,5 +2445,64 @@ class ExecutionLedgerTests(unittest.TestCase):
             self.ledger.get(claimed.execution_id)
 
 
+
+    def test_get_rejects_nonchronological_recovery_predecessor_event(self):
+        claimed = self.claim(
+            operation_id="recovery-chronology-claim", lease_seconds=1
+        )
+        recovered = self.ledger.recover(
+            claimed.execution_id,
+            operation_id="recovery-chronology-operation",
+            owner_role="research",
+            now_utc="2026-12-27T02:00:02Z",
+            lease_seconds=10,
+            reason="recovery-predecessor-chronology-regression",
+        )
+
+        # Simulate an offline writer that bypasses append-only triggers and
+        # recomputes the original claim receipt. The predecessor remains
+        # internally self-consistent, but now occurs after the recovery pair.
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            event_row = connection.execute(
+                "SELECT payload_json FROM execution_events WHERE operation_id = ?",
+                ("recovery-chronology-claim",),
+            ).fetchone()
+            payload = json.loads(event_row[0])
+            payload["now_utc"] = "2026-12-27T02:00:03Z"
+            payload_json = json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+            receipt_row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id = ?",
+                ("recovery-chronology-claim",),
+            ).fetchone()
+            receipt = json.loads(receipt_row[0])
+            receipt["started_at_utc"] = "2026-12-27T02:00:03Z"
+            receipt["last_heartbeat_at_utc"] = "2026-12-27T02:00:03Z"
+            receipt["lease_expires_at_utc"] = "2026-12-27T02:00:04Z"
+            receipt_json = json.dumps(
+                receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+            request_hash = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+            connection.execute(
+                "UPDATE execution_events SET occurred_at_utc = ?, payload_json = ? "
+                "WHERE operation_id = ?",
+                ("2026-12-27T02:00:03Z", payload_json, "recovery-chronology-claim"),
+            )
+            connection.execute(
+                "UPDATE execution_operations SET request_hash = ?, result_json = ? "
+                "WHERE operation_id = ?",
+                (request_hash, receipt_json, "recovery-chronology-claim"),
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "execution event timestamps are not chronological"
+        ):
+            self.ledger.get(recovered.execution_id)
+
+
 if __name__ == "__main__":
     unittest.main()
