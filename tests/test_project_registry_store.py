@@ -342,6 +342,48 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(loaded.version, self.initial.version)
         self.assertEqual(json.loads(self.snapshot.read_text()), SEED)
 
+    def test_trigger_cannot_replace_seed_during_initialization(self):
+        fresh_database = self.database.parent / "seed-trigger" / "registry.sqlite3"
+        fresh_snapshot = self.snapshot.parent / "seed-trigger" / "PROJECT_REGISTRY.json"
+        store = ProjectRegistryStore(fresh_database, fresh_snapshot)
+        substituted = copy.deepcopy(SEED)
+        substituted["projects"][0]["next_action"] = "A trigger substituted this seed."
+        substituted_payload = canonical_registry_bytes(substituted)
+        substituted_version = registry_version(substituted)
+
+        with closing(sqlite3.connect(fresh_database)) as connection:
+            connection.execute(
+                f"""
+                CREATE TRIGGER substitute_registry_seed_after_insert
+                AFTER INSERT ON registry_state
+                BEGIN
+                    UPDATE registry_state
+                    SET payload = X'{substituted_payload.hex()}',
+                        version = '{substituted_version}'
+                    WHERE singleton = 1;
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "registry state changed during seed initialization"
+        ):
+            store.load(SEED)
+
+        with closing(sqlite3.connect(fresh_database)) as connection:
+            row = connection.execute(
+                "SELECT schema_version, payload, version FROM registry_state "
+                "WHERE singleton = 1"
+            ).fetchone()
+            self.assertIsNone(row)
+            connection.execute("DROP TRIGGER substitute_registry_seed_after_insert")
+            connection.commit()
+
+        recovered = store.load(SEED)
+        self.assertEqual(recovered.registry, SEED)
+        self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
+
     def test_seed_commit_survives_snapshot_refresh_failure(self):
         fresh_database = self.database.parent / "fresh" / "registry.sqlite3"
         fresh_snapshot = self.snapshot.parent / "fresh" / "PROJECT_REGISTRY.json"
