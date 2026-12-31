@@ -112,6 +112,36 @@ class GammaSnapshotTests(unittest.TestCase):
                 True,
             )
 
+    def test_non_disk_full_backup_error_does_not_mutate_source_or_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value INTEGER NOT NULL)")
+                db.execute("INSERT INTO sample VALUES (7)")
+            original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+
+            with mock.patch(
+                "paper_factory.gamma_snapshot._backup_database",
+                side_effect=sqlite3.OperationalError("simulated backup I/O failure"),
+            ):
+                with self.assertRaisesRegex(GammaSnapshotError, "snapshot/export failed"):
+                    create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertEqual(
+                hashlib.sha256(source.read_bytes()).hexdigest(),
+                original_hash,
+            )
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+            with closing(sqlite3.connect(source)) as db:
+                self.assertEqual(
+                    db.execute("SELECT value FROM sample").fetchone()[0],
+                    7,
+                )
+
     def test_missing_source_fails_without_publishing_outputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
