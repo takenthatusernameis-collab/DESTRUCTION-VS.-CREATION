@@ -2386,7 +2386,7 @@ class ExecutionLedgerTests(unittest.TestCase):
                 )
 
     def test_get_rejects_nonchronological_immediate_predecessor_event(self):
-        claimed = self.claim()
+        claimed = self.claim(lease_seconds=100)
         self.ledger.heartbeat(
             claimed.execution_id,
             operation_id="heartbeat-1",
