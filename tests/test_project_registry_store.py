@@ -587,8 +587,8 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             state = connection.execute(
                 "SELECT payload, version FROM registry_state WHERE singleton = 1"
             ).fetchone()
-            self.assertEqual(bytes(state["payload"]), canonical_registry_bytes(first.registry))
-            self.assertEqual(state["version"], first.version)
+            self.assertEqual(bytes(state[0]), canonical_registry_bytes(first.registry))
+            self.assertEqual(state[1], first.version)
             self.assertEqual(
                 connection.execute(
                     "SELECT COUNT(*) FROM registry_operations WHERE operation_id = ?",
