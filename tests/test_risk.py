@@ -196,6 +196,12 @@ class RiskGateTests(unittest.TestCase):
         self.assertFalse(positions_result.allowed)
         self.assertIn("nonnegative integer", positions_result.violations[0])
 
+    def test_require_allowed_preserves_valid_allow_and_block_decisions(self):
+        require_allowed(evaluate())
+        blocked = evaluate(daily_loss_fraction=Decimal("0.05"))
+        with self.assertRaisesRegex(PermissionError, "daily loss limit reached"):
+            require_allowed(blocked)
+
     def test_require_allowed_rejects_hostile_decision_subclasses_before_attribute_access(self):
         class HostileDecision(type(evaluate())):
             armed = False
