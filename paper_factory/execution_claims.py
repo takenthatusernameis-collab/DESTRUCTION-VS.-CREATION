@@ -240,8 +240,8 @@ class ExecutionLedger:
                     or singleton_column["pk"] != 1
                     or metadata_definition is None
                     or type(metadata_definition["sql"]) is not str
-                    or re.search(
-                        r"\bCHECK\s*\(\s*singleton\s*=\s*1\s*\)",
+                    or re.fullmatch(
+                        r"\s*CREATE\s+TABLE\s+execution_meta\s*\(\s*singleton\s+INTEGER\s+PRIMARY\s+KEY\s+CHECK\s*\(\s*singleton\s*=\s*1\s*\)\s*,\s*schema_version\s+INTEGER\s+NOT\s+NULL\s*\)\s*",
                         metadata_definition["sql"],
                         re.IGNORECASE,
                     ) is None
