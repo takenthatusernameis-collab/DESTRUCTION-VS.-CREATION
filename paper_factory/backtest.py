@@ -432,7 +432,7 @@ class BacktestResult:
                 execution_basis = fill.execution_basis
             except AttributeError as exc:
                 raise BacktestError("fill fields do not satisfy the immutable result schema") from exc
-            if (not isinstance(timestamp, datetime) or timestamp.tzinfo is None
+            if (type(timestamp) is not datetime or timestamp.tzinfo is None
                     or timestamp.utcoffset() is None):
                 raise BacktestError("fill timestamp must be timezone-aware")
             if any(type(value) is not str or not value.strip()
