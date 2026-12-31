@@ -302,6 +302,14 @@ class ProjectRegistryStore:
                 "unexpected triggers on registry-owned tables: " + details
             )
 
+    @staticmethod
+    def _enable_wal(connection: sqlite3.Connection) -> None:
+        mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+        if type(mode) is not str or mode.lower() != "wal":
+            raise RegistryStoreError(
+                "registry SQLite WAL mode could not be enabled"
+            )
+
     def _initialize(self) -> None:
         connection = self._connect()
         try:
