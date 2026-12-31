@@ -476,7 +476,7 @@ class ProjectRegistryStore:
                 if previous_result_version is not None and result_version != previous_result_version:
                     raise RegistryStoreError("registry genesis receipt does not preserve the prior registry head")
                 expected_request_hash = hashlib.sha256(
-                    b"registry-genesis\\0" + result_payload
+                    b"registry-genesis\0" + result_payload
                 ).hexdigest()
                 if request_hash != expected_request_hash:
                     raise RegistryStoreError("registry genesis receipt payload binding is invalid")
@@ -527,7 +527,7 @@ class ProjectRegistryStore:
         expected_version: str | None,
     ) -> None:
         """Persist a reserved, content-bound anchor for the current registry head."""
-        request_hash = hashlib.sha256(b"registry-genesis\\0" + payload).hexdigest()
+        request_hash = hashlib.sha256(b"registry-genesis\0" + payload).hexdigest()
         committed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         connection.execute(
             "INSERT INTO registry_operations "
