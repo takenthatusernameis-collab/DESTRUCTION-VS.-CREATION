@@ -52,7 +52,7 @@ class InvalidTransitionError(ValueError):
 
 
 def _utc(value: Any, field: str) -> datetime:
-    if not isinstance(value, str) or not value.endswith("Z"):
+    if type(value) is not str or not value.endswith("Z"): 
         raise RegistryValidationError(f"{field} must be a UTC timestamp ending in Z")
     try:
         parsed = datetime.fromisoformat(value[:-1] + "+00:00")
@@ -92,7 +92,7 @@ def _assert_acyclic(graph: Mapping[str, list[str]], label: str) -> None:
 
 def validate_registry(registry: Mapping[str, Any]) -> None:
     """Validate registry structure, references, timestamps and graph integrity."""
-    if not isinstance(registry, Mapping):
+    if type(registry) is not dict:
         raise RegistryValidationError("registry must be an object")
     if set(registry) != {"schema_version", "generated_at_utc", "projects"}:
         raise RegistryValidationError("registry has missing or unexpected root fields")
@@ -101,7 +101,7 @@ def validate_registry(registry: Mapping[str, Any]) -> None:
         raise RegistryValidationError("unsupported registry schema_version")
     generated = _utc(registry["generated_at_utc"], "generated_at_utc")
     projects = registry["projects"]
-    if not isinstance(projects, list) or not projects:
+    if type(projects) is not list or not projects:
         raise RegistryValidationError("projects must be a non-empty array")
 
     by_id: dict[str, Mapping[str, Any]] = {}
@@ -109,28 +109,28 @@ def validate_registry(registry: Mapping[str, Any]) -> None:
     parent_graph: dict[str, list[str]] = {}
     for index, project in enumerate(projects):
         prefix = f"projects[{index}]"
-        if not isinstance(project, Mapping) or set(project) != REQUIRED_PROJECT_FIELDS:
+        if type(project) is not dict or set(project) != REQUIRED_PROJECT_FIELDS:
             raise RegistryValidationError(f"{prefix} has missing or unexpected fields")
         project_id = project["project_id"]
-        if not isinstance(project_id, str) or not PROJECT_ID_RE.fullmatch(project_id):
+        if type(project_id) is not str or not PROJECT_ID_RE.fullmatch(project_id):
             raise RegistryValidationError(f"{prefix}.project_id is invalid")
         if project_id in by_id:
             raise RegistryValidationError(f"duplicate project_id: {project_id}")
         by_id[project_id] = project
 
         for field in ("title", "objective", "next_action", "last_execution_id", "owner_role"):
-            if not isinstance(project[field], str) or not project[field].strip():
+            if type(project[field]) is not str or not project[field].strip():
                 raise RegistryValidationError(f"{prefix}.{field} must be non-empty")
-        if project["status"] not in STATUSES:
+        if type(project["status"]) is not str or project["status"] not in STATUSES:
             raise RegistryValidationError(f"{prefix}.status is invalid")
-        if project["priority"] not in PRIORITIES:
+        if type(project["priority"]) is not str or project["priority"] not in PRIORITIES:
             raise RegistryValidationError(f"{prefix}.priority is invalid")
-        if not isinstance(project["project_type"], str) or project["project_type"] not in PROJECT_TYPES:
+        if type(project["project_type"]) is not str or project["project_type"] not in PROJECT_TYPES:
             raise RegistryValidationError(f"{prefix}.project_type is invalid")
         branch = project["branch"]
-        if branch is not None and (not isinstance(branch, str) or not branch.strip()):
+        if branch is not None and (type(branch) is not str or not branch.strip()):
             raise RegistryValidationError(f"{prefix}.branch must be a non-empty string or null")
-        if not isinstance(project["risk_level"], str) or project["risk_level"] not in RISK_LEVELS:
+        if type(project["risk_level"]) is not str or project["risk_level"] not in RISK_LEVELS:
             raise RegistryValidationError(f"{prefix}.risk_level is invalid")
         for field in ("created_at_utc", "updated_at_utc", "last_progress_at_utc"):
             _utc(project[field], f"{prefix}.{field}")
@@ -143,50 +143,50 @@ def validate_registry(registry: Mapping[str, Any]) -> None:
             raise RegistryValidationError(f"{prefix} timestamps are not monotonic")
 
         dependencies = project["dependencies"]
-        if not isinstance(dependencies, list):
+        if type(dependencies) is not list:
             raise RegistryValidationError(f"{prefix}.dependencies must be an array")
-        if not all(isinstance(item, str) for item in dependencies):
+        if not all(type(item) is str for item in dependencies):
             raise RegistryValidationError(f"{prefix}.dependencies contains a non-string ID")
         if len(dependencies) != len(set(dependencies)):
             raise RegistryValidationError(f"{prefix}.dependencies must be unique")
         dependency_graph[project_id] = dependencies
 
         parent = project["parent_project_id"]
-        if parent is not None and not isinstance(parent, str):
+        if parent is not None and type(parent) is not str:
             raise RegistryValidationError(f"{prefix}.parent_project_id must be an ID or null")
         parent_graph[project_id] = [] if parent is None else [parent]
 
         for field in ("acceptance_criteria", "evidence_paths"):
             values = project[field]
-            if not isinstance(values, list) or not values:
+            if type(values) is not list or not values:
                 raise RegistryValidationError(f"{prefix}.{field} must be a non-empty array")
-            if not all(isinstance(item, str) and item.strip() for item in values):
+            if not all(type(item) is str and item.strip() for item in values):
                 raise RegistryValidationError(f"{prefix}.{field} contains an empty/non-string value")
         if len(project["evidence_paths"]) != len(set(project["evidence_paths"])):
             raise RegistryValidationError(f"{prefix}.evidence_paths must be unique")
         resource_budget = project["resource_budget"]
-        if not isinstance(resource_budget, dict):
+        if type(resource_budget) is not dict:
             raise RegistryValidationError(f"{prefix}.resource_budget must be an object")
         for budget_key, budget_value in resource_budget.items():
-            if not isinstance(budget_key, str) or not budget_key.strip():
+            if type(budget_key) is not str or not budget_key.strip():
                 raise RegistryValidationError(
                     f"{prefix}.resource_budget contains an empty/non-string key"
                 )
-            if isinstance(budget_value, bool):
+            if type(budget_value) is bool:
                 raise RegistryValidationError(
                     f"{prefix}.resource_budget[{budget_key!r}] must not be boolean"
                 )
-            if isinstance(budget_value, int):
+            if type(budget_value) is int:
                 if budget_value < 0:
                     raise RegistryValidationError(
                         f"{prefix}.resource_budget[{budget_key!r}] cannot be negative"
                     )
-            elif isinstance(budget_value, float):
+            elif type(budget_value) is float:
                 if not math.isfinite(budget_value) or budget_value < 0:
                     raise RegistryValidationError(
                         f"{prefix}.resource_budget[{budget_key!r}] must be finite and non-negative"
                     )
-            elif isinstance(budget_value, str):
+            elif type(budget_value) is str:
                 if not budget_value.strip():
                     raise RegistryValidationError(
                         f"{prefix}.resource_budget[{budget_key!r}] cannot be blank"
@@ -198,13 +198,13 @@ def validate_registry(registry: Mapping[str, Any]) -> None:
 
         status = project["status"]
         if status == "BLOCKED":
-            if not all(isinstance(project[field], str) and project[field].strip()
-                       for field in ("blocker", "independent_work")):
+            if not all(type(project[field]) is str and project[field].strip()
+                       for field in ("blocker", "independent_work")): 
                 raise RegistryValidationError(f"{prefix} blocked state needs blocker and independent_work")
         elif project["blocker"] is not None or project["independent_work"] is not None:
             raise RegistryValidationError(f"{prefix} non-blocked state cannot retain blocker fields")
         if status == "ARCHIVED":
-            if not isinstance(project["archive_reason"], str) or not project["archive_reason"].strip():
+            if type(project["archive_reason"]) is not str or not project["archive_reason"].strip():
                 raise RegistryValidationError(f"{prefix} archived state needs archive_reason")
         elif project["archive_reason"] is not None:
             raise RegistryValidationError(f"{prefix} non-archived state cannot retain archive_reason")
@@ -232,6 +232,8 @@ def transition_project(
 ) -> dict[str, Any]:
     """Return a validated copy with one permitted project transition applied."""
     validate_registry(registry)
+    if type(project_id) is not str or type(new_status) is not str:
+        raise InvalidTransitionError("project_id and new_status must be built-in strings")
     if new_status not in STATUSES:
         raise InvalidTransitionError(f"unknown status: {new_status}")
     updated = deepcopy(dict(registry))
@@ -256,12 +258,12 @@ def transition_project(
     target["independent_work"] = independent_work if new_status == "BLOCKED" else None
     target["archive_reason"] = archive_reason if new_status == "ARCHIVED" else None
     if new_status == "BLOCKED" and not (
-        isinstance(blocker, str) and blocker.strip()
-        and isinstance(independent_work, str) and independent_work.strip()
+        type(blocker) is str and blocker.strip()
+        and type(independent_work) is str and independent_work.strip()
     ):
         raise InvalidTransitionError("BLOCKED transition requires blocker and independent_work")
     if new_status == "ARCHIVED" and not (
-        isinstance(archive_reason, str) and archive_reason.strip()
+        type(archive_reason) is str and archive_reason.strip()
     ):
         raise InvalidTransitionError("ARCHIVED transition requires archive_reason")
     validate_registry(updated)
@@ -280,7 +282,7 @@ def select_next_project(
     ACTIVE work is preferred over admitting new READY work.
     """
     validate_registry(registry)
-    if isinstance(max_active_projects, bool) or not isinstance(max_active_projects, int) or max_active_projects < 1:
+    if type(max_active_projects) is not int or max_active_projects < 1:
         raise ValueError("max_active_projects must be a positive integer")
     projects = registry["projects"]
     by_id = {project["project_id"]: project for project in projects}
