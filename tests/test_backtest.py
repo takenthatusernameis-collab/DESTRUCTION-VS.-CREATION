@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from unittest.mock import patch
+from types import MappingProxyType
 from collections.abc import Mapping
 
 from paper_factory.backtest import (
@@ -1685,6 +1686,36 @@ class DeterministicBacktestTests(unittest.TestCase):
             forged_fill, "timestamp", datetime(2026, 1, 2, tzinfo=HostileTimezone())
         )
         with self.assertRaisesRegex(BacktestError, "fill timestamp must be timezone-aware"):
+            result.to_json()
+        self.assertEqual(calls, [])
+
+
+    def test_backtest_result_serialization_rejects_hostile_mapping_backing_before_callback(self):
+        calls = []
+
+        class HostileDict(dict):
+            def keys(self):
+                calls.append("keys")
+                raise AssertionError("caller-controlled mapping callback must never execute")
+
+            def __iter__(self):
+                calls.append("iter")
+                raise AssertionError("caller-controlled mapping callback must never execute")
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        object.__setattr__(
+            result, "assumptions",
+            MappingProxyType(HostileDict({"fee_rate": "0"})),
+        )
+        with self.assertRaisesRegex(
+            BacktestError, "result assumptions must remain an immutable mapping snapshot"
+        ):
             result.to_json()
         self.assertEqual(calls, [])
 
