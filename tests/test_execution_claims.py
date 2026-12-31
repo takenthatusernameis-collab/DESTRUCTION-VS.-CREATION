@@ -738,7 +738,7 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_event_reader_binds_historical_payloads_to_immutable_receipts(self):
+    def test_current_and_event_readers_reject_historical_payload_receipt_mismatch(self):
         execution = self.claim(operation_id="history-receipt-claim")
         self.ledger.heartbeat(
             execution.execution_id, operation_id="history-receipt-heartbeat",
@@ -766,14 +766,16 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
-        # The current heartbeat projection remains valid, but the historical
-        # claim must not be allowed to detach from its immutable request receipt.
-        self.assertEqual(self.ledger.get(execution.execution_id).status, "ACTIVE")
-        with self.assertRaisesRegex(
-            ExecutionClaimError,
-            "request hash does not match its immutable operation receipt",
+        # Current projection reads must reject historical request tampering too.
+        for read in (
+            lambda: self.ledger.get(execution.execution_id),
+            lambda: self.ledger.events(execution.execution_id),
         ):
-            self.ledger.events(execution.execution_id)
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "request hash does not match its immutable operation receipt",
+            ):
+                read()
 
     def test_current_and_event_readers_reject_historical_receipt_state_substitution(self):
         execution = self.claim(operation_id="history-state-claim")
@@ -1065,6 +1067,46 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.get(replacement.execution_id)
 
+    def test_get_rejects_historical_heartbeat_request_hash_tampering(self):
+        execution = self.claim(
+            operation_id="get-historical-heartbeat-hash-claim", lease_seconds=10,
+        )
+        self.ledger.heartbeat(
+            execution.execution_id,
+            operation_id="get-historical-heartbeat-hash-first",
+            now_utc="2026-12-27T02:00:02Z",
+            lease_seconds=10,
+        )
+        self.ledger.heartbeat(
+            execution.execution_id,
+            operation_id="get-historical-heartbeat-hash-second",
+            now_utc="2026-12-27T02:00:04Z",
+            lease_seconds=10,
+        )
+
+        # Keep the historical event and result intact; corrupt only its
+        # immutable request hash. The latest transition still appears valid.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            connection.execute(
+                "UPDATE execution_operations SET request_hash=? WHERE operation_id=?",
+                ("0" * 64, "get-historical-heartbeat-hash-first"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        for read in (
+            lambda: self.ledger.get(execution.execution_id),
+            lambda: self.ledger.events(execution.execution_id),
+        ):
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "execution event request hash does not match its immutable operation receipt",
+            ):
+                read()
+
     def test_recovery_readers_reject_predecessor_request_hash_tampering(self):
         old = self.claim(
             operation_id="recovery-predecessor-hash-claim", lease_seconds=5,
@@ -1288,7 +1330,7 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(replacement.execution_id)
 
-    def test_event_reader_rejects_deleted_event_with_orphaned_receipt(self):
+    def test_current_and_event_readers_reject_deleted_event_with_orphaned_receipt(self):
         execution = self.claim(operation_id="orphan-check-claim")
         self.ledger.heartbeat(
             execution.execution_id, operation_id="orphan-check-heartbeat-1",
@@ -1312,12 +1354,15 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
-        self.assertEqual(self.ledger.get(execution.execution_id).status, "ACTIVE")
-        with self.assertRaisesRegex(
-            ExecutionClaimError,
-            "operation receipt has no matching event",
+        for read in (
+            lambda: self.ledger.get(execution.execution_id),
+            lambda: self.ledger.events(execution.execution_id),
         ):
-            self.ledger.events(execution.execution_id)
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "operation receipt has no matching event",
+            ):
+                read()
 
     def test_event_reader_does_not_match_orphan_receipt_to_other_execution(self):
         first = self.claim(operation_id="cross-execution-first-claim")
