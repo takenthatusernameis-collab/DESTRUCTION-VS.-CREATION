@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -455,6 +456,115 @@ class MarketDataTests(unittest.TestCase):
             Quote("BTC-USDT", Decimal("99"), Decimal("100"), value).validate(
                 now=NOW, max_age_seconds=30
             )
+
+
+
+    def test_market_data_decimal_inputs_enforce_shared_precision_and_exponent_budget(self):
+        oversized = (
+            Decimal("1e1001"),
+            Decimal("1e-1001"),
+            Decimal("9" * 129),
+            "0" * 128 + "1",
+        )
+        for value in oversized:
+            with self.subTest(value=str(value)[:24]):
+                with self.assertRaisesRegex(MarketDataError, "supported decimal"):
+                    Instrument(
+                        "X", "outcome-token", "YES", "USD", "active", value
+                    ).validate()
+                with self.assertRaisesRegex(MarketDataError, "supported decimal"):
+                    Quote("X", value, Decimal("1"), NOW).validate(
+                        now=NOW, max_age_seconds=30
+                    )
+                with self.assertRaisesRegex(MarketDataError, "supported decimal"):
+                    Candle(
+                        "X", "1m", NOW - timedelta(minutes=1), NOW,
+                        value, Decimal("2"), Decimal("1"), Decimal("1"), Decimal("0"),
+                    ).validate(now=NOW)
+                with self.assertRaisesRegex(MarketDataError, "supported decimal"):
+                    Candle(
+                        "X", "1m", NOW - timedelta(minutes=1), NOW,
+                        Decimal("1"), Decimal("2"), Decimal("1"), Decimal("1"), value,
+                    ).validate(now=NOW)
+
+    def test_market_data_decimal_budget_accepts_supported_boundaries(self):
+        quote_value = Quote(
+            "X", Decimal("1e-1000"), Decimal("1e1000"), NOW
+        )
+        quote_value.validate(now=NOW, max_age_seconds=30)
+        instrument = Instrument(
+            "X", "outcome-token", "YES", "USD", "active", Decimal("1e1000")
+        )
+        instrument.validate()
+        candle = Candle(
+            "X", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("1"), Decimal("2"), Decimal("1"), Decimal("1"), Decimal("0"),
+        )
+        candle.validate(now=NOW)
+
+    def test_market_data_adapter_sequences_are_bounded_during_consumption(self):
+        consumed = []
+
+        class EndlessSequence(Sequence):
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, index):
+                consumed.append(index)
+                return Instrument(
+                    f"X-{index}", "outcome-token", "YES", "USD", "active",
+                    Decimal("1"),
+                )
+
+        class SequenceAdapter:
+            def get_instruments(self):
+                return EndlessSequence()
+
+        with patch("paper_factory.market_data.MAX_MARKET_DATA_ITEMS", 3):
+            with self.assertRaisesRegex(MarketDataError, "exceeds supported item budget"):
+                MarketDataGateway(SequenceAdapter(), 30).instruments()
+        self.assertEqual(consumed, [0, 1, 2, 3])
+
+    def test_market_data_adapter_sequences_accept_exact_item_budget(self):
+        class FiniteSequence(Sequence):
+            def __len__(self):
+                return 3
+
+            def __getitem__(self, index):
+                if index >= 3:
+                    raise IndexError
+                return Instrument(
+                    f"X-{index}", "outcome-token", "YES", "USD", "active",
+                    Decimal("1"),
+                )
+
+        class SequenceAdapter:
+            def get_instruments(self):
+                return FiniteSequence()
+
+        with patch("paper_factory.market_data.MAX_MARKET_DATA_ITEMS", 3):
+            result = MarketDataGateway(SequenceAdapter(), 30).instruments()
+        self.assertEqual([item.instrument_id for item in result], ["X-0", "X-1", "X-2"])
+
+
+
+    def test_quote_requests_enforce_market_data_item_budget_before_copy(self):
+        with patch("paper_factory.market_data.MAX_MARKET_DATA_ITEMS", 3):
+            with self.assertRaisesRegex(MarketDataError, "requested instrument_ids exceed"):
+                MarketDataGateway(Adapter(), 30).quotes(
+                    ["X-0", "X-1", "X-2", "X-3"], now=NOW
+                )
+
+    def test_candle_query_rejects_oversized_window_before_adapter_call(self):
+        class MustNotBeCalledAdapter:
+            def get_candles(self, instrument_id, interval, start, end):
+                raise AssertionError("oversized query must be rejected before adapter call")
+
+        with patch("paper_factory.market_data.MAX_MARKET_DATA_ITEMS", 3):
+            with self.assertRaisesRegex(MarketDataError, "candle query exceeds"):
+                MarketDataGateway(MustNotBeCalledAdapter(), 30).candles(
+                    "X", "1m", NOW - timedelta(minutes=4), NOW, now=NOW
+                )
 
 
 if __name__ == "__main__":
