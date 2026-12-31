@@ -189,6 +189,28 @@ class HistoricalResearchContractTests(unittest.TestCase):
         self.assertLess(max(x.observed_at for x in split.training),
                         min(x.observed_at for x in split.out_of_sample))
 
+    def test_chronological_split_excludes_resolved_rows_from_both_partitions(self):
+        rows = [
+            obs(1), replace(obs(2), resolved=True), obs(3),
+            obs(5), replace(obs(6), resolved=True), obs(8),
+        ]
+        split = chronological_split(rows, manifest())
+        self.assertEqual([row.observed_at.day for row in split.training], [1, 3])
+        self.assertEqual([row.observed_at.day for row in split.out_of_sample], [5, 8])
+        self.assertTrue(all(not row.resolved for row in split.training + split.out_of_sample))
+
+    def test_research_split_rejects_resolved_rows_at_partition_boundary(self):
+        with self.assertRaisesRegex(ResearchValidationError, "training must not contain resolved"):
+            ResearchSplit(
+                training=[replace(obs(1), resolved=True)],
+                out_of_sample=[obs(5)],
+            )
+        with self.assertRaisesRegex(ResearchValidationError, "out_of_sample must not contain resolved"):
+            ResearchSplit(
+                training=[obs(1)],
+                out_of_sample=[replace(obs(5), resolved=True)],
+            )
+
     def test_late_arriving_training_observation_is_excluded(self):
         rows = [obs(1), obs(2, available_day=4), obs(3), obs(5), obs(6)]
         split = chronological_split(rows, manifest())
