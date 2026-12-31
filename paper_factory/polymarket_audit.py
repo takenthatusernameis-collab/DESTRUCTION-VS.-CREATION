@@ -23,9 +23,15 @@ _REQUIRED_COLUMNS = {
     "sequence", "event_id", "account_id", "event_type", "occurred_at",
     "payload_json", "previous_hash", "event_hash",
 }
-_REQUIRED_TRIGGERS = {
-    "ledger_events_reject_update",
-    "ledger_events_reject_delete",
+_REQUIRED_TRIGGER_SQL = {
+    "ledger_events_reject_update": (
+        "create trigger ledger_events_reject_update before update on ledger_events "
+        "begin select raise(abort, 'ledger_events is append-only'); end"
+    ),
+    "ledger_events_reject_delete": (
+        "create trigger ledger_events_reject_delete before delete on ledger_events "
+        "begin select raise(abort, 'ledger_events is append-only'); end"
+    ),
 }
 
 
@@ -473,13 +479,9 @@ def audit_polymarket_database(
                 "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='ledger_events'"
             )
         }
-        update_guard = trigger_sql.get("ledger_events_reject_update", "")
-        delete_guard = trigger_sql.get("ledger_events_reject_delete", "")
-        if (
-            "before update on ledger_events" not in update_guard
-            or "raise(abort, 'ledger_events is append-only')" not in update_guard
-            or "before delete on ledger_events" not in delete_guard
-            or "raise(abort, 'ledger_events is append-only')" not in delete_guard
+        if any(
+            trigger_sql.get(name) != expected_sql
+            for name, expected_sql in _REQUIRED_TRIGGER_SQL.items()
         ):
             raise PolymarketAuditError(
                 "append-only ledger update/delete guards are missing or weakened"

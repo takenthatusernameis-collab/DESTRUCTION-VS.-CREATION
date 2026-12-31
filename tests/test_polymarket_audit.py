@@ -194,6 +194,40 @@ class PolymarketAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(PolymarketAuditError, "missing or weakened"):
             self.audit(path, expected_database_sha256=file_hash(path))
 
+    def test_rejects_conditionally_disabled_update_guard(self):
+        path = self.root / "conditional-update-guard.sqlite"
+        snapshot_database(self.snapshot, path)
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute(
+                "CREATE TRIGGER ledger_events_reject_update "
+                "BEFORE UPDATE ON ledger_events WHEN 0 BEGIN "
+                "SELECT RAISE(ABORT, 'ledger_events is append-only'); END"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaisesRegex(PolymarketAuditError, "missing or weakened"):
+            self.audit(path, expected_database_sha256=file_hash(path))
+
+    def test_rejects_conditionally_disabled_delete_guard(self):
+        path = self.root / "conditional-delete-guard.sqlite"
+        snapshot_database(self.snapshot, path)
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute("DROP TRIGGER ledger_events_reject_delete")
+            connection.execute(
+                "CREATE TRIGGER ledger_events_reject_delete "
+                "BEFORE DELETE ON ledger_events WHEN 0 BEGIN "
+                "SELECT RAISE(ABORT, 'ledger_events is append-only'); END"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaisesRegex(PolymarketAuditError, "missing or weakened"):
+            self.audit(path, expected_database_sha256=file_hash(path))
+
     def test_rejects_wal_or_shm_sidecars(self):
         sidecar = Path(str(self.snapshot) + "-wal")
         sidecar.write_bytes(b"")
