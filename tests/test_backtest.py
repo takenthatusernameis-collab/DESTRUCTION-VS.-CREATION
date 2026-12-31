@@ -759,7 +759,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             sum((fill.realized_pnl for fill in settled_result.fills), D("0"))
             + settled_result.settlement_realized_pnl,
         )
-        with self.assertRaisesRegex(BacktestError, "ending_cash does not reconcile"):
+        with self.assertRaisesRegex(BacktestError, "settlement_cash does not match settlement evidence"):
             replace(
                 settled_result,
                 settlement_cash=settled_result.settlement_cash + D("1"),
@@ -769,6 +769,129 @@ class DeterministicBacktestTests(unittest.TestCase):
                 settled_result,
                 realized_pnl=settled_result.realized_pnl + D("1"),
                 unrealized_pnl=settled_result.unrealized_pnl - D("1"),
+            )
+
+
+    def test_backtest_result_replays_multi_lot_fifo_and_resolution_lock(self):
+        strategy = FixedTarget(
+            lambda context: (
+                {"yes": D("2")} if context.decision_at == dt(1)
+                else {"yes": D("5")} if context.decision_at == dt(2)
+                else {"yes": D("4")} if context.decision_at == dt(3)
+                else {}
+            )
+        )
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[
+                observation(1, "0.4"),
+                observation(2, "0.6"),
+                observation(3, "0.7"),
+            ],
+            strategy=strategy,
+            config=config(),
+            resolutions=[resolution(4, available_day=5)],
+        )
+
+        self.assertEqual([fill.side for fill in result.fills], ["buy", "buy", "sell"])
+        self.assertEqual([fill.quantity for fill in result.fills], [D("2"), D("3"), D("1")])
+        settlement = result.settlements[0]
+        self.assertEqual(settlement.quantity, D("4"))
+        # FIFO sells consume one unit from the first lot; the remaining basis
+        # is one unit at the first fill price plus all three units at the
+        # second fill price.
+        self.assertEqual(
+            settlement.cost_basis,
+            result.fills[0].price + D("3") * result.fills[1].price,
+        )
+
+        # The immutable-result boundary must independently reject a persisted
+        # fill moved onto the actual resolution timestamp, even though the
+        # payout is not disclosed until the following day.
+        post_resolution_fill = replace(result.fills[-1], timestamp=dt(4))
+        forged_fills = result.fills[:-1] + (post_resolution_fill,)
+        with self.assertRaisesRegex(BacktestError, "fill occurs at or after the token resolution time"):
+            replace(result, fills=forged_fills)
+
+
+    def test_backtest_result_reconciles_immutable_settlement_evidence(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2, "0.5")],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            resolutions=[resolution(3)],
+        )
+        self.assertEqual(len(result.settlements), 1)
+        evidence = result.settlements[0]
+        self.assertEqual(evidence.quantity, D("10"))
+        self.assertEqual(evidence.cost_basis, result.fills[0].notional)
+        self.assertEqual(evidence.settlement_cash, result.settlement_cash)
+        self.assertEqual(evidence.realized_pnl, result.settlement_realized_pnl)
+
+        with self.assertRaisesRegex(BacktestError, "settlement_cash does not match settlement evidence"):
+            replace(result, settlements=())
+
+        with self.assertRaisesRegex(BacktestError, "settlement cost_basis does not match FIFO inventory"):
+            replace(
+                result,
+                settlements=(replace(evidence, cost_basis=evidence.cost_basis + D("0.1")),),
+            )
+
+        forged_cash = result.ending_cash + D("1")
+        forged_equity = result.ending_equity + D("1")
+        forged_curve = result.equity_curve[:-1] + (
+            (result.equity_curve[-1][0], forged_equity),
+        )
+        # Coordinated changes to every aggregate summary still cannot override
+        # the independently reconstructed resolution and FIFO-cost evidence.
+        with self.assertRaisesRegex(BacktestError, "settlement_cash does not match settlement evidence"):
+            replace(
+                result,
+                settlement_cash=result.settlement_cash + D("1"),
+                settlement_realized_pnl=result.settlement_realized_pnl + D("1"),
+                ending_cash=forged_cash,
+                ending_equity=forged_equity,
+                net_return=forged_equity / result.initial_cash - D("1"),
+                realized_pnl=result.realized_pnl + D("1"),
+                equity_curve=forged_curve,
+            )
+
+
+    def test_backtest_result_rejects_settlement_provenance_not_in_result_ledger(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2, "0.5")],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            resolutions=[resolution(3)],
+        )
+        evidence = result.settlements[0]
+        with self.assertRaisesRegex(
+            BacktestError, "settlement provenance does not match result provenance ledger"
+        ):
+            replace(
+                result,
+                settlements=(replace(evidence, source_hash="tampered-resolution-hash"),),
+            )
+
+
+    def test_backtest_result_rejects_tampered_settlement_resolution_identity(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2, "0.5")],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            resolutions=[resolution(3)],
+        )
+        evidence = result.settlements[0]
+        with self.assertRaisesRegex(
+            BacktestError,
+            "settlement resolution identity does not match result provenance ledger",
+        ):
+            replace(
+                result,
+                settlements=(replace(evidence, resolution_id="forged-resolution-id"),),
             )
 
 
@@ -798,7 +921,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
         self.assertEqual(settled_result.settled_inventory, {"yes": D("10")})
         with self.assertRaisesRegex(
-            BacktestError, "inventory do not reconcile to fill quantities"
+            BacktestError, "result settled inventory does not reconcile to settlement evidence"
         ):
             replace(
                 settled_result,
