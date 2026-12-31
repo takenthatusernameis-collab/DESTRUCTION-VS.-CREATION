@@ -188,13 +188,23 @@ def audit_polymarket_database(
         }
         if columns != _REQUIRED_COLUMNS:
             raise PolymarketAuditError("ledger_events schema does not match the audited contract")
-        triggers = {
-            row["name"] for row in connection.execute(
-                "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name='ledger_events'"
+        trigger_sql = {
+            row["name"]: " ".join((row["sql"] or "").casefold().split())
+            for row in connection.execute(
+                "SELECT name,sql FROM sqlite_master WHERE type='trigger' AND tbl_name='ledger_events'"
             )
         }
-        if not _REQUIRED_TRIGGERS.issubset(triggers):
-            raise PolymarketAuditError("append-only ledger update/delete guards are missing")
+        update_guard = trigger_sql.get("ledger_events_reject_update", "")
+        delete_guard = trigger_sql.get("ledger_events_reject_delete", "")
+        if (
+            "before update on ledger_events" not in update_guard
+            or "raise(abort, 'ledger_events is append-only')" not in update_guard
+            or "before delete on ledger_events" not in delete_guard
+            or "raise(abort, 'ledger_events is append-only')" not in delete_guard
+        ):
+            raise PolymarketAuditError(
+                "append-only ledger update/delete guards are missing or weakened"
+            )
 
         rows = connection.execute(
             "SELECT sequence,event_id,account_id,event_type,occurred_at,payload_json,"
