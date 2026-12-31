@@ -773,6 +773,29 @@ class ExecutionLedger:
             connection.close()
         return result_record
 
+    def _validate_recovery_origin(
+        self, connection: sqlite3.Connection, record: ExecutionRecord
+    ) -> None:
+        """Validate a recovered execution's original event/receipt pair."""
+        if record.recovered_from_execution_id is None:
+            return
+        recovery = connection.execute(
+            "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+            "FROM execution_events WHERE execution_id = ? AND event_type = 'RECOVERED' "
+            "ORDER BY sequence LIMIT 1",
+            (record.execution_id,),
+        ).fetchone()
+        if recovery is None:
+            raise ExecutionClaimError(
+                "recovered execution has no immutable recovery event"
+            )
+        recovery_payload = self._validated_event_payload(
+            recovery, record.execution_id
+        )
+        self._validate_event_receipt_binding(
+            connection, recovery, record.execution_id, recovery_payload
+        )
+
     def _validated_current_record(
         self, connection: sqlite3.Connection, row: sqlite3.Row
     ) -> ExecutionRecord:
@@ -888,6 +911,9 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution event request hash does not match its immutable operation receipt"
                 )
+            # This execution may itself be a recovered replacement. Validate
+            # that origin even when the latest event is EXPIRED_FOR_RECOVERY.
+            self._validate_recovery_origin(connection, record)
             return record
 
         receipt = connection.execute(
@@ -964,28 +990,7 @@ class ExecutionLedger:
             or record.evidence_refs != tuple(payload["evidence_refs"])
         ):
             raise ExecutionClaimError("execution terminal event does not match its projection")
-        # Preserve the latest event's specific projection diagnostics before
-        # validating the earlier recovery event. A later HEARTBEAT must not hide
-        # tampering in the original RECOVERED event, but its own lease mismatch
-        # should retain the established error classification.
-        if record.recovered_from_execution_id is not None:
-            recovery = connection.execute(
-                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
-                "FROM execution_events WHERE execution_id = ? AND event_type = 'RECOVERED' "
-                "ORDER BY sequence LIMIT 1",
-                (record.execution_id,),
-            ).fetchone()
-            if recovery is None:
-                raise ExecutionClaimError(
-                    "recovered execution has no immutable recovery event"
-                )
-            recovery_payload = self._validated_event_payload(
-                recovery, record.execution_id
-            )
-            if event_type != "RECOVERED":
-                self._validate_event_receipt_binding(
-                    connection, recovery, record.execution_id, recovery_payload
-                )
+        self._validate_recovery_origin(connection, record)
         return record
 
     def get(self, execution_id: str) -> ExecutionRecord:
