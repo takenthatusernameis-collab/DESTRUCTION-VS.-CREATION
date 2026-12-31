@@ -930,6 +930,103 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.get(old.execution_id)
 
+    def test_recovery_rejects_active_receipt_with_terminal_evidence(self):
+        old = self.claim(
+            operation_id="recovery-active-evidence-claim", lease_seconds=5,
+        )
+        replacement = self.ledger.recover(
+            old.execution_id, operation_id="recovery-active-evidence-operation",
+            owner_role="recovery", now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30, reason="Lease expired; resume safely.",
+        )
+
+        # Simulate coordinated corruption of the immutable receipt and mutable
+        # projection. Both agree, but ACTIVE executions must never carry
+        # terminal evidence references.
+        forged_refs_json = '["tests/forged-terminal-evidence.json"]'
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id=?",
+                ("recovery-active-evidence-operation",),
+            ).fetchone()
+            receipt = json.loads(row[0])
+            receipt["evidence_refs_json"] = forged_refs_json
+            connection.execute(
+                "UPDATE execution_operations SET result_json=? WHERE operation_id=?",
+                (
+                    json.dumps(
+                        receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                    ),
+                    "recovery-active-evidence-operation",
+                ),
+            )
+            connection.execute(
+                "UPDATE executions SET evidence_refs_json=? WHERE execution_id=?",
+                (forged_refs_json, replacement.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        readers = (
+            lambda: self.ledger.get(old.execution_id),
+            lambda: self.ledger.get(replacement.execution_id),
+            lambda: self.ledger.events(old.execution_id),
+            lambda: self.ledger.events(replacement.execution_id),
+        )
+        for read in readers:
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "active execution record cannot contain terminal evidence references",
+            ):
+                read()
+
+    def test_recovery_readers_reject_predecessor_request_hash_tampering(self):
+        old = self.claim(
+            operation_id="recovery-predecessor-hash-claim", lease_seconds=5,
+        )
+        self.ledger.heartbeat(
+            old.execution_id,
+            operation_id="recovery-predecessor-hash-heartbeat",
+            now_utc="2026-12-27T02:00:02Z",
+            lease_seconds=5,
+        )
+        replacement = self.ledger.recover(
+            old.execution_id,
+            operation_id="recovery-predecessor-hash-operation",
+            owner_role="recovery",
+            now_utc="2026-12-27T02:00:07Z",
+            lease_seconds=30,
+            reason="Lease expired; resume safely.",
+        )
+
+        # A coordinated database-level mutation can bypass immutable triggers.
+        # The predecessor receipt's record remains valid, but its request hash
+        # no longer authenticates the HEARTBEAT event that produced it.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            connection.execute(
+                "UPDATE execution_operations SET request_hash=? WHERE operation_id=?",
+                ("0" * 64, "recovery-predecessor-hash-heartbeat"),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        for reader in (
+            lambda: self.ledger.get(old.execution_id),
+            lambda: self.ledger.events(old.execution_id),
+            lambda: self.ledger.events(replacement.execution_id),
+        ):
+            with self.assertRaisesRegex(
+                ExecutionClaimError,
+                "execution event request hash does not match its immutable operation receipt",
+            ):
+                reader()
+
     def test_event_reader_rejects_recovered_project_identity_substitution(self):
         old = self.claim(
             operation_id="recovery-project-identity-claim", lease_seconds=5,
