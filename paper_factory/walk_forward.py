@@ -265,7 +265,9 @@ class FoldEvaluation:
     oos_late_arrivals: int
     result_json: str
 
-    def __post_init__(self) -> None:
+    def _validated_copy(self) -> "FoldEvaluation":
+        if type(self) is not FoldEvaluation:
+            raise WalkForwardError("result folds must contain only FoldEvaluation values")
         if type(self.fold_id) is not str or not self.fold_id.strip():
             raise WalkForwardError("result fold_id must be non-empty")
         for name in ("training_observations", "oos_observations", "oos_late_arrivals"):
@@ -285,10 +287,6 @@ class FoldEvaluation:
             raise WalkForwardError("training availability precedes observations")
         if self.oos_max_observed_at < self.oos_min_observed_at:
             raise WalkForwardError("OOS summary timestamps are reversed")
-
-    def _validated_copy(self) -> "FoldEvaluation":
-        if type(self) is not FoldEvaluation:
-            raise WalkForwardError("result folds must contain only FoldEvaluation values")
         return FoldEvaluation(
             fold_id=self.fold_id,
             training_observations=self.training_observations,
@@ -333,10 +331,21 @@ class WalkForwardResult:
         folds = _bounded_input_snapshot(self.folds, "result folds")
         if any(type(fold) is not FoldEvaluation for fold in folds):
             raise WalkForwardError("result folds must contain only FoldEvaluation values")
-        # Detach nested frozen records and revalidate their fields. A frozen
-        # FoldEvaluation can still be altered with object.__setattr__.
-        frozen_folds = tuple(fold._validated_copy() for fold in folds)
-        object.__setattr__(self, "folds", frozen_folds)
+        # Detach nested records without interpreting their fields here.
+        # The store's validation boundary owns semantic rejection, while
+        # serialization revalidates before invoking datetime/string methods.
+        frozen_folds = []
+        for fold in folds:
+            snapshot = object.__new__(FoldEvaluation)
+            for name in (
+                "fold_id", "training_observations", "oos_observations",
+                "training_max_observed_at", "training_max_available_at",
+                "oos_min_observed_at", "oos_max_observed_at",
+                "oos_late_arrivals", "result_json",
+            ):
+                object.__setattr__(snapshot, name, object.__getattribute__(fold, name))
+            frozen_folds.append(snapshot)
+        object.__setattr__(self, "folds", tuple(frozen_folds))
 
     def as_dict(self) -> dict:
         return {
