@@ -435,6 +435,52 @@ class LedgerTests(unittest.TestCase):
                 payload={"price": "21.00"},
             )
 
+    def test_integrity_rejects_non_integer_sequence_storage_class(self):
+        event = self.ledger.append(
+            event_id="evt-real-sequence",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "20.00"},
+        )
+
+        # SQLite INTEGER affinity retains non-integral REAL values. Because
+        # the verifier previously called int() before checking, 1.5 was
+        # truncated to 1 and the unchanged digest still appeared valid.
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute(
+                "UPDATE ledger_events SET sequence = 1.5 WHERE event_id = ?",
+                (event.event_id,),
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_update
+                BEFORE UPDATE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+
+        expected_error = "invalid sequence storage type at row 1"
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.verify_integrity()
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.events()
+        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+            self.ledger.append(
+                event_id="evt-after-real-sequence",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"price": "21.00"},
+            )
+
+        with closing(sqlite3.connect(self.db)) as connection:
+            stored_sequence = connection.execute(
+                "SELECT sequence, typeof(sequence) FROM ledger_events"
+            ).fetchone()
+            self.assertEqual(stored_sequence, (1.5, "real"))
+
     def test_append_rejects_trigger_side_effects_on_other_tables(self):
         with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute("CREATE TABLE unrelated_state (value INTEGER NOT NULL)")
