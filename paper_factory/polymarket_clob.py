@@ -225,6 +225,10 @@ class PolymarketClobClient:
         max_response_bytes: int = 2_000_000,
         opener: Callable | None = None,
     ):
+        if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 120:
+            raise ValueError("timeout_seconds must be a built-in integer between 1 and 120")
+        if type(max_response_bytes) is not int or not 1_024 <= max_response_bytes <= 50_000_000:
+            raise ValueError("max_response_bytes must be a built-in integer between 1024 and 50000000")
         self._http = PublicJsonClient(
             base_url=CLOB_BASE_URL,
             routes={"book": ORDER_BOOK_ROUTE},
@@ -242,7 +246,7 @@ class PolymarketClobClient:
         max_age_seconds: int = 15,
     ) -> PolymarketOrderBook:
         asset_id = _text(asset_id, "asset_id")
-        retrieved_at = now or datetime.now(timezone.utc)
+        retrieved_at = now if now is not None else datetime.now(timezone.utc)
         payload = self._http.get_json("book", {"token_id": asset_id})
         return parse_order_book(
             payload,
