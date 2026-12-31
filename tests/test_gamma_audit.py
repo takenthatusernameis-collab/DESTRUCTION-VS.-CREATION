@@ -7,7 +7,13 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from paper_factory.gamma_audit import _audit_partition, audit_gamma_database
+from paper_factory.gamma_audit import (
+    MAX_REJECTION_REASON_BUCKETS,
+    MAX_REJECTION_REASON_BYTES,
+    MAX_REJECTION_SAMPLES,
+    _audit_partition,
+    audit_gamma_database,
+)
 from _gamma_streaming_test_helpers import NoFetchAllConnection
 from paper_factory.gamma_scan import run_gamma_catalogue
 from paper_factory.gamma_snapshot import create_verified_snapshot
@@ -75,7 +81,10 @@ class FixtureGammaClient:
         return self.responses[key]
 
 
-def make_snapshot(root: Path, mutation=None, *, responses_override=None, allow_rejections=False):
+def make_snapshot(
+    root: Path, mutation=None, *, responses_override=None,
+    allow_rejections=False, page_size=100,
+):
     database = root / "source.sqlite"
     responses = {}
     for collection in ("events", "markets"):
@@ -95,7 +104,7 @@ def make_snapshot(root: Path, mutation=None, *, responses_override=None, allow_r
 
     clock = lambda: datetime(2026, 12, 28, tzinfo=timezone.utc)
     def adapter_factory():
-        return GammaDiscoveryAdapter(FixtureGammaClient(responses), page_size=100, clock=clock)
+        return GammaDiscoveryAdapter(FixtureGammaClient(responses), page_size=page_size, clock=clock)
 
     store = GammaDiscoveryStore(database)
     report = run_gamma_catalogue(adapter_factory, store)
@@ -184,6 +193,84 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(len(sample["raw_sha256"]), 64)
             self.assertNotIn("raw_json", sample)
             self.assertEqual(partition["rejection_samples_omitted"], 0)
+
+    def test_rejection_diagnostics_bound_high_cardinality_and_long_untrusted_reasons(self):
+        unique_reasons = MAX_REJECTION_REASON_BUCKETS + 10
+        records = []
+        for index in range(unique_reasons):
+            event_id = f"event-{index:03d}-" + ("x" * 512)
+            records.append({
+                "id": event_id,
+                "slug": f"event-{index:03d}",
+                "title": "first observation",
+            })
+            records.append({
+                "id": event_id,
+                "slug": f"event-{index:03d}",
+                "title": "conflicting second observation",
+            })
+        responses_override = {
+            ("events", "v1", False): {
+                "events": records,
+                "next_cursor": None,
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(
+                Path(tmp),
+                responses_override=responses_override,
+                allow_rejections=True,
+                page_size=len(records) + 1,
+            )
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            partition = next(
+                item for item in result["partitions"]
+                if item["collection"] == "events"
+                and item["protocol_version"] == "v1"
+                and item["closed"] is False
+            )
+
+        self.assertFalse(result["accepted"])
+        self.assertEqual(partition["rejected_records"], unique_reasons)
+        self.assertLessEqual(
+            len(partition["rejection_reason_counts"]),
+            MAX_REJECTION_REASON_BUCKETS,
+        )
+        self.assertTrue(all(
+            len(item["reason"].encode("utf-8")) <= MAX_REJECTION_REASON_BYTES
+            for item in partition["rejection_reason_counts"]
+        ))
+        self.assertTrue(all(
+            item["truncated"]
+            for item in partition["rejection_reason_counts"]
+        ))
+        self.assertEqual(
+            partition["rejection_reason_buckets_omitted"],
+            unique_reasons - MAX_REJECTION_REASON_BUCKETS,
+        )
+        self.assertEqual(
+            partition["rejection_reason_records_omitted"],
+            unique_reasons - MAX_REJECTION_REASON_BUCKETS,
+        )
+        self.assertEqual(
+            partition["rejection_reason_records_total"], unique_reasons
+        )
+        self.assertLessEqual(
+            len(partition["rejection_samples"]), MAX_REJECTION_SAMPLES
+        )
+        self.assertTrue(all(
+            len(sample["reason"].encode("utf-8")) <= MAX_REJECTION_REASON_BYTES
+            for sample in partition["rejection_samples"]
+        ))
+        self.assertTrue(all(
+            sample["reason_truncated"]
+            for sample in partition["rejection_samples"]
+        ))
+        self.assertEqual(
+            partition["rejection_samples_omitted"],
+            unique_reasons - MAX_REJECTION_SAMPLES,
+        )
+        self.assertTrue(all("raw_json" not in sample for sample in partition["rejection_samples"]))
 
     def test_non_boolean_closed_partition_value_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

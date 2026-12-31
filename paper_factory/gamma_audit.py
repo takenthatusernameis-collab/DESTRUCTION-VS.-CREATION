@@ -35,6 +35,12 @@ EXPECTED_PARTITIONS = {
     for closed in (False, True)
 }
 
+# Diagnostics are untrusted-input surfaces. Bound both the number of emitted
+# buckets and the byte length of each reason string in the report.
+MAX_REJECTION_REASON_BUCKETS = 50
+MAX_REJECTION_REASON_BYTES = 192
+MAX_REJECTION_SAMPLES = 5
+
 
 class GammaAuditError(RuntimeError):
     """Raised when a database cannot be independently audited."""
@@ -140,36 +146,85 @@ def _audit_partition(
     if page_count == 0:
         errors.append("partition has no persisted source pages")
 
+    reason_totals = db.execute(
+        """SELECT COUNT(*) AS records, COUNT(DISTINCT reason) AS buckets
+           FROM gamma_rejected_records
+           WHERE scan_id=? AND typeof(reason)='text'""",
+        (scan_id,),
+    ).fetchone()
     reason_rows = db.execute(
-        """SELECT reason, COUNT(*) AS count
+        """SELECT substr(CAST(reason AS BLOB), 1, ?) AS reason_prefix,
+                  length(CAST(reason AS BLOB)) > ? AS reason_truncated,
+                  COUNT(*) AS count
            FROM gamma_rejected_records
            WHERE scan_id=? AND typeof(reason)='text'
-           GROUP BY reason ORDER BY count DESC, reason""",
-        (scan_id,),
+           GROUP BY reason ORDER BY count DESC, reason
+           LIMIT ?""",
+        (
+            MAX_REJECTION_REASON_BYTES - 3,
+            MAX_REJECTION_REASON_BYTES - 3,
+            scan_id,
+            MAX_REJECTION_REASON_BUCKETS,
+        ),
     )
-    result["rejection_reason_counts"] = [
-        {"reason": row["reason"], "count": int(row["count"])}
-        for row in reason_rows
-    ]
-    valid_reason_rows = sum(item["count"] for item in result["rejection_reason_counts"])
+    reason_counts = []
+    selected_reason_records = 0
+    selected_reason_buckets = 0
+    for row in reason_rows:
+        truncated = bool(row["reason_truncated"])
+        prefix = row["reason_prefix"]
+        reason = bytes(prefix).decode("utf-8", errors="ignore")
+        if truncated:
+            reason += "..."
+        count = int(row["count"])
+        reason_counts.append({
+            "reason": reason,
+            "count": count,
+            "truncated": truncated,
+        })
+        selected_reason_records += count
+        selected_reason_buckets += 1
+    result["rejection_reason_counts"] = reason_counts
+    result["rejection_reason_buckets_omitted"] = max(
+        0, int(reason_totals["buckets"]) - selected_reason_buckets
+    )
+    result["rejection_reason_records_omitted"] = max(
+        0, int(reason_totals["records"]) - selected_reason_records
+    )
+    result["rejection_reason_records_total"] = int(reason_totals["records"])
+
     sample_rows = db.execute(
-        """SELECT page_number, item_index, raw_json, reason
+        """SELECT page_number, item_index, raw_json,
+                  substr(CAST(reason AS BLOB), 1, ?) AS reason_prefix,
+                  length(CAST(reason AS BLOB)) > ? AS reason_truncated
            FROM gamma_rejected_records
            WHERE scan_id=? AND typeof(reason)='text'
-           ORDER BY page_number, item_index LIMIT 5""",
-        (scan_id,),
+           ORDER BY page_number, item_index LIMIT ?""",
+        (
+            MAX_REJECTION_REASON_BYTES - 3,
+            MAX_REJECTION_REASON_BYTES - 3,
+            scan_id,
+            MAX_REJECTION_SAMPLES,
+        ),
     )
-    result["rejection_samples"] = [
-        {
+    rejection_samples = []
+    for row in sample_rows:
+        truncated = bool(row["reason_truncated"])
+        prefix = row["reason_prefix"]
+        reason = bytes(prefix).decode("utf-8", errors="ignore")
+        if truncated:
+            reason += "..."
+        raw_json = row["raw_json"]
+        rejection_samples.append({
             "page_number": row["page_number"] if type(row["page_number"]) is int else None,
             "item_index": row["item_index"] if type(row["item_index"]) is int else None,
-            "reason": row["reason"],
-            "raw_sha256": _sha256_text(row["raw_json"]) if type(row["raw_json"]) is str else None,
-        }
-        for row in sample_rows
-    ]
+            "reason": reason,
+            "reason_truncated": truncated,
+            "raw_sha256": _sha256_text(raw_json) if type(raw_json) is str else None,
+        })
+    result["rejection_samples"] = rejection_samples
     result["rejection_samples_omitted"] = max(
-        0, valid_reason_rows - len(result["rejection_samples"])
+        0, int(reason_totals["records"]) - len(rejection_samples)
     )
 
     # Keep one ordered rejection row pending; only one page's rejected items
