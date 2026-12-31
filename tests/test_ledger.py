@@ -435,51 +435,74 @@ class LedgerTests(unittest.TestCase):
                 payload={"price": "21.00"},
             )
 
-    def test_integrity_rejects_non_integer_sequence_storage_class(self):
+    def test_integrity_rejects_non_text_storage_classes(self):
         event = self.ledger.append(
-            event_id="evt-real-sequence",
+            event_id="evt-blob-text-field",
             account_id="paper-1",
             event_type="observation",
             payload={"price": "20.00"},
         )
 
-        # SQLite INTEGER affinity retains non-integral REAL values. Because
-        # the verifier previously called int() before checking, 1.5 was
-        # truncated to 1 and the unchanged digest still appeared valid.
-        with closing(sqlite3.connect(self.db)) as connection, connection:
-            connection.execute("DROP TRIGGER ledger_events_reject_update")
-            connection.execute(
-                "UPDATE ledger_events SET sequence = 1.5 WHERE event_id = ?",
-                (event.event_id,),
-            )
-            connection.execute(
-                """
-                CREATE TRIGGER ledger_events_reject_update
-                BEFORE UPDATE ON ledger_events
-                BEGIN
-                    SELECT RAISE(ABORT, 'ledger_events is append-only');
-                END
-                """
-            )
+        # SQLite TEXT affinity still permits BLOB storage. Every persisted
+        # text-contract field must be rejected before hashing, decoding, reads,
+        # or subsequent appends can coerce or consume it.
+        for field_name in (
+            "event_id", "account_id", "event_type", "occurred_at",
+            "payload_json", "previous_hash", "event_hash",
+        ):
+            with self.subTest(field=field_name):
+                with closing(sqlite3.connect(self.db)) as connection, connection:
+                    original_value = connection.execute(
+                        f"SELECT {field_name} FROM ledger_events WHERE sequence = ?",
+                        (event.sequence,),
+                    ).fetchone()[0]
+                    connection.execute("DROP TRIGGER ledger_events_reject_update")
+                    connection.execute(
+                        f"UPDATE ledger_events SET {field_name} = CAST({field_name} AS BLOB) "
+                        "WHERE sequence = ?",
+                        (event.sequence,),
+                    )
+                    connection.execute(
+                        """
+                        CREATE TRIGGER ledger_events_reject_update
+                        BEFORE UPDATE ON ledger_events
+                        BEGIN
+                            SELECT RAISE(ABORT, 'ledger_events is append-only');
+                        END
+                        """
+                    )
 
-        expected_error = "invalid sequence storage type at row 1"
-        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
-            self.ledger.verify_integrity()
-        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
-            self.ledger.events()
-        with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
-            self.ledger.append(
-                event_id="evt-after-real-sequence",
-                account_id="paper-1",
-                event_type="observation",
-                payload={"price": "21.00"},
-            )
+                expected_error = f"invalid {field_name} storage type at row 1"
+                with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+                    self.ledger.verify_integrity()
+                with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+                    self.ledger.events()
+                with self.assertRaisesRegex(LedgerIntegrityError, expected_error):
+                    self.ledger.append(
+                        event_id="evt-after-blob-text-field",
+                        account_id="paper-1",
+                        event_type="observation",
+                        payload={"price": "21.00"},
+                    )
 
-        with closing(sqlite3.connect(self.db)) as connection:
-            stored_sequence = connection.execute(
-                "SELECT sequence, typeof(sequence) FROM ledger_events"
-            ).fetchone()
-            self.assertEqual(stored_sequence, (1.5, "real"))
+                # Restore the fixture between subtests without weakening the
+                # production append-only guard.
+                with closing(sqlite3.connect(self.db)) as connection, connection:
+                    connection.execute("DROP TRIGGER ledger_events_reject_update")
+                    connection.execute(
+                        f"UPDATE ledger_events SET {field_name} = ? WHERE sequence = ?",
+                        (original_value, event.sequence),
+                    )
+                    connection.execute(
+                        """
+                        CREATE TRIGGER ledger_events_reject_update
+                        BEFORE UPDATE ON ledger_events
+                        BEGIN
+                            SELECT RAISE(ABORT, 'ledger_events is append-only');
+                        END
+                        """
+                    )
+                self.assertTrue(self.ledger.verify_integrity())
 
     def test_append_rejects_trigger_side_effects_on_other_tables(self):
         with closing(sqlite3.connect(self.db)) as connection, connection:
