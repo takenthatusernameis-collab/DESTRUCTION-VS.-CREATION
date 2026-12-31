@@ -409,6 +409,40 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(recovered.registry, SEED)
         self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
 
+    def test_missing_registry_state_with_operation_receipts_cannot_be_reseeded(self):
+        self.store.apply(
+            self.candidate,
+            expected_version=self.initial.version,
+            operation_id="receipt-survives-state-loss",
+        )
+        snapshot_before = self.snapshot.read_bytes()
+
+        # Simulate partial/manual database loss: the durable idempotency ledger
+        # survives, but its authoritative registry row is gone.
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "DELETE FROM registry_state WHERE singleton = 1"
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "registry state is missing while operation receipts remain",
+        ):
+            self.store.load(SEED)
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertIsNone(connection.execute(
+                "SELECT 1 FROM registry_state WHERE singleton = 1"
+            ).fetchone())
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations"
+                ).fetchone()[0],
+                1,
+            )
+        self.assertEqual(self.snapshot.read_bytes(), snapshot_before)
+
     def test_seed_commit_survives_snapshot_refresh_failure(self):
         fresh_database = self.database.parent / "fresh" / "registry.sqlite3"
         fresh_snapshot = self.snapshot.parent / "fresh" / "PROJECT_REGISTRY.json"
