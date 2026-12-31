@@ -858,6 +858,70 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(replacement.execution_id)
 
+    def test_event_reader_rejects_recovered_project_identity_substitution(self):
+        old = self.claim(
+            operation_id="recovery-project-identity-claim", lease_seconds=5,
+        )
+        replacement = self.ledger.recover(
+            old.execution_id, operation_id="recovery-project-identity-operation",
+            owner_role="recovery", now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30, reason="Lease expired; resume safely.",
+        )
+        project_b = next(
+            project["project_id"]
+            for project in REGISTRY["projects"]
+            if project["project_id"] != PROJECT_ID
+        )
+
+        # Simulate a coordinated bypass of immutable-receipt protection and
+        # projection consistency: both now agree on the wrong project, while
+        # the predecessor's original receipt remains intact.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_operations_no_update")
+            row = connection.execute(
+                "SELECT result_json FROM execution_operations WHERE operation_id=?",
+                ("recovery-project-identity-operation",),
+            ).fetchone()
+            receipt = json.loads(row[0])
+            receipt["project_id"] = project_b
+            connection.execute(
+                "UPDATE execution_operations SET result_json=? WHERE operation_id=?",
+                (
+                    json.dumps(
+                        receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                    ),
+                    "recovery-project-identity-operation",
+                ),
+            )
+            connection.execute(
+                "UPDATE executions SET project_id=? WHERE execution_id=?",
+                (project_b, replacement.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        # The replacement projection and its own receipt are internally
+        # consistent; only predecessor-bound recovery validation detects the
+        # cross-attempt identity substitution.
+        self.assertEqual(self.ledger.get(replacement.execution_id).project_id, project_b)
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "recovery receipt project identity does not match predecessor",
+        ):
+            self.ledger.get(old.execution_id)
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "recovery receipt project identity does not match predecessor",
+        ):
+            self.ledger.events(old.execution_id)
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "recovery receipt project identity does not match predecessor",
+        ):
+            self.ledger.events(replacement.execution_id)
+
     def test_event_reader_rejects_corrupted_persisted_payloads(self):
         execution = self.claim()
         connection = sqlite3.connect(self.database)
