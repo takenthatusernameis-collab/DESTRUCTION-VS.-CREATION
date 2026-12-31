@@ -122,7 +122,7 @@ class ExecutionQuote:
     def __post_init__(self) -> None:
         for name in ("market_id", "token_id", "source", "source_hash"):
             value = getattr(self, name)
-            if not isinstance(value, str) or not value.strip():
+            if type(value) is not str or not value.strip():
                 raise BacktestError(f"{name} must be a non-empty string")
         _aware(self.observed_at, "quote observed_at")
         _aware(self.available_at, "quote available_at")
@@ -151,7 +151,7 @@ class Resolution:
     def __post_init__(self) -> None:
         for name in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
             value = getattr(self, name)
-            if not isinstance(value, str) or not value.strip():
+            if type(value) is not str or not value.strip():
                 raise BacktestError(f"{name} must be a non-empty string")
         _aware(self.resolved_at, "resolved_at")
         _aware(self.available_at, "resolution available_at")
@@ -238,7 +238,7 @@ class BacktestConfig:
             raise BacktestError("fee_rate and slippage_rate must be below one")
         if type(self.max_quote_age) is not timedelta or self.max_quote_age < timedelta(0):
             raise BacktestError("max_quote_age must be a nonnegative timedelta")
-        if (not isinstance(self.insufficient_liquidity_policy, str)
+        if (type(self.insufficient_liquidity_policy) is not str
                 or self.insufficient_liquidity_policy not in {"reject", "partial"}):
             raise BacktestError("insufficient_liquidity_policy must be reject or partial")
         if type(self.require_executable) is not bool:
