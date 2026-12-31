@@ -11,6 +11,8 @@ import tomllib
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+
+from .decimal_safety import is_supported_decimal
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -35,13 +37,17 @@ def _decimal(value: Any, name: str, blockers: list[str], *, positive: bool = Fal
     if type(value) is not str or not value.strip():
         blockers.append(f"{name} must be explicitly configured as a built-in decimal string")
         return Decimal("0")
+    if len(value) > 128:
+        blockers.append(f"{name} exceeds the supported decimal representation length")
+        return Decimal("0")
     try:
         number = Decimal(value)
     except InvalidOperation:
         blockers.append(f"{name} must be a valid decimal string")
         return Decimal("0")
-    if not number.is_finite():
-        blockers.append(f"{name} must be finite")
+    if not is_supported_decimal(number):
+        blockers.append(f"{name} exceeds the supported decimal precision/exponent budget")
+        return Decimal("0")
     elif positive and number <= 0:
         blockers.append(f"{name} must be greater than zero")
     elif nonnegative and number < 0:
@@ -118,7 +124,7 @@ class ExecutionConfig:
             ("execution.spread_bps", self.spread_bps),
             ("execution.slippage_bps", self.slippage_bps),
         ):
-            if type(value) is not Decimal or not value.is_finite() or value < 0:
+            if not is_supported_decimal(value) or value < 0:
                 blockers.append(f"{name} must be a finite nonnegative Decimal")
         if ((type(self.maker_fee_rate) is Decimal and self.maker_fee_rate > 1)
                 or (type(self.taker_fee_rate) is Decimal and self.taker_fee_rate > 1)):
@@ -142,7 +148,7 @@ class RiskPolicy:
             ("risk.max_gross_notional", self.max_gross_notional),
             ("risk.max_position_notional", self.max_position_notional),
         ):
-            if type(value) is not Decimal or not value.is_finite() or value <= 0:
+            if not is_supported_decimal(value) or value <= 0:
                 blockers.append(f"{name} must be a finite Decimal greater than zero")
         if (type(self.max_position_notional) is Decimal
                 and type(self.max_gross_notional) is Decimal
@@ -191,8 +197,7 @@ class PaperAccountConfig:
         if (type(self.account_id) is not str
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.account_id)):
             blockers.append("account.account_id must be an explicit stable identifier")
-        if (type(self.initial_capital) is not Decimal
-                or not self.initial_capital.is_finite() or self.initial_capital <= 0):
+        if not is_supported_decimal(self.initial_capital) or self.initial_capital <= 0:
             blockers.append("account.initial_capital must be a finite Decimal greater than zero")
         if (type(self.account_currency) is not str
                 or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{1,19}", self.account_currency)):
