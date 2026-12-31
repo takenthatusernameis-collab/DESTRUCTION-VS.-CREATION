@@ -1,0 +1,535 @@
+"""Append-only, hash-chained event ledger for paper-account state."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+_GENESIS = "0" * 64
+
+
+class LedgerIntegrityError(RuntimeError):
+    """Raised when event history is inconsistent or an event id is reused."""
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerEvent:
+    sequence: int
+    event_id: str
+    account_id: str
+    event_type: str
+    occurred_at: str
+    payload: dict[str, Any]
+    previous_hash: str
+    event_hash: str
+
+
+class AppendOnlyLedger:
+    """SQLite event store with idempotent appends and hash-chain checks.
+
+    The ledger intentionally does not implement portfolio accounting yet.
+    Typed financial event schemas and deterministic projections must be added
+    and tested before this foundation can represent an operational account.
+    """
+
+    def __init__(self, database_path: str | Path):
+        self.database_path = Path(database_path)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database_path, timeout=30, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 30000")
+        connection.execute("PRAGMA foreign_keys = ON")
+        # REPLACE normally suppresses delete-trigger execution unless recursive
+        # triggers are enabled on this connection. Keep that escape hatch closed.
+        connection.execute("PRAGMA recursive_triggers = ON")
+        return connection
+
+    @staticmethod
+    def _preflight_existing_schema(connection: sqlite3.Connection) -> None:
+        """Reject an incompatible ledger object before changing database journal mode."""
+        existing = connection.execute(
+            "SELECT type, sql FROM sqlite_master WHERE name = 'ledger_events' COLLATE NOCASE"
+        ).fetchone()
+        if existing is None:
+            return
+        if existing["type"] != "table":
+            raise LedgerIntegrityError("ledger_events object is not a table")
+
+        columns = {
+            row["name"]: row for row in connection.execute("PRAGMA table_xinfo(ledger_events)")
+        }
+        expected = {
+            "sequence": ("INTEGER", 0, 1),
+            "event_id": ("TEXT", 1, 0),
+            "account_id": ("TEXT", 1, 0),
+            "event_type": ("TEXT", 1, 0),
+            "occurred_at": ("TEXT", 1, 0),
+            "payload_json": ("TEXT", 1, 0),
+            "previous_hash": ("TEXT", 1, 0),
+            "event_hash": ("TEXT", 1, 0),
+        }
+        if set(columns) != set(expected) or any(
+            (
+                columns[name]["type"].upper(),
+                columns[name]["notnull"],
+                columns[name]["pk"],
+            ) != shape
+            for name, shape in expected.items()
+        ):
+            raise LedgerIntegrityError("ledger_events schema is incomplete or invalid")
+
+        unique_index_columns: list[tuple[str | None, ...] | None] = []
+        for index in connection.execute("PRAGMA index_list(ledger_events)"):
+            if not index["unique"]:
+                continue
+            if index["partial"]:
+                unique_index_columns.append(None)
+                continue
+            indexed_columns = tuple(
+                row["name"] for row in connection.execute(
+                    "SELECT name FROM pragma_index_info(?)", (index["name"],)
+                )
+            )
+            unique_index_columns.append(indexed_columns)
+
+        required_unique_indexes = {("event_id",), ("event_hash",)}
+        observed_unique_indexes = set(unique_index_columns)
+        if not required_unique_indexes.issubset(observed_unique_indexes):
+            raise LedgerIntegrityError("ledger_events uniqueness constraints are incomplete")
+        if (
+            len(unique_index_columns) != len(required_unique_indexes)
+            or observed_unique_indexes != required_unique_indexes
+        ):
+            raise LedgerIntegrityError("ledger_events has unexpected unique indexes")
+
+        # Column/index metadata does not expose every SQLite table semantic.
+        # In particular, COLLATE NOCASE on account_id changes filtered-read
+        # isolation without changing table_xinfo or the uniqueness inventory.
+        # Require the canonical DDL after preserving the more specific legacy
+        # diagnostics above.
+        expected_sql = " ".join(
+            """
+            CREATE TABLE ledger_events (
+                sequence INTEGER PRIMARY KEY,
+                event_id TEXT NOT NULL UNIQUE,
+                account_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                occurred_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                previous_hash TEXT NOT NULL,
+                event_hash TEXT NOT NULL UNIQUE
+            )
+            """.split()
+        ).casefold()
+        actual_sql = " ".join((existing["sql"] or "").split()).casefold()
+        if actual_sql != expected_sql:
+            raise LedgerIntegrityError("ledger_events table definition is not canonical")
+
+    @staticmethod
+    def _verify_protection_triggers(
+        connection: sqlite3.Connection, *, allow_missing: bool = False
+    ) -> None:
+        """Reject same-name triggers whose SQL no longer enforces append-only writes."""
+        expected = {
+            "ledger_events_reject_update": (
+                "CREATE TRIGGER ledger_events_reject_update BEFORE UPDATE ON ledger_events "
+                "BEGIN SELECT RAISE(ABORT, 'ledger_events is append-only'); END"
+            ),
+            "ledger_events_reject_delete": (
+                "CREATE TRIGGER ledger_events_reject_delete BEFORE DELETE ON ledger_events "
+                "BEGIN SELECT RAISE(ABORT, 'ledger_events is append-only'); END"
+            ),
+        }
+        actual = {
+            row["name"]: " ".join(row["sql"].split()).casefold()
+            for row in connection.execute(
+                "SELECT name, sql FROM sqlite_master "
+                "WHERE type = 'trigger' AND tbl_name = 'ledger_events' COLLATE NOCASE"
+            )
+        }
+        missing = sorted(set(expected) - set(actual))
+        if missing and not allow_missing:
+            raise LedgerIntegrityError(
+                "append-only protection triggers are missing: " + ", ".join(missing)
+            )
+        unexpected = sorted(set(actual) - set(expected))
+        if unexpected:
+            raise LedgerIntegrityError(
+                "unexpected trigger attached to ledger_events: " + ", ".join(unexpected)
+            )
+        for name, definition in expected.items():
+            if name not in actual:
+                continue
+            if actual[name] != " ".join(definition.split()).casefold():
+                raise LedgerIntegrityError(
+                    f"append-only protection trigger definition is invalid: {name}"
+                )
+
+    def _initialize(self) -> None:
+        with closing(self._connect()) as connection:
+            self._preflight_existing_schema(connection)
+            # Reject tampered existing guards before changing the database journal mode.
+            self._verify_protection_triggers(connection, allow_missing=True)
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA synchronous = FULL")
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS ledger_events (
+                    sequence INTEGER PRIMARY KEY,
+                    event_id TEXT NOT NULL UNIQUE,
+                    account_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    previous_hash TEXT NOT NULL,
+                    event_hash TEXT NOT NULL UNIQUE
+                )
+                """
+            )
+            # Install guards on every open so existing databases are upgraded
+            # without rewriting their event history.
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS ledger_events_reject_update
+                BEFORE UPDATE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS ledger_events_reject_delete
+                BEFORE DELETE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+            self._verify_protection_triggers(connection)
+
+    @staticmethod
+    def _timestamp(value: datetime | None) -> str:
+        if value is not None and type(value) is not datetime:
+            raise ValueError("occurred_at must be an exact datetime")
+        timestamp = value if value is not None else datetime.now(timezone.utc)
+        # An exact datetime can still carry caller-defined tzinfo. Reject it
+        # before invoking utcoffset()/astimezone() callbacks at the ledger boundary.
+        if type(timestamp.tzinfo) not in (timezone, ZoneInfo) or timestamp.utcoffset() is None:
+            raise ValueError("occurred_at must use a trusted timezone-aware datetime")
+        return timestamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+    @staticmethod
+    def _validate_persisted_timestamp(value: str) -> None:
+        """Require the exact UTC timestamp representation emitted by _timestamp()."""
+        try:
+            parsed = datetime.fromisoformat(value)
+            if AppendOnlyLedger._timestamp(parsed) != value:
+                raise ValueError("timestamp is not in canonical UTC form")
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("occurred_at must be a canonical UTC timestamp") from exc
+
+    @staticmethod
+    def _canonical_payload(payload: dict[str, Any]) -> str:
+        if type(payload) is not dict:
+            raise TypeError("payload must be an exact built-in dictionary")
+
+        def validate_json(value: Any, path: str = "payload") -> None:
+            value_type = type(value)
+            if value_type is float:
+                raise ValueError(
+                    f"{path} contains a binary float; store exact financial values as decimal strings"
+                )
+            if value_type is dict:
+                for key, child in dict.items(value):
+                    if type(key) is not str:
+                        raise ValueError(f"{path} contains a non-string JSON object key")
+                    validate_json(child, f"{path}.{key}")
+            elif value_type is list or value_type is tuple:
+                for index, child in enumerate(value):
+                    validate_json(child, f"{path}[{index}]")
+            elif value_type not in (str, int, bool, type(None)):
+                raise ValueError(
+                    f"{path} contains an unsupported value; use exact built-in JSON types"
+                )
+
+        validate_json(payload)
+        try:
+            return json.dumps(
+                payload,
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"payload must contain finite JSON values: {exc}") from exc
+
+    @staticmethod
+    def _hash_event(
+        sequence: int,
+        event_id: str,
+        account_id: str,
+        event_type: str,
+        occurred_at: str,
+        payload_json: str,
+        previous_hash: str,
+    ) -> str:
+        canonical = json.dumps(
+            {
+                "sequence": sequence,
+                "event_id": event_id,
+                "account_id": account_id,
+                "event_type": event_type,
+                "occurred_at": occurred_at,
+                "payload_json": payload_json,
+                "previous_hash": previous_hash,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _to_event(row: sqlite3.Row) -> LedgerEvent:
+        return LedgerEvent(
+            sequence=int(row["sequence"]),
+            event_id=row["event_id"],
+            account_id=row["account_id"],
+            event_type=row["event_type"],
+            occurred_at=row["occurred_at"],
+            payload=json.loads(row["payload_json"]),
+            previous_hash=row["previous_hash"],
+            event_hash=row["event_hash"],
+        )
+
+    def append(
+        self,
+        *,
+        event_id: str,
+        account_id: str,
+        event_type: str,
+        payload: dict[str, Any],
+        occurred_at: datetime | None = None,
+    ) -> LedgerEvent:
+        """Append an event; same-id/same-content retries return the original."""
+        for field_name, value in (
+            ("event_id", event_id),
+            ("account_id", account_id),
+            ("event_type", event_type),
+        ):
+            if type(value) is not str or not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+        payload_json = self._canonical_payload(payload)
+        # An explicitly supplied event time is part of the idempotency identity.
+        # An omitted time on retry means "replay the original event", not "now".
+        requested_timestamp = self._timestamp(occurred_at) if occurred_at is not None else None
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT * FROM ledger_events WHERE event_id = ?", (event_id,)
+            ).fetchone()
+            if existing is not None:
+                same_content = (
+                    existing["account_id"] == account_id
+                    and existing["event_type"] == event_type
+                    and existing["payload_json"] == payload_json
+                    and (
+                        requested_timestamp is None
+                        or existing["occurred_at"] == requested_timestamp
+                    )
+                )
+                self._verify_integrity_connection(connection)
+                connection.execute("COMMIT")
+                if not same_content:
+                    raise LedgerIntegrityError(
+                        "event_id was already used with different account, type, payload or timestamp"
+                    )
+                return self._to_event(existing)
+
+            # A new append must not extend a history that was modified offline
+            # or by a privileged writer after the SQL append-only guards ran.
+            self._verify_integrity_connection(connection)
+            last = connection.execute(
+                "SELECT sequence, event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            sequence = int(last["sequence"]) + 1 if last is not None else 1
+            previous_hash = last["event_hash"] if last is not None else _GENESIS
+            timestamp = requested_timestamp or self._timestamp(None)
+            event_hash = self._hash_event(
+                sequence, event_id, account_id, event_type, timestamp, payload_json, previous_hash
+            )
+            connection.execute(
+                """
+                INSERT INTO ledger_events(
+                    sequence, event_id, account_id, event_type, occurred_at,
+                    payload_json, previous_hash, event_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (sequence, event_id, account_id, event_type, timestamp,
+                 payload_json, previous_hash, event_hash),
+            )
+            # SQLite AFTER INSERT triggers execute before this transaction commits.
+            # Bind the durable row to the exact candidate, not merely a
+            # self-consistent digest: a trigger could replace both payload and
+            # hash and otherwise make the tampered event appear valid.
+            persisted = connection.execute(
+                """
+                SELECT sequence, event_id, account_id, event_type, occurred_at,
+                       payload_json, previous_hash, event_hash
+                FROM ledger_events WHERE event_id = ?
+                """,
+                (event_id,),
+            ).fetchone()
+            expected_row = (
+                sequence, event_id, account_id, event_type, timestamp,
+                payload_json, previous_hash, event_hash,
+            )
+            if persisted is None:
+                raise LedgerIntegrityError("ledger event disappeared during append")
+            persisted_row = tuple(persisted[name] for name in (
+                "sequence", "event_id", "account_id", "event_type", "occurred_at",
+                "payload_json", "previous_hash", "event_hash",
+            ))
+            if persisted_row != expected_row:
+                raise LedgerIntegrityError("ledger event changed during append")
+            calculated_hash = self._hash_event(
+                persisted["sequence"], persisted["event_id"], persisted["account_id"],
+                persisted["event_type"], persisted["occurred_at"], persisted["payload_json"],
+                persisted["previous_hash"],
+            )
+            if calculated_hash != persisted["event_hash"]:
+                raise LedgerIntegrityError("ledger event hash mismatch after append")
+            # Other AFTER INSERT triggers can create additional rows as side effects.
+            # The pre-insert chain was contiguous, so the post-trigger row count
+            # must equal the candidate sequence before the transaction can commit.
+            persisted_count = connection.execute(
+                "SELECT COUNT(*) FROM ledger_events"
+            ).fetchone()[0]
+            if persisted_count != sequence:
+                raise LedgerIntegrityError("ledger append produced unexpected additional rows")
+            # Also authenticate the complete post-trigger chain before commit.
+            self._verify_integrity_connection(connection)
+            connection.execute("COMMIT")
+
+        return LedgerEvent(
+            sequence, event_id, account_id, event_type, timestamp,
+            json.loads(payload_json), previous_hash, event_hash
+        )
+
+    def events(self, account_id: str | None = None) -> list[LedgerEvent]:
+        with closing(self._connect()) as connection:
+            # Authenticate the complete ledger and its append-only guards on the
+            # same read snapshot as the returned rows. A filtered read must not
+            # hide corruption elsewhere in the global hash chain.
+            connection.execute("BEGIN")
+            self._verify_integrity_connection(connection)
+            if account_id is None:
+                rows = connection.execute(
+                    "SELECT * FROM ledger_events ORDER BY sequence"
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT * FROM ledger_events WHERE account_id = ? ORDER BY sequence",
+                    (account_id,),
+                ).fetchall()
+            return [self._to_event(row) for row in rows]
+
+    @classmethod
+    def _verify_integrity_connection(cls, connection: sqlite3.Connection) -> bool:
+        """Verify schema, append-only guards and the complete hash chain on one snapshot."""
+        # Revalidate structural constraints on every integrity boundary: a privileged
+        # offline schema replacement can preserve rows and trigger names while
+        # silently removing the uniqueness guarantees checked only at open time.
+        cls._preflight_existing_schema(connection)
+        cls._verify_protection_triggers(connection)
+
+        expected_sequence = 1
+        expected_previous_hash = _GENESIS
+        rows = connection.execute(
+            "SELECT * FROM ledger_events ORDER BY sequence"
+        ).fetchall()
+        for row in rows:
+            # The INTEGER PRIMARY KEY is a rowid alias and SQLite enforces
+            # integer storage for it. Keep the integrity boundary explicit
+            # rather than coercing an unexpected driver value into the hash.
+            if type(row["sequence"]) is not int:
+                raise LedgerIntegrityError(
+                    f"invalid sequence storage type at row {expected_sequence}"
+                )
+            for field_name in (
+                "event_id", "account_id", "event_type", "occurred_at",
+                "payload_json", "previous_hash", "event_hash",
+            ):
+                if type(row[field_name]) is not str:
+                    raise LedgerIntegrityError(
+                        f"invalid {field_name} storage type at row {expected_sequence}"
+                    )
+            for field_name in ("event_id", "account_id", "event_type"):
+                if not row[field_name].strip():
+                    raise LedgerIntegrityError(
+                        f"invalid {field_name} value at sequence {expected_sequence}"
+                    )
+            try:
+                cls._validate_persisted_timestamp(row["occurred_at"])
+            except ValueError as exc:
+                raise LedgerIntegrityError(
+                    f"invalid occurred_at at sequence {expected_sequence}: {exc}"
+                ) from exc
+            sequence = row["sequence"]
+            if sequence != expected_sequence:
+                raise LedgerIntegrityError(
+                    f"sequence gap: expected {expected_sequence}, found {sequence}"
+                )
+            if row["previous_hash"] != expected_previous_hash:
+                raise LedgerIntegrityError(f"broken hash link at sequence {sequence}")
+            # A matching digest authenticates bytes, not the payload's domain
+            # shape. Validate persisted JSON through the same canonical contract
+            # used by append() before exposing it as a LedgerEvent.
+            try:
+                payload = json.loads(row["payload_json"])
+                canonical_payload = cls._canonical_payload(payload)
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise LedgerIntegrityError(
+                    f"invalid ledger payload at sequence {sequence}: {exc}"
+                ) from exc
+            if canonical_payload != row["payload_json"]:
+                raise LedgerIntegrityError(
+                    f"non-canonical ledger payload at sequence {sequence}"
+                )
+            calculated = cls._hash_event(
+                sequence,
+                row["event_id"],
+                row["account_id"],
+                row["event_type"],
+                row["occurred_at"],
+                row["payload_json"],
+                row["previous_hash"],
+            )
+            if calculated != row["event_hash"]:
+                raise LedgerIntegrityError(f"event digest mismatch at sequence {sequence}")
+            expected_sequence += 1
+            expected_previous_hash = calculated
+        return True
+
+    def verify_integrity(self) -> bool:
+        """Verify schema, guards and the hash chain on one consistent read snapshot."""
+        with closing(self._connect()) as connection:
+            # Keep schema, trigger and event checks in one SQLite snapshot. Without
+            # an explicit read transaction, each SELECT in autocommit mode can see
+            # a different database state if an offline writer replaces the schema
+            # between the preflight and the hash-chain query.
+            connection.execute("BEGIN")
+            return self._verify_integrity_connection(connection)

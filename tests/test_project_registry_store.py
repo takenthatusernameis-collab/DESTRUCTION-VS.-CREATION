@@ -1945,15 +1945,16 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 with self.assertRaisesRegex(RegistryStoreError, error):
                     ProjectRegistryStore(database, snapshot)
 
-                # The case-folded object must be rejected during preflight,
-                # before WAL conversion or any schema/snapshot mutation.
+                # Reject the case-variant object before WAL conversion or mutation.
                 with closing(sqlite3.connect(database)) as connection:
                     objects = connection.execute(
                         "SELECT type, name FROM sqlite_master "
                         "WHERE name COLLATE NOCASE = 'registry_state'"
                     ).fetchall()
-                    self.assertEqual([(row["type"], row["name"]) for row in objects],
-                                     [(label, "REGISTRY_STATE")])
+                    self.assertEqual(
+                        [(row["type"], row["name"]) for row in objects],
+                        [(label, "REGISTRY_STATE")],
+                    )
                     self.assertEqual(
                         connection.execute("PRAGMA user_version").fetchone()[0],
                         0,

@@ -1,0 +1,37 @@
+# TEMPLATE ONLY — NOT AN ACTIVE CONFIGURATION.
+# Empty settings are deliberate. Populate only from an explicitly chosen venue
+# and an explicitly approved paper-account/risk specification.
+# Do not put credentials, API secrets or private keys in this file.
+
+[account]
+mode = "paper"
+account_id = ""
+initial_capital = ""
+currency = ""
+venue_id = ""
+product_scope = []
+
+[market_data]
+provider_id = ""
+base_url = ""
+instruments_path = ""
+quotes_path = ""
+candles_path = ""
+quote_max_age_seconds = 0
+request_timeout_seconds = 0
+max_response_bytes = 0
+
+[execution]
+maker_fee_rate = ""
+taker_fee_rate = ""
+spread_bps = ""
+slippage_bps = ""
+latency_ms = 0
+
+[risk]
+max_gross_leverage = ""
+max_gross_notional = ""
+max_position_notional = ""
+max_positions = 0
+max_daily_loss_fraction = ""
+max_drawdown_fraction = ""

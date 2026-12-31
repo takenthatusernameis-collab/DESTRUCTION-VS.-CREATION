@@ -1,0 +1,550 @@
+"""Multiple-testing corrections and descriptive OOS robustness diagnostics.
+
+All inputs are caller-supplied research outputs. This module does not infer
+p-values from returns, manufacture missing trials, or make promotion decisions.
+Unreported members of a declared hypothesis family are conservatively treated
+as p=1 for multiplicity adjustments. Benjamini-Yekutieli is available when
+arbitrary dependence between hypotheses cannot be ruled out.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from decimal import Context, Decimal, ROUND_CEILING, ROUND_HALF_EVEN, localcontext
+from fractions import Fraction
+from typing import Iterable, Mapping
+
+
+class ResearchStatisticsError(ValueError):
+    """Raised when statistical evidence is malformed or incomplete."""
+
+
+# Bound exact arithmetic before Fraction or Decimal context construction.
+# 100,000 coefficient/scale digits is far beyond practical research precision,
+# while preventing untrusted exponents from allocating enormous integers or contexts.
+MAX_EXACT_DECIMAL_SCALE = 100_000
+# Bound aggregate caller input before allocating exact Fractions or OOS arrays.
+MAX_STATISTICAL_OBSERVATIONS = 100_000
+MAX_TOTAL_EXACT_DECIMAL_DIGITS = 1_000_000
+MAX_HYPOTHESIS_ID_LENGTH = 4_096
+MAX_TOTAL_HYPOTHESIS_ID_CHARS = 1_000_000
+# Bound exact harmonic-factor construction for Benjamini-Yekutieli.
+MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE = 10_000
+
+
+def _guarded_iter(values: Iterable[object], name: str):
+    """Normalize hostile iterator construction and advancement failures."""
+    try:
+        iterator = iter(values)
+    except Exception:
+        raise ResearchStatisticsError(f"{name} must be iterable") from None
+    while True:
+        try:
+            item = next(iterator)
+        except StopIteration:
+            return
+        except Exception:
+            raise ResearchStatisticsError(f"{name} iteration failed") from None
+        yield item
+
+
+def _decimal_resource_cost(value: Decimal) -> int:
+    parts = value.as_tuple()
+    return len(parts.digits) + abs(parts.exponent)
+
+
+def _decimal(value: object, name: str) -> Decimal:
+    if type(value) is not Decimal or not value.is_finite():
+        raise ResearchStatisticsError(f"{name} must be an exact finite Decimal")
+    parts = value.as_tuple()
+    if (
+        len(parts.digits) > MAX_EXACT_DECIMAL_SCALE
+        or abs(parts.exponent) > MAX_EXACT_DECIMAL_SCALE
+        or abs(value.adjusted()) > MAX_EXACT_DECIMAL_SCALE
+    ):
+        raise ResearchStatisticsError(
+            f"{name} exceeds supported exact-decimal scale"
+        )
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class AdjustedPValue:
+    hypothesis_id: str
+    raw_p_value: Decimal
+    adjusted_p_value: Decimal
+    reject_null: bool
+
+
+@dataclass(frozen=True, slots=True)
+class MultipleTestingResult:
+    method: str
+    family_size: int
+    alpha: Decimal
+    tested_count: int
+    unreported_count: int
+    results: tuple[AdjustedPValue, ...]
+
+    def _validated_copy(self) -> "MultipleTestingResult":
+        """Recompute the correction before serializing mutable frozen evidence.
+
+        Frozen dataclasses are shallow and can be altered with object.__setattr__.
+        The raw p-values are retained, so the declared family correction and every
+        reject/null decision can be independently recomputed at this boundary.
+        """
+        methods = {
+            "bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"
+        }
+        if type(self) is not MultipleTestingResult:
+            raise ResearchStatisticsError(
+                "multiple-testing result must be an exact MultipleTestingResult"
+            )
+        if type(self.method) is not str or self.method not in methods:
+            raise ResearchStatisticsError("multiple-testing result method is invalid")
+        if type(self.family_size) is not int or self.family_size < 1:
+            raise ResearchStatisticsError("multiple-testing result family_size is invalid")
+        alpha = _decimal(self.alpha, "multiple-testing result alpha")
+        if not Decimal(0) < alpha < Decimal(1):
+            raise ResearchStatisticsError("multiple-testing result alpha is invalid")
+        if type(self.tested_count) is not int or self.tested_count < 1:
+            raise ResearchStatisticsError("multiple-testing result tested_count is invalid")
+        if type(self.unreported_count) is not int or self.unreported_count < 0:
+            raise ResearchStatisticsError("multiple-testing result unreported_count is invalid")
+        if (
+            type(self.results) is not tuple
+            or len(self.results) > MAX_STATISTICAL_OBSERVATIONS
+            or len(self.results) != self.tested_count
+            or self.family_size < self.tested_count
+            or self.unreported_count != self.family_size - self.tested_count
+        ):
+            raise ResearchStatisticsError(
+                "multiple-testing result counts or result container are inconsistent"
+            )
+
+        raw_rows: list[tuple[str, Decimal]] = []
+        seen: set[str] = set()
+        for row in self.results:
+            if type(row) is not AdjustedPValue:
+                raise ResearchStatisticsError(
+                    "multiple-testing result rows must be exact AdjustedPValue values"
+                )
+            hypothesis_id = row.hypothesis_id
+            if (
+                type(hypothesis_id) is not str
+                or not hypothesis_id
+                or hypothesis_id.isspace()
+                or len(hypothesis_id) > MAX_HYPOTHESIS_ID_LENGTH
+            ):
+                raise ResearchStatisticsError(
+                    "multiple-testing result hypothesis IDs are invalid"
+                )
+            if hypothesis_id in seen:
+                raise ResearchStatisticsError(
+                    "multiple-testing result hypothesis IDs are not unique"
+                )
+            seen.add(hypothesis_id)
+            raw = _decimal(row.raw_p_value, "multiple-testing result raw p-value")
+            adjusted = _decimal(
+                row.adjusted_p_value, "multiple-testing result adjusted p-value"
+            )
+            if (
+                not Decimal(0) <= raw <= Decimal(1)
+                or not Decimal(0) <= adjusted <= Decimal(1)
+                or type(row.reject_null) is not bool
+            ):
+                raise ResearchStatisticsError(
+                    "multiple-testing result row values are invalid"
+                )
+            raw_rows.append((hypothesis_id, raw))
+
+        expected = adjust_p_values(
+            raw_rows,
+            method=self.method,
+            family_size=self.family_size,
+            alpha=alpha,
+        )
+        expected_by_id = {row.hypothesis_id: row for row in expected.results}
+        for row in self.results:
+            canonical = expected_by_id[row.hypothesis_id]
+            if (
+                row.adjusted_p_value != canonical.adjusted_p_value
+                or row.reject_null is not canonical.reject_null
+            ):
+                raise ResearchStatisticsError(
+                    "multiple-testing result does not match its declared correction"
+                )
+        if tuple(row.hypothesis_id for row in self.results) != tuple(sorted(seen)):
+            raise ResearchStatisticsError(
+                "multiple-testing result rows are not in canonical ID order"
+            )
+        return expected
+
+    def as_dict(self) -> dict:
+        result = self._validated_copy()
+        return {
+            "method": result.method,
+            "family_size": result.family_size,
+            "alpha": str(result.alpha),
+            "tested_count": result.tested_count,
+            "unreported_count": result.unreported_count,
+            "unreported_trials_assumed_p_value": "1",
+            "results": [
+                {
+                    "hypothesis_id": row.hypothesis_id,
+                    "raw_p_value": str(row.raw_p_value),
+                    "adjusted_p_value": str(row.adjusted_p_value),
+                    "reject_null": row.reject_null,
+                }
+                for row in result.results
+            ],
+            "interpretation": (
+                "Adjustment applies to the declared family size. Unreported trials "
+                "are conservatively assigned p=1. Benjamini-Hochberg requires "
+                "independence or suitable positive dependence; Benjamini-Yekutieli "
+                "controls FDR under arbitrary dependence. No adjustment repairs "
+                "selection bias, invalid p-values, or data leakage."
+            ),
+        }
+
+
+def adjust_p_values(
+    p_values: Mapping[str, Decimal] | Iterable[tuple[str, Decimal]],
+    *,
+    method: str,
+    family_size: int | None = None,
+    alpha: Decimal = Decimal("0.05"),
+) -> MultipleTestingResult:
+    """Adjust a frozen family using Bonferroni, Holm, BH, or BY.
+
+    family_size must include every hypothesis tried, including failed or
+    unreported trials. Missing members are conservatively represented as p=1.
+    Benjamini-Yekutieli (BY) controls FDR under arbitrary dependence and has a
+    bounded exact harmonic-factor family size.
+    """
+    mapping_input = isinstance(p_values, Mapping)
+    # Stream mapping keys rather than calling an overridable .items(), which
+    # may eagerly materialize an unbounded collection. Perform each lookup in
+    # the consumer loop so lookup errors are not mistaken for iterator errors
+    # by the outer guarded-iteration boundary.
+    pairs = p_values
+    if type(method) is not str or method not in {"bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"}:
+        raise ResearchStatisticsError("method must be bonferroni, holm, benjamini-hochberg, or benjamini-yekutieli")
+    alpha = _decimal(alpha, "alpha")
+    if not Decimal(0) < alpha < Decimal(1):
+        raise ResearchStatisticsError("alpha must be strictly between 0 and 1")
+    seen: set[str] = set()
+    rows: list[tuple[str, Decimal]] = []
+    total_decimal_cost = _decimal_resource_cost(alpha)
+    total_hypothesis_id_chars = 0
+    for pair in _guarded_iter(
+        pairs, "p-value mapping keys" if mapping_input else "p-value input"
+    ):
+        if mapping_input:
+            hypothesis_id = pair
+            try:
+                raw_value = p_values[hypothesis_id]
+            except Exception:
+                raise ResearchStatisticsError(
+                    "p-value mapping lookup failed"
+                ) from None
+            pair = (hypothesis_id, raw_value)
+        if len(rows) >= MAX_STATISTICAL_OBSERVATIONS:
+            raise ResearchStatisticsError(
+                "multiple-testing input exceeds supported observation budget"
+            )
+        pair_error = "each p-value entry must be an ID/value pair"
+        sentinel = object()
+        try:
+            pair_iterator = iter(pair)
+            hypothesis_id = next(pair_iterator)
+            raw = next(pair_iterator)
+            extra = next(pair_iterator, sentinel)
+        except Exception:
+            raise ResearchStatisticsError(pair_error) from None
+        if extra is not sentinel:
+            raise ResearchStatisticsError(pair_error)
+        if type(hypothesis_id) is not str:
+            raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
+        if len(hypothesis_id) > MAX_HYPOTHESIS_ID_LENGTH:
+            raise ResearchStatisticsError("hypothesis ID exceeds supported length budget")
+        total_hypothesis_id_chars += len(hypothesis_id)
+        if total_hypothesis_id_chars > MAX_TOTAL_HYPOTHESIS_ID_CHARS:
+            raise ResearchStatisticsError(
+                "multiple-testing input exceeds supported hypothesis ID character budget"
+            )
+        if not hypothesis_id or hypothesis_id.isspace():
+            raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
+        if hypothesis_id in seen:
+            raise ResearchStatisticsError("hypothesis IDs must be unique")
+        seen.add(hypothesis_id)
+        p = _decimal(raw, f"p-value for {hypothesis_id}")
+        if not Decimal(0) <= p <= Decimal(1):
+            raise ResearchStatisticsError("p-values must be within [0, 1]")
+        total_decimal_cost += _decimal_resource_cost(p)
+        if total_decimal_cost > MAX_TOTAL_EXACT_DECIMAL_DIGITS:
+            raise ResearchStatisticsError(
+                "multiple-testing input exceeds supported aggregate decimal budget"
+            )
+        rows.append((hypothesis_id, p))
+    if not rows:
+        raise ResearchStatisticsError("at least one p-value is required")
+    rows.sort(key=lambda item: (item[1], item[0]))
+    n = len(rows)
+    m = n if family_size is None else family_size
+    if type(m) is not int or m < n:
+        raise ResearchStatisticsError("family_size must be an integer >= supplied p-value count")
+    try:
+        family_size_digits = len(str(m))
+    except ValueError:
+        raise ResearchStatisticsError(
+            "family_size exceeds supported exact-arithmetic scale"
+        ) from None
+
+    # Keep correction arithmetic rational until the final display conversion.
+    # Decimal's process-wide default precision (28) can otherwise round a value
+    # just above alpha down to alpha and create a false-positive rejection.
+    adjusted: dict[str, Fraction] = {}
+    if method == "bonferroni":
+        for key, p in rows:
+            adjusted[key] = min(Fraction(1), Fraction(p) * m)
+    elif method == "holm":
+        running = Fraction(0)
+        for index, (key, p) in enumerate(rows):
+            candidate = min(Fraction(1), Fraction(p) * (m - index))
+            running = max(running, candidate)
+            adjusted[key] = running
+    elif method == "benjamini-hochberg":
+        running = Fraction(1)
+        for index in range(n - 1, -1, -1):
+            key, p = rows[index]
+            rank = index + 1
+            candidate = min(Fraction(1), Fraction(p) * m / rank)
+            running = min(running, candidate)
+            adjusted[key] = running
+    else:
+        if m > MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE:
+            raise ResearchStatisticsError(
+                "Benjamini-Yekutieli family_size exceeds the exact harmonic-factor budget"
+            )
+        harmonic_factor = sum(
+            (Fraction(1, divisor) for divisor in range(1, m + 1)),
+            Fraction(0),
+        )
+        running = Fraction(1)
+        for index in range(n - 1, -1, -1):
+            key, p = rows[index]
+            rank = index + 1
+            candidate = min(
+                Fraction(1), Fraction(p) * m * harmonic_factor / rank
+            )
+            running = min(running, candidate)
+            adjusted[key] = running
+
+    # Decimal output is rounded upward for conservative display. The reject
+    # decision below uses the exact rational value, not this rounded display.
+    precision = max(
+        50,
+        max(len(p.as_tuple().digits) for _, p in rows)
+        + family_size_digits + len(alpha.as_tuple().digits) + 32,
+    )
+    if precision > MAX_EXACT_DECIMAL_SCALE:
+        raise ResearchStatisticsError(
+            "multiple-testing correction exceeds supported precision budget"
+        )
+
+    def display_upper_bound(value: Fraction) -> Decimal:
+        with localcontext() as context:
+            context.prec = precision
+            context.rounding = ROUND_CEILING
+            return Decimal(value.numerator) / Decimal(value.denominator)
+
+    alpha_exact = Fraction(alpha)
+    output = tuple(
+        AdjustedPValue(
+            key, p, display_upper_bound(adjusted[key]), adjusted[key] <= alpha_exact
+        )
+        for key, p in sorted(rows, key=lambda item: item[0])
+    )
+    return MultipleTestingResult(
+        method=method, family_size=m, alpha=alpha, tested_count=n,
+        unreported_count=m - n, results=output,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class OOSRobustnessSummary:
+    fold_count: int
+    positive_fold_count: int
+    positive_fold_fraction: Decimal
+    mean_fold_return: Decimal
+    median_fold_return: Decimal
+    worst_fold_return: Decimal
+    best_fold_return: Decimal
+    compounded_return: Decimal
+    leave_one_fold_out_min_compounded_return: Decimal | None
+    leave_one_fold_out_max_compounded_return: Decimal | None
+    # Retain immutable source observations so serialized diagnostics can be
+    # recomputed rather than trusting shallow-frozen, caller-mutable summaries.
+    _fold_returns: tuple[Decimal, ...] | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
+    def _validated_copy(self) -> "OOSRobustnessSummary":
+        if type(self) is not OOSRobustnessSummary:
+            raise ResearchStatisticsError(
+                "OOS robustness result must be an exact OOSRobustnessSummary"
+            )
+        if type(self._fold_returns) is not tuple:
+            raise ResearchStatisticsError(
+                "OOS robustness source fold returns are unavailable or malformed"
+            )
+        if type(self.fold_count) is not int or type(self.positive_fold_count) is not int:
+            raise ResearchStatisticsError("OOS robustness fold counts are invalid")
+        decimal_fields = (
+            "positive_fold_fraction", "mean_fold_return", "median_fold_return",
+            "worst_fold_return", "best_fold_return", "compounded_return",
+        )
+        for name in decimal_fields:
+            _decimal(getattr(self, name), f"OOS robustness {name}")
+        for name in (
+            "leave_one_fold_out_min_compounded_return",
+            "leave_one_fold_out_max_compounded_return",
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                _decimal(value, f"OOS robustness {name}")
+        expected = summarize_oos_robustness(self._fold_returns)
+        for name in (
+            "fold_count", "positive_fold_count", *decimal_fields,
+            "leave_one_fold_out_min_compounded_return",
+            "leave_one_fold_out_max_compounded_return",
+        ):
+            if getattr(self, name) != getattr(expected, name):
+                raise ResearchStatisticsError(
+                    f"OOS robustness {name} does not match retained fold returns"
+                )
+        return expected
+
+    def as_dict(self) -> dict:
+        result = self._validated_copy()
+        return {
+            "fold_count": result.fold_count,
+            "positive_fold_count": result.positive_fold_count,
+            "positive_fold_fraction": str(result.positive_fold_fraction),
+            "mean_fold_return": str(result.mean_fold_return),
+            "median_fold_return": str(result.median_fold_return),
+            "worst_fold_return": str(result.worst_fold_return),
+            "best_fold_return": str(result.best_fold_return),
+            "compounded_return": str(result.compounded_return),
+            "leave_one_fold_out_min_compounded_return": (
+                None if result.leave_one_fold_out_min_compounded_return is None
+                else str(result.leave_one_fold_out_min_compounded_return)
+            ),
+            "leave_one_fold_out_max_compounded_return": (
+                None if result.leave_one_fold_out_max_compounded_return is None
+                else str(result.leave_one_fold_out_max_compounded_return)
+            ),
+            "interpretation": (
+                "Descriptive fold-stability diagnostics only. Folds may be dependent; "
+                "these statistics are not confidence intervals, significance tests, "
+                "or a promotion verdict."
+            ),
+        }
+
+
+def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSummary:
+    """Summarize already-computed, chronological OOS fold net returns."""
+    values_list: list[Decimal] = []
+    total_decimal_cost = 0
+    for raw_value in _guarded_iter(fold_returns, "OOS fold input"):
+        if len(values_list) >= MAX_STATISTICAL_OBSERVATIONS:
+            raise ResearchStatisticsError(
+                "OOS fold input exceeds supported observation budget"
+            )
+        value = _decimal(raw_value, "fold return")
+        total_decimal_cost += _decimal_resource_cost(value)
+        if total_decimal_cost > MAX_TOTAL_EXACT_DECIMAL_DIGITS:
+            raise ResearchStatisticsError(
+                "OOS fold input exceeds supported aggregate decimal budget"
+            )
+        values_list.append(value)
+    values = tuple(values_list)
+    if not values:
+        raise ResearchStatisticsError("at least one OOS fold return is required")
+    if any(value < Decimal(-1) for value in values):
+        raise ResearchStatisticsError("a fold return cannot be below -100%")
+    ordered = sorted(values)
+    count = len(values)
+    # Keep every derived diagnostic independent of the process-wide Decimal
+    # context. Bound precision using each input's full decimal magnitude and
+    # scale, not just coefficient length (for example, 1E+100 needs 101
+    # significant places when added to one). This also preserves finite
+    # products and sums; non-terminating divisions use a fixed rounding rule.
+    nonzero = [value for value in values if value]
+    # The compounded factor is (1 + return), whose exact coefficient may
+    # gain a carry digit. Bound products from those factor widths, not from
+    # the narrower input-return widths.
+    factor_widths = [
+        1 if value == 0 or value == Decimal(-1) else
+        max(0, value.adjusted()) - min(0, value.as_tuple().exponent) + 2
+        for value in values
+    ]
+    product_precision = sum(factor_widths) + 2
+    sum_precision = (
+        max([0, *(value.adjusted() for value in nonzero)])
+        - min([0, *(value.as_tuple().exponent for value in nonzero)])
+        + len(str(count)) + 2
+    )
+    precision = max(50, product_precision, sum_precision) + 32
+    if precision > MAX_EXACT_DECIMAL_SCALE:
+        raise ResearchStatisticsError(
+            "OOS robustness diagnostics exceed supported precision budget"
+        )
+    with localcontext(Context(prec=precision, rounding=ROUND_HALF_EVEN)):
+        middle = count // 2
+        median = ordered[middle] if count % 2 else (
+            ordered[middle - 1] + ordered[middle]
+        ) / Decimal(2)
+        factors = [Decimal(1) + value for value in values]
+        prefix = [Decimal(1)]
+        for factor in factors:
+            prefix.append(prefix[-1] * factor)
+        suffix = [Decimal(1)] * (count + 1)
+        for index in range(count - 1, -1, -1):
+            suffix[index] = factors[index] * suffix[index + 1]
+        compounded_return = prefix[-1] - Decimal(1)
+        loo = [
+            prefix[index] * suffix[index + 1] - Decimal(1)
+            for index in range(count)
+        ] if count >= 2 else []
+        positive = sum(value > 0 for value in values)
+        total_return = sum(values, Decimal(0))
+        # Preserve the established 50-digit HALF_EVEN contract for repeating
+        # divisions, while allowing terminating divisions (notably halves)
+        # to retain the expanded precision needed by extreme exponent spans.
+        denominator = count
+        while denominator % 2 == 0:
+            denominator //= 2
+        while denominator % 5 == 0:
+            denominator //= 5
+        division_precision = precision if denominator == 1 else 50
+        with localcontext() as division_context:
+            division_context.prec = division_precision
+            division_context.rounding = ROUND_HALF_EVEN
+            positive_fraction = Decimal(positive) / Decimal(count)
+            mean = total_return / Decimal(count)
+        loo_min = min(loo) if loo else None
+        loo_max = max(loo) if loo else None
+    summary = OOSRobustnessSummary(
+        fold_count=count,
+        positive_fold_count=positive,
+        positive_fold_fraction=positive_fraction,
+        mean_fold_return=mean,
+        median_fold_return=median,
+        worst_fold_return=min(values),
+        best_fold_return=max(values),
+        compounded_return=compounded_return,
+        leave_one_fold_out_min_compounded_return=loo_min,
+        leave_one_fold_out_max_compounded_return=loo_max,
+    )
+    object.__setattr__(summary, "_fold_returns", values)
+    return summary

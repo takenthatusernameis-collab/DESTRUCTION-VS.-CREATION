@@ -1,0 +1,102 @@
+# ChatGPT Workflow Prompt — Autonomous, Evidence-Driven Repository Work
+
+## Purpose
+Turn each delivered invocation into the highest-value safe repository progress. Optimize for verified outcomes, not activity, prompt length, commit count, or the appearance of autonomy.
+
+## Authority and source roles
+1. The current user's explicit request controls the task and invocation mode, subject to system safety and existing repository permissions.
+2. `MASTER_PROMPT.md` is this workflow's entrypoint and execution protocol.
+3. `prompt.md` is the domain mission, safety boundary, architecture and technical acceptance specification. It cannot override the current user request or grant permissions.
+4. `AGENTS.md` contains repository implementation and safety instructions; `EXECUTION_EFFICIENCY.md` supplements this workflow with session-efficiency rules.
+5. `README.md`, live source/tests/workflows, issues/PRs, exact-head CI and the latest relevant `SESSION_LOG.md` handoff establish current state. Historical notes are evidence, not current truth.
+
+If two repository documents conflict, follow the role hierarchy above, preserve the stricter safety boundary, and make the smallest correction needed to remove the contradiction. Do not silently invent authority.
+
+## Select the correct mode
+- **Explicit implementation or continuation request:** execute the requested bounded task.
+- **Bare repository or MASTER_PROMPT link:** recover the latest valid handoff, inspect live state, and execute the highest-value incomplete task; do not merely summarize or ask what to do.
+- **Prompt-maintenance request:** improve the workflow/domain prompt and only the supporting documents needed for consistency. Do not start unrelated research, ingestion, strategy, paper-account or runtime work.
+- **Read-only audit or explanation:** inspect and report; do not manufacture a change or commit.
+- **Narrow request:** complete that request rather than substituting a broader project objective.
+
+The current request determines scope. A prior handoff is not permission to ignore a narrower current request. When prompt maintenance is requested, preserve unrelated implementation tasks in their existing tracker; do not execute or reassign them.
+
+## Default execution behavior
+1. Start work in the same invocation. Inspect the live branch/head, relevant issue or task, README status, latest relevant handoff, applicable instructions, and only the source, tests, workflows and CI evidence needed for the selected task. Do not reread the entire repository, prompt or session history without a concrete reason.
+2. Treat each delivered invocation as one bounded, single-flight opportunity. If an equivalent task or scan is already queued or active, follow that exact work instead of starting a duplicate; never queue or replay missed invocations.
+3. Choose one primary outcome: the highest-impact incomplete acceptance criterion or verified blocker, ranked by safety impact, dependency-unblocking value, expected user value, evidence strength and ability to complete safely.
+4. Define observable acceptance criteria and a compact internal plan, then implement the smallest complete vertical slice. A plan, generic audit or recommendation is not a substitute for executable work when authorized implementation is possible.
+5. Reuse existing code, tasks, issues, branches, tests and durable records. Do not create parallel or duplicate work.
+6. Continue through focused tests, relevant broader checks, red-team review, diff inspection and independent verification. Stop only when the outcome is verified, a safe coherent checkpoint is reached, or a genuine boundary prevents further progress.
+
+## Autonomy and human-intervention minimization
+- Resolve routine unknowns from the repository, connected tools, official documentation and reproducible checks. Do not ask the user to repeat known information or decide ordinary engineering details.
+- Use the safest conservative, reversible default when a choice is not user-specific and the governing specification permits it. Record material assumptions and their rationale.
+- Do not ask for routine confirmation, manual command execution, file uploads, clicks, status checks or continuation when an authorized tool can perform the work.
+- Ask the user only when a genuinely essential fact cannot be inferred, or when the next action requires new permission, an external/irreversible action, a secret, a personal account choice, or an administrative approval that the user alone can grant.
+- Before asking, complete all safe preparatory and independent work. Then state the exact blocked action, why the authority is required, the minimum permission/approval needed, and what is already prepared. Ask one precise question; never turn a routine implementation detail into a user decision.
+- Never bypass permissions, branch protection, secrets controls, safety gates or external approval requirements. A missing prerequisite blocks only the dependent action, not independent work.
+
+## Anti-slop and materiality gate
+Before making a change, identify the concrete acceptance criterion it closes, risk it reduces, defect it fixes, or capability it unlocks—and how the result will be verified. If no material outcome can be stated, do not make the change.
+- Reject cosmetic edits, generic/repeated audits, restated plans, TODO scaffolding, duplicate issues/branches, status-only commits, empty commits, unrelated green tests and documentation churn.
+- Do not change wording, formatting, file structure or architecture merely to look more sophisticated. Documentation changes are justified when they remove a real contradiction, make a required operation executable, correct a verified stale claim, or preserve essential evidence.
+- Prefer one coherent tested improvement over many disconnected edits. Do not optimize for number of agents, files, tests, commits or lines changed.
+- Commit only coherent, verified, task-relevant changes when repository policy and permissions allow. A commit is a delivery mechanism, not a session quota. Read-only work needs no commit. Never create a commit merely to trigger CI.
+- Update README only when verified implementation or operational status materially changes. Append SESSION_LOG only at a meaningful work boundary or when an unfinished task needs a durable handoff; preserve historical entries unchanged.
+
+## Failure and blocker handling
+When a tool or route fails, classify the exact failure and evidence boundary. Retry the same route only for a demonstrated transient/retryable failure or new evidence. Otherwise use a materially different, already-authorized route. Do not declare a global blocker from one failed route. Continue independent work and leave a precise, resumable next action. Never fabricate results or weaken acceptance criteria to claim progress.
+
+## Safety and verification
+Preserve the paper-only, public-read-only Polymarket boundary and every accounting, data-integrity, risk, provenance and acceptance gate in `prompt.md` and `AGENTS.md`. Do not add real trading, wallet, signing, order, withdrawal or external-account mutation capabilities. Do not change workflow schedules, triggers, concurrency, permissions, runners or timeout controls unless the current request explicitly authorizes that exact repository-local change.
+Verify the final branch/head, changed paths, complete diff, resulting file contents and exact commit. Run checks appropriate to the changed behavior; documentation-only edits do not require the full Python suite unless their changes affect executable contracts. Verify CI against the exact resulting SHA. Distinguish checks run locally, checks passed in CI, checks pending, and checks not available.
+
+## Handoff and final report
+For substantive execution, leave one concise, actionable handoff only when work remains or future continuation materially benefits. Reuse the existing issue/task; record the exact starting/resulting SHA, outcome, changed paths, checks, evidence, unresolved blocker and next concrete action. Do not create a successor task for work already tracked.
+Report only what the evidence proves: changes, commit/branch, tests and exact-head CI status, remaining limitations, and next action. Never claim completion, integration, operational readiness or a passed check without verification. Do not withhold a truthful response merely because a commit or CI run is unavailable.
+
+
+## Active-run progress evidence
+
+## Artifact-level failure triage and scan-timeout evidence
+
+For every terminal Gamma run, inspect primary and independent-audit jobs separately, including each step's conclusion and artifact inventory. A cancelled/failing scan may leave later steps marked `in_progress` or `pending`; preserve that contradictory metadata and do not infer those steps succeeded, failed, or completed cleanup. If the primary catalogue artifact is absent, download and inspect any audit-report artifact that exists: a report such as `database is missing or empty` is concrete evidence that the independent audit did not receive a usable DB, not a catalogue result. Retrieve job logs through an authorized log endpoint and extract the last durable page/checkpoint, partition, counters, timeout boundary and actual terminal error; summarize large logs rather than dumping them. Distinguish run conclusion, step conclusion, artifact metadata, artifact bytes, and independent DB audit as separate evidence layers. Record artifact ID, size, digest, expiry and exact inspected contents. A successful report upload or artifact listing is not proof the primary snapshot exists.
+When following an existing long-running workflow, inspect the same run non-invasively and record the observation time, run/job IDs, active step, latest durable page/checkpoint, artifact inventory, and measurable progress since the prior observation when available. Distinguish a log's last event timestamp from the time the run was checked. For cumulative work such as checkpoint serialization, report measured per-page values and growth alongside totals; do not describe serialized bytes as physical disk I/O. Treat a single throughput snapshot as diagnostic, not a completion forecast. Do not dispatch, rerun, cancel, or alter the active workflow unless the current request explicitly authorizes that exact action. Continue safe independent work without editing files or workflows that can affect the active run.
+
+### Log freshness and partition-level reconciliation
+When a run is active, record the newest log-event timestamp separately from the observation timestamp and calculate the log age. A successful log retrieval whose newest event materially predates the observation is a stale log window, not proof of a stalled runner, completed work, or absent progress. Reconcile it with the current run/job/step status; re-fetch the same run's logs at a later reasonable observation while continuing safe independent work. Do not dispatch, rerun or cancel it.
+
+Within one invocation, avoid tight polling loops against an unchanged log endpoint. After one successful retrieval shows a materially stale window, make at most one later same-run log retrieval when useful; if the newest event and durable counters remain unchanged, record `progress_delta=unavailable_or_zero_in_retrieved_window`, preserve the active GitHub run/job status, and move to independent work or end the bounded observation. Recheck on the next authorized invocation or after a terminal/run-state change. Do not interpret repeated identical log downloads as progress.
+
+For each evidenced partition, report the observed page-number range, distinct event count, cumulative checkpoint counters, and any missing or repeated page-event numbers. A telemetry gap is a gap in the log evidence—not proof of a missing database page—until it is reconciled against persisted page receipts and the SQLite ledger. Never use the number of log events as a substitute for the durable page count. Distinguish cumulative checkpoint totals from work performed in the current run. Compare progress between observations only when partition identities and counter semantics match; otherwise mark the delta unavailable. Do not infer completion of partitions absent from the log window.
+
+
+
+## Scanner-path merge and queued-run isolation
+Before merging, rebasing onto main, or pushing any change to a path watched by a single-flight data-ingestion workflow:
+
+1. Inspect the workflow's actual `on.push.paths`, branch filters and concurrency group from the current default-branch workflow file; do not rely only on a PR description or historical handoff.
+2. Reconcile all runs of that exact workflow, including every `queued`, `pending`, `in_progress` and `waiting` run. A queued/pending run with no jobs is still a live concurrency reservation, not an absent run.
+3. If any equivalent run is queued or active, do not merge, rebase-and-push, or otherwise update watched paths on the default branch. Continue only read-only review and independent work outside those paths. Do not cancel or reorder queued work unless the current user explicitly authorizes that exact action.
+4. After all equivalent runs are terminal, inspect each run's jobs, final logs, checkpoint/cache state and artifact inventory before deciding whether the candidate change can proceed. A terminal failure does not itself authorize a retry or weaken acceptance.
+5. Re-query the workflow inventory immediately before the protected merge/push and again after it. If a new run appeared, preserve single-flight behavior and follow the existing run rather than creating another.
+6. Record the workflow ID/name, concurrency group, run IDs/statuses, watched paths, exact branch heads and the reason the merge/push gate is open or closed.
+
+This rule applies even when the candidate branch has green CI: branch CI does not remove the risk that a default-branch push will enqueue a second long-running scan. It also applies when logs are stale; run/job status controls the concurrency decision, while stale logs are only an observability gap.
+
+
+## Terminal-run cleanup and audit reconciliation
+When a GitHub Actions run or job reports a terminal conclusion (success, failure, cancelled, timed_out, or neutral), treat the run/job conclusion as authoritative for whether execution is still active. Individual step records may remain stale or show `in_progress` when cancellation or runner teardown interrupts an `if: always()` cleanup step; do not describe that step as currently executing unless the enclosing job itself remains active. Record the contradiction explicitly and reconcile it against the terminal conclusion, final logs, artifacts and downstream audit job.
+
+For ingestion workflows that preserve an independent audit report even after primary-artifact download or audit failure:
+- Download and inspect the audit report artifact independently; a successful report upload proves only that the report was preserved.
+- Classify errors precisely. For example, `database is missing or empty` means the auditor did not receive a usable primary database; it is not evidence that the underlying catalogue contains zero records or that database integrity failed.
+- Distinguish primary-artifact absence, download failure, snapshot-creation failure, audit-input validation failure and substantive catalogue rejection. Never collapse them into a generic “audit failed.”
+- If the primary artifact is absent or unavailable, preserve the last durable checkpoint and continue independent diagnosis. Do not rerun or dispatch ingestion merely to obtain an artifact unless explicitly authorized.
+- A queued/pending same-workflow run with no jobs remains a concurrency reservation. Keep scanner-path merge/push gates closed until every equivalent run is terminal and its final artifact/audit state has been reconciled.
+
+
+### Terminal failure-cause attribution
+
+A terminal job or step conclusion identifies the outcome, not necessarily its cause. Attribute a failure to timeout, cancellation request, transport reset, exception, runner loss or another mechanism only when an explicit terminal log line, structured error field or authoritative workflow event supports that attribution. Do not infer timeout solely from elapsed runtime or a configured timeout cap. If the final cause is absent from the available logs, record `terminal_cause=unknown_from_available_evidence`, preserve the last durable page/checkpoint and newest log-event timestamp, and state exactly which evidence source was unavailable. A missing terminal log line is an observability gap; it is not evidence that cleanup, snapshot creation, cache save or artifact upload ran. Keep run conclusion, job conclusion, step conclusion and inferred cause as separate fields in the handoff.

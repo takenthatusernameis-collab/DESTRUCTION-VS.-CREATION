@@ -1,0 +1,238 @@
+name: Polymarket Gamma catalogue ingestion
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/gamma-ingestion.yml'
+      - 'paper_factory/gamma_*.py'
+      - 'paper_factory/polymarket.py'
+      - 'paper_factory/public_http.py'
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: polymarket-gamma-ingestion
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    # Hard cap requested for this workflow. Leave a five-minute shutdown
+    # reserve after the bounded scan step for checkpoint cache/artifact export.
+    timeout-minutes: 355
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Restore latest durable Gamma checkpoint
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            runtime/polymarket-gamma.sqlite*
+            runtime/polymarket-gamma-snapshot.sqlite
+            runtime/polymarket-gamma-snapshot-manifest.json
+          key: polymarket-gamma-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            polymarket-gamma-${{ runner.os }}-
+
+      - name: Verify and restore standalone Gamma snapshot
+        shell: bash
+        run: |
+          if [ -f runtime/polymarket-gamma-snapshot.sqlite ] || [ -f runtime/polymarket-gamma-snapshot-manifest.json ]; then
+            PYTHONPATH=. python -m paper_factory.gamma_snapshot \
+              --database runtime/polymarket-gamma.sqlite \
+              --snapshot runtime/polymarket-gamma-snapshot.sqlite \
+              --manifest runtime/polymarket-gamma-snapshot-manifest.json \
+              --restore-existing
+            rm -f runtime/polymarket-gamma-snapshot.sqlite runtime/polymarket-gamma-snapshot-manifest.json
+          fi
+
+      - name: Compile source
+        run: python -m compileall -q paper_factory
+
+      - name: Resume complete public Gamma catalogue scan
+        # Stop the scan at 350 minutes so the enclosing 355-minute job retains
+        # time to persist the latest per-page SQLite checkpoint and artifact.
+        timeout-minutes: 350
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_cli
+          --database runtime/polymarket-gamma.sqlite
+          --report runtime/polymarket-gamma-report.json
+          --page-size 100
+          --timeout 20
+
+      - name: Create and verify standalone Gamma snapshot
+        if: always()
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_snapshot
+          --database runtime/polymarket-gamma.sqlite
+          --snapshot runtime/polymarket-gamma-snapshot.sqlite
+          --manifest runtime/polymarket-gamma-snapshot-manifest.json
+          --telemetry runtime/polymarket-gamma-phase-telemetry.jsonl
+
+      - name: Write durable checkpoint progress summary
+        if: always()
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_cli
+          --database runtime/polymarket-gamma.sqlite
+          --progress-report runtime/polymarket-gamma-progress.json
+          --page-size 100
+          --summary-only
+
+      - name: Start cache-save telemetry
+        id: cache_save_timer
+        if: always()
+        shell: bash
+        run: |
+          STARTED_AT_NS=$(python -c 'import time; print(time.monotonic_ns())')
+          echo "started_at_ns=$STARTED_AT_NS" >> "$GITHUB_OUTPUT"
+          PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase cache_save --event start
+
+      - name: Save latest durable Gamma checkpoint
+        id: cache_save
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            runtime/polymarket-gamma-snapshot.sqlite
+            runtime/polymarket-gamma-snapshot-manifest.json
+          key: polymarket-gamma-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Record cache-save telemetry
+        if: always()
+        env:
+          STARTED_AT_NS: ${{ steps.cache_save_timer.outputs.started_at_ns }}
+          OUTCOME: ${{ steps.cache_save.outcome }}
+        shell: bash
+        run: |
+          if [ -n "$STARTED_AT_NS" ]; then
+            EVENT=complete
+            if [ ! -s runtime/polymarket-gamma-snapshot.sqlite ] || [ ! -s runtime/polymarket-gamma-snapshot-manifest.json ]; then
+              EVENT=failure
+              OUTCOME=missing_snapshot_or_manifest
+            elif [ "$OUTCOME" != "success" ]; then
+              EVENT=failure
+            fi
+            PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase cache_save --event "$EVENT" --started-at-ns "$STARTED_AT_NS" --outcome "$OUTCOME"
+          else
+            echo "Cache-save telemetry start timestamp unavailable; action outcome=$OUTCOME"
+          fi
+
+      - name: Select durable SQLite artifact inputs
+        id: artifact_paths
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "paths<<EOF"
+            echo "runtime/polymarket-gamma-snapshot.sqlite"
+            echo "runtime/polymarket-gamma-snapshot-manifest.json"
+            echo "runtime/polymarket-gamma-report.json"
+            echo "runtime/polymarket-gamma-progress.json"
+            echo "runtime/polymarket-gamma-phase-telemetry.jsonl"
+            if [ ! -s runtime/polymarket-gamma-snapshot.sqlite ] || [ ! -s runtime/polymarket-gamma-snapshot-manifest.json ]; then
+              echo "runtime/polymarket-gamma.sqlite*"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Start artifact-upload telemetry
+        id: artifact_upload_timer
+        if: always()
+        shell: bash
+        run: |
+          STARTED_AT_NS=$(python -c 'import time; print(time.monotonic_ns())')
+          echo "started_at_ns=$STARTED_AT_NS" >> "$GITHUB_OUTPUT"
+          PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase artifact_upload --event start
+
+      - name: Preserve SQLite checkpoints and completed report
+        id: artifact_upload
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.artifact_paths.outputs.paths }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Record artifact-upload telemetry
+        if: always()
+        env:
+          STARTED_AT_NS: ${{ steps.artifact_upload_timer.outputs.started_at_ns }}
+          OUTCOME: ${{ steps.artifact_upload.outcome }}
+        shell: bash
+        run: |
+          if [ -n "$STARTED_AT_NS" ]; then
+            EVENT=complete
+            if [ "$OUTCOME" != "success" ]; then EVENT=failure; fi
+            PYTHONPATH=. python -m paper_factory.gamma_telemetry --path runtime/polymarket-gamma-phase-telemetry.jsonl --phase artifact_upload --event "$EVENT" --started-at-ns "$STARTED_AT_NS" --outcome "$OUTCOME"
+          else
+            echo "Artifact-upload telemetry start timestamp unavailable; action outcome=$OUTCOME"
+          fi
+          if [ -f runtime/polymarket-gamma-phase-telemetry.jsonl ]; then cat runtime/polymarket-gamma-phase-telemetry.jsonl; fi
+
+  
+  audit:
+    name: Independent Gamma snapshot audit
+    needs: ingest
+    # Run on a separate runner after primary preservation, even when ingestion fails.
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Download immutable primary Gamma artifact
+        if: always()
+        uses: actions/download-artifact@v6
+        with:
+          name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
+          path: runtime/audit-input
+
+      - name: Recover standalone snapshot from preserved source database when needed
+        if: always()
+        shell: bash
+        run: |
+          if [ -s runtime/audit-input/polymarket-gamma-snapshot.sqlite ] && [ -s runtime/audit-input/polymarket-gamma-snapshot-manifest.json ]; then
+            echo "Primary artifact contains a standalone snapshot and manifest."
+          elif [ -s runtime/audit-input/polymarket-gamma.sqlite ]; then
+            PYTHONPATH=. python -m paper_factory.gamma_snapshot \
+              --database runtime/audit-input/polymarket-gamma.sqlite \
+              --snapshot runtime/audit-input/polymarket-gamma-snapshot.sqlite \
+              --manifest runtime/audit-input/polymarket-gamma-snapshot-manifest.json
+          else
+            echo "Primary artifact contains neither a standalone snapshot/manifest nor a source SQLite fallback."
+            exit 2
+          fi
+
+      - name: Independently audit standalone Gamma snapshot
+        if: always()
+        run: >-
+          PYTHONPATH=. python -m paper_factory.gamma_audit
+          --database runtime/audit-input/polymarket-gamma-snapshot.sqlite
+          --manifest runtime/audit-input/polymarket-gamma-snapshot-manifest.json
+          --report runtime/polymarket-gamma-audit-report.json
+
+      - name: Preserve independent Gamma audit report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: polymarket-gamma-audit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: runtime/polymarket-gamma-audit-report.json
+          if-no-files-found: warn
+          retention-days: 30
