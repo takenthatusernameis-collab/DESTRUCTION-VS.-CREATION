@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -31,7 +32,7 @@ class GammaSnapshotTests(unittest.TestCase):
 
             telemetry = root / "phases.jsonl"
             result = create_verified_snapshot(source, snapshot, manifest, telemetry)
-            with sqlite3.connect(snapshot) as copied:
+            with closing(sqlite3.connect(snapshot)) as copied, copied:
                 journal_mode = copied.execute("PRAGMA journal_mode").fetchone()[0]
                 rows = copied.execute("SELECT value FROM sample").fetchall()
             db.close()
@@ -86,7 +87,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
             with mock.patch(
@@ -103,7 +104,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
             with self.assertRaisesRegex(GammaSnapshotError, "paths must be distinct"):
                 create_verified_snapshot(source, source, root / "manifest.json")
@@ -114,7 +115,7 @@ class GammaSnapshotTests(unittest.TestCase):
             source = root / "source.sqlite"
             snapshot = root / "snapshot.sqlite"
             manifest = root / "manifest.json"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
             with mock.patch(
@@ -130,7 +131,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
             with mock.patch(
@@ -248,7 +249,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
             initial = exporter._component_metadata(source)
@@ -272,7 +273,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
             initial = exporter._component_metadata(source)
@@ -298,22 +299,22 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value TEXT)")
                 db.execute("INSERT INTO sample VALUES ('before')")
             snapshot = root / "snapshot.sqlite"
             manifest = root / "manifest.json"
             create_verified_snapshot(source, snapshot, manifest)
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("INSERT INTO sample VALUES ('after')")
-            with sqlite3.connect(snapshot) as db:
+            with closing(sqlite3.connect(snapshot)) as db, db:
                 self.assertEqual(db.execute("SELECT value FROM sample").fetchall(), [("before",)])
 
     def test_manifest_records_presence_size_mtime_and_hash_for_all_components(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
             result = create_verified_snapshot(source, root / "snapshot.sqlite", root / "manifest.json")
@@ -337,7 +338,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
             snapshot = root / "snapshot.sqlite"
             manifest = root / "manifest.json"
@@ -363,12 +364,12 @@ class GammaSnapshotTests(unittest.TestCase):
             writer.close()
             target = root / "runtime" / "polymarket-gamma.sqlite"
             target.parent.mkdir()
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db, db:
                 db.execute("CREATE TABLE legacy (value TEXT)")
                 db.execute("INSERT INTO legacy VALUES ('old')")
             result = restore_verified_snapshot(snapshot, manifest, target)
             self.assertTrue(result["restored"])
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db, db:
                 self.assertEqual(db.execute("SELECT value FROM sample").fetchall(), [("checkpoint",)])
                 self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0].lower(), "delete")
                 self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
@@ -380,7 +381,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value TEXT)")
                 db.execute("INSERT INTO sample VALUES ('valid')")
             snapshot = root / "snapshot.sqlite"
@@ -389,31 +390,31 @@ class GammaSnapshotTests(unittest.TestCase):
             with snapshot.open("ab") as handle:
                 handle.write(b"tamper")
             target = root / "target.sqlite"
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db, db:
                 db.execute("CREATE TABLE legacy (value TEXT)")
                 db.execute("INSERT INTO legacy VALUES ('preserve')")
             with self.assertRaisesRegex(GammaSnapshotError, "byte count does not match"):
                 restore_verified_snapshot(snapshot, manifest, target)
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db, db:
                 self.assertEqual(db.execute("SELECT value FROM legacy").fetchall(), [("preserve",)])
 
     def test_missing_manifest_is_rejected_without_touching_existing_database(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
             snapshot = root / "snapshot.sqlite"
             manifest = root / "manifest.json"
             create_verified_snapshot(source, snapshot, manifest)
             manifest.unlink()
             target = root / "target.sqlite"
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db, db:
                 db.execute("CREATE TABLE legacy (value TEXT)")
                 db.execute("INSERT INTO legacy VALUES ('preserve')")
             with self.assertRaisesRegex(GammaSnapshotError, "must both exist"):
                 restore_verified_snapshot(snapshot, manifest, target)
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db, db:
                 self.assertEqual(db.execute("SELECT value FROM legacy").fetchall(), [("preserve",)])
 
     def test_restore_failure_rolls_back_original_database(self):
@@ -422,14 +423,14 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value TEXT)")
                 db.execute("INSERT INTO sample VALUES ('new')")
             snapshot = root / "snapshot.sqlite"
             manifest = root / "manifest.json"
             create_verified_snapshot(source, snapshot, manifest)
             target = root / "target.sqlite"
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db, db:
                 db.execute("CREATE TABLE legacy (value TEXT)")
                 db.execute("INSERT INTO legacy VALUES ('old')")
             original_verify = exporter._verify_sqlite_snapshot
@@ -443,7 +444,7 @@ class GammaSnapshotTests(unittest.TestCase):
             with mock.patch.object(exporter, "_verify_sqlite_snapshot", side_effect=fail_after_install):
                 with self.assertRaisesRegex(GammaSnapshotError, "simulated post-install"):
                     restore_verified_snapshot(snapshot, manifest, target)
-            with sqlite3.connect(target) as db:
+            with closing(sqlite3.connect(target)) as db, db:
                 self.assertEqual(db.execute("SELECT value FROM legacy").fetchall(), [("old",)])
 
 
@@ -453,7 +454,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value TEXT)")
                 db.execute("INSERT INTO sample VALUES ('stable')")
             original_hash = exporter._sha256
@@ -499,7 +500,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
             telemetry = root / "phases.jsonl"
@@ -547,7 +548,7 @@ class GammaSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
-            with sqlite3.connect(source) as db:
+            with closing(sqlite3.connect(source)) as db, db:
                 db.execute("CREATE TABLE sample (value INTEGER)")
                 db.execute("INSERT INTO sample VALUES (1)")
             telemetry = root / "phases.jsonl"
