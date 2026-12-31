@@ -157,6 +157,77 @@ class ResumableHistoryTests(unittest.TestCase):
             )
         self.assertEqual(self.checkpoints.snapshot(self.query)["page_count"], 0)
 
+    def test_append_page_rejects_hostile_timezone_before_callbacks_or_persistence(self):
+        from datetime import tzinfo
+
+        calls = []
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, dt):
+                calls.append("utcoffset")
+                raise AssertionError("hostile utcoffset must not execute")
+
+            def dst(self, dt):
+                calls.append("dst")
+                raise AssertionError("hostile dst must not execute")
+
+            def tzname(self, dt):
+                calls.append("tzname")
+                raise AssertionError("hostile tzname must not execute")
+
+        hostile = datetime(2026, 12, 30, 21, 0, tzinfo=HostileTimezone())
+        with self.assertRaisesRegex(PriceHistoryCheckpointError, "invalid page provenance"):
+            self.checkpoints.append_page(
+                self.query, page_index=0, cursor_in=None, cursor_out=None,
+                response_sha256="a" * 64, retrieved_at=hostile, points=(),
+            )
+        self.assertEqual(calls, [])
+        with closing(self.checkpoints._connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history_runs").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM history_pages").fetchone()[0], 0)
+
+        valid_retrieved = datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc)
+        point = self._checkpoint_point()
+        object.__setattr__(point, "retrieved_at", hostile)
+        with self.assertRaisesRegex(PriceHistoryCheckpointError, "identity/provenance/schema"):
+            self.checkpoints.append_page(
+                self.query, page_index=0, cursor_in=None, cursor_out=None,
+                response_sha256="a" * 64, retrieved_at=valid_retrieved,
+                points=(point,),
+            )
+        self.assertEqual(calls, [])
+        self.assertEqual(self.checkpoints.snapshot(self.query)["page_count"], 0)
+
+    def test_append_page_rejects_datetime_subclass_before_callbacks(self):
+        calls = []
+
+        class HostileDateTime(datetime):
+            def utcoffset(self):
+                calls.append("utcoffset")
+                raise AssertionError("hostile datetime method must not execute")
+
+        hostile = HostileDateTime(2026, 12, 30, 21, 0, tzinfo=timezone.utc)
+        with self.assertRaisesRegex(PriceHistoryCheckpointError, "invalid page provenance"):
+            self.checkpoints.append_page(
+                self.query, page_index=0, cursor_in=None, cursor_out=None,
+                response_sha256="a" * 64, retrieved_at=hostile, points=(),
+            )
+        self.assertEqual(calls, [])
+        self.assertEqual(self.checkpoints.snapshot(self.query)["page_count"], 0)
+
+    def test_append_page_accepts_standard_iana_timezone(self):
+        from zoneinfo import ZoneInfo
+
+        retrieved_at = datetime(2026, 12, 30, 21, 0, tzinfo=ZoneInfo("Europe/Bucharest"))
+        point = self._checkpoint_point(retrieved_at=retrieved_at)
+        self.assertTrue(self.checkpoints.append_page(
+            self.query, page_index=0, cursor_in=None, cursor_out=None,
+            response_sha256="a" * 64, retrieved_at=retrieved_at, points=(point,),
+        ))
+        saved = self.checkpoints.snapshot(self.query)
+        self.assertEqual(saved["point_count"], 1)
+        self.assertEqual(saved["points"][0].retrieved_at, retrieved_at)
+
     def test_snapshot_rejects_tampered_persisted_point_values_and_provenance(self):
         retrieved_at = datetime(2026, 12, 30, 21, 0, tzinfo=timezone.utc)
         point = PriceHistoryPoint(
