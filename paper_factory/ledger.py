@@ -419,7 +419,22 @@ class AppendOnlyLedger:
             "SELECT * FROM ledger_events ORDER BY sequence"
         ).fetchall()
         for row in rows:
-            sequence = int(row["sequence"])
+            # The INTEGER PRIMARY KEY is a rowid alias and SQLite enforces
+            # integer storage for it. Keep the integrity boundary explicit
+            # rather than coercing an unexpected driver value into the hash.
+            if type(row["sequence"]) is not int:
+                raise LedgerIntegrityError(
+                    f"invalid sequence storage type at row {expected_sequence}"
+                )
+            for field_name in (
+                "event_id", "account_id", "event_type", "occurred_at",
+                "payload_json", "previous_hash", "event_hash",
+            ):
+                if type(row[field_name]) is not str:
+                    raise LedgerIntegrityError(
+                        f"invalid {field_name} storage type at row {expected_sequence}"
+                    )
+            sequence = row["sequence"]
             if sequence != expected_sequence:
                 raise LedgerIntegrityError(
                     f"sequence gap: expected {expected_sequence}, found {sequence}"
