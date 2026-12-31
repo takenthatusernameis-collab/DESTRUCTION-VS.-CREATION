@@ -218,6 +218,8 @@ class GammaDiscoveryStore:
         # identity payload in Python at once. SQLite's file-backed TEMP tables
         # provide an independently reconciled staging area for expected rows.
         db.execute("PRAGMA temp_store=FILE")
+        if int(db.execute("PRAGMA temp_store").fetchone()[0]) != 1:
+            raise GammaStoreError("file-backed temporary staging is unavailable")
         db.execute("""
             CREATE TEMP TABLE gamma_restore_expected_identities (
                 record_id TEXT PRIMARY KEY,
@@ -421,31 +423,36 @@ class GammaDiscoveryStore:
                     record.event_id if isinstance(record, EventIdentity)
                     else record.market_id
                 )
+                inserted = db.execute(
+                    """INSERT INTO temp.gamma_restore_expected_identities
+                       (record_id, raw_json, raw_sha256) VALUES (?, ?, ?)
+                       ON CONFLICT(record_id) DO NOTHING""",
+                    (record_id, record.raw_json, record.raw_sha256),
+                )
+                if inserted.rowcount == 1:
+                    page_unique += 1
+                    continue
                 prior = db.execute(
                     "SELECT raw_sha256 FROM temp.gamma_restore_expected_identities WHERE record_id=?",
                     (record_id,),
                 ).fetchone()
-                if prior is not None:
-                    if prior["raw_sha256"] == record.raw_sha256:
-                        page_duplicates += 1
-                    else:
-                        db.execute(
-                            """INSERT INTO temp.gamma_restore_expected_rejections
-                               (page_number, item_index, raw_json, reason) VALUES (?, ?, ?, ?)""",
-                            (
-                                page_number, item_index, record.raw_json,
-                                f"GammaDiscoveryError: duplicate {head.collection[:-1]} ID "
-                                f"has conflicting raw payload: {record_id}",
-                            ),
-                        )
-                        page_rejected += 1
-                    continue
-                db.execute(
-                    """INSERT INTO temp.gamma_restore_expected_identities
-                       (record_id, raw_json, raw_sha256) VALUES (?, ?, ?)""",
-                    (record_id, record.raw_json, record.raw_sha256),
-                )
-                page_unique += 1
+                if prior is None:
+                    raise GammaStoreError(
+                        f"compact checkpoint identity staging lost record: {record_id}"
+                    )
+                if prior["raw_sha256"] == record.raw_sha256:
+                    page_duplicates += 1
+                else:
+                    db.execute(
+                        """INSERT INTO temp.gamma_restore_expected_rejections
+                           (page_number, item_index, raw_json, reason) VALUES (?, ?, ?, ?)""",
+                        (
+                            page_number, item_index, record.raw_json,
+                            f"GammaDiscoveryError: duplicate {head.collection[:-1]} ID "
+                            f"has conflicting raw payload: {record_id}",
+                        ),
+                    )
+                    page_rejected += 1
             if (
                 page_unique != receipt["unique_count"]
                 or page_duplicates != receipt["duplicate_count"]
@@ -507,8 +514,20 @@ class GammaDiscoveryStore:
                 LIMIT 1""",
             (scan_id,),
         ).fetchone()
+        identity_mismatch = db.execute(
+            f"""SELECT actual.{identity_column}
+                FROM {identity_table} AS actual
+                JOIN temp.gamma_restore_expected_identities AS expected
+                  ON expected.record_id = actual.{identity_column}
+                WHERE actual.scan_id=?
+                  AND (actual.raw_json != expected.raw_json
+                       OR actual.raw_sha256 != expected.raw_sha256)
+                LIMIT 1""",
+            (scan_id,),
+        ).fetchone()
         if (actual_identity_count != expected_identity_count
-                or missing_identity is not None or extra_identity is not None):
+                or missing_identity is not None or extra_identity is not None
+                or identity_mismatch is not None):
             raise GammaStoreError(
                 "compact checkpoint raw pages do not reconcile with normalized identity ledger"
             )
@@ -526,17 +545,8 @@ class GammaDiscoveryStore:
                 raise GammaStoreError(
                     f"compact checkpoint identity hash mismatch: {row['record_id']}"
                 )
-            expected_identity = db.execute(
-                """SELECT raw_json, raw_sha256
-                   FROM temp.gamma_restore_expected_identities WHERE record_id=?""",
-                (str(row["record_id"]),),
-            ).fetchone()
-            if expected_identity is None or (
-                expected_identity["raw_json"], expected_identity["raw_sha256"]
-            ) != (raw_text, identity_digest):
-                raise GammaStoreError(
-                    "compact checkpoint raw pages do not reconcile with normalized identity ledger"
-                )
+            # A set-wise SQL comparison above has already tied this row to
+            # the independently reconstructed raw-page identity evidence.
             try:
                 identity_payload = json.loads(raw_text)
             except (TypeError, ValueError, json.JSONDecodeError) as exc:
