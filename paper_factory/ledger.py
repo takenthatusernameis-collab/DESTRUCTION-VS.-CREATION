@@ -364,6 +364,16 @@ class AppendOnlyLedger:
             )
             if calculated_hash != persisted["event_hash"]:
                 raise LedgerIntegrityError("ledger event hash mismatch after append")
+            # Other AFTER INSERT triggers can create additional rows as side effects.
+            # The pre-insert chain was contiguous, so the post-trigger row count
+            # must equal the candidate sequence before the transaction can commit.
+            persisted_count = connection.execute(
+                "SELECT COUNT(*) FROM ledger_events"
+            ).fetchone()[0]
+            if persisted_count != sequence:
+                raise LedgerIntegrityError("ledger append produced unexpected additional rows")
+            # Also authenticate the complete post-trigger chain before commit.
+            self._verify_integrity_connection(connection)
             connection.execute("COMMIT")
 
         return LedgerEvent(

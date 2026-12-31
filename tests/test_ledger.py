@@ -300,6 +300,43 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
             reopened.verify_integrity()
 
+    def test_append_rolls_back_extra_rows_inserted_by_after_insert_trigger(self):
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute(
+                """
+                CREATE TRIGGER inject_unlinked_ledger_row
+                AFTER INSERT ON ledger_events
+                WHEN NEW.event_id = 'evt-trigger-side-effect'
+                BEGIN
+                    INSERT INTO ledger_events(
+                        sequence, event_id, account_id, event_type, occurred_at,
+                        payload_json, previous_hash, event_hash
+                    ) VALUES (
+                        NEW.sequence + 2, 'evt-trigger-side-effect-extra',
+                        'paper-1', 'observation', NEW.occurred_at,
+                        '{}', NEW.event_hash, 'unverified-trigger-digest'
+                    );
+                END
+                """
+            )
+
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "unexpected additional rows"
+        ):
+            self.ledger.append(
+                event_id="evt-trigger-side-effect",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"price": "22.00"},
+            )
+
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0],
+                0,
+            )
+        self.assertTrue(self.ledger.verify_integrity())
+
     def test_event_reads_reject_tampered_history_even_when_account_filtered(self):
         first = self.ledger.append(
             event_id="evt-read-integrity-first",
