@@ -197,6 +197,16 @@ class AppendOnlyLedger:
         return timestamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
     @staticmethod
+    def _validate_persisted_timestamp(value: str) -> None:
+        """Require the exact UTC timestamp representation emitted by _timestamp()."""
+        try:
+            parsed = datetime.fromisoformat(value)
+            if AppendOnlyLedger._timestamp(parsed) != value:
+                raise ValueError("timestamp is not in canonical UTC form")
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("occurred_at must be a canonical UTC timestamp") from exc
+
+    @staticmethod
     def _canonical_payload(payload: dict[str, Any]) -> str:
         if type(payload) is not dict:
             raise TypeError("payload must be an exact built-in dictionary")
@@ -434,6 +444,17 @@ class AppendOnlyLedger:
                     raise LedgerIntegrityError(
                         f"invalid {field_name} storage type at row {expected_sequence}"
                     )
+            for field_name in ("event_id", "account_id", "event_type"):
+                if not row[field_name].strip():
+                    raise LedgerIntegrityError(
+                        f"invalid {field_name} value at sequence {expected_sequence}"
+                    )
+            try:
+                cls._validate_persisted_timestamp(row["occurred_at"])
+            except ValueError as exc:
+                raise LedgerIntegrityError(
+                    f"invalid occurred_at at sequence {expected_sequence}: {exc}"
+                ) from exc
             sequence = row["sequence"]
             if sequence != expected_sequence:
                 raise LedgerIntegrityError(
