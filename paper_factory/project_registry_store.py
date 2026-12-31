@@ -363,6 +363,24 @@ class ProjectRegistryStore:
                     "VALUES (1, ?, ?, ?)",
                     (self.SCHEMA_VERSION, payload, version),
                 )
+                # SQLite triggers execute inside this transaction. Verify that
+                # initialization persisted the exact requested seed before the
+                # seed becomes durable or can be used to refresh the snapshot.
+                persisted = connection.execute(
+                    "SELECT schema_version, payload, version FROM registry_state "
+                    "WHERE singleton = 1"
+                ).fetchone()
+                if (
+                    persisted is None
+                    or persisted["schema_version"] != self.SCHEMA_VERSION
+                    or bytes(persisted["payload"]) != payload
+                    or persisted["version"] != version
+                    or hashlib.sha256(bytes(persisted["payload"])).hexdigest() != version
+                ):
+                    raise RegistryStoreError(
+                        "registry state changed during seed initialization"
+                    )
+                self._decode(bytes(persisted["payload"]))
                 seeded = True
             else:
                 if row["schema_version"] != self.SCHEMA_VERSION:
