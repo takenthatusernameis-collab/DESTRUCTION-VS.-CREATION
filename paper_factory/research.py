@@ -91,7 +91,7 @@ class ExperimentManifest:
             if not isinstance(value, str) or not value.strip():
                 raise ResearchValidationError(f"{name} must be a non-empty string")
         for name, value in (("decision_cutoff", self.decision_cutoff), ("oos_start", self.oos_start), ("oos_end", self.oos_end)):
-            if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+            if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
                 raise ResearchValidationError(f"{name} must be a timezone-aware datetime")
         if self.oos_start <= self.decision_cutoff:
             raise ResearchValidationError("OOS must begin strictly after the training cutoff")
