@@ -114,6 +114,41 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(first, retry)
         self.assertEqual(len(self.ledger.events()), 1)
 
+    def test_same_event_retry_rejects_tampered_existing_history(self):
+        args = dict(
+            event_id="evt-retry-tamper",
+            account_id="paper-1",
+            event_type="paper_fill",
+            payload={"quantity": "2", "price": "10.00"},
+        )
+        original = self.ledger.append(**args)
+        self.ledger.append(
+            event_id="evt-retry-tamper-successor",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"mark": "11.00"},
+        )
+
+        # Model an offline/privileged file edit that bypasses SQL append-only guards.
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute(
+                "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
+                ('{"price":"999.00","quantity":"2"}', original.event_id),
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_update
+                BEFORE UPDATE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+
+        with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
+            self.ledger.append(**args)
+
     def test_same_event_retry_with_different_timestamp_is_rejected(self):
         args = dict(
             event_id="evt-time-conflict", account_id="paper-1", event_type="paper_fill",

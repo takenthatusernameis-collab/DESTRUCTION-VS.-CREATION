@@ -265,6 +265,7 @@ class AppendOnlyLedger:
                         or existing["occurred_at"] == requested_timestamp
                     )
                 )
+                self._verify_integrity_connection(connection)
                 connection.execute("COMMIT")
                 if not same_content:
                     raise LedgerIntegrityError(
@@ -342,30 +343,30 @@ class AppendOnlyLedger:
                 ).fetchall()
             return [self._to_event(row) for row in rows]
 
-    def verify_integrity(self) -> bool:
-        """Verify sequence continuity, previous hashes and every event digest."""
+    @classmethod
+    def _verify_integrity_connection(cls, connection: sqlite3.Connection) -> bool:
+        """Verify append-only guards and the complete hash chain on one snapshot."""
+        triggers = {
+            row["name"]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'ledger_events'"
+            )
+        }
+        required_triggers = {
+            "ledger_events_reject_update",
+            "ledger_events_reject_delete",
+        }
+        if not required_triggers.issubset(triggers):
+            missing = ", ".join(sorted(required_triggers - triggers))
+            raise LedgerIntegrityError(
+                f"append-only protection triggers are missing: {missing}"
+            )
+
         expected_sequence = 1
         expected_previous_hash = _GENESIS
-        with closing(self._connect()) as connection:
-            triggers = {
-                row["name"]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'ledger_events'"
-                )
-            }
-            required_triggers = {
-                "ledger_events_reject_update",
-                "ledger_events_reject_delete",
-            }
-            if not required_triggers.issubset(triggers):
-                missing = ", ".join(sorted(required_triggers - triggers))
-                raise LedgerIntegrityError(
-                    f"append-only protection triggers are missing: {missing}"
-                )
-            rows = connection.execute(
-                "SELECT * FROM ledger_events ORDER BY sequence"
-            ).fetchall()
-
+        rows = connection.execute(
+            "SELECT * FROM ledger_events ORDER BY sequence"
+        ).fetchall()
         for row in rows:
             sequence = int(row["sequence"])
             if sequence != expected_sequence:
@@ -374,7 +375,7 @@ class AppendOnlyLedger:
                 )
             if row["previous_hash"] != expected_previous_hash:
                 raise LedgerIntegrityError(f"broken hash link at sequence {sequence}")
-            calculated = self._hash_event(
+            calculated = cls._hash_event(
                 sequence,
                 row["event_id"],
                 row["account_id"],
@@ -388,3 +389,8 @@ class AppendOnlyLedger:
             expected_sequence += 1
             expected_previous_hash = calculated
         return True
+
+    def verify_integrity(self) -> bool:
+        """Verify sequence continuity, previous hashes and every event digest."""
+        with closing(self._connect()) as connection:
+            return self._verify_integrity_connection(connection)
