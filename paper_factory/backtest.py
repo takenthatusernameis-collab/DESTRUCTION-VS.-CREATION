@@ -577,6 +577,7 @@ class BacktestResult:
                     "fill token_id is reused across different markets"
                 )
 
+        curve_timestamps = {point[0] for point in curve}
         settlement_by_token: dict[str, BacktestSettlement] = {}
         for settlement in settlement_snapshots:
             if settlement.token_id in settlement_by_token:
@@ -658,7 +659,6 @@ class BacktestResult:
         # Check the terminal-event lock before requiring fill timestamps
         # to appear in the visible curve: a forged post-resolution fill must
         # fail for its actual safety violation, not a secondary curve mismatch.
-        curve_timestamps = {point[0] for point in curve}
         if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
             raise BacktestError("fill timestamps must be represented in equity_curve")
 
