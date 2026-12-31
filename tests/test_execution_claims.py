@@ -489,6 +489,40 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_event_reader_rejects_corrupted_persisted_payloads(self):
+        execution = self.claim()
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            connection.execute(
+                "UPDATE execution_events SET payload_json=? WHERE execution_id=?",
+                ("[]", execution.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "canonical JSON object"
+        ):
+            self.ledger.events(execution.execution_id)
+
+    def test_event_reader_rejects_corrupted_event_type(self):
+        execution = self.claim(operation_id="event-integrity")
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            connection.execute(
+                "UPDATE execution_events SET event_type=? WHERE execution_id=?",
+                ("TAMPERED", execution.execution_id),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(ExecutionClaimError, "event type is invalid"):
+            self.ledger.events(execution.execution_id)
+
     def test_concurrent_claim_race_has_exactly_one_winner(self):
         barrier = threading.Barrier(2)
         outcomes = []
