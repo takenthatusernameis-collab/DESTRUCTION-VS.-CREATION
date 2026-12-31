@@ -7104,6 +7104,21 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - The append-only handoff commit `ba94ea182abe6de611611304b4aa6fd6a3d15d5d52ee8af3fe1d620a0304df59` is documentation-only; its exact-head CI status must be distinguished from the code merge verification above.
 
 
+
+## 2027-01-01 — destruction: reject unreviewed project-registry triggers
+
+- **Starting main:** `b94e7f4e0adfdb14eb8e3c936055bcae5256557f6c254f5670dba47293c50520`.
+- **Verified integrity gap:** `ProjectRegistryStore` validated the canonical `registry_state` and `registry_operations` table definitions before switching the shared database to WAL, but did not inspect triggers attached to those registry-owned tables. An unreviewed trigger could execute SQL side effects during registry CAS writes while initialization accepted the database.
+- **Repair:** PR [#506](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/506) added a pre-WAL trigger-inventory check. Any trigger attached to either registry-owned table now fails closed before journal-mode mutation; the current implementation requires no registry triggers.
+- **Regression coverage:** adversarial cases inject an `AFTER UPDATE` trigger on `registry_state` and an `AFTER INSERT` trigger on `registry_operations`. Both prove rejection preserves DELETE journal mode, `user_version`, trigger evidence, and absence of WAL/SHM sidecars.
+- **Changed paths:** `paper_factory/project_registry_store.py`, `tests/test_project_registry_store.py`. No Gamma scanner-watched paths or workflow controls changed.
+- **Delivery:** PR #506 was squash-merged normally as main commit [`5e3a5580`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/5e3a558045b889091c1aea2b5e8b2ab450036b734ae65c52610a1714b663ebd5). No force-push or branch-protection bypass was used.
+- **Verification:** exact PR-head Foundation run [#53052289499](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53052289499) passed compilation and **899 tests** on head `a90b3093a761833475dfa1d452276c7a853271390df100adbbce43e2cd816876`. Exact resulting-main Foundation run [#53052381194](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53052381194) was queued/in progress at this handoff; do not claim exact-main CI success until its terminal result is verified.
+- **Gamma single-flight / remaining P0:** run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711), job `164212802870`, remains `in_progress` on scan step 7. The latest retrieved log window ends at 2026-12-31T22:47:46.0372094Z and evidences only `events/v1/open` pages 1–40 and `events/v1/closed` through page 17,386 (1,367,259 unique records, 316 rejects, zero duplicates; checkpoint incomplete). Six required partitions remain unevidenced, and the log window is stale relative to this observation. Issue #11 remains open; catalogue acceptance remains `NOT_ESTABLISHED`.
+- **Next action:** continue non-invasive observation of run #53032708711. Do not dispatch, rerun, cancel, or edit scanner-watched paths while it remains active. After terminal status, reconcile the final checkpoint, primary artifact and independent audit against all eight partitions and every provenance/integrity gate. Keep CLOB integration and paper exposure disabled.
+- **Safety:** no Polymarket endpoint access, authenticated access, wallet/signing, order submission, trading, deposits, withdrawals, paper-position mutation, workflow dispatch/rerun/cancellation, or external account mutation occurred.
+
+
 ## 2027-01-01 — destruction: close SQLite initialization preflight race
 
 - **Starting main:** `cac90492e98b1c77f7dc71e71b9d92fa16bd9c61ab4cf767678fa46ed484f8cb`; its exact-main Foundation run [#53052550323](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53052550323) passed.
