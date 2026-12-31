@@ -955,6 +955,57 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 0,
             )
 
+    def test_trigger_cannot_change_registry_state_after_receipt_insert(self):
+        diverted = copy.deepcopy(self.candidate)
+        diverted["projects"][0]["next_action"] = (
+            "A receipt trigger must not substitute this registry state."
+        )
+        diverted_payload = canonical_registry_bytes(diverted)
+        diverted_version = hashlib.sha256(diverted_payload).hexdigest()
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                f"""
+                CREATE TRIGGER mutate_registry_after_receipt_insert
+                AFTER INSERT ON registry_operations
+                BEGIN
+                    UPDATE registry_state
+                    SET payload = X'{diverted_payload.hex()}',
+                        version = '{diverted_version}'
+                    WHERE singleton = 1;
+                END
+                """
+            )
+            connection.commit()
+
+        original_snapshot = self.snapshot.read_bytes()
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "registry state changed during receipt insertion; refusing commit",
+        ):
+            self.store.apply(
+                self.candidate,
+                expected_version=self.initial.version,
+                operation_id="receipt-trigger-mutates-state",
+            )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            state = connection.execute(
+                "SELECT payload, version FROM registry_state WHERE singleton = 1"
+            ).fetchone()
+            self.assertEqual(bytes(state[0]), canonical_registry_bytes(self.initial.registry))
+            self.assertEqual(state[1], self.initial.version)
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations "
+                    "WHERE operation_id = ?",
+                    ("receipt-trigger-mutates-state",),
+                ).fetchone()[0],
+                0,
+            )
+        self.assertEqual(self.snapshot.read_bytes(), original_snapshot)
+        self.assertEqual(self.store.load().registry, self.initial.registry)
+
     def test_trigger_cannot_delete_prior_operation_receipts_during_cas_commit(self):
         first = self.store.apply(
             self.candidate, expected_version=self.initial.version,
