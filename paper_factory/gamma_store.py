@@ -750,8 +750,22 @@ class GammaDiscoveryStore:
                 or receipt.scan_complete != checkpoint.complete):
             raise GammaStoreError("page receipt does not match the scan checkpoint")
         expected_types = EventIdentity if checkpoint.collection == "events" else MarketIdentity
-        if any(not isinstance(record, expected_types) for record in page.records):
-            raise GammaStoreError("page contains records from the wrong collection")
+        for record in page.records:
+            if type(record) is not expected_types:
+                raise GammaStoreError("page contains records from the wrong collection")
+            try:
+                payload = json.loads(record.raw_json)
+                validated_record = expected_types.from_payload(
+                    payload, requested_version=checkpoint.protocol_version
+                )
+            except (GammaDiscoveryError, TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise GammaStoreError(
+                    "page record failed identity revalidation at the persistence boundary"
+                ) from exc
+            if validated_record != record:
+                raise GammaStoreError(
+                    "page record fields do not match its canonical raw payload"
+                )
         scan_id = self.scan_id(
             checkpoint.collection, checkpoint.protocol_version,
             checkpoint.closed, checkpoint.page_size,
