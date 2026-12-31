@@ -11,9 +11,9 @@ import tomllib
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-
-from .decimal_safety import is_supported_decimal
 from typing import Any
+
+from .decimal_safety import MAX_DECIMAL_TEXT_LENGTH, is_supported_decimal
 from urllib.parse import unquote, urlsplit
 
 
@@ -37,7 +37,7 @@ def _decimal(value: Any, name: str, blockers: list[str], *, positive: bool = Fal
     if type(value) is not str or not value.strip():
         blockers.append(f"{name} must be explicitly configured as a built-in decimal string")
         return Decimal("0")
-    if len(value) > 128:
+    if len(value) > MAX_DECIMAL_TEXT_LENGTH:
         blockers.append(f"{name} exceeds the supported decimal representation length")
         return Decimal("0")
     try:
