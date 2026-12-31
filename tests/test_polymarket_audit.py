@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timezone
-from decimal import Decimal, localcontext
+from decimal import Decimal, Inexact, ROUND_UP, localcontext
 from pathlib import Path
 
 from paper_factory.ledger import AppendOnlyLedger
@@ -132,6 +132,10 @@ class PolymarketAuditTests(unittest.TestCase):
 
         with localcontext() as ambient:
             ambient.prec = 9
+            ambient.rounding = ROUND_UP
+            ambient.Emin = -99
+            ambient.Emax = 99
+            ambient.traps[Inexact] = True
             report = audit_polymarket_database(
                 snapshot,
                 account_id=ACCOUNT,
@@ -142,6 +146,9 @@ class PolymarketAuditTests(unittest.TestCase):
                 expected_account_snapshot=expected_snapshot,
             )
             self.assertEqual(ambient.prec, 9)
+            self.assertEqual(ambient.rounding, ROUND_UP)
+            self.assertEqual((ambient.Emin, ambient.Emax), (-99, 99))
+            self.assertTrue(ambient.traps[Inexact])
 
         self.assertEqual(report.account_snapshot, expected_snapshot)
         self.assertNotEqual(report.account_snapshot["cash"], "1000")
