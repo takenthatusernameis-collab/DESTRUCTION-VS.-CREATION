@@ -98,7 +98,7 @@ class Quote:
 
     def validate(self, *, now: datetime, max_age_seconds: int) -> None:
         if type(self.instrument_id) is not str or not self.instrument_id.strip():
-            raise MarketDataError("quote instrument_id must be a non-empty built-in string")
+            raise MarketDataError("quote instrument_id must be a non-empty string")
         if type(self.source_timestamp) is not str:
             raise MarketDataError("quote source_timestamp must be a built-in string")
         if type(max_age_seconds) is not int or max_age_seconds <= 0:
