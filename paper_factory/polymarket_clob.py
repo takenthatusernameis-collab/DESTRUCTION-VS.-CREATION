@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Callable
 
-from .public_http import PublicJsonClient, PublicDataTransportError
+from .public_http import PublicJsonClient
 
 CLOB_BASE_URL = "https://clob.polymarket.com"
 ORDER_BOOK_ROUTE = "/book"
