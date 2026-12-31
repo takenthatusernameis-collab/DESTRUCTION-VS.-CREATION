@@ -2391,7 +2391,7 @@ class ExecutionLedgerTests(unittest.TestCase):
             claimed.execution_id,
             operation_id="heartbeat-1",
             now_utc="2026-12-27T02:00:10Z",
-            lease_seconds=10,
+            lease_seconds=20,
         )
         self.ledger.heartbeat(
             claimed.execution_id,
