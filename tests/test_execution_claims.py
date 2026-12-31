@@ -97,11 +97,10 @@ class ExecutionLedgerTests(unittest.TestCase):
             "recovery_pair": "execution_events_by_execution_operation_type",
         }
 
-        def query_plan(connection, sql):
+        def query_plan(connection, sql, parameters):
             return " ".join(
                 row[3] for row in connection.execute(
-                    "EXPLAIN QUERY PLAN " + sql,
-                    ("execution-id", "operation-id"),
+                    "EXPLAIN QUERY PLAN " + sql, parameters
                 )
             )
 
@@ -109,30 +108,34 @@ class ExecutionLedgerTests(unittest.TestCase):
             "latest": (
                 "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
                 "FROM execution_events WHERE execution_id = ? "
-                "ORDER BY sequence DESC LIMIT 1"
+                "ORDER BY sequence DESC LIMIT 1",
+                ("execution-id",),
             ),
             "predecessor": (
                 "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
-                "FROM execution_events WHERE execution_id = ? AND sequence < 99 "
-                "ORDER BY sequence DESC LIMIT 1"
+                "FROM execution_events WHERE execution_id = ? AND sequence < ? "
+                "ORDER BY sequence DESC LIMIT 1",
+                ("execution-id", 99),
             ),
             "recovery_origin": (
                 "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
                 "FROM execution_events WHERE execution_id = ? AND event_type = 'RECOVERED' "
-                "ORDER BY sequence LIMIT 1"
+                "ORDER BY sequence LIMIT 1",
+                ("execution-id",),
             ),
             "recovery_pair": (
                 "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
                 "FROM execution_events WHERE execution_id = ? AND operation_id = ? "
-                "AND event_type = 'RECOVERED'"
+                "AND event_type = 'RECOVERED'",
+                ("execution-id", "operation-id"),
             ),
         }
 
         connection = sqlite3.connect(self.database)
         try:
-            for name, sql in queries.items():
+            for name, (sql, parameters) in queries.items():
                 with self.subTest(query=name):
-                    plan = query_plan(connection, sql)
+                    plan = query_plan(connection, sql, parameters)
                     self.assertIn(expected[name], plan)
                     self.assertNotIn("SCAN execution_events", plan)
             for index in expected.values():
@@ -145,9 +148,9 @@ class ExecutionLedgerTests(unittest.TestCase):
         ExecutionLedger(self.database)
         connection = sqlite3.connect(self.database)
         try:
-            for name, sql in queries.items():
+            for name, (sql, parameters) in queries.items():
                 with self.subTest(reinitialized_query=name):
-                    plan = query_plan(connection, sql)
+                    plan = query_plan(connection, sql, parameters)
                     self.assertIn(expected[name], plan)
                     self.assertNotIn("SCAN execution_events", plan)
         finally:
