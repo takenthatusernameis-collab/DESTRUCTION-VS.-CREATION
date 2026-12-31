@@ -364,7 +364,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
     def test_directory_fsync_io_error_is_not_silently_reported_as_success(self):
         original_payload = self.snapshot.read_bytes()
-        replacement_payload = b'{"snapshot":"new"}\\n'
+        replacement_payload = b'{"snapshot":"new"}'
 
         with patch(
             "paper_factory.project_registry_store.os.fsync",
@@ -379,7 +379,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertNotEqual(self.snapshot.read_bytes(), original_payload)
 
     def test_unsupported_directory_fsync_is_the_only_ignored_error(self):
-        replacement_payload = b'{"snapshot":"portable"}\\n'
+        replacement_payload = b'{"snapshot":"portable"}'
 
         with patch(
             "paper_factory.project_registry_store.os.fsync",
