@@ -1375,6 +1375,7 @@ class DeterministicBacktestTests(unittest.TestCase):
 
     def test_backtest_arithmetic_ignores_ambient_rounding_traps_and_exponent_bounds(self):
         from decimal import Context, Inexact, ROUND_HALF_EVEN, ROUND_UP, localcontext
+        from paper_factory.decimal_safety import MAX_DECIMAL_ARITHMETIC_PRECISION
 
         observations = [
             observation(1, price="0.5"),
@@ -1390,7 +1391,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         }
         # Derive a full-result reference using a clean, explicitly specified
         # context. This avoids encoding assumptions about exposure sampling.
-        with localcontext(Context(prec=528, rounding=ROUND_HALF_EVEN)):
+        with localcontext(Context(prec=MAX_DECIMAL_ARITHMETIC_PRECISION, rounding=ROUND_HALF_EVEN)):
             expected = run_backtest(**arguments)
 
         with localcontext() as ambient:
