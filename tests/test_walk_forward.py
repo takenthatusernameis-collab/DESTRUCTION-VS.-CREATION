@@ -1089,7 +1089,7 @@ class WalkForwardTests(unittest.TestCase):
             )],
         )
         expected_backtest = result.folds[0].as_dict()["backtest"]
-        self.assertEqual(expected_backtest["schema_version"], 3)
+        self.assertEqual(expected_backtest["schema_version"], 4)
         self.assertEqual(D(expected_backtest["settlement_cash"]), D("1"))
         self.assertEqual(D(expected_backtest["settlement_realized_pnl"]), D("0.49"))
         with tempfile.TemporaryDirectory() as directory:
@@ -1185,13 +1185,15 @@ class WalkForwardTests(unittest.TestCase):
                 ).fetchone()[0])
                 nested = payload["folds"][0]["backtest"]
                 nested["schema_version"] = 1
+                for fill in nested["fills"]:
+                    fill.pop("execution_quote")
                 db.execute(
                     "UPDATE experiments SET result_json=? WHERE experiment_id=?",
                     (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
                 )
             loaded = store.load(p.experiment_id)
             backtest = loaded["result"]["folds"][0]["backtest"]
-            self.assertEqual(backtest["schema_version"], 3)
+            self.assertEqual(backtest["schema_version"], 4)
             self.assertEqual(backtest["settlement_cash"], "1")
             self.assertEqual(D(backtest["settlement_realized_pnl"]), D("0.49"))
             self.assertTrue(store.integrity_check())
@@ -1212,6 +1214,8 @@ class WalkForwardTests(unittest.TestCase):
                 ).fetchone()[0])
                 legacy = payload["folds"][0]["backtest"]
                 legacy["schema_version"] = 1
+                for fill in legacy["fills"]:
+                    fill.pop("execution_quote")
                 legacy.pop("settlement_cash")
                 legacy.pop("settlement_realized_pnl")
                 legacy.pop("settlements")
@@ -1221,7 +1225,7 @@ class WalkForwardTests(unittest.TestCase):
                 )
             loaded = store.load(p.experiment_id)
             backtest = loaded["result"]["folds"][0]["backtest"]
-            self.assertEqual(backtest["schema_version"], 3)
+            self.assertEqual(backtest["schema_version"], 4)
             self.assertEqual(backtest["settlement_cash"], "0")
             self.assertEqual(backtest["settlement_realized_pnl"], "0")
             self.assertTrue(store.integrity_check())
@@ -1246,6 +1250,8 @@ class WalkForwardTests(unittest.TestCase):
                 ).fetchone()[0])
                 legacy = payload["folds"][0]["backtest"]
                 legacy["schema_version"] = 1
+                for fill in legacy["fills"]:
+                    fill.pop("execution_quote")
                 legacy.pop("settlement_cash")
                 legacy.pop("settlement_realized_pnl")
                 legacy.pop("settlements")
