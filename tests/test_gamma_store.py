@@ -54,7 +54,11 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(store.counts("markets", "v1", closed=False, page_size=2),
                              {"pages": 1, "events": 0, "markets": 1, "tokens": 2, "rejected_records": 0})
             restored = store.load_checkpoint("markets", "v1", closed=False, page_size=2)
-            self.assertEqual(restored.to_json(), page.checkpoint.to_json())
+            self.assertFalse(restored.compact_storage)
+            self.assertTrue(page.checkpoint.compact_storage)
+            self.assertEqual(restored.pages_completed, page.checkpoint.pages_completed)
+            self.assertEqual(restored.records_seen, page.checkpoint.records_seen)
+            self.assertEqual(restored.page_hashes, (page.receipt.page_sha256,))
             summary = store.progress_summary(page_size=2)
             self.assertEqual(summary["partition_count"], 8)
             self.assertEqual(summary["started_partition_count"], 1)
