@@ -17,10 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from .ledger import LedgerEvent
-from .polymarket_account import (
-    PolymarketAccountIntegrityError,
-    PolymarketPaperAccountProjection,
-)
 
 _GENESIS = "0" * 64
 _REQUIRED_COLUMNS = {
@@ -126,6 +122,283 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _audit_text(payload: dict[str, Any], key: str) -> str:
+    value = payload.get(key)
+    if type(value) is not str or not value.strip():
+        raise PolymarketAuditError(f"{key} must be a non-empty built-in string")
+    return value.strip()
+
+
+def _audit_decimal(payload: dict[str, Any], key: str) -> Decimal:
+    value = payload.get(key)
+    if type(value) is not str:
+        raise PolymarketAuditError(f"{key} must be an exact decimal string")
+    try:
+        result = Decimal(value)
+    except Exception as exc:
+        raise PolymarketAuditError(f"{key} is not a valid decimal") from exc
+    if not result.is_finite():
+        raise PolymarketAuditError(f"{key} must be finite")
+    return result
+
+
+def _independent_account_snapshot(
+    account_id: str,
+    account_currency: str,
+    events: list[LedgerEvent],
+) -> dict[str, Any]:
+    """Second, audit-only account replay; deliberately does not call production projection."""
+    zero = Decimal("0")
+    one = Decimal("1")
+    currency = account_currency.upper()
+    initialized = False
+    initial_capital = zero
+    cash = zero
+    positions: dict[str, dict[str, Any]] = {}
+    token_identity: dict[str, tuple[str, str]] = {}
+    outcome_token: dict[tuple[str, str], str] = {}
+    resolved: set[str] = set()
+    processed = 0
+
+    def check_identity(market_id: str, token_id: str, outcome: str) -> None:
+        identity = (market_id, outcome)
+        previous = token_identity.get(token_id)
+        if previous is not None and previous != identity:
+            raise PolymarketAuditError("token identifier was reused for a different market/outcome")
+        previous_token = outcome_token.get(identity)
+        if previous_token is not None and previous_token != token_id:
+            raise PolymarketAuditError("market/outcome mapping changed token identifier")
+
+    def record_identity(market_id: str, token_id: str, outcome: str) -> None:
+        token_identity[token_id] = (market_id, outcome)
+        outcome_token[(market_id, outcome)] = token_id
+
+    for event in events:
+        if event.account_id != account_id:
+            continue
+        payload = event.payload
+        if type(payload) is not dict:
+            raise PolymarketAuditError("account event payload must be an object")
+
+        if event.event_type == "polymarket_paper_account_initialized":
+            if initialized or cash != zero or positions:
+                raise PolymarketAuditError("account initialization is duplicated or not first")
+            supplied_currency = _audit_text(payload, "account_currency").upper()
+            if supplied_currency != currency:
+                raise PolymarketAuditError("account initialization currency mismatch")
+            capital = _audit_decimal(payload, "initial_capital")
+            if capital <= zero:
+                raise PolymarketAuditError("initial capital must be positive")
+            initial_capital = capital
+            cash = capital
+            initialized = True
+
+        elif event.event_type == "polymarket_token_fill":
+            if not initialized:
+                raise PolymarketAuditError("account fill precedes initialization")
+            market_id = _audit_text(payload, "market_id")
+            token_id = _audit_text(payload, "token_id")
+            outcome = _audit_text(payload, "outcome")
+            side = _audit_text(payload, "side").lower()
+            if side not in {"buy", "sell"}:
+                raise PolymarketAuditError("fill side must be buy or sell")
+            quantity = _audit_decimal(payload, "quantity")
+            price = _audit_decimal(payload, "price")
+            fee = _audit_decimal(payload, "fee")
+            fee_currency = _audit_text(payload, "fee_currency").upper()
+            if quantity <= zero or fee < zero or not zero <= price <= one:
+                raise PolymarketAuditError("fill quantity, price or fee is outside valid bounds")
+            if fee_currency != currency:
+                raise PolymarketAuditError("fill fee currency does not match account currency")
+            check_identity(market_id, token_id, outcome)
+            if token_id in resolved:
+                raise PolymarketAuditError("cannot trade an outcome token after settlement")
+            position = positions.get(token_id)
+            if position is not None and (
+                position["market_id"] != market_id or position["outcome"] != outcome
+            ):
+                raise PolymarketAuditError("fill identity conflicts with existing position")
+            if position is None:
+                position = {
+                    "market_id": market_id, "outcome": outcome, "quantity": zero,
+                    "average_entry_price": zero, "mark_price": None, "mark_basis": None,
+                    "realized_pnl": zero, "fees": zero, "settled_quantity": zero,
+                    "settlement_payout": None, "resolution_id": None,
+                }
+                positions[token_id] = position
+
+            if side == "buy":
+                debit = quantity * price + fee
+                if cash < debit:
+                    raise PolymarketAuditError("buy fill exceeds available paper cash")
+                old_quantity = position["quantity"]
+                new_quantity = old_quantity + quantity
+                old_cost = old_quantity * position["average_entry_price"]
+                position["average_entry_price"] = (old_cost + quantity * price) / new_quantity
+                position["quantity"] = new_quantity
+                cash -= debit
+            else:
+                if position["quantity"] < quantity:
+                    raise PolymarketAuditError("sell fill exceeds long outcome-token inventory")
+                proceeds = quantity * price - fee
+                if cash + proceeds < zero:
+                    raise PolymarketAuditError("sell fee would make paper cash negative")
+                position["realized_pnl"] += quantity * (
+                    price - position["average_entry_price"]
+                )
+                position["quantity"] -= quantity
+                cash += proceeds
+                if position["quantity"] == zero:
+                    position["average_entry_price"] = zero
+            position["fees"] += fee
+            position["mark_price"] = None
+            position["mark_basis"] = None
+            record_identity(market_id, token_id, outcome)
+
+        elif event.event_type == "polymarket_token_mark":
+            if not initialized:
+                raise PolymarketAuditError("account mark precedes initialization")
+            market_id = _audit_text(payload, "market_id")
+            token_id = _audit_text(payload, "token_id")
+            outcome = _audit_text(payload, "outcome")
+            mark = _audit_decimal(payload, "mark_price")
+            basis = _audit_text(payload, "mark_basis").lower()
+            if not zero <= mark <= one or basis not in {"best_bid", "midpoint", "last_trade"}:
+                raise PolymarketAuditError("mark price or mark basis is invalid")
+            check_identity(market_id, token_id, outcome)
+            position = positions.get(token_id)
+            if position is None or position["quantity"] <= zero or token_id in resolved:
+                raise PolymarketAuditError("mark references no open, unsettled inventory")
+            position["mark_price"] = mark
+            position["mark_basis"] = basis
+            record_identity(market_id, token_id, outcome)
+
+        elif event.event_type == "polymarket_token_settlement":
+            if not initialized:
+                raise PolymarketAuditError("account settlement precedes initialization")
+            market_id = _audit_text(payload, "market_id")
+            token_id = _audit_text(payload, "token_id")
+            outcome = _audit_text(payload, "outcome")
+            resolution_id = _audit_text(payload, "resolution_id")
+            payout = _audit_decimal(payload, "payout_per_token")
+            if payout not in {zero, one}:
+                raise PolymarketAuditError("resolved outcome-token payout must be zero or one")
+            check_identity(market_id, token_id, outcome)
+            position = positions.get(token_id)
+            if position is None or position["quantity"] <= zero or token_id in resolved:
+                raise PolymarketAuditError("settlement references no open, unsettled inventory")
+            quantity = position["quantity"]
+            cash += quantity * payout
+            position["realized_pnl"] += quantity * (
+                payout - position["average_entry_price"]
+            )
+            position["settled_quantity"] += quantity
+            position["settlement_payout"] = payout
+            position["resolution_id"] = resolution_id
+            position["quantity"] = zero
+            position["average_entry_price"] = zero
+            position["mark_price"] = None
+            position["mark_basis"] = None
+            resolved.add(token_id)
+            record_identity(market_id, token_id, outcome)
+        else:
+            raise PolymarketAuditError(
+                f"unsupported account event type: {event.event_type}"
+            )
+        processed += 1
+
+    if not initialized:
+        raise PolymarketAuditError("paper account has no initialization event")
+
+    unmarked = sorted(
+        token_id for token_id, position in positions.items()
+        if position["quantity"] > zero and position["mark_price"] is None
+    )
+    marks_complete = not unmarked
+    market_value = (
+        sum(
+            (position["quantity"] * position["mark_price"]
+             for position in positions.values() if position["quantity"] > zero),
+            zero,
+        ) if marks_complete else None
+    )
+    unrealized = (
+        sum(
+            (position["quantity"] * (
+                position["mark_price"] - position["average_entry_price"]
+            ) for position in positions.values() if position["quantity"] > zero),
+            zero,
+        ) if marks_complete else None
+    )
+    realized = sum((p["realized_pnl"] for p in positions.values()), zero)
+    fees = sum((p["fees"] for p in positions.values()), zero)
+    equity = cash + market_value if marks_complete else None
+
+    rendered_positions = {}
+    for token_id, position in sorted(positions.items()):
+        quantity = position["quantity"]
+        mark = position["mark_price"]
+        avg = position["average_entry_price"]
+        rendered_positions[token_id] = {
+            "market_id": position["market_id"],
+            "outcome": position["outcome"],
+            "quantity": str(quantity),
+            "average_entry_price": str(avg),
+            "cost_basis": str(quantity * avg),
+            "mark_price": None if mark is None else str(mark),
+            "mark_basis": position["mark_basis"],
+            "market_value": str(quantity * mark) if mark is not None else None,
+            "unrealized_pnl": str(quantity * (mark - avg)) if mark is not None else None,
+            "realized_pnl": str(position["realized_pnl"]),
+            "fees": str(position["fees"]),
+            "settled_quantity": str(position["settled_quantity"]),
+            "settlement_payout": (
+                None if position["settlement_payout"] is None
+                else str(position["settlement_payout"])
+            ),
+            "resolution_id": position["resolution_id"],
+        }
+
+    return {
+        "account_id": account_id,
+        "account_currency": currency,
+        "account_initialized": True,
+        "initial_capital": str(initial_capital),
+        "cash": str(cash),
+        "realized_pnl": str(realized),
+        "unrealized_pnl": None if unrealized is None else str(unrealized),
+        "fees": str(fees),
+        "market_value": None if market_value is None else str(market_value),
+        "equity": None if equity is None else str(equity),
+        "net_pnl": None if equity is None else str(equity - initial_capital),
+        "mark_coverage_complete": marks_complete,
+        "unmarked_tokens": unmarked,
+        "processed_events": processed,
+        "positions": rendered_positions,
+    }
+
+
+def _canonical_snapshot(value: Any) -> str:
+    def validate(item: Any, path: str) -> None:
+        kind = type(item)
+        if kind is float or kind is Decimal:
+            raise PolymarketAuditError(f"{path} contains a non-canonical numeric value")
+        if kind is dict:
+            for key, child in dict.items(item):
+                if type(key) is not str:
+                    raise PolymarketAuditError(f"{path} contains a non-string key")
+                validate(child, f"{path}.{key}")
+        elif kind is list:
+            for index, child in enumerate(item):
+                validate(child, f"{path}[{index}]")
+        elif kind not in (str, int, bool, type(None)):
+            raise PolymarketAuditError(f"{path} contains an unsupported value")
+    if type(value) is not dict:
+        raise PolymarketAuditError("expected account snapshot must be an object")
+    validate(value, "account_snapshot")
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
 def audit_polymarket_database(
     database_path: str | Path,
     *,
@@ -134,6 +407,7 @@ def audit_polymarket_database(
     expected_database_sha256: str,
     expected_final_sequence: int,
     expected_final_hash: str,
+    expected_account_snapshot: dict[str, Any],
 ) -> PolymarketAuditReport:
     """Verify an immutable snapshot against an external manifest and replay it.
 
@@ -279,18 +553,15 @@ def audit_polymarket_database(
             f"found ({actual_final_sequence}, {actual_final_hash})"
         )
 
-    try:
-        projection = PolymarketPaperAccountProjection.from_events(
-            account_id,
-            account_currency,
-            events,
-            expected_final_sequence=expected_final_sequence,
-            expected_final_hash=expected_final_hash,
+    independent_snapshot = _independent_account_snapshot(
+        account_id, account_currency, events,
+    )
+    if _canonical_snapshot(independent_snapshot) != _canonical_snapshot(
+        expected_account_snapshot
+    ):
+        raise PolymarketAuditError(
+            "independently reconstructed account does not match the primary-run snapshot"
         )
-    except PolymarketAccountIntegrityError as exc:
-        raise PolymarketAuditError(f"independent account projection failed: {exc}") from exc
-    if not projection.account_initialized:
-        raise PolymarketAuditError("paper account has no initialization event")
 
     return PolymarketAuditReport(
         account_id=account_id,
@@ -301,5 +572,5 @@ def audit_polymarket_database(
         event_count=len(events),
         final_sequence=actual_final_sequence,
         final_hash=actual_final_hash,
-        account_snapshot=projection.snapshot(),
+        account_snapshot=independent_snapshot,
     )
