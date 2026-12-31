@@ -242,6 +242,37 @@ class AppendOnlyLedger:
                 (sequence, event_id, account_id, event_type, timestamp,
                  payload_json, previous_hash, event_hash),
             )
+            # SQLite AFTER INSERT triggers execute before this transaction commits.
+            # Bind the durable row to the exact candidate, not merely a
+            # self-consistent digest: a trigger could replace both payload and
+            # hash and otherwise make the tampered event appear valid.
+            persisted = connection.execute(
+                """
+                SELECT sequence, event_id, account_id, event_type, occurred_at,
+                       payload_json, previous_hash, event_hash
+                FROM ledger_events WHERE event_id = ?
+                """,
+                (event_id,),
+            ).fetchone()
+            expected_row = (
+                sequence, event_id, account_id, event_type, timestamp,
+                payload_json, previous_hash, event_hash,
+            )
+            if persisted is None:
+                raise LedgerIntegrityError("ledger event disappeared during append")
+            persisted_row = tuple(persisted[name] for name in (
+                "sequence", "event_id", "account_id", "event_type", "occurred_at",
+                "payload_json", "previous_hash", "event_hash",
+            ))
+            if persisted_row != expected_row:
+                raise LedgerIntegrityError("ledger event changed during append")
+            calculated_hash = self._hash_event(
+                persisted["sequence"], persisted["event_id"], persisted["account_id"],
+                persisted["event_type"], persisted["occurred_at"], persisted["payload_json"],
+                persisted["previous_hash"],
+            )
+            if calculated_hash != persisted["event_hash"]:
+                raise LedgerIntegrityError("ledger event hash mismatch after append")
             connection.execute("COMMIT")
 
         return LedgerEvent(
