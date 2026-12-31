@@ -2,7 +2,8 @@ from itertools import count
 import unittest
 from unittest.mock import patch
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 
 from paper_factory.research import (
@@ -55,6 +56,49 @@ def manifest(**overrides):
 
 
 class HistoricalResearchContractTests(unittest.TestCase):
+    def test_observation_manifest_and_dataset_cutoff_reject_untrusted_timezone_callbacks(self):
+        calls = []
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, value):
+                calls.append("utcoffset")
+                raise AssertionError("untrusted utcoffset callback must never execute")
+
+            def dst(self, value):
+                calls.append("dst")
+                raise AssertionError("untrusted dst callback must never execute")
+
+        hostile = datetime(2026, 1, 1, tzinfo=HostileTimezone())
+        valid = obs(1)
+        for field in ("observed_at", "available_at"):
+            with self.subTest(observation_field=field):
+                with self.assertRaisesRegex(
+                    ResearchValidationError, f"{field} must be a timezone-aware datetime"
+                ):
+                    replace(valid, **{field: hostile})
+
+        for field in ("decision_cutoff", "oos_start", "oos_end"):
+            with self.subTest(manifest_field=field):
+                with self.assertRaisesRegex(
+                    ResearchValidationError, f"{field} must be a timezone-aware datetime"
+                ):
+                    replace(manifest(), **{field: hostile})
+
+        with self.assertRaisesRegex(
+            ResearchValidationError, "dataset_as_of must be a timezone-aware datetime"
+        ):
+            validate_observations([valid], dataset_as_of=hostile)
+        self.assertEqual(calls, [])
+
+    def test_research_accepts_standard_zoneinfo_timestamps(self):
+        stamp = datetime(2026, 1, 1, tzinfo=ZoneInfo("UTC"))
+        row = HistoricalObservation(
+            market_id="market-1", token_id="yes", observed_at=stamp,
+            available_at=stamp, price=Decimal("0.5"),
+            source="official-polymarket-public-data", source_hash="zoneinfo-row",
+        )
+        self.assertEqual(validate_observations([row], dataset_as_of=stamp), (row,))
+
     def test_validate_observations_bounds_unbounded_iterables_during_consumption(self):
         consumed = []
 

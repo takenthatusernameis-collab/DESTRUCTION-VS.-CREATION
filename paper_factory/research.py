@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from typing import Iterable, Sequence
 
@@ -20,6 +21,19 @@ class ResearchValidationError(ValueError):
 
 
 MAX_RESEARCH_OBSERVATIONS = 100_000
+
+
+def _trusted_aware_datetime(value: object) -> bool:
+    """Accept only exact datetimes backed by standard, non-overridable timezones.
+
+    An exact datetime may still carry caller-defined tzinfo. Calling its
+    utcoffset() before checking the timezone type executes untrusted code.
+    """
+    return (
+        type(value) is datetime
+        and type(value.tzinfo) in (timezone, ZoneInfo)
+        and value.utcoffset() is not None
+    )
 
 
 def _bounded_observation_snapshot(
@@ -62,7 +76,7 @@ class HistoricalObservation:
             if type(value) is not str or not value.strip():
                 raise ResearchValidationError(f"{field_name} must be a non-empty string")
         for field_name, value in (("observed_at", self.observed_at), ("available_at", self.available_at)):
-            if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
+            if not _trusted_aware_datetime(value):
                 raise ResearchValidationError(f"{field_name} must be a timezone-aware datetime")
         if self.available_at < self.observed_at:
             raise ResearchValidationError("observation availability precedes observation")
@@ -95,7 +109,7 @@ class ExperimentManifest:
             if type(value) is not str or not value.strip():
                 raise ResearchValidationError(f"{name} must be a non-empty string")
         for name, value in (("decision_cutoff", self.decision_cutoff), ("oos_start", self.oos_start), ("oos_end", self.oos_end)):
-            if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
+            if not _trusted_aware_datetime(value):
                 raise ResearchValidationError(f"{name} must be a timezone-aware datetime")
         if self.oos_start <= self.decision_cutoff:
             raise ResearchValidationError("OOS must begin strictly after the training cutoff")
@@ -231,8 +245,7 @@ def validate_observations(
     observations: Iterable[HistoricalObservation], *, dataset_as_of: datetime
 ) -> tuple[HistoricalObservation, ...]:
     """Reconstruct and validate chronology, identity and point-in-time availability."""
-    if (type(dataset_as_of) is not datetime or dataset_as_of.tzinfo is None
-            or dataset_as_of.utcoffset() is None):
+    if not _trusted_aware_datetime(dataset_as_of):
         raise ResearchValidationError("dataset_as_of must be a timezone-aware datetime")
     try:
         supplied = _bounded_observation_snapshot(observations, "observations")

@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from decimal import (
     Context, Decimal, DivisionByZero, InvalidOperation, Overflow,
     ROUND_HALF_EVEN, localcontext,
@@ -137,8 +138,17 @@ def _snapshot_strategy_targets(
     return tuple(sorted(pairs, key=lambda item: item[0]))
 
 
+def _trusted_aware_datetime(value: object) -> bool:
+    """Reject caller-defined tzinfo before invoking any timezone callbacks."""
+    return (
+        type(value) is datetime
+        and type(value.tzinfo) in (timezone, ZoneInfo)
+        and value.utcoffset() is not None
+    )
+
+
 def _aware(value: datetime, field_name: str) -> None:
-    if type(value) is not datetime or value.tzinfo is None or value.utcoffset() is None:
+    if not _trusted_aware_datetime(value):
         raise BacktestError(f"{field_name} must be a timezone-aware datetime")
 
 
@@ -507,8 +517,7 @@ class BacktestResult:
                 execution_basis = fill.execution_basis
             except AttributeError as exc:
                 raise BacktestError("fill fields do not satisfy the immutable result schema") from exc
-            if (type(timestamp) is not datetime or timestamp.tzinfo is None
-                    or timestamp.utcoffset() is None):
+            if not _trusted_aware_datetime(timestamp):
                 raise BacktestError("fill timestamp must be timezone-aware")
             if any(type(value) is not str or not value.strip()
                    for value in (market_id, token_id, side, execution_basis)):

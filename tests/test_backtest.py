@@ -1,12 +1,13 @@
 import unittest
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 from unittest.mock import patch
 from collections.abc import Mapping
 
 from paper_factory.backtest import (
-    BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, ExecutionQuote,
+    BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, BacktestSettlement, ExecutionQuote,
     Resolution, run_backtest,
 )
 from paper_factory.research import ExperimentManifest, HistoricalObservation
@@ -78,6 +79,59 @@ def resolution(day, payout="1", token="yes", available_day=None):
 
 
 class DeterministicBacktestTests(unittest.TestCase):
+    def test_all_backtest_timestamp_boundaries_reject_untrusted_timezone_callbacks(self):
+        calls = []
+
+        class HostileTimezone(tzinfo):
+            def utcoffset(self, value):
+                calls.append("utcoffset")
+                raise AssertionError("untrusted utcoffset callback must never execute")
+
+            def dst(self, value):
+                calls.append("dst")
+                raise AssertionError("untrusted dst callback must never execute")
+
+        hostile = datetime(2026, 1, 2, tzinfo=HostileTimezone())
+        valid_quote = quote(1)
+        for field in ("observed_at", "available_at"):
+            with self.subTest(quote_field=field):
+                with self.assertRaisesRegex(BacktestError, "timezone-aware datetime"):
+                    replace(valid_quote, **{field: hostile})
+
+        valid_resolution = resolution(4)
+        for field in ("resolved_at", "available_at"):
+            with self.subTest(resolution_field=field):
+                with self.assertRaisesRegex(BacktestError, "timezone-aware datetime"):
+                    replace(valid_resolution, **{field: hostile})
+
+        settlement = BacktestSettlement(
+            market_id="m1", token_id="yes", resolved_at=dt(4),
+            available_at=dt(4), settled_at=dt(4), payout_per_token=D("1"),
+            quantity=D("1"), cost_basis=D("0.5"), resolution_id="res-4",
+            source="fixture-resolution", source_hash="settlement-hash",
+        )
+        for field in ("resolved_at", "available_at", "settled_at"):
+            with self.subTest(settlement_field=field):
+                with self.assertRaisesRegex(BacktestError, "timezone-aware datetime"):
+                    replace(settlement, **{field: hostile})
+
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        fill = result.fills[0]
+        with self.assertRaisesRegex(BacktestError, "fill timestamp must be a timezone-aware datetime"):
+            replace(fill, timestamp=hostile)
+        object.__setattr__(fill, "timestamp", hostile)
+        with self.assertRaisesRegex(BacktestError, "fill timestamp must be timezone-aware"):
+            replace(result)
+        self.assertEqual(calls, [])
+
+    def test_backtest_accepts_standard_zoneinfo_timestamps(self):
+        stamp = datetime(2026, 1, 1, tzinfo=ZoneInfo("UTC"))
+        item = replace(quote(1), observed_at=stamp, available_at=stamp)
+        self.assertEqual(item.observed_at, stamp)
+
     def test_strategy_target_mapping_is_bounded_before_lookup_or_sort(self):
         consumed = []
 
