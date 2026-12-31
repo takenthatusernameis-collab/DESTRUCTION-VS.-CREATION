@@ -1003,7 +1003,10 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertIsNot(detached.fills[0], caller_owned_fill)
         object.__setattr__(caller_owned_fill, "price", D("0.99"))
         self.assertEqual(detached.to_json(), original_json)
-        self.assertNotEqual(result.to_json(), original_json)
+        with self.assertRaisesRegex(
+            BacktestError, "fill notional must equal quantity multiplied by price"
+        ):
+            result.to_json()
 
     def test_backtest_result_rejects_non_fill_entries(self):
         result = run_backtest(
