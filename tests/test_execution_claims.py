@@ -1941,6 +1941,55 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "WHERE type='trigger' AND name='raced_unexpected_execution_trigger'"
                 ).fetchone()
                 self.assertEqual(trigger[0], "execution_events")
+                # The raced schema is rejected before the shared journal mode changes.
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+
+    def test_initialize_retains_exclusive_writer_reservation_through_wal_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as connection, connection:
+                connection.execute("PRAGMA journal_mode = DELETE")
+
+            original = ExecutionLedger._enable_wal
+            writer_blocked = False
+
+            def verify_writer_exclusion(connection):
+                nonlocal writer_blocked
+                # This hook runs after the preflight transaction committed but
+                # immediately before WAL conversion: EXCLUSIVE mode must still
+                # exclude a competing schema writer across that boundary.
+                with closing(sqlite3.connect(database, timeout=0.01)) as adversary:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        adversary.execute(
+                            "CREATE TRIGGER raced_after_locked_preflight "
+                            "AFTER INSERT ON execution_events BEGIN SELECT 1; END"
+                        )
+                writer_blocked = True
+                return original(connection)
+
+            with patch.object(
+                ExecutionLedger,
+                "_enable_wal",
+                side_effect=verify_writer_exclusion,
+            ):
+                ExecutionLedger(database)
+
+            self.assertTrue(writer_blocked)
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
+                self.assertIsNone(
+                    connection.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                        "AND name='raced_after_locked_preflight'"
+                    ).fetchone()
+                )
 
 
     def test_initialize_rejects_malformed_ledger_tables_before_wal(self):
@@ -2502,6 +2551,39 @@ class ExecutionLedgerTests(unittest.TestCase):
             ExecutionClaimError, "execution event timestamps are not chronological"
         ):
             self.ledger.get(recovered.execution_id)
+
+
+    def test_initialize_preserves_delete_mode_when_reader_blocks_exclusive_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as setup, setup:
+                setup.execute("PRAGMA journal_mode = DELETE")
+
+            reader = sqlite3.connect(database, isolation_level=None)
+            try:
+                reader.execute("BEGIN")
+                reader.execute(
+                    "SELECT execution_id FROM executions LIMIT 1"
+                ).fetchone()
+                with self.assertRaises(sqlite3.OperationalError):
+                    ExecutionLedger(database, timeout_seconds=0.001)
+                with closing(sqlite3.connect(database)) as verification:
+                    self.assertEqual(
+                        verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                        "delete",
+                    )
+            finally:
+                reader.rollback()
+                reader.close()
+
+            # Once the reader releases its lock, initialization can proceed normally.
+            ExecutionLedger(database)
+            with closing(sqlite3.connect(database)) as verification:
+                self.assertEqual(
+                    verification.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "wal",
+                )
 
 
 if __name__ == "__main__":
