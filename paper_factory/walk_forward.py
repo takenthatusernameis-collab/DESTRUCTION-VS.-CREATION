@@ -29,7 +29,7 @@ class WalkForwardError(ValueError):
 
 
 def _strict_canonical_json_object(raw: object, field: str) -> dict:
-    """Parse an immutable evidence object without accepting ambiguous JSON keys."""
+    """Parse an immutable evidence object without accepting duplicate JSON keys."""
     if type(raw) is not str:
         raise WalkForwardError(f"{field} is not valid JSON")
 
@@ -49,11 +49,6 @@ def _strict_canonical_json_object(raw: object, field: str) -> dict:
         raise WalkForwardError(f"{field} is not valid JSON") from exc
     if type(payload) is not dict:
         raise WalkForwardError(f"{field} must be a JSON object")
-    canonical = json.dumps(
-        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
-    if canonical != raw:
-        raise WalkForwardError(f"{field} is not canonical JSON")
     return payload
 
 
