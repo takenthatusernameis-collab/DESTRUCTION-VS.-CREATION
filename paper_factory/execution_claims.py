@@ -986,6 +986,13 @@ class ExecutionLedger:
                 self._validate_event_receipt_binding(
                     connection, recovery, record.execution_id, recovery_payload
                 )
+
+        if event_type not in {"RECOVERED", "EXPIRED_FOR_RECOVERY"}:
+            # Projection/receipt equality alone does not authenticate the
+            # operation that produced the latest CLAIMED/HEARTBEAT/terminal event.
+            self._validate_event_receipt_binding(
+                connection, latest, record.execution_id, payload
+            )
         return record
 
     def get(self, execution_id: str) -> ExecutionRecord:
