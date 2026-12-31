@@ -186,6 +186,13 @@ def parse_order_book(
     tick_size = _decimal(payload.get("tick_size"), "tick_size", positive=True)
     if tick_size > Decimal("1"):
         raise PolymarketClobError("tick_size cannot exceed one")
+
+    for side_name, levels in (("bids", bids), ("asks", asks)):
+        for index, level in enumerate(levels):
+            if level.price % tick_size != 0:
+                raise PolymarketClobError(
+                    f"{side_name}[{index}].price must be a multiple of tick_size"
+                )
     negative_risk = payload.get("neg_risk")
     if type(negative_risk) is not bool:
         raise PolymarketClobError("neg_risk must be a built-in boolean")
