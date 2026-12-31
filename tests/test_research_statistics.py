@@ -1,3 +1,4 @@
+import sys
 import unittest
 from collections.abc import Mapping
 from itertools import count
@@ -189,20 +190,31 @@ class MultipleTestingTests(unittest.TestCase):
                 {"a": D("0.1")}, method="holm", family_size=IntegerSubclass(2)
             )
 
-    def test_oversized_family_size_does_not_retain_integer_conversion_context(self):
-        # Build the integer arithmetically so the test itself does not hit
-        # Python's decimal-string conversion limit.
+    def test_family_size_limit_survives_disabled_integer_conversion_guard(self):
+        # Build a value beyond the explicit 4,300-digit resource budget without
+        # converting it to text, then disable Python's process-wide guard to prove
+        # this module rejects it before string or Fraction expansion.
         family_size = 0
         for _ in range(5_000):
             family_size = family_size * 10 + 9
 
-        with self.assertRaisesRegex(
-            ResearchStatisticsError,
-            "family_size exceeds supported exact-arithmetic scale",
-        ) as caught:
-            adjust_p_values(
-                {"candidate": D("0.1")}, method="holm", family_size=family_size
-            )
+        previous_limit = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(0)
+        try:
+            with patch(
+                "paper_factory.research_statistics.Fraction",
+                side_effect=AssertionError("oversized family_size reached exact arithmetic"),
+            ):
+                with self.assertRaisesRegex(
+                    ResearchStatisticsError,
+                    "family_size exceeds supported exact-arithmetic scale",
+                ) as caught:
+                    adjust_p_values(
+                        {"candidate": D("0.1")}, method="holm", family_size=family_size
+                    )
+        finally:
+            sys.set_int_max_str_digits(previous_limit)
+
         self.assertIsNone(caught.exception.__cause__)
         self.assertTrue(caught.exception.__suppress_context__)
 
