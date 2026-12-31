@@ -156,10 +156,31 @@ class PolymarketAuditTests(unittest.TestCase):
                  '"outcome":"Yes","price":"0.41","quantity":"10","side":"buy",'
                  '"token_id":"token-yes"}',),
             )
+            connection.execute(
+                "CREATE TRIGGER ledger_events_reject_update "
+                "BEFORE UPDATE ON ledger_events BEGIN "
+                "SELECT RAISE(ABORT, 'ledger_events is append-only'); END"
+            )
             connection.commit()
         finally:
             connection.close()
         with self.assertRaisesRegex(PolymarketAuditError, "digest mismatch"):
+            self.audit(path, expected_database_sha256=file_hash(path))
+
+    def test_rejects_noop_trigger_with_expected_name(self):
+        path = self.root / "weakened-guard.sqlite"
+        snapshot_database(self.snapshot, path)
+        connection = sqlite3.connect(path)
+        try:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute(
+                "CREATE TRIGGER ledger_events_reject_update "
+                "BEFORE UPDATE ON ledger_events BEGIN SELECT 1; END"
+            )
+            connection.commit()
+        finally:
+            connection.close()
+        with self.assertRaisesRegex(PolymarketAuditError, "missing or weakened"):
             self.audit(path, expected_database_sha256=file_hash(path))
 
     def test_audit_does_not_mutate_snapshot(self):
