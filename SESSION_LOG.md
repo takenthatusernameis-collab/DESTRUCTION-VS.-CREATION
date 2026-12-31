@@ -6440,3 +6440,13 @@ After the handoff commits, main advanced to `100abeff63d99255c336085c56a09be7f03
 - **Remaining acceptance:** issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains open. Follow the same run to terminal and independently inspect the standalone snapshot, manifest, artifact bytes and audit against all eight partitions, cursor/provenance, rejected-record accounting, typed identities, conflicts/orphans, SQLite integrity and foreign keys. Catalogue acceptance remains `NOT_ESTABLISHED`; no CLOB integration or paper exposure before all gates pass.
 
 - **Safety:** public-read-only Polymarket and paper-only boundaries preserved; no authenticated venue access, wallet/signing, order submission, trading, deposits, withdrawals or external account mutation.
+
+
+
+## 2026-12-31 19:11 UTC — refresh canonical Gamma engineering handoff
+
+- Replaced the stale top-level run #528210/compact-head implementation instruction in `tasks/GAMMA-RUNTIME-RESUMABILITY-ENGINEERING.md` with the current scheduled-run failure, current active run, verified compact-head implementation/test coverage and the next export/acceptance gate.
+- The task now distinguishes the scheduled run's missing-primary-database audit from the still-active push run; it does not invent the scan failure cause. It also removes the already-completed compact-head implementation from the next-action slot.
+- Updated the task execution protocol to prohibit dispatch/rerun/cancellation while run #53003869941 is active. No workflow/scanner source or controls changed.
+- Exact code-bearing descendant [#53022831720](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53022831720) passed compilation and **833 tests** on commit `70c902326014f0c14fd34be10ba56ec76c26682566e94cdb28e3b684b409d03e`; that commit includes the 3,000-page serialization regression from `92af4dc`. Subsequent main commit `741288d` changed README/SESSION_LOG only.
+- Issue #11 remains open; catalogue acceptance remains `NOT_ESTABLISHED`. No CLOB, authenticated venue access, wallet/signing, order submission, trading or paper exposure.
