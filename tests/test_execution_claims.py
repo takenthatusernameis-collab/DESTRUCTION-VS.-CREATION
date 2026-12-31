@@ -1029,6 +1029,56 @@ class ExecutionLedgerTests(unittest.TestCase):
             ):
                 read()
 
+    def test_current_projection_rejects_recovery_reason_tampering_after_heartbeat(self):
+        old = self.claim(
+            operation_id="recovery-reason-after-heartbeat-claim", lease_seconds=5,
+        )
+        replacement = self.ledger.recover(
+            old.execution_id,
+            operation_id="recovery-reason-after-heartbeat-operation",
+            owner_role="recovery",
+            now_utc="2026-12-27T02:00:05Z",
+            lease_seconds=30,
+            reason="Lease expired; resume safely.",
+        )
+        self.ledger.heartbeat(
+            replacement.execution_id,
+            operation_id="recovery-reason-after-heartbeat-touch",
+            now_utc="2026-12-27T02:00:10Z",
+            lease_seconds=30,
+        )
+
+        # A later HEARTBEAT becomes the projection tail. Corrupt only the
+        # earlier RECOVERED event, bypassing the append-only trigger.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_update")
+            row = connection.execute(
+                "SELECT payload_json FROM execution_events "
+                "WHERE execution_id=? AND event_type='RECOVERED'",
+                (replacement.execution_id,),
+            ).fetchone()
+            payload = json.loads(row[0])
+            payload["reason"] = "Forged recovery rationale."
+            connection.execute(
+                "UPDATE execution_events SET payload_json=? "
+                "WHERE execution_id=? AND event_type='RECOVERED'",
+                (
+                    json.dumps(
+                        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                    ),
+                    replacement.execution_id,
+                ),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "execution recovery event pair is inconsistent"
+        ):
+            self.ledger.get(replacement.execution_id)
+
     def test_event_reader_rejects_recovered_project_identity_substitution(self):
         old = self.claim(
             operation_id="recovery-project-identity-claim", lease_seconds=5,
