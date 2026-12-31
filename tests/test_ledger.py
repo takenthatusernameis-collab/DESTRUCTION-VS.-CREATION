@@ -318,6 +318,7 @@ class LedgerTests(unittest.TestCase):
                 END
                 """
             )
+            connection.execute("PRAGMA journal_mode = DELETE")
 
         with self.assertRaisesRegex(
             LedgerIntegrityError, "trigger definition is invalid: ledger_events_reject_update"
@@ -327,6 +328,10 @@ class LedgerTests(unittest.TestCase):
             LedgerIntegrityError, "trigger definition is invalid: ledger_events_reject_update"
         ):
             AppendOnlyLedger(self.db)
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
+            )
 
     def test_rejects_noop_replacement_of_delete_guard(self):
         self.ledger.append(
