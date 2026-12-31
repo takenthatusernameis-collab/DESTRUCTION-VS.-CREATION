@@ -1824,5 +1824,50 @@ class ProjectRegistryStoreTests(unittest.TestCase):
 
 
 
+    def test_snapshot_refresh_rejects_valid_registry_detached_from_latest_receipt(self):
+        original_snapshot = self.snapshot.read_bytes()
+        diverted = copy.deepcopy(self.candidate)
+        diverted["projects"][0]["next_action"] = (
+            "A self-consistent but receipt-detached state must not reach the snapshot."
+        )
+        diverted_payload = canonical_registry_bytes(diverted)
+        diverted_version = hashlib.sha256(diverted_payload).hexdigest()
+        original_refresh = self.store._refresh_current_snapshot
+
+        def detach_state_before_refresh():
+            # Simulate an independent writer changing the SQLite projection
+            # after the CAS transaction commits but before snapshot recovery.
+            with closing(sqlite3.connect(self.database)) as connection, connection:
+                connection.execute(
+                    "UPDATE registry_state SET payload = ?, version = ? WHERE singleton = 1",
+                    (diverted_payload, diverted_version),
+                )
+            return original_refresh()
+
+        self.store._refresh_current_snapshot = detach_state_before_refresh
+        try:
+            with self.assertRaisesRegex(
+                RegistryStoreError,
+                "registry state does not match the latest operation receipt",
+            ):
+                self.store.apply(
+                    self.candidate,
+                    expected_version=self.initial.version,
+                    operation_id="detached-head-before-snapshot-refresh",
+                )
+        finally:
+            self.store._refresh_current_snapshot = original_refresh
+
+        # The last known-good snapshot is preserved, and ordinary loads also
+        # fail closed instead of silently adopting the detached projection.
+        self.assertEqual(self.snapshot.read_bytes(), original_snapshot)
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "registry state does not match the latest operation receipt",
+        ):
+            self.store.load()
+
+
+
 if __name__ == "__main__":
     unittest.main()
