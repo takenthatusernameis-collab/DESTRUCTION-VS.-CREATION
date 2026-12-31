@@ -1345,6 +1345,33 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(config(fee_rate=D("1e-1000")).fee_rate, D("1e-1000"))
         self.assertEqual(config(initial_cash=D("9" * 128)).initial_cash, D("9" * 128))
 
+    def test_backtest_arithmetic_preserves_supported_precision_independent_of_global_context(self):
+        from decimal import localcontext
+
+        initial_cash = D("9" * 80)
+        quantity = D("1234567890" * 7)  # 70 significant digits, within the input budget.
+        with localcontext() as ambient:
+            ambient.prec = 9
+            result = run_backtest(
+                manifest=manifest(),
+                observations=[observation(1, price="0.5")],
+                strategy=FixedTarget({"yes": quantity}),
+                config=config(
+                    initial_cash=initial_cash,
+                    fee_rate=D("0"),
+                    slippage_rate=D("0"),
+                ),
+            )
+            self.assertEqual(ambient.prec, 9)
+
+        with localcontext() as exact:
+            exact.prec = 512
+            expected_notional = quantity * D("0.5")
+            self.assertEqual(result.fills[0].notional, expected_notional)
+            self.assertEqual(result.ending_cash, initial_cash - expected_notional)
+            self.assertEqual(result.ending_equity, initial_cash)
+            self.assertEqual(result.net_return, D("0"))
+
 
 if __name__ == "__main__":
     unittest.main()
