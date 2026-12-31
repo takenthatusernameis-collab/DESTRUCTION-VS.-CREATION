@@ -7095,3 +7095,10 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Gamma single-flight:** run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711), job `164212802870`, still reports `in_progress` on scan step 7; all subsequent snapshot/checkpoint/artifact steps remain pending and artifact inventory is empty. A fresh authorized log retrieval still returned the same 35,058-line window, newest event 2026-12-31T22:47:46.0372094Z: `events/v1/closed` page 17,386, 1,367,259 cumulative unique records, 316 rejects, zero duplicates, cursor advanced, `checkpoint_complete=false`, `complete=false`. The log window is stale relative to observation; no later progress is evidenced. Six required partitions remain unevidenced. Catalogue acceptance remains `NOT_ESTABLISHED`; issue #11 remains open.
 - **Next action:** verify exact-main Foundation CI on `d68d36e`; continue non-invasive observation of the existing Gamma run and inspect the primary SQLite artifact plus independent audit only when available. Do not dispatch, rerun, cancel or edit scanner-watched paths; keep CLOB integration and paper exposure disabled until every catalogue acceptance gate passes.
 - **Safety:** no Polymarket endpoint access, authenticated access, wallet/signing, order submission, trading, deposits, withdrawals, paper-position mutation, workflow dispatch/rerun/cancellation or external account mutation occurred.
+
+
+
+## 2027-01-01 — correction: exact-main recovery validation CI
+
+- Foundation push run [#53052227643](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53052227643) completed successfully on exact merge SHA `d68d36e04fb7987f1e8528066587e69eb13e52a12da4250bcd584e95d4a68f4c`: compilation passed and **898 tests passed**. This supersedes the pending-CI statement in the preceding handoff.
+- The append-only handoff commit `ba94ea182abe6de611611304b4aa6fd6a3d15d5d52ee8af3fe1d620a0304df59` is documentation-only; its exact-head CI status must be distinguished from the code merge verification above.
