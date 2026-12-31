@@ -7,7 +7,7 @@ from collections.abc import Mapping
 
 from paper_factory.backtest import (
     BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, ExecutionQuote,
-    Resolution, run_backtest,
+    Resolution, _derived_decimal, run_backtest,
 )
 from paper_factory.research import ExperimentManifest, HistoricalObservation
 
@@ -1406,6 +1406,12 @@ class DeterministicBacktestTests(unittest.TestCase):
             self.assertTrue(ambient.traps[Inexact])
 
         self.assertEqual(actual.to_json(), expected.to_json())
+
+    def test_derived_decimal_accepts_zero_at_shared_precision_boundary(self):
+        bounded_zero = D("0E+4544")
+        self.assertEqual(_derived_decimal(bounded_zero, "zero metric"), bounded_zero)
+        with self.assertRaisesRegex(BacktestError, "derived Decimal budget"):
+            _derived_decimal(D("1E+4545"), "oversized metric")
 
 
 if __name__ == "__main__":
