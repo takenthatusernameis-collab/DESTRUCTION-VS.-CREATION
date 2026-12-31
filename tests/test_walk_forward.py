@@ -590,6 +590,38 @@ class WalkForwardTests(unittest.TestCase):
             self.assertFalse(store.integrity_check())
 
 
+    def test_store_load_rejects_tampered_settlement_resolution_identity(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2, "0.5")],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+            resolutions=[Resolution(
+                "m1", "yes", dt(3), dt(3), D("1"),
+                "resolution-id-ledger", "fixture", "resolution-id-ledger-hash",
+            )],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
+            store.save(p, result)
+            with store._connect() as db:
+                payload = json.loads(db.execute(
+                    "SELECT result_json FROM experiments WHERE experiment_id=?",
+                    (p.experiment_id,),
+                ).fetchone()[0])
+                nested = payload["folds"][0]["backtest"]
+                nested["settlements"][0]["resolution_id"] = "forged-resolution-id"
+                db.execute(
+                    "UPDATE experiments SET result_json=? WHERE experiment_id=?",
+                    (json.dumps(payload, sort_keys=True, separators=(",", ":")), p.experiment_id),
+                )
+            with self.assertRaisesRegex(
+                WalkForwardError,
+                "settlement resolution identity does not match result provenance ledger",
+            ):
+                store.load(p.experiment_id)
+            self.assertFalse(store.integrity_check())
+
+
     def test_store_load_normalizes_transitional_v1_settlement_schema(self):
         p = protocol()
         result = run_walk_forward(
