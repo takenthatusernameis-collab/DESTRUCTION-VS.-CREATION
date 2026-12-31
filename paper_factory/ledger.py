@@ -103,7 +103,9 @@ class AppendOnlyLedger:
             raise LedgerIntegrityError("ledger_events uniqueness constraints are incomplete")
 
     @staticmethod
-    def _verify_protection_triggers(connection: sqlite3.Connection) -> None:
+    def _verify_protection_triggers(
+        connection: sqlite3.Connection, *, allow_missing: bool = False
+    ) -> None:
         """Reject same-name triggers whose SQL no longer enforces append-only writes."""
         expected = {
             "ledger_events_reject_update": (
@@ -123,7 +125,7 @@ class AppendOnlyLedger:
             )
         }
         missing = sorted(set(expected) - set(actual))
-        if missing:
+        if missing and not allow_missing:
             raise LedgerIntegrityError(
                 "append-only protection triggers are missing: " + ", ".join(missing)
             )
@@ -136,6 +138,8 @@ class AppendOnlyLedger:
     def _initialize(self) -> None:
         with closing(self._connect()) as connection:
             self._preflight_existing_schema(connection)
+            # Reject tampered existing guards before changing the database journal mode.
+            self._verify_protection_triggers(connection, allow_missing=True)
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = FULL")
             connection.execute(
