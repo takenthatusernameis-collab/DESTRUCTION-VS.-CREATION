@@ -122,6 +122,7 @@ class MultipleTestingResult:
 
         raw_rows: list[tuple[str, Decimal]] = []
         seen: set[str] = set()
+        total_hypothesis_id_chars = 0
         for row in self.results:
             if type(row) is not AdjustedPValue:
                 raise ResearchStatisticsError(
@@ -136,6 +137,11 @@ class MultipleTestingResult:
             ):
                 raise ResearchStatisticsError(
                     "multiple-testing result hypothesis IDs are invalid"
+                )
+            total_hypothesis_id_chars += len(hypothesis_id)
+            if total_hypothesis_id_chars > MAX_TOTAL_HYPOTHESIS_ID_CHARS:
+                raise ResearchStatisticsError(
+                    "multiple-testing result exceeds supported hypothesis ID character budget"
                 )
             if hypothesis_id in seen:
                 raise ResearchStatisticsError(
