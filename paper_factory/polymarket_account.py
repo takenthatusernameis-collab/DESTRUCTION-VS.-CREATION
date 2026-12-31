@@ -25,10 +25,22 @@ _ONE = Decimal("1")
 _MARK_BASES = {"best_bid", "midpoint", "last_trade"}
 
 
+# Bound untrusted ledger decimal text and exponent range before arithmetic.
+# The ±1000 adjusted-exponent envelope is deliberately much wider than any
+# plausible paper-account amount while keeping products far inside Decimal's
+# default context range (including the product of two smallest accepted values).
+_MAX_DECIMAL_TEXT_LENGTH = 128
+_MAX_DECIMAL_EXPONENT = 1000
+
+
 def _decimal(value: object, field_name: str) -> Decimal:
     if type(value) is not str:
         raise PolymarketAccountIntegrityError(
             f"{field_name} must be an exact decimal string"
+        )
+    if len(value) > _MAX_DECIMAL_TEXT_LENGTH:
+        raise PolymarketAccountIntegrityError(
+            f"{field_name} exceeds the supported decimal representation length"
         )
     try:
         parsed = Decimal(value)
@@ -38,6 +50,18 @@ def _decimal(value: object, field_name: str) -> Decimal:
         ) from exc
     if not parsed.is_finite():
         raise PolymarketAccountIntegrityError(f"{field_name} must be finite")
+    exponent = parsed.as_tuple().exponent
+    if (
+        type(exponent) is not int
+        or abs(exponent) > _MAX_DECIMAL_EXPONENT
+        or (
+            not parsed.is_zero()
+            and abs(parsed.adjusted()) > _MAX_DECIMAL_EXPONENT
+        )
+    ):
+        raise PolymarketAccountIntegrityError(
+            f"{field_name} is outside the supported decimal exponent range"
+        )
     return parsed
 
 
