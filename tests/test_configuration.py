@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from paper_factory.configuration import (
-    ConfigurationError, PaperAccountConfig, RiskPolicy,
+    ConfigurationError, MarketDataConfig, PaperAccountConfig, RiskPolicy,
 )
 
 
@@ -199,6 +199,81 @@ class ConfigurationTests(unittest.TestCase):
 
         with self.assertRaises(ConfigurationError):
             replace(config, initial_capital=HostileDecimal("0")).validate()
+
+
+    def test_configuration_rejects_hostile_string_subclasses_at_all_text_boundaries(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("hostile strip must not execute")
+            def upper(self, *args, **kwargs):
+                raise AssertionError("hostile upper must not execute")
+
+        for path, value in (
+            (("account", "mode"), HostileString("paper")),
+            (("account", "account_id"), HostileString("paper-test")),
+            (("account", "currency"), HostileString("USDT")),
+            (("account", "venue_id"), HostileString("venue")),
+            (("account", "initial_capital"), HostileString("10000")),
+            (("market_data", "provider_id"), HostileString("provider")),
+            (("execution", "maker_fee_rate"), HostileString("0.001")),
+        ):
+            with self.subTest(path=path):
+                raw = valid_config()
+                raw[path[0]][path[1]] = value
+                with self.assertRaises(ConfigurationError):
+                    PaperAccountConfig.from_mapping(raw)
+
+        raw = valid_config()
+        raw["account"]["product_scope"] = [HostileString("outcome-token")]
+        with self.assertRaises(ConfigurationError):
+            PaperAccountConfig.from_mapping(raw)
+
+    def test_configuration_rejects_hostile_mapping_and_collection_subclasses(self):
+        class HostileDict(dict):
+            def get(self, *args, **kwargs):
+                raise AssertionError("hostile get must not execute")
+
+        class HostileList(list):
+            def __bool__(self):
+                raise AssertionError("hostile truthiness must not execute")
+
+        with self.assertRaisesRegex(ConfigurationError, "root must be a built-in table"):
+            PaperAccountConfig.from_mapping(HostileDict(valid_config()))
+
+        raw = valid_config()
+        raw["account"] = HostileDict(raw["account"])
+        with self.assertRaisesRegex(ConfigurationError, "built-in table"):
+            PaperAccountConfig.from_mapping(raw)
+
+        raw = valid_config()
+        raw["account"]["product_scope"] = HostileList(["outcome-token"])
+        with self.assertRaisesRegex(ConfigurationError, "built-in array"):
+            PaperAccountConfig.from_mapping(raw)
+
+    def test_direct_configuration_validation_rejects_hostile_fields_and_model_subclasses(self):
+        class HostileString(str):
+            def strip(self, *args, **kwargs):
+                raise AssertionError("hostile strip must not execute")
+
+        class HostileMarketDataConfig(MarketDataConfig):
+            def validate(self, blockers):
+                raise AssertionError("hostile model method must not execute")
+
+        config = PaperAccountConfig.from_mapping(valid_config())
+        for changed in (
+            replace(config, mode=HostileString("paper")),
+            replace(config, account_id=HostileString("paper-test")),
+            replace(config, account_currency=HostileString("USDT")),
+            replace(config, venue_id=HostileString("venue")),
+            replace(config, product_scope=(HostileString("outcome-token"),)),
+        ):
+            with self.subTest(changed=changed):
+                with self.assertRaises(ConfigurationError):
+                    changed.validate()
+
+        hostile_market = HostileMarketDataConfig(**{field: getattr(config.market_data, field) for field in config.market_data.__dataclass_fields__})
+        with self.assertRaisesRegex(ConfigurationError, "exact MarketDataConfig"):
+            replace(config, market_data=hostile_market).validate()
 
     def test_toml_parse_errors_are_reported(self):
         with tempfile.TemporaryDirectory() as directory:
