@@ -1044,6 +1044,54 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(self.snapshot.read_bytes(), original_snapshot)
         self.assertEqual(self.store.load().registry, self.initial.registry)
 
+    def test_trigger_cannot_reorder_new_operation_receipt_before_its_predecessor(self):
+        original_snapshot = self.snapshot.read_bytes()
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                """
+                CREATE TRIGGER reorder_new_operation_receipt_after_insert
+                AFTER INSERT ON registry_operations
+                WHEN NEW.operation_id != '__registry_genesis__'
+                BEGIN
+                    UPDATE registry_operations SET rowid = -1
+                    WHERE operation_id = NEW.operation_id;
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "operation receipt changed during write; refusing commit",
+        ):
+            self.store.apply(
+                self.candidate,
+                expected_version=self.initial.version,
+                operation_id="trigger-reorders-new-receipt",
+            )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            connection.execute(
+                "DROP TRIGGER reorder_new_operation_receipt_after_insert"
+            )
+            connection.commit()
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations "
+                    "WHERE operation_id = ?",
+                    ("trigger-reorders-new-receipt",),
+                ).fetchone()[0],
+                0,
+            )
+            state = connection.execute(
+                "SELECT payload, version FROM registry_state WHERE singleton = 1"
+            ).fetchone()
+            self.assertEqual(bytes(state[0]), canonical_registry_bytes(self.initial.registry))
+            self.assertEqual(state[1], self.initial.version)
+
+        self.assertEqual(self.snapshot.read_bytes(), original_snapshot)
+        self.assertEqual(self.store.load().registry, self.initial.registry)
+
     def test_trigger_cannot_delete_prior_operation_receipts_during_cas_commit(self):
         first = self.store.apply(
             self.candidate, expected_version=self.initial.version,
