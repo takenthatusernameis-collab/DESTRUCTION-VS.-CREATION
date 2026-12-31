@@ -1630,6 +1630,12 @@ class ExecutionLedger:
             predecessor_payload = ExecutionLedger._validated_event_payload(
                 predecessor, previous_execution_id
             )
+            if event_time < _timestamp(
+                predecessor["occurred_at_utc"], "predecessor event occurred_at_utc"
+            ):
+                raise ExecutionClaimError(
+                    "execution event timestamps are not chronological"
+                )
             if validate_predecessor_origin:
                 # The predecessor's own recovery origin is checked one level
                 # deep. Recursing through every prior recovery makes ordinary
@@ -1735,6 +1741,12 @@ class ExecutionLedger:
             if previous is None:
                 raise ExecutionClaimError(
                     "execution transition event has no predecessor receipt"
+                )
+            if event_time < _timestamp(
+                previous["occurred_at_utc"], "predecessor event occurred_at_utc"
+            ):
+                raise ExecutionClaimError(
+                    "execution event timestamps are not chronological"
                 )
             previous_payload = ExecutionLedger._validated_event_payload(
                 previous, execution_id
