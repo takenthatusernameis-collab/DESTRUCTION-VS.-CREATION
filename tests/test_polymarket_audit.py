@@ -308,5 +308,57 @@ class PolymarketAuditTests(unittest.TestCase):
             )
 
 
+    def test_audit_rejects_unbounded_decimal_inputs_before_arithmetic(self):
+        invalid_quantities = (
+            "1e999999999",
+            "1e-999999999",
+            "0e999999999",
+            "1" * 129,
+        )
+        for index, quantity in enumerate(invalid_quantities):
+            with self.subTest(quantity=quantity[:32]):
+                source = self.root / f"unbounded-{index}-writer.sqlite"
+                ledger = AppendOnlyLedger(source)
+                ledger.append(
+                    event_id="init",
+                    account_id=ACCOUNT,
+                    event_type="polymarket_paper_account_initialized",
+                    payload={
+                        "initial_capital": "1000",
+                        "account_currency": CURRENCY,
+                    },
+                )
+                ledger.append(
+                    event_id="fill",
+                    account_id=ACCOUNT,
+                    event_type="polymarket_token_fill",
+                    payload={
+                        "market_id": "market-unbounded",
+                        "token_id": "token-unbounded",
+                        "outcome": "Yes",
+                        "side": "buy",
+                        "quantity": quantity,
+                        "price": "0.5",
+                        "fee": "0",
+                        "fee_currency": CURRENCY,
+                    },
+                )
+                events = ledger.events()
+                snapshot = self.root / f"unbounded-{index}-snapshot.sqlite"
+                snapshot_database(source, snapshot)
+                with self.assertRaisesRegex(
+                    PolymarketAuditError, "supported decimal"
+                ):
+                    audit_polymarket_database(
+                        snapshot,
+                        account_id=ACCOUNT,
+                        account_currency=CURRENCY,
+                        expected_database_sha256=file_hash(snapshot),
+                        expected_final_sequence=events[-1].sequence,
+                        expected_final_hash=events[-1].event_hash,
+                        expected_account_snapshot={},
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,6 +19,10 @@ from typing import Any
 from .ledger import LedgerEvent
 
 _GENESIS = "0" * 64
+# Keep the independent auditor's accepted decimal envelope aligned with the
+# production paper-account projection before any replay arithmetic.
+_MAX_DECIMAL_TEXT_LENGTH = 128
+_MAX_DECIMAL_EXPONENT = 1000
 _REQUIRED_COLUMNS = {
     "sequence", "event_id", "account_id", "event_type", "occurred_at",
     "payload_json", "previous_hash", "event_hash",
@@ -139,12 +143,28 @@ def _audit_decimal(payload: dict[str, Any], key: str) -> Decimal:
     value = payload.get(key)
     if type(value) is not str:
         raise PolymarketAuditError(f"{key} must be an exact decimal string")
+    if len(value) > _MAX_DECIMAL_TEXT_LENGTH:
+        raise PolymarketAuditError(
+            f"{key} exceeds the supported decimal representation length"
+        )
     try:
         result = Decimal(value)
     except Exception as exc:
         raise PolymarketAuditError(f"{key} is not a valid decimal") from exc
     if not result.is_finite():
         raise PolymarketAuditError(f"{key} must be finite")
+    exponent = result.as_tuple().exponent
+    if (
+        type(exponent) is not int
+        or abs(exponent) > _MAX_DECIMAL_EXPONENT
+        or (
+            not result.is_zero()
+            and abs(result.adjusted()) > _MAX_DECIMAL_EXPONENT
+        )
+    ):
+        raise PolymarketAuditError(
+            f"{key} is outside the supported decimal exponent range"
+        )
     return result
 
 
