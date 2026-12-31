@@ -1,4 +1,5 @@
 import hashlib
+from contextlib import closing
 import json
 import tempfile
 import unittest
