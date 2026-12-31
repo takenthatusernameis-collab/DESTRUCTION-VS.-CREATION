@@ -409,6 +409,56 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(recovered.registry, SEED)
         self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
 
+    def test_seed_trigger_cannot_create_orphaned_operation_receipts(self):
+        fresh_database = self.database.parent / "seed-receipt-trigger" / "registry.sqlite3"
+        fresh_snapshot = self.snapshot.parent / "seed-receipt-trigger" / "PROJECT_REGISTRY.json"
+        store = ProjectRegistryStore(fresh_database, fresh_snapshot)
+        payload_hex = canonical_registry_bytes(SEED).hex()
+        version = registry_version(SEED)
+
+        with closing(sqlite3.connect(fresh_database)) as connection:
+            connection.execute(
+                f"""
+                CREATE TRIGGER create_operation_receipt_after_seed
+                AFTER INSERT ON registry_state
+                BEGIN
+                    INSERT INTO registry_operations (
+                        operation_id, request_hash, result_payload,
+                        result_version, committed_at_utc
+                    ) VALUES (
+                        'triggered-during-seed',
+                        '{"a" * 64}',
+                        X'{payload_hex}',
+                        '{version}',
+                        '2026-12-31T00:00:00Z'
+                    );
+                END
+                """
+            )
+            connection.commit()
+
+        with self.assertRaisesRegex(
+            RegistryStoreError,
+            "operation receipts appeared during registry seed initialization",
+        ):
+            store.load(SEED)
+
+        # The unexpected receipt and the seed row must roll back together.
+        with closing(sqlite3.connect(fresh_database)) as connection:
+            self.assertIsNone(connection.execute(
+                "SELECT 1 FROM registry_state WHERE singleton = 1"
+            ).fetchone())
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM registry_operations").fetchone()[0],
+                0,
+            )
+            connection.execute("DROP TRIGGER create_operation_receipt_after_seed")
+            connection.commit()
+
+        recovered = store.load(SEED)
+        self.assertEqual(recovered.registry, SEED)
+        self.assertEqual(json.loads(fresh_snapshot.read_text(encoding="utf-8")), SEED)
+
     def test_missing_registry_state_with_operation_receipts_cannot_be_reseeded(self):
         self.store.apply(
             self.candidate,
