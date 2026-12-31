@@ -433,5 +433,27 @@ class HistoricalResearchContractTests(unittest.TestCase):
         self.assertFalse(replace(evidence, costs_included=1).eligible_for_forward_testing())
 
 
+    def test_promotion_rejects_hostile_scalar_subclasses_at_evidence_boundary(self):
+        class HostileString(str):
+            def strip(self):
+                raise AssertionError("hostile strip must not execute")
+
+        class HostileInt(int):
+            def __gt__(self, other):
+                # A negative count must never be able to claim it is positive.
+                return True
+
+        evidence = PromotionEvidence(
+            "exp", True, True, True, True, True, True, 50,
+            Decimal("0.05"), Decimal("0.1")
+        )
+        self.assertFalse(replace(
+            evidence, manifest_id=HostileString("exp")
+        ).eligible_for_forward_testing())
+        self.assertFalse(replace(
+            evidence, oos_observations=HostileInt(-1)
+        ).eligible_for_forward_testing())
+
+
 if __name__ == "__main__":
     unittest.main()
