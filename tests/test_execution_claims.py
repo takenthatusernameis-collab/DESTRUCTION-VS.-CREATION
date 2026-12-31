@@ -2034,8 +2034,8 @@ class ExecutionLedgerTests(unittest.TestCase):
                         "WHERE type='trigger' AND name=? COLLATE NOCASE",
                         (trigger_name,),
                     ).fetchone()
-                    self.assertEqual(stored["tbl_name"], table_name)
-                    self.assertTrue(stored["sql"].endswith("BEGIN SELECT 1; END"))
+                    self.assertEqual(stored[0], table_name)
+                    self.assertTrue(stored[1].endswith("BEGIN SELECT 1; END"))
 
 
 if __name__ == "__main__":
