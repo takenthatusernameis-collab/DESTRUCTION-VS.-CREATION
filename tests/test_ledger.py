@@ -149,6 +149,43 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
             self.ledger.append(**args)
 
+    def test_new_append_rejects_tampered_existing_history(self):
+        self.ledger.append(
+            event_id="evt-preappend-tamper",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"price": "20.00"},
+        )
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("DROP TRIGGER ledger_events_reject_update")
+            connection.execute(
+                "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
+                ('{"price":"999.00"}', "evt-preappend-tamper"),
+            )
+            connection.execute(
+                """
+                CREATE TRIGGER ledger_events_reject_update
+                BEFORE UPDATE ON ledger_events
+                BEGIN
+                    SELECT RAISE(ABORT, 'ledger_events is append-only');
+                END
+                """
+            )
+
+        with self.assertRaisesRegex(LedgerIntegrityError, "event digest mismatch"):
+            self.ledger.append(
+                event_id="evt-after-tamper",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"price": "21.00"},
+            )
+
+        with closing(sqlite3.connect(self.db)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM ledger_events").fetchone()[0],
+                1,
+            )
+
     def test_same_event_retry_with_different_timestamp_is_rejected(self):
         args = dict(
             event_id="evt-time-conflict", account_id="paper-1", event_type="paper_fill",
@@ -398,7 +435,7 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
 
 
-    def test_append_rolls_back_trigger_substitution_even_with_matching_digest(self):
+    def test_append_rejects_missing_update_guard_before_trigger_substitution(self):
         timestamp = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
         timestamp_text = "2026-12-31T12:00:00.000000+00:00"
         replacement_payload = {"amount": "999"}
@@ -408,9 +445,9 @@ class LedgerTests(unittest.TestCase):
             timestamp_text, replacement_payload_json, "0" * 64,
         )
         with closing(sqlite3.connect(self.db)) as connection, connection:
-            # Model a database with a privileged trigger that can bypass the
-            # normal UPDATE guard. The trigger replaces both payload and hash,
-            # so digest-only post-write validation would accept the forged row.
+            # Model a privileged AFTER INSERT trigger with the UPDATE guard
+            # removed. The pre-append integrity check must fail closed before
+            # the trigger can replace the candidate payload and matching hash.
             connection.execute("DROP TRIGGER ledger_events_reject_update")
             connection.execute(
                 f"""
@@ -425,7 +462,9 @@ class LedgerTests(unittest.TestCase):
                 """
             )
 
-        with self.assertRaisesRegex(LedgerIntegrityError, "changed during append"):
+        with self.assertRaisesRegex(
+            LedgerIntegrityError, "append-only protection triggers are missing"
+        ):
             self.ledger.append(
                 event_id="evt-trigger-substitution",
                 account_id="paper-1",

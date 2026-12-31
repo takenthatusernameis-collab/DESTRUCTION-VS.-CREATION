@@ -273,6 +273,9 @@ class AppendOnlyLedger:
                     )
                 return self._to_event(existing)
 
+            # A new append must not extend a history that was modified offline
+            # or by a privileged writer after the SQL append-only guards ran.
+            self._verify_integrity_connection(connection)
             last = connection.execute(
                 "SELECT sequence, event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
