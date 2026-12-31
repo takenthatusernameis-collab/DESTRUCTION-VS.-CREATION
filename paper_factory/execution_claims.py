@@ -902,20 +902,15 @@ class ExecutionLedger:
                     "execution heartbeat lease expiry does not match its immutable event"
                 )
         elif event_type == "RECOVERED":
-            expected_lease_expiry = None
-            if "lease_seconds" in payload:
-                expected_lease_expiry = _format(
-                    _timestamp(event_time, "event occurred_at_utc")
-                    + timedelta(seconds=payload["lease_seconds"])
-                )
+            expected_lease_expiry = _format(
+                _timestamp(event_time, "event occurred_at_utc")
+                + timedelta(seconds=payload["lease_seconds"])
+            )
             if (
                 payload["recovered_from"] != record.recovered_from_execution_id
                 or record.started_at_utc != event_time
                 or record.last_heartbeat_at_utc != event_time
-                or (
-                    expected_lease_expiry is not None
-                    and record.lease_expires_at_utc != expected_lease_expiry
-                )
+                or record.lease_expires_at_utc != expected_lease_expiry
             ):
                 raise ExecutionClaimError(
                     "execution recovery lease expiry does not match its immutable event"
@@ -1065,18 +1060,11 @@ class ExecutionLedger:
             if require_text("recovered_as") == execution_id:
                 raise ExecutionClaimError("execution recovery event identity is invalid")
         else:
-            # Older ledgers emitted RECOVERED without lease duration. Preserve
-            # read compatibility, but bind every newly written recovery event.
-            if set(payload) == {"reason", "recovered_from"}:
-                require_text("reason")
-                if require_text("recovered_from") == execution_id:
-                    raise ExecutionClaimError("execution recovery event identity is invalid")
-            else:
-                require_keys({"reason", "recovered_from", "lease_seconds"})
-                require_text("reason")
-                if require_text("recovered_from") == execution_id:
-                    raise ExecutionClaimError("execution recovery event identity is invalid")
-                require_lease()
+            require_keys({"reason", "recovered_from", "lease_seconds"})
+            require_text("reason")
+            if require_text("recovered_from") == execution_id:
+                raise ExecutionClaimError("execution recovery event identity is invalid")
+            require_lease()
         return payload
 
     def events(self, execution_id: str) -> list[dict[str, Any]]:
