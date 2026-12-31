@@ -57,7 +57,19 @@ class RegistryWriteResult:
         # A frozen dataclass does not freeze nested dict/list values. Retain the
         # canonical validated bytes instead, so neither the caller's input nor
         # a returned registry view can mutate this receipt after construction.
-        object.__setattr__(self, "_registry_payload", canonical_registry_bytes(registry))
+        payload = canonical_registry_bytes(registry)
+        if (
+            type(version) is not str
+            or len(version) != 64
+            or any(character not in "0123456789abcdef" for character in version)
+            or hashlib.sha256(payload).hexdigest() != version
+        ):
+            raise RegistryStoreError(
+                "registry receipt version must match the canonical registry payload"
+            )
+        if type(replayed) is not bool:
+            raise RegistryStoreError("registry receipt replayed flag must be a boolean")
+        object.__setattr__(self, "_registry_payload", payload)
         object.__setattr__(self, "version", version)
         object.__setattr__(self, "replayed", replayed)
 

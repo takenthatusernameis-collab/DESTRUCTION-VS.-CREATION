@@ -915,6 +915,31 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(json.loads(self.snapshot.read_text(encoding="utf-8")), second_candidate)
         self.assertEqual(writer_b.load().registry, second_candidate)
 
+    def test_write_result_rejects_version_not_bound_to_registry_payload(self):
+        invalid_versions = (
+            "0" * 64,
+            "not-a-digest",
+            "",
+        )
+        for version in invalid_versions:
+            with self.subTest(version=version):
+                with self.assertRaisesRegex(RegistryStoreError, "version must match"):
+                    RegistryWriteResult(self.initial.registry, version, False)
+
+    def test_write_result_rejects_hostile_version_subclasses_and_non_boolean_replay_flag(self):
+        class HostileString(str):
+            def __iter__(self):
+                raise AssertionError("hostile version iteration must not execute")
+
+        with self.assertRaisesRegex(RegistryStoreError, "version must match"):
+            RegistryWriteResult(
+                self.initial.registry, HostileString(self.initial.version), False
+            )
+        for replayed in (0, 1, "false", None):
+            with self.subTest(replayed=replayed):
+                with self.assertRaisesRegex(RegistryStoreError, "replayed flag"):
+                    RegistryWriteResult(self.initial.registry, self.initial.version, replayed)
+
     def test_write_result_registry_is_detached_from_input_and_each_read(self):
         supplied = copy.deepcopy(self.initial.registry)
         result = RegistryWriteResult(supplied, self.initial.version, False)
