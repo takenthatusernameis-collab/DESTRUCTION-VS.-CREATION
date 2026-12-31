@@ -775,7 +775,7 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(execution.execution_id)
 
-    def test_event_reader_rejects_historical_receipt_state_substitution(self):
+    def test_current_and_event_readers_reject_historical_receipt_state_substitution(self):
         execution = self.claim(operation_id="history-state-claim")
         self.ledger.heartbeat(
             execution.execution_id, operation_id="history-state-heartbeat-1",
@@ -811,7 +811,13 @@ class ExecutionLedgerTests(unittest.TestCase):
         finally:
             connection.close()
 
-        self.assertEqual(self.ledger.get(execution.execution_id).status, "ACTIVE")
+        # Current projection reads must also validate the latest heartbeat
+        # transition against its predecessor receipt, not just the latest result.
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "does not preserve prior execution state",
+        ):
+            self.ledger.get(execution.execution_id)
         with self.assertRaisesRegex(
             ExecutionClaimError,
             "does not preserve prior execution state",
