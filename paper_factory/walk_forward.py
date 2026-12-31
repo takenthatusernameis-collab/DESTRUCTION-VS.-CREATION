@@ -323,11 +323,6 @@ def run_walk_forward(
         )
     except ResearchValidationError as exc:
         raise WalkForwardError(str(exc)) from exc
-    if any(row.resolved for row in rows):
-        raise WalkForwardError(
-            "resolved observations lack point-in-time resolution availability; "
-            "refusing survivorship-biased sample exclusion"
-        )
     config = backtest_config or BacktestConfig(
         initial_cash=protocol.initial_cash, fee_rate=protocol.fee_rate,
         slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
@@ -389,6 +384,14 @@ def run_walk_forward(
         if token_identity.get(item.token_id) != item.market_id:
             raise WalkForwardError("resolution has an unknown or conflicting token identity")
         resolution_by_token[item.token_id] = item
+
+    # A current resolved flag is safe only when a matching, validated
+    # resolution record supplies the event and information timestamps.
+    if any(row.resolved and row.token_id not in resolution_by_token for row in rows):
+        raise WalkForwardError(
+            "resolved observations lack point-in-time resolution availability; "
+            "refusing survivorship-biased sample exclusion"
+        )
 
     def is_pre_resolution(token_id: str, observed_at) -> bool:
         resolution = resolution_by_token.get(token_id)
