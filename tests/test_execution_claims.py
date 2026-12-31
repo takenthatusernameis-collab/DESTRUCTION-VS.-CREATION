@@ -14,6 +14,7 @@ from paper_factory.execution_claims import (
     ClaimTransitionError,
     ExecutionClaimError,
     ExecutionLedger,
+    ExecutionRecord,
 )
 from paper_factory.project_registry import transition_project
 from paper_factory.project_registry_store import ProjectRegistryStore, registry_version
@@ -125,6 +126,71 @@ class ExecutionLedgerTests(unittest.TestCase):
 
         self.assertEqual(claimed.status, "ACTIVE")
         self.assertEqual(original_get(claimed.execution_id).status, "ACTIVE")
+
+    def test_execution_record_rejects_inconsistent_persisted_state(self):
+        valid = dict(
+            execution_id="execution-1",
+            project_id=PROJECT_ID,
+            owner_role="research",
+            status="ACTIVE",
+            started_at_utc=T0,
+            lease_expires_at_utc="2026-12-27T02:00:10Z",
+            last_heartbeat_at_utc=T0,
+            completed_at_utc=None,
+            recovered_from_execution_id=None,
+            evidence_refs=(),
+        )
+        ExecutionRecord(**valid)
+        invalid = (
+            {"status": "UNKNOWN"},
+            {"lease_expires_at_utc": T0},
+            {"last_heartbeat_at_utc": "2026-12-27T01:59:59Z"},
+            {"completed_at_utc": "2026-12-27T02:00:01Z"},
+            {"evidence_refs": ["not-a-tuple"]},
+            {"recovered_from_execution_id": "execution-1"},
+        )
+        for changes in invalid:
+            with self.subTest(changes=changes):
+                with self.assertRaises(ExecutionClaimError):
+                    ExecutionRecord(**{**valid, **changes})
+
+        completed = {
+            **valid,
+            "status": "COMPLETED",
+            "completed_at_utc": "2026-12-27T02:00:02Z",
+            "evidence_refs": ("tests/report.txt",),
+        }
+        ExecutionRecord(**completed)
+
+    def test_receipt_reconstruction_rejects_non_array_evidence_and_bad_state(self):
+        payload = {
+            "execution_id": "execution-1",
+            "project_id": PROJECT_ID,
+            "owner_role": "research",
+            "status": "ACTIVE",
+            "started_at_utc": T0,
+            "lease_expires_at_utc": "2026-12-27T02:00:10Z",
+            "last_heartbeat_at_utc": T0,
+            "completed_at_utc": None,
+            "recovered_from_execution_id": None,
+            "evidence_refs_json": '"not-an-array"',
+        }
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "must be a JSON array"
+        ):
+            ExecutionLedger._record_from_receipt(json.dumps(payload))
+
+        payload["evidence_refs_json"] = "[]"
+        payload["lease_expires_at_utc"] = T0
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "timestamps are inconsistent"
+        ):
+            ExecutionLedger._record_from_receipt(json.dumps(payload))
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "must be a JSON object"
+        ):
+            ExecutionLedger._record_from_receipt("[]")
 
     def test_operation_receipts_are_immutable(self):
         claimed = self.claim()
