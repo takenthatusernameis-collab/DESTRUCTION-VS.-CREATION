@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Protocol, Sequence
+from zoneinfo import ZoneInfo
 
 
 class MarketDataError(RuntimeError):
@@ -17,10 +18,10 @@ class MarketDataError(RuntimeError):
 
 
 def _positive_decimal(value: Decimal | str, name: str) -> Decimal:
-    if isinstance(value, float) or isinstance(value, bool):
-        raise MarketDataError(f"{name} must not use binary floating-point or boolean values")
+    if type(value) not in (Decimal, str):
+        raise MarketDataError(f"{name} must be an exact built-in Decimal or decimal string")
     try:
-        parsed = value if isinstance(value, Decimal) else Decimal(value)
+        parsed = value if type(value) is Decimal else Decimal(value)
     except (InvalidOperation, TypeError) as exc:
         raise MarketDataError(f"{name} must be an exact decimal") from exc
     if not parsed.is_finite() or parsed <= 0:
@@ -29,7 +30,9 @@ def _positive_decimal(value: Decimal | str, name: str) -> Decimal:
 
 
 def _aware(value: datetime, name: str) -> datetime:
-    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+    if type(value) is not datetime or type(value.tzinfo) not in (timezone, ZoneInfo):
+        raise MarketDataError(f"{name} must be a timezone-aware built-in datetime with a standard timezone")
+    if value.utcoffset() is None:
         raise MarketDataError(f"{name} must be timezone-aware")
     return value.astimezone(timezone.utc)
 
@@ -51,8 +54,8 @@ def _fixed_interval_duration(interval: str) -> timedelta:
     duration varies. A venue adapter must normalize interval labels before
     calling the gateway; silently skipping completeness checks is unsafe.
     """
-    if not isinstance(interval, str):
-        raise MarketDataError("candle interval must be a canonical fixed-duration string")
+    if type(interval) is not str:
+        raise MarketDataError("candle interval must be a canonical built-in fixed-duration string")
     match = _FIXED_INTERVAL.fullmatch(interval)
     if match is None:
         raise MarketDataError(
@@ -80,8 +83,8 @@ class Instrument:
             ("quote_currency", self.quote_currency),
             ("status", self.status),
         ):
-            if not isinstance(value, str) or not value.strip():
-                raise MarketDataError(f"{name} must be non-empty")
+            if type(value) is not str or not value.strip():
+                raise MarketDataError(f"{name} must be a non-empty built-in string")
         _positive_decimal(self.contract_multiplier, "contract_multiplier")
 
 
@@ -94,8 +97,12 @@ class Quote:
     source_timestamp: str = ""
 
     def validate(self, *, now: datetime, max_age_seconds: int) -> None:
-        if not isinstance(self.instrument_id, str) or not self.instrument_id.strip():
-            raise MarketDataError("quote instrument_id must be a non-empty string")
+        if type(self.instrument_id) is not str or not self.instrument_id.strip():
+            raise MarketDataError("quote instrument_id must be a non-empty built-in string")
+        if type(self.source_timestamp) is not str:
+            raise MarketDataError("quote source_timestamp must be a built-in string")
+        if type(max_age_seconds) is not int or max_age_seconds <= 0:
+            raise MarketDataError("max_age_seconds must be a positive built-in integer")
         bid = _positive_decimal(self.bid, "bid")
         ask = _positive_decimal(self.ask, "ask")
         if ask < bid:
@@ -123,9 +130,9 @@ class Candle:
 
     def validate(self, *, now: datetime, allow_unclosed: bool = False) -> None:
         if (
-            not isinstance(self.instrument_id, str)
+            type(self.instrument_id) is not str
             or not self.instrument_id.strip()
-            or not isinstance(self.interval, str)
+            or type(self.interval) is not str
             or not self.interval.strip()
         ):
             raise MarketDataError(
@@ -143,10 +150,10 @@ class Candle:
         h = _positive_decimal(self.high, "high")
         l = _positive_decimal(self.low, "low")
         c = _positive_decimal(self.close, "close")
-        if isinstance(self.volume, float) or isinstance(self.volume, bool):
-            raise MarketDataError("volume must not use binary floating-point or boolean values")
+        if type(self.volume) not in (Decimal, str):
+            raise MarketDataError("volume must be an exact built-in Decimal or decimal string")
         try:
-            volume = self.volume if isinstance(self.volume, Decimal) else Decimal(self.volume)
+            volume = self.volume if type(self.volume) is Decimal else Decimal(self.volume)
         except (InvalidOperation, TypeError) as exc:
             raise MarketDataError("volume must be an exact decimal") from exc
         if not volume.is_finite() or volume < 0:
@@ -188,8 +195,8 @@ class MarketDataGateway:
     """Validate normalized adapter output before allowing it downstream."""
 
     def __init__(self, adapter: MarketDataAdapter, quote_max_age_seconds: int):
-        if quote_max_age_seconds <= 0:
-            raise ValueError("quote_max_age_seconds must be positive")
+        if type(quote_max_age_seconds) is not int or quote_max_age_seconds <= 0:
+            raise ValueError("quote_max_age_seconds must be a positive built-in integer")
         self.adapter = adapter
         self.quote_max_age_seconds = quote_max_age_seconds
 
@@ -214,7 +221,7 @@ class MarketDataGateway:
                 f"({type(exc).__name__})"
             ) from exc
         for index, item in enumerate(items):
-            if not isinstance(item, expected_type):
+            if type(item) is not expected_type:
                 raise MarketDataError(
                     f"market-data adapter {method_name} item {index} must be "
                     f"{expected_type.__name__}"
@@ -233,12 +240,11 @@ class MarketDataGateway:
 
     def quotes(self, instrument_ids: Sequence[str], *, now: datetime) -> tuple[Quote, ...]:
         if (
-            not isinstance(instrument_ids, Sequence)
-            or isinstance(instrument_ids, (str, bytes, bytearray))
+            type(instrument_ids) not in (list, tuple)
         ):
             raise MarketDataError("requested instrument_ids must be a non-empty sequence")
         requested = tuple(instrument_ids)
-        if not requested or any(not isinstance(item, str) or not item for item in requested):
+        if not requested or any(type(item) is not str or not item for item in requested):
             raise MarketDataError("requested instrument_ids must be a non-empty sequence")
         if len(set(requested)) != len(requested):
             raise MarketDataError("requested instrument_ids contain duplicates")
@@ -258,6 +264,8 @@ class MarketDataGateway:
 
     def candles(self, instrument_id: str, interval: str, start: datetime,
                 end: datetime, *, now: datetime) -> tuple[Candle, ...]:
+        if type(instrument_id) is not str or not instrument_id.strip():
+            raise MarketDataError("candle query instrument_id must be a non-empty built-in string")
         start_utc = _aware(start, "start")
         end_utc = _aware(end, "end")
         if end_utc <= start_utc:
