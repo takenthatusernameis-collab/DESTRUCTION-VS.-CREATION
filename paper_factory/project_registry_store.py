@@ -269,7 +269,7 @@ class ProjectRegistryStore:
     def _operation_ledger_digest(
         connection: sqlite3.Connection, *, exclude_operation_id: str | None = None
     ) -> str:
-        """Hash prior operation receipts incrementally without materializing the ledger."""
+        """Validate and hash receipts incrementally without materializing the ledger."""
         if exclude_operation_id is None:
             rows = connection.execute(
                 "SELECT operation_id, request_hash, result_payload, result_version, committed_at_utc "
@@ -283,15 +283,39 @@ class ProjectRegistryStore:
             )
         digest = hashlib.sha256()
         for row in rows:
+            operation_id, request_hash, result_payload, result_version, committed_at = row
+            if type(operation_id) is not str or not operation_id.strip() or len(operation_id) > 128:
+                raise RegistryStoreError("operation receipt identity is malformed")
+            if (
+                type(request_hash) is not str
+                or len(request_hash) != 64
+                or any(character not in "0123456789abcdef" for character in request_hash)
+            ):
+                raise RegistryStoreError("operation receipt request hash is malformed")
+            if type(result_payload) is not bytes:
+                raise RegistryStoreError("operation receipt payload is malformed")
+            if (
+                type(result_version) is not str
+                or len(result_version) != 64
+                or any(character not in "0123456789abcdef" for character in result_version)
+                or hashlib.sha256(result_payload).hexdigest() != result_version
+            ):
+                raise RegistryStoreError("operation receipt payload/hash mismatch")
+            ProjectRegistryStore._decode(result_payload)
+            if type(committed_at) is not str or not committed_at.endswith("Z"):
+                raise RegistryStoreError("operation receipt commit timestamp is malformed")
+            try:
+                committed_time = datetime.fromisoformat(
+                    committed_at[:-1] + "+00:00"
+                )
+            except ValueError as exc:
+                raise RegistryStoreError(
+                    "operation receipt commit timestamp is malformed"
+                ) from exc
+            if committed_time.utcoffset() is None or committed_time.utcoffset().total_seconds() != 0:
+                raise RegistryStoreError("operation receipt commit timestamp is not UTC")
             for value in row:
-                if type(value) is str:
-                    encoded = value.encode("utf-8")
-                elif type(value) is bytes:
-                    encoded = value
-                else:
-                    raise RegistryStoreError(
-                        "operation receipt ledger contains an unsupported field value"
-                    )
+                encoded = value.encode("utf-8") if type(value) is str else value
                 digest.update(len(encoded).to_bytes(8, "big"))
                 digest.update(encoded)
         return digest.hexdigest()
@@ -395,6 +419,9 @@ class ProjectRegistryStore:
         seeded = False
         try:
             connection.execute("BEGIN IMMEDIATE")
+            # A valid registry row is not sufficient if its idempotency history
+            # is already corrupt. Fail closed before exposing or repairing state.
+            self._operation_ledger_digest(connection)
             row = connection.execute(
                 "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
             ).fetchone()
@@ -497,6 +524,9 @@ class ProjectRegistryStore:
         replayed = False
         try:
             connection.execute("BEGIN IMMEDIATE")
+            # Validate the complete pre-existing receipt ledger even for an
+            # idempotent replay, before either replaying or extending history.
+            prior_receipts_digest = self._operation_ledger_digest(connection)
             prior = connection.execute(
                 "SELECT request_hash, result_payload, result_version "
                 "FROM registry_operations WHERE operation_id = ?",
@@ -550,7 +580,6 @@ class ProjectRegistryStore:
                         "registry generated_at_utc cannot move backwards"
                     )
                 self._validate_identity_continuity(current_registry, candidate)
-                prior_receipts_digest = self._operation_ledger_digest(connection)
                 connection.execute(
                     "UPDATE registry_state SET payload = ?, version = ? WHERE singleton = 1",
                     (candidate_payload, candidate_version),
