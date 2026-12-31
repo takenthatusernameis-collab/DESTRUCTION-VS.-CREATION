@@ -53,7 +53,7 @@ def _decimal(value: Any, name: str, blockers: list[str], *, positive: bool = Fal
 
 def _positive_int(value: Any, name: str, blockers: list[str], *, minimum: int = 1,
                   maximum: int | None = None) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+    if type(value) is not int or value < minimum:
         blockers.append(f"{name} must be an integer of at least {minimum}")
         return 0
     if maximum is not None and value > maximum:
