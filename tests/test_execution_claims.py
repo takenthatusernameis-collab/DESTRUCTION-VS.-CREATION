@@ -1790,5 +1790,42 @@ class ExecutionLedgerTests(unittest.TestCase):
                 evidence_refs=HostileList(["tests/report.txt"]),
             )
 
+
+    def test_initialize_rejects_case_variant_noncanonical_metadata_before_wal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "execution.sqlite3"
+            with closing(sqlite3.connect(database)) as connection:
+                connection.execute(
+                    "CREATE TABLE EXECUTION_META ("
+                    "singleton INTEGER, schema_version INTEGER NOT NULL)"
+                )
+                connection.execute(
+                    "INSERT INTO EXECUTION_META(singleton, schema_version) VALUES (1, 1)"
+                )
+                connection.commit()
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+
+            with self.assertRaisesRegex(
+                ExecutionClaimError, "metadata schema is incomplete or invalid"
+            ):
+                ExecutionLedger(database)
+
+            # Rejected preflight must not mutate the shared DB journal mode.
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA journal_mode").fetchone()[0].lower(),
+                    "delete",
+                )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table' "
+                        "AND name = 'execution_meta' COLLATE NOCASE"
+                    ).fetchone()[0],
+                    "EXECUTION_META",
+                )
+
 if __name__ == "__main__":
     unittest.main()
