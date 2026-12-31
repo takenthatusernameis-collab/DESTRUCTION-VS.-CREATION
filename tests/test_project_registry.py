@@ -109,6 +109,9 @@ class ProjectRegistryContractTests(unittest.TestCase):
 
                 schema_pattern = self.schema["$defs"]["utc_timestamp"]["pattern"]
                 self.assertIsNone(re.fullmatch(schema_pattern, invalid))
+                self.assertIsNotNone(
+                    re.fullmatch(schema_pattern, self.registry["generated_at_utc"])
+                )
 
     def test_schema_version_rejects_boolean_and_non_integer_values(self):
         for invalid in (True, False, 1.0, "1", 2):
