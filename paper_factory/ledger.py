@@ -364,6 +364,10 @@ class AppendOnlyLedger:
             )
             if calculated_hash != persisted["event_hash"]:
                 raise LedgerIntegrityError("ledger event hash mismatch after append")
+            # Other AFTER INSERT triggers can create additional rows as side effects.
+            # Validate the complete post-trigger ledger before committing so an
+            # append cannot return success while leaving an invalid chain behind.
+            self._verify_integrity_connection(connection)
             connection.execute("COMMIT")
 
         return LedgerEvent(
