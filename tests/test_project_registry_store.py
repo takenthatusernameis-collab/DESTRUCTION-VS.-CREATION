@@ -1952,7 +1952,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                         "WHERE name COLLATE NOCASE = 'registry_state'"
                     ).fetchall()
                     self.assertEqual(
-                        [(row["type"], row["name"]) for row in objects],
+                        [tuple(row) for row in objects],
                         [(label, "REGISTRY_STATE")],
                     )
                     self.assertEqual(
