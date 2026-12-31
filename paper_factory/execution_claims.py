@@ -277,6 +277,21 @@ class ExecutionLedger:
                     payload_json TEXT NOT NULL
                 )
             """)
+            # Current-projection validation performs bounded lookups by execution.
+            # Without these indexes, latest/predecessor/recovery receipt queries scan
+            # the append-only event history on every heartbeat or read.
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS execution_events_by_execution_sequence
+                    ON execution_events(execution_id, sequence)
+            """)
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS execution_events_by_execution_type_sequence
+                    ON execution_events(execution_id, event_type, sequence)
+            """)
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS execution_events_by_execution_operation_type
+                    ON execution_events(execution_id, operation_id, event_type)
+            """)
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS execution_operations (
                     operation_id TEXT PRIMARY KEY,
