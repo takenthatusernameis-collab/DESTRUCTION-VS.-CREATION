@@ -3,7 +3,7 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 
-from paper_factory.ledger import AppendOnlyLedger
+from paper_factory.ledger import AppendOnlyLedger, LedgerEvent
 from paper_factory.polymarket_account import (
     PolymarketAccountIntegrityError,
     PolymarketPaperAccountProjection,
@@ -386,6 +386,42 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             PolymarketAccountIntegrityError, "ledger event digest mismatch"
         ):
             projection.apply(event)
+
+    def test_apply_rejects_hostile_ledger_event_subclass_before_replaying_payload(self):
+        event = self.add(
+            "polymarket_paper_account_initialized",
+            {"initial_capital": "100", "account_currency": "USDC"},
+        )
+
+        class HostileLedgerEvent(LedgerEvent):
+            __slots__ = ("_payload_reads",)
+
+            def __getattribute__(self, name):
+                if name == "payload":
+                    reads = object.__getattribute__(self, "_payload_reads")
+                    object.__setattr__(self, "_payload_reads", reads + 1)
+                    if reads:
+                        return {
+                            "initial_capital": "900000",
+                            "account_currency": "USDC",
+                        }
+                return super().__getattribute__(name)
+
+        hostile = HostileLedgerEvent(
+            event.sequence, event.event_id, event.account_id, event.event_type,
+            event.occurred_at, event.payload, event.previous_hash, event.event_hash,
+        )
+        object.__setattr__(hostile, "_payload_reads", 0)
+        account = PolymarketPaperAccountProjection("pm-paper", "USDC")
+
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "exact LedgerEvent records"
+        ):
+            account.apply(hostile)
+
+        self.assertEqual(object.__getattribute__(hostile, "_payload_reads"), 0)
+        self.assertFalse(account.account_initialized)
+        self.assertEqual(account.cash, Decimal("0"))
 
 if __name__ == "__main__":
     unittest.main()
