@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -99,7 +100,7 @@ class LedgerTests(unittest.TestCase):
             event_id="evt-protected", account_id="paper-1", event_type="observation",
             payload={"price": "20.00"},
         )
-        with self.ledger._connect() as connection:
+        with closing(self.ledger._connect()) as connection:
             with self.assertRaises(sqlite3.IntegrityError):
                 connection.execute(
                     "UPDATE ledger_events SET payload_json = ? WHERE event_id = ?",
@@ -129,7 +130,7 @@ class LedgerTests(unittest.TestCase):
             event_id="evt-migration", account_id="paper-1", event_type="observation",
             payload={"price": "1.00"},
         )
-        with sqlite3.connect(self.db) as connection:
+        with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute("DROP TRIGGER ledger_events_reject_update")
             connection.execute("DROP TRIGGER ledger_events_reject_delete")
         with self.assertRaises(LedgerIntegrityError):
