@@ -130,6 +130,8 @@ class AppendOnlyLedger:
                 "append-only protection triggers are missing: " + ", ".join(missing)
             )
         for name, definition in expected.items():
+            if name not in actual:
+                continue
             if actual[name] != " ".join(definition.split()).casefold():
                 raise LedgerIntegrityError(
                     f"append-only protection trigger definition is invalid: {name}"
