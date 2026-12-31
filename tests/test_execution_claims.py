@@ -196,14 +196,18 @@ class ExecutionLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(
             ExecutionClaimError, "must be a JSON array"
         ):
-            ExecutionLedger._record_from_receipt(json.dumps(payload))
+            ExecutionLedger._record_from_receipt(json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ))
 
         payload["evidence_refs_json"] = "[]"
         payload["lease_expires_at_utc"] = T0
         with self.assertRaisesRegex(
             ExecutionClaimError, "timestamps are inconsistent"
         ):
-            ExecutionLedger._record_from_receipt(json.dumps(payload))
+            ExecutionLedger._record_from_receipt(json.dumps(
+                payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ))
 
         valid_payload = {
             "execution_id": "execution-1",
