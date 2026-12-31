@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from paper_factory.execution_claims import (
     ClaimConflictError,
@@ -2208,6 +2209,49 @@ class ExecutionLedgerTests(unittest.TestCase):
                 )
 
 
+
+    def test_recovery_origin_validation_does_not_replay_entire_recovery_chain(self):
+        execution = self.claim(
+            operation_id="bounded-recovery-claim", lease_seconds=1
+        )
+        for index in range(8):
+            second = index + 1
+            execution = self.ledger.recover(
+                execution.execution_id,
+                operation_id=f"bounded-recovery-{index}",
+                owner_role="research",
+                now_utc=f"2026-12-27T02:00:{second:02d}Z",
+                lease_seconds=1,
+                reason="bounded-origin-validation-regression",
+            )
+
+        original = ExecutionLedger._validate_event_receipt_binding
+        depth = 0
+        maximum_depth = 0
+
+        def track_validation(*args, **kwargs):
+            nonlocal depth, maximum_depth
+            depth += 1
+            maximum_depth = max(maximum_depth, depth)
+            try:
+                return original(*args, **kwargs)
+            finally:
+                depth -= 1
+
+        with patch.object(
+            ExecutionLedger,
+            "_validate_event_receipt_binding",
+            staticmethod(track_validation),
+        ):
+            current = self.ledger.get(execution.execution_id)
+
+        self.assertEqual(current.status, "ACTIVE")
+        self.assertEqual(current.recovered_from_execution_id, execution.recovered_from_execution_id)
+        self.assertLessEqual(
+            maximum_depth,
+            2,
+            "current-record validation must not recursively replay the recovery chain",
+        )
 
     def test_execution_origin_index_rejects_a_second_origin_event(self):
         execution = self.claim(operation_id="single-origin-claim")
