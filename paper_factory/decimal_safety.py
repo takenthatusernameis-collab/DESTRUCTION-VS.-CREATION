@@ -6,13 +6,42 @@ rational values rather than relying on the ambient Decimal context.
 """
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Context, Decimal, DivisionByZero, InvalidOperation, Overflow, ROUND_HALF_EVEN, localcontext
+from functools import wraps
 
 MAX_DECIMAL_COEFFICIENT_DIGITS = 128
 MAX_DECIMAL_TEXT_LENGTH = 128
 # Keep accepted ratios inside Decimal's default exponent range, including
 # one carry digit from addition. ±1,000 allowed overflow in risk arithmetic.
 MAX_DECIMAL_EXPONENT = 1_000
+# Accepted input exponents span ±1,000. Four chained magnitudes, full exponent
+# alignment and bounded aggregation fit inside this isolated working context.
+MAX_DECIMAL_ARITHMETIC_PRECISION = (
+    MAX_DECIMAL_EXPONENT * 4 + MAX_DECIMAL_COEFFICIENT_DIGITS * 4 + 32
+)
+
+
+_FINANCIAL_CONTEXT = Context(
+    prec=MAX_DECIMAL_ARITHMETIC_PRECISION,
+    rounding=ROUND_HALF_EVEN,
+    Emin=-999_999,
+    Emax=999_999,
+    capitals=1,
+    clamp=0,
+    traps=[InvalidOperation, DivisionByZero, Overflow],
+)
+
+
+def financial_precision(function):
+    """Run financial arithmetic in a fixed context isolated from caller settings."""
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        # A bare localcontext() inherits caller-controlled rounding, traps and
+        # exponent bounds. Copy the fixed context for deterministic calculations.
+        with localcontext(_FINANCIAL_CONTEXT):
+            return function(*args, **kwargs)
+    return wrapped
+
 def is_supported_decimal(value: object) -> bool:
     """Return whether value is an exact finite Decimal within the resource budget."""
     if type(value) is not Decimal or not value.is_finite():
