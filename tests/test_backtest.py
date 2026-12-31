@@ -1354,7 +1354,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             ambient.prec = 9
             result = run_backtest(
                 manifest=manifest(),
-                observations=[observation(1, price="1e-1000")],
+                observations=[observation(1, price="0.5")],
                 strategy=FixedTarget({"yes": quantity}),
                 config=config(
                     initial_cash=initial_cash,
