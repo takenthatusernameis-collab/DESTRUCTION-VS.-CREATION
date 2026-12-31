@@ -456,6 +456,11 @@ class AppendOnlyLedger:
         return True
 
     def verify_integrity(self) -> bool:
-        """Verify sequence continuity, previous hashes and every event digest."""
+        """Verify schema, guards and the hash chain on one consistent read snapshot."""
         with closing(self._connect()) as connection:
+            # Keep schema, trigger and event checks in one SQLite snapshot. Without
+            # an explicit read transaction, each SELECT in autocommit mode can see
+            # a different database state if an offline writer replaces the schema
+            # between the preflight and the hash-chain query.
+            connection.execute("BEGIN")
             return self._verify_integrity_connection(connection)

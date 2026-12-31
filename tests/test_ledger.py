@@ -1,4 +1,5 @@
 import sqlite3
+from unittest import mock
 from contextlib import closing
 import tempfile
 import unittest
@@ -18,6 +19,23 @@ class LedgerTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp_dir.cleanup()
+
+    def test_verify_integrity_checks_schema_inside_one_read_transaction(self):
+        transaction_states = []
+        original_preflight = AppendOnlyLedger._preflight_existing_schema
+
+        def inspect_transaction(connection):
+            transaction_states.append(connection.in_transaction)
+            return original_preflight(connection)
+
+        with mock.patch.object(
+            AppendOnlyLedger,
+            "_preflight_existing_schema",
+            side_effect=inspect_transaction,
+        ):
+            self.assertTrue(self.ledger.verify_integrity())
+
+        self.assertEqual(transaction_states, [True])
 
     def test_incompatible_existing_schema_is_rejected_before_wal_mutation(self):
         malformed_db = Path(self.temp_dir.name) / "malformed-ledger.sqlite3"
