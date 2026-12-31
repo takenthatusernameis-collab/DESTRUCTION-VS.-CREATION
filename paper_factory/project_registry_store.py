@@ -880,6 +880,16 @@ class ProjectRegistryStore:
                     "UPDATE registry_state SET payload = ?, version = ? WHERE singleton = 1",
                     (candidate_payload, candidate_version),
                 )
+                # The receipt chain is ordered by SQLite rowid. Capture the
+                # current tail so an AFTER INSERT trigger cannot move the new
+                # receipt ahead of its predecessor and commit a broken chain.
+                prior_receipt_tail = connection.execute(
+                    "SELECT rowid FROM registry_operations ORDER BY rowid DESC LIMIT 1"
+                ).fetchone()
+                if prior_receipt_tail is None:
+                    raise RegistryStoreError(
+                        "registry operation ledger has no receipt tail"
+                    )
                 committed_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                 connection.execute(
                     "INSERT INTO registry_operations "
@@ -914,13 +924,14 @@ class ProjectRegistryStore:
                 self._decode(bytes(persisted["payload"]))
 
                 receipt = connection.execute(
-                    "SELECT request_hash, result_payload, result_version, committed_at_utc, "
+                    "SELECT rowid, request_hash, result_payload, result_version, committed_at_utc, "
                     "expected_version, request_schema_version "
                     "FROM registry_operations WHERE operation_id = ?",
                     (operation_id,),
                 ).fetchone()
                 if (
                     receipt is None
+                    or receipt["rowid"] <= prior_receipt_tail["rowid"]
                     or receipt["request_hash"] != request_hash
                     or bytes(receipt["result_payload"]) != candidate_payload
                     or receipt["result_version"] != candidate_version
