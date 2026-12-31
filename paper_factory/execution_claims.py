@@ -210,6 +210,57 @@ class ExecutionLedger:
         return connection
 
     @staticmethod
+    def _preflight_ledger_tables(connection: sqlite3.Connection) -> None:
+        """Reject malformed existing ledger tables before changing shared WAL mode."""
+        expected = {
+            "executions": """CREATE TABLE executions (
+                execution_id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                owner_role TEXT NOT NULL,
+                status TEXT NOT NULL CHECK (status IN
+                    ('ACTIVE','COMPLETED','FAILED','BLOCKED','EXPIRED')),
+                started_at_utc TEXT NOT NULL,
+                lease_expires_at_utc TEXT NOT NULL,
+                last_heartbeat_at_utc TEXT NOT NULL,
+                completed_at_utc TEXT,
+                recovered_from_execution_id TEXT REFERENCES executions(execution_id),
+                evidence_refs_json TEXT NOT NULL
+            )""",
+            "execution_config": """CREATE TABLE execution_config (
+                singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                max_active_tasks INTEGER NOT NULL CHECK (max_active_tasks >= 1)
+            )""",
+            "execution_events": """CREATE TABLE execution_events (
+                sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+                execution_id TEXT NOT NULL REFERENCES executions(execution_id),
+                operation_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                occurred_at_utc TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            )""",
+            "execution_operations": """CREATE TABLE execution_operations (
+                operation_id TEXT PRIMARY KEY,
+                request_hash TEXT NOT NULL CHECK(length(request_hash) = 64),
+                execution_id TEXT NOT NULL REFERENCES executions(execution_id),
+                result_json TEXT NOT NULL
+            )""",
+        }
+        for name, definition in expected.items():
+            row = connection.execute(
+                "SELECT type, sql FROM sqlite_master WHERE name = ? COLLATE NOCASE",
+                (name,),
+            ).fetchone()
+            if row is None:
+                # Missing tables are created by the normal transactional bootstrap.
+                continue
+            actual_sql = " ".join((row["sql"] or "").split()).casefold()
+            expected_sql = " ".join(definition.split()).casefold()
+            if row["type"] != "table" or actual_sql != expected_sql:
+                raise ExecutionClaimError(
+                    f"execution-ledger table is invalid: {name}"
+                )
+
+    @staticmethod
     def _preflight_protection_triggers(connection: sqlite3.Connection) -> None:
         """Reject same-name triggers that no longer enforce immutable history."""
         expected = {
@@ -395,8 +446,9 @@ class ExecutionLedger:
                         f"{existing_meta['schema_version']}"
                     )
 
-            # Validate existing guards before journal-mode mutation. IF NOT EXISTS
-            # would otherwise preserve a same-name trigger whose body was replaced.
+            # Validate existing tables and guards before journal-mode mutation.
+            self._preflight_ledger_tables(connection)
+            # IF NOT EXISTS would otherwise preserve a same-name trigger whose body was replaced.
             self._preflight_protection_triggers(connection)
             self._preflight_active_execution_index(connection)
             self._preflight_event_lookup_indexes(connection)
