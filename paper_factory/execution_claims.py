@@ -1349,7 +1349,7 @@ class ExecutionLedger:
                 raise ExecutionClaimError(
                     "execution transition event has no predecessor receipt"
                 )
-            previous_payload = self._validated_event_payload(
+            previous_payload = ExecutionLedger._validated_event_payload(
                 previous, execution_id
             )
             previous_receipt = connection.execute(
