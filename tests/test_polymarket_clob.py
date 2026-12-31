@@ -188,6 +188,19 @@ class PolymarketClobTests(unittest.TestCase):
         self.assertEqual(captured["timeout"], 7)
         self.assertEqual(result.asset_id, ASSET)
 
+    def test_client_rejects_boolean_transport_limits(self):
+        with self.assertRaisesRegex(ValueError, "timeout_seconds"):
+            PolymarketClobClient(timeout_seconds=True)
+        with self.assertRaisesRegex(ValueError, "max_response_bytes"):
+            PolymarketClobClient(max_response_bytes=True)
+
+    def test_parser_rejects_non_datetime_retrieval_time(self):
+        with self.assertRaisesRegex(PolymarketClobError, "standard UTC timezone"):
+            parse_order_book(
+                book_payload(), expected_asset_id=ASSET,
+                retrieved_at=False, max_age_seconds=15,
+            )
+
     def test_client_rejects_unconfigured_asset_response(self):
         def opener(request: Request, timeout: int):
             payload = book_payload(asset_id="different")
