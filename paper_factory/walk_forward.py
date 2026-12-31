@@ -309,10 +309,10 @@ def run_walk_forward(
     try:
         supplied_quotes = _bounded_input_snapshot(quotes, "execution quotes")
         supplied_resolutions = _bounded_input_snapshot(resolutions, "resolutions")
-        if any(not isinstance(item, ExecutionQuote) for item in supplied_quotes):
-            raise WalkForwardError("execution quotes must be ExecutionQuote instances")
-        if any(not isinstance(item, Resolution) for item in supplied_resolutions):
-            raise WalkForwardError("resolutions must be Resolution instances")
+        if any(type(item) is not ExecutionQuote for item in supplied_quotes):
+            raise WalkForwardError("execution quotes must contain only exact ExecutionQuote instances")
+        if any(type(item) is not Resolution for item in supplied_resolutions):
+            raise WalkForwardError("resolutions must contain only exact Resolution instances")
         quote_rows = tuple(ExecutionQuote(
             market_id=item.market_id, token_id=item.token_id,
             observed_at=item.observed_at, available_at=item.available_at,
