@@ -191,7 +191,7 @@ class AppendOnlyLedger:
             ("account_id", account_id),
             ("event_type", event_type),
         ):
-            if not isinstance(value, str) or not value.strip():
+            if type(value) is not str or not value.strip():
                 raise ValueError(f"{field_name} must be a non-empty string")
 
         payload_json = self._canonical_payload(payload)
