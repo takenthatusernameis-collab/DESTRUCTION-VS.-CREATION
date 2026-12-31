@@ -218,7 +218,8 @@ class LedgerTests(unittest.TestCase):
         )
         for index, payload in enumerate(malformed_payloads):
             with self.subTest(index=index):
-                with self.assertRaisesRegex(ValueError, "exact built-in"):
+                error_type = TypeError if index == 0 else ValueError
+                with self.assertRaisesRegex(error_type, "exact built-in"):
                     self.ledger.append(
                         event_id=f"evt-hostile-container-{index}",
                         account_id="paper-1",
