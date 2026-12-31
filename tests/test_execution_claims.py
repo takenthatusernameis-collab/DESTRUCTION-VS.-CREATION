@@ -89,6 +89,73 @@ class ExecutionLedgerTests(unittest.TestCase):
             lease_seconds=lease_seconds,
         )
 
+    def test_event_lookup_indexes_bound_current_projection_query_plans(self):
+        expected = {
+            "latest": "execution_events_by_execution_sequence",
+            "predecessor": "execution_events_by_execution_sequence",
+            "recovery_origin": "execution_events_by_execution_type_sequence",
+            "recovery_pair": "execution_events_by_execution_operation_type",
+        }
+
+        def query_plan(connection, sql, parameters):
+            return " ".join(
+                row[3] for row in connection.execute(
+                    "EXPLAIN QUERY PLAN " + sql, parameters
+                )
+            )
+
+        queries = {
+            "latest": (
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? "
+                "ORDER BY sequence DESC LIMIT 1",
+                ("execution-id",),
+            ),
+            "predecessor": (
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? AND sequence < ? "
+                "ORDER BY sequence DESC LIMIT 1",
+                ("execution-id", 99),
+            ),
+            "recovery_origin": (
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? AND event_type = 'RECOVERED' "
+                "ORDER BY sequence LIMIT 1",
+                ("execution-id",),
+            ),
+            "recovery_pair": (
+                "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
+                "FROM execution_events WHERE execution_id = ? AND operation_id = ? "
+                "AND event_type = 'RECOVERED'",
+                ("execution-id", "operation-id"),
+            ),
+        }
+
+        connection = sqlite3.connect(self.database)
+        try:
+            for name, (sql, parameters) in queries.items():
+                with self.subTest(query=name):
+                    plan = query_plan(connection, sql, parameters)
+                    self.assertIn(expected[name], plan)
+                    self.assertNotIn("SCAN execution_events", plan)
+            for index in set(expected.values()):
+                connection.execute(f"DROP INDEX {index}")
+            connection.commit()
+        finally:
+            connection.close()
+
+        # Existing databases are upgraded idempotently by normal initialization.
+        ExecutionLedger(self.database)
+        connection = sqlite3.connect(self.database)
+        try:
+            for name, (sql, parameters) in queries.items():
+                with self.subTest(reinitialized_query=name):
+                    plan = query_plan(connection, sql, parameters)
+                    self.assertIn(expected[name], plan)
+                    self.assertNotIn("SCAN execution_events", plan)
+        finally:
+            connection.close()
+
     def test_claim_is_durable_and_idempotent_after_restart(self):
         first = self.claim()
         restarted = ExecutionLedger(self.database)
