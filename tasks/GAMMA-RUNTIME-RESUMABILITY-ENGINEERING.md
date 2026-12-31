@@ -1,3 +1,13 @@
+## Current execution evidence — 2026-12-31 20:24 UTC
+
+PR [#456](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/456) is merged as main commit [5da94f63](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/5da94f634367ac309c778c64085a58c40a44c63c97eb7b69fc50d47cafbf0b08). It combines the SQLite disk-full in-place snapshot fallback, original source DB/WAL/SHM artifact preservation when standalone output is unavailable, audit-runner reconstruction, truthful cache-save telemetry, and exact-type persisted audit validation. The exact PR head passed Foundation CI #53032524900: compilation and 850 tests passed.
+
+The merge naturally triggered Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711) and Foundation run [#53032708741](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708741). Initial Gamma state: restore, standalone-snapshot verification/restore and compile passed; scan step 7 is active; downstream snapshot/cache/artifact steps are pending; no artifact exists while active. The exact-main Foundation suite is still running. No workflow was manually dispatched, rerun or cancelled.
+
+This change preserves recovery inputs but does not itself solve the runner's storage ceiling. The previous terminal run #53003869941 failed at 0 MB free with `database or disk is full`; only 2/8 partitions were complete and no database was in its primary artifact. Keep catalogue acceptance `NOT_ESTABLISHED`, issue #11 open, and CLOB/paper exposure disabled. Follow run #53032708711 to terminal; inspect the primary artifact and independent audit; reconcile all eight partitions and every existing acceptance gate. Do not alter scanner/workflow paths or start another scan while this run is active.
+
+---
+
 # Gamma runtime, telemetry, and durable-resume engineering (P0)
 
 ## Mission
