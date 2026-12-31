@@ -251,17 +251,19 @@ class ProjectRegistryStore:
     def _validate_existing_schema(cls, connection: sqlite3.Connection, version: int) -> set[str]:
         expected = set(cls._REGISTRY_SCHEMA_SQL)
         rows = connection.execute(
-            "SELECT type, name, sql FROM sqlite_master WHERE name IN (?, ?)",
+            "SELECT type, name, sql FROM sqlite_master "
+            "WHERE name COLLATE NOCASE IN (?, ?)",
             tuple(sorted(expected)),
         ).fetchall()
         found: dict[str, str] = {}
         for row in rows:
             name = row["name"]
+            canonical_name = name.casefold()
             if row["type"] != "table" or not isinstance(row["sql"], str):
                 raise RegistryStoreError(
                     f"registry schema object {name!r} is not the expected table"
                 )
-            found[name] = row["sql"]
+            found[canonical_name] = row["sql"]
         for name, actual_sql in found.items():
             expected_sql = (
                 cls._LEGACY_REGISTRY_OPERATIONS_SCHEMA_SQL

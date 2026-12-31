@@ -307,6 +307,43 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             connection.close()
         self.assertFalse(snapshot.exists())
 
+    def test_case_variant_unversioned_incompatible_registry_tables_are_rejected_before_wal(self):
+        for table_name in ("REGISTRY_STATE", "REGISTRY_OPERATIONS"):
+            with self.subTest(table_name=table_name):
+                database = self.database.parent / f"case-variant-{table_name.lower()}.sqlite3"
+                snapshot = self.snapshot.parent / f"case-variant-{table_name.lower()}.json"
+                with closing(sqlite3.connect(database)) as connection, connection:
+                    connection.execute(
+                        f"CREATE TABLE {table_name} (wrong_column TEXT NOT NULL)"
+                    )
+                    connection.execute("CREATE TABLE sentinel (value TEXT NOT NULL)")
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0],
+                        "delete",
+                    )
+
+                with self.assertRaisesRegex(RegistryStoreError, "schema mismatch"):
+                    ProjectRegistryStore(database, snapshot)
+
+                with closing(sqlite3.connect(database)) as connection:
+                    tables = {
+                        row[0] for row in connection.execute(
+                            "SELECT name FROM sqlite_master WHERE type = 'table' "
+                            "AND name NOT LIKE 'sqlite_%'"
+                        )
+                    }
+                    self.assertEqual(tables, {table_name, "sentinel"})
+                    self.assertEqual(
+                        connection.execute("PRAGMA user_version").fetchone()[0], 0
+                    )
+                    self.assertEqual(
+                        connection.execute("PRAGMA journal_mode").fetchone()[0],
+                        "delete",
+                    )
+                self.assertFalse(Path(f"{database}-wal").exists())
+                self.assertFalse(Path(f"{database}-shm").exists())
+                self.assertFalse(snapshot.exists())
+
     def test_versioned_incomplete_registry_schema_is_rejected_without_mutation(self):
         database = self.database.parent / "versioned-incomplete.sqlite3"
         snapshot = self.snapshot.parent / "versioned-incomplete.json"
