@@ -373,6 +373,11 @@ class AppendOnlyLedger:
 
     def events(self, account_id: str | None = None) -> list[LedgerEvent]:
         with closing(self._connect()) as connection:
+            # Authenticate the complete ledger and its append-only guards on the
+            # same read snapshot as the returned rows. A filtered read must not
+            # hide corruption elsewhere in the global hash chain.
+            connection.execute("BEGIN")
+            self._verify_integrity_connection(connection)
             if account_id is None:
                 rows = connection.execute(
                     "SELECT * FROM ledger_events ORDER BY sequence"
