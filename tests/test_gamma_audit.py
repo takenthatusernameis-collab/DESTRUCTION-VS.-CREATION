@@ -139,6 +139,9 @@ class GammaAuditTests(unittest.TestCase):
                 db.execute("PRAGMA writable_schema=OFF")
                 version = db.execute("PRAGMA schema_version").fetchone()[0]
                 db.execute(f"PRAGMA schema_version={int(version) + 1}")
+
+            # Reopen so SQLite reparses the altered schema before injecting the row.
+            with closing(sqlite3.connect(snapshot)) as db, db:
                 db.execute(
                     "UPDATE gamma_scans SET closed=2 WHERE scan_id=?",
                     ("events:v1:closed=1:limit=100",),
