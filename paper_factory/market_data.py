@@ -12,19 +12,37 @@ from decimal import Decimal, InvalidOperation
 from typing import Protocol, Sequence
 from zoneinfo import ZoneInfo
 
+from .decimal_safety import MAX_DECIMAL_TEXT_LENGTH, is_supported_decimal
+
 
 class MarketDataError(RuntimeError):
     """Raised when market data cannot safely support a decision."""
 
 
-def _positive_decimal(value: Decimal | str, name: str) -> Decimal:
+MAX_MARKET_DATA_ITEMS = 100_000
+
+
+def _parse_decimal(value: Decimal | str, name: str) -> Decimal:
+    """Parse a built-in decimal input without unbounded text or arithmetic cost."""
     if type(value) not in (Decimal, str):
         raise MarketDataError(f"{name} must be an exact built-in Decimal or decimal string")
+    if type(value) is str and len(value) > MAX_DECIMAL_TEXT_LENGTH:
+        raise MarketDataError(f"{name} exceeds supported decimal text length")
     try:
-        parsed = value if type(value) is Decimal else Decimal(value)
+        return value if type(value) is Decimal else Decimal(value)
     except (InvalidOperation, TypeError) as exc:
         raise MarketDataError(f"{name} must be an exact decimal") from exc
-    if not parsed.is_finite() or parsed <= 0:
+
+
+def _positive_decimal(value: Decimal | str, name: str) -> Decimal:
+    parsed = _parse_decimal(value, name)
+    if not parsed.is_finite():
+        raise MarketDataError(f"{name} must be finite and greater than zero")
+    if not is_supported_decimal(parsed):
+        raise MarketDataError(
+            f"{name} exceeds supported decimal precision/exponent budget"
+        )
+    if parsed <= 0:
         raise MarketDataError(f"{name} must be finite and greater than zero")
     return parsed
 
@@ -150,13 +168,14 @@ class Candle:
         h = _positive_decimal(self.high, "high")
         l = _positive_decimal(self.low, "low")
         c = _positive_decimal(self.close, "close")
-        if type(self.volume) not in (Decimal, str):
-            raise MarketDataError("volume must be an exact built-in Decimal or decimal string")
-        try:
-            volume = self.volume if type(self.volume) is Decimal else Decimal(self.volume)
-        except (InvalidOperation, TypeError) as exc:
-            raise MarketDataError("volume must be an exact decimal") from exc
-        if not volume.is_finite() or volume < 0:
+        volume = _parse_decimal(self.volume, "volume")
+        if not volume.is_finite():
+            raise MarketDataError("volume must be finite and nonnegative")
+        if not is_supported_decimal(volume):
+            raise MarketDataError(
+                "volume exceeds supported decimal precision/exponent budget"
+            )
+        if volume < 0:
             raise MarketDataError("volume must be finite and nonnegative")
         if h < max(o, c, l) or l > min(o, c, h):
             raise MarketDataError("OHLC invariants violated")
@@ -214,12 +233,30 @@ class MarketDataGateway:
                 f"market-data adapter {method_name} must return a sequence"
             )
         try:
-            items = tuple(result)
+            iterator = iter(result)
         except Exception as exc:
             raise MarketDataError(
                 f"market-data adapter {method_name} returned an unreadable sequence "
                 f"({type(exc).__name__})"
             ) from exc
+        items_list = []
+        while len(items_list) <= MAX_MARKET_DATA_ITEMS:
+            try:
+                item = next(iterator)
+            except StopIteration:
+                break
+            except Exception as exc:
+                raise MarketDataError(
+                    f"market-data adapter {method_name} returned an unreadable sequence "
+                    f"({type(exc).__name__})"
+                ) from exc
+            items_list.append(item)
+        if len(items_list) > MAX_MARKET_DATA_ITEMS:
+            raise MarketDataError(
+                f"market-data adapter {method_name} exceeds supported item budget "
+                f"({MAX_MARKET_DATA_ITEMS})"
+            )
+        items = tuple(items_list)
         for index, item in enumerate(items):
             if type(item) is not expected_type:
                 raise MarketDataError(
@@ -243,6 +280,11 @@ class MarketDataGateway:
             type(instrument_ids) not in (list, tuple)
         ):
             raise MarketDataError("requested instrument_ids must be a non-empty sequence")
+        if len(instrument_ids) > MAX_MARKET_DATA_ITEMS:
+            raise MarketDataError(
+                f"requested instrument_ids exceed supported item budget "
+                f"({MAX_MARKET_DATA_ITEMS})"
+            )
         requested = tuple(instrument_ids)
         if not requested or any(type(item) is not str or not item for item in requested):
             raise MarketDataError("requested instrument_ids must be a non-empty sequence")
@@ -278,6 +320,10 @@ class MarketDataGateway:
                 "candle query window must contain an exact whole number of intervals"
             )
         expected_count = int(window_seconds // interval_seconds)
+        if expected_count > MAX_MARKET_DATA_ITEMS:
+            raise MarketDataError(
+                f"candle query exceeds supported item budget ({MAX_MARKET_DATA_ITEMS})"
+            )
         candles = self._adapter_items("get_candles", Candle, instrument_id, interval, start_utc, end_utc)
         if not candles:
             raise MarketDataError("no candles returned for requested time window")
