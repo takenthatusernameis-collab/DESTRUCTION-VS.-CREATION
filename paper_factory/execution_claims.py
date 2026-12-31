@@ -789,6 +789,13 @@ class ExecutionLedger:
         event_type = latest["event_type"]
         event_time = latest["occurred_at_utc"]
 
+        if event_type == "RECOVERED":
+            # Current-projection reads of the replacement attempt must enforce
+            # the same paired-event and predecessor-receipt checks as history reads.
+            self._validate_event_receipt_binding(
+                connection, latest, record.execution_id, payload
+            )
+
         if event_type == "EXPIRED_FOR_RECOVERY":
             # Recovery's idempotency receipt belongs to the replacement attempt.
             # Bind the expired row to its preceding receipt, then verify the paired
