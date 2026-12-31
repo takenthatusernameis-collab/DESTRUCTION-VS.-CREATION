@@ -140,11 +140,21 @@ class ProjectRegistryStore:
         connection = sqlite3.connect(
             self.database_path, timeout=self.timeout_seconds, isolation_level=None
         )
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = %d" % self._busy_timeout_milliseconds)
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA synchronous = FULL")
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout = %d" % self._busy_timeout_milliseconds)
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA synchronous = FULL")
+            return connection
+        except BaseException:
+            # sqlite3.connect() has already allocated a native handle. If any
+            # connection setup step fails, the caller never receives it and
+            # cannot close it; release it here without masking the setup error.
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+            raise
 
     _REGISTRY_SCHEMA_SQL = {
         "registry_state": """
