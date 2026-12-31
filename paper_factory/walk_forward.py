@@ -651,8 +651,10 @@ def _validate_result_for_protocol(
             evaluation.oos_min_observed_at, evaluation.oos_max_observed_at,
         )
         for stamp in stamps:
-            if type(stamp) is not datetime or stamp.tzinfo is None or stamp.utcoffset() is None:
-                raise WalkForwardError(f"fold {spec.fold_id}: result timestamps must be timezone-aware")
+            if not _trusted_aware_datetime(stamp):
+                raise WalkForwardError(
+                    f"fold {spec.fold_id}: result timestamps must be timezone-aware with a trusted timezone"
+                )
         if evaluation.training_max_available_at < evaluation.training_max_observed_at:
             raise WalkForwardError(f"fold {spec.fold_id}: training availability precedes observations")
         if (evaluation.training_max_observed_at > spec.training_cutoff
