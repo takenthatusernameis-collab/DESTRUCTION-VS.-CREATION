@@ -66,7 +66,7 @@ class AppendOnlyLedger:
             raise LedgerIntegrityError("ledger_events object is not a table")
 
         columns = {
-            row["name"]: row for row in connection.execute("PRAGMA table_info(ledger_events)")
+            row["name"]: row for row in connection.execute("PRAGMA table_xinfo(ledger_events)")
         }
         expected = {
             "sequence": ("INTEGER", 0, 1),
