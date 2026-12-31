@@ -27,9 +27,8 @@ _MARK_BASES = {"best_bid", "midpoint", "last_trade"}
 
 
 # Bound untrusted ledger decimal text and exponent range before arithmetic.
-# The ±1000 adjusted-exponent envelope is deliberately much wider than any
-# plausible paper-account amount while keeping products far inside Decimal's
-# default context range (including the product of two smallest accepted values).
+# All combining operations run under financial_precision so a valid small debit
+# cannot disappear when added to a much larger cash balance.
 _MAX_DECIMAL_TEXT_LENGTH = 128
 _MAX_DECIMAL_EXPONENT = 1000
 
