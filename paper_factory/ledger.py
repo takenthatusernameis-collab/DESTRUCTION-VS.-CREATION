@@ -103,22 +103,29 @@ class AppendOnlyLedger:
 
     @staticmethod
     def _canonical_payload(payload: dict[str, Any]) -> str:
-        if not isinstance(payload, dict):
-            raise TypeError("payload must be a dictionary")
+        if type(payload) is not dict:
+            raise TypeError("payload must be an exact built-in dictionary")
 
-        def reject_floats(value: Any, path: str = "payload") -> None:
-            if isinstance(value, float):
+        def validate_json(value: Any, path: str = "payload") -> None:
+            value_type = type(value)
+            if value_type is float:
                 raise ValueError(
                     f"{path} contains a binary float; store exact financial values as decimal strings"
                 )
-            if isinstance(value, dict):
-                for key, child in value.items():
-                    reject_floats(child, f"{path}.{key}")
-            elif isinstance(value, list):
+            if value_type is dict:
+                for key, child in dict.items(value):
+                    if type(key) is not str:
+                        raise ValueError(f"{path} contains a non-string JSON object key")
+                    validate_json(child, f"{path}.{key}")
+            elif value_type is list or value_type is tuple:
                 for index, child in enumerate(value):
-                    reject_floats(child, f"{path}[{index}]")
+                    validate_json(child, f"{path}[{index}]")
+            elif value_type not in (str, int, bool, type(None)):
+                raise ValueError(
+                    f"{path} contains an unsupported value; use exact built-in JSON types"
+                )
 
-        reject_floats(payload)
+        validate_json(payload)
         try:
             return json.dumps(
                 payload,

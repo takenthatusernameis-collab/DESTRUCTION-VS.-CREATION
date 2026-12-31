@@ -202,5 +202,34 @@ class LedgerTests(unittest.TestCase):
             )
 
 
+    def test_rejects_hostile_json_container_subclasses_before_iteration(self):
+        class HostileDict(dict):
+            def items(self):
+                raise AssertionError("hostile dict items() must not execute")
+
+        class HostileList(list):
+            def __iter__(self):
+                raise AssertionError("hostile list iteration must not execute")
+
+        malformed_payloads = (
+            HostileDict({"value": "safe"}),
+            {"nested": HostileDict({"value": "safe"})},
+            {"nested": HostileList(["safe"])},
+        )
+        for index, payload in enumerate(malformed_payloads):
+            with self.subTest(index=index):
+                error_type = TypeError if index == 0 else ValueError
+                with self.assertRaisesRegex(error_type, "exact built-in"):
+                    self.ledger.append(
+                        event_id=f"evt-hostile-container-{index}",
+                        account_id="paper-1",
+                        event_type="observation",
+                        payload=payload,
+                    )
+
+        self.assertEqual(self.ledger.events(), [])
+        self.assertTrue(self.ledger.verify_integrity())
+
+
 if __name__ == "__main__":
     unittest.main()
