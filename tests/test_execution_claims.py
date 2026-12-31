@@ -1,5 +1,6 @@
 """Regression tests for durable single-flight execution claims."""
 
+from contextlib import closing
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -602,6 +603,38 @@ class ExecutionLedgerTests(unittest.TestCase):
             self.assertNotIn("execution_events", tables)
         finally:
             connection.close()
+
+    def test_future_execution_schema_rejection_preserves_journal_mode_and_schema(self):
+        future_db = Path(self.temp.name) / "future-execution-journal.sqlite3"
+        with closing(sqlite3.connect(future_db)) as connection, connection:
+            connection.execute(
+                "CREATE TABLE execution_meta (singleton INTEGER PRIMARY KEY, schema_version INTEGER NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO execution_meta(singleton, schema_version) VALUES (1, 999)"
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
+            )
+
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "unsupported execution-ledger schema version: 999"
+        ):
+            ExecutionLedger(future_db)
+
+        with closing(sqlite3.connect(future_db)) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA journal_mode").fetchone()[0], "delete"
+            )
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND name NOT LIKE 'sqlite_%'"
+                )
+            }
+            self.assertEqual(tables, {"execution_meta"})
+        self.assertFalse(Path(f"{future_db}-wal").exists())
+        self.assertFalse(Path(f"{future_db}-shm").exists())
 
     def test_active_task_limit_is_persisted_and_cannot_drift_between_workers(self):
         with self.assertRaisesRegex(ExecutionClaimError, "already configured as 1"):
