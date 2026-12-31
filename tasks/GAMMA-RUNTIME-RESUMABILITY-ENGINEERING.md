@@ -2,6 +2,19 @@
 
 ## Mission
 
+
+## Execution evidence — 2026-12-31, run 52821019403
+
+The current-main Gamma push run [52821019403](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52821019403) was reconciled after PR #67's identity-hardening merge. Its primary ingest job `163506507247` is terminal `cancelled`; scan step 7 is `failure`, while snapshot step 8 is anomalously reported `in_progress` and later export/cache steps are pending. Do not treat the job's cancelled conclusion as a complete per-step terminal record.
+
+Authorized job-log retrieval succeeded (19,901,996 characters; 22,482 lines). The run began at 2026-12-30 19:13:52 UTC. Latest page telemetry is 2026-12-31 00:55:38 UTC, approximately 5 h 41 m later, and records the events/v1/closed=true partition at page 11,099, 1,109,584 unique records, 316 cumulative rejected records, 0 duplicates, and incomplete checkpoint. Its checkpoint JSON was 89,748,992 bytes; measured serialization 1,286.374 ms; SQLite transaction 1,414.923 ms; persistence callback 3,183.086 ms. Page throughput was about 32.5 pages/minute. Earlier events/v1/closed=false completed 41 pages, 4,027 records, with 11 rejected records. These are log-observed partial progress only; no other six partitions are evidenced complete and rejections block acceptance.
+
+The independent audit job `163695826046` failed at downloading the primary artifact. Its separate 285-byte artifact `18293606975` was successfully downloaded and inspected; ZIP SHA-256 `4305796a7ca6ff74ca7d62fdadff4b856d8f2506dfd8297d2fb7ec9df4e003ec`. Report JSON says `accepted=false`, error `GammaAuditError: database is missing or empty`. This is evidence that the audit had no usable database input, not a successful audit. The primary snapshot/database artifact is absent from the listed artifacts.
+
+## Next bounded engineering action — compact durable checkpoint head
+
+Use the measured checkpoint growth to implement a small checkpoint-head representation while retaining all page hashes, opaque cursors, receipts, rejection records, adaptive page-size history and typed identities in normalized append-only SQLite tables. Keep page data, identity rows, receipt, rejection accounting and the successor checkpoint head in one atomic transaction. Reconstruct the existing public GammaCheckpoint exactly from normalized durable rows for compatibility and audit. Add legacy-format restore tests, exact cursor resume, duplicate/conflict detection, rollback, forced interruption and deterministic 2k–10k page scale tests. Demonstrate bounded checkpoint-head bytes/page and approximately linear cumulative serialization—not physical disk I/O—without dropping provenance. Do not alter workflow controls or start another scan until code and exact-head CI are ready; then obey the existing no-overlap gate.
+
 Make the official public Polymarket Gamma catalogue ingestion finish reliably within a bounded GitHub Actions execution, and make every completed page durable and resumable across runs. Diagnose the actual runtime bottleneck with measurements; do not guess from elapsed time. The end state is an independently inspectable, conflict-free catalogue satisfying the unchanged eight-partition acceptance gate.
 
 This task is the successor to issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11). Complete the assigned engineering work, verify it, commit the substantive result, and prepare the next session's concrete task.
