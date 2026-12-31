@@ -7,7 +7,7 @@ aware order-intent model. Unknown/invalid inputs always block the proposal.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from .configuration import RiskPolicy
 from .decimal_safety import is_risk_safe_decimal
 
@@ -105,16 +105,20 @@ def evaluate_additive_exposure(
     if is_new_position and current_open_positions >= policy.max_positions:
         violations.append("maximum open positions reached")
 
-    projected_instrument = current_instrument_notional + proposed_additional_notional
-    projected_gross = current_gross_notional + proposed_additional_notional
+    # Each accepted operand has at most 128 coefficient digits. Two-factor
+    # products need at most 256 digits; sums need at most 129. Use a private
+    # context so ambient Decimal precision cannot round away a risk increment.
+    with localcontext() as context:
+        context.prec = MAX_DECIMAL_COEFFICIENT_DIGITS * 2 + 2
+        projected_instrument = current_instrument_notional + proposed_additional_notional
+        projected_gross = current_gross_notional + proposed_additional_notional
+        max_gross_leverage_notional = policy.max_gross_leverage * account_equity
     if projected_instrument > policy.max_position_notional:
         violations.append("proposed exposure exceeds maximum per-position notional")
     if projected_gross > policy.max_gross_notional:
         violations.append("proposed exposure exceeds maximum gross notional")
-    if account_equity > 0:
-        projected_leverage = projected_gross / account_equity
-        if projected_leverage > policy.max_gross_leverage:
-            violations.append("proposed exposure exceeds maximum gross leverage")
+    if account_equity > 0 and projected_gross > max_gross_leverage_notional:
+        violations.append("proposed exposure exceeds maximum gross leverage")
 
     return RiskDecision(not violations, tuple(violations))
 
