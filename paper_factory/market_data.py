@@ -280,6 +280,11 @@ class MarketDataGateway:
             type(instrument_ids) not in (list, tuple)
         ):
             raise MarketDataError("requested instrument_ids must be a non-empty sequence")
+        if len(instrument_ids) > MAX_MARKET_DATA_ITEMS:
+            raise MarketDataError(
+                f"requested instrument_ids exceed supported item budget "
+                f"({MAX_MARKET_DATA_ITEMS})"
+            )
         requested = tuple(instrument_ids)
         if not requested or any(type(item) is not str or not item for item in requested):
             raise MarketDataError("requested instrument_ids must be a non-empty sequence")
@@ -315,6 +320,10 @@ class MarketDataGateway:
                 "candle query window must contain an exact whole number of intervals"
             )
         expected_count = int(window_seconds // interval_seconds)
+        if expected_count > MAX_MARKET_DATA_ITEMS:
+            raise MarketDataError(
+                f"candle query exceeds supported item budget ({MAX_MARKET_DATA_ITEMS})"
+            )
         candles = self._adapter_items("get_candles", Candle, instrument_id, interval, start_utc, end_utc)
         if not candles:
             raise MarketDataError("no candles returned for requested time window")
