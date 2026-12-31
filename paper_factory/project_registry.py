@@ -64,22 +64,30 @@ def _utc(value: Any, field: str) -> datetime:
 
 
 def _assert_acyclic(graph: Mapping[str, list[str]], label: str) -> None:
+    """Reject cycles without relying on Python's bounded call-stack depth."""
     visiting: set[str] = set()
     visited: set[str] = set()
 
-    def visit(node: str) -> None:
-        if node in visiting:
-            raise RegistryValidationError(f"{label} cycle detected at {node}")
-        if node in visited:
-            return
-        visiting.add(node)
-        for neighbor in graph[node]:
-            visit(neighbor)
-        visiting.remove(node)
-        visited.add(node)
-
-    for node in graph:
-        visit(node)
+    for root in graph:
+        if root in visited:
+            continue
+        visiting.add(root)
+        stack = [(root, iter(graph[root]))]
+        while stack:
+            node, neighbors = stack[-1]
+            try:
+                neighbor = next(neighbors)
+            except StopIteration:
+                stack.pop()
+                visiting.remove(node)
+                visited.add(node)
+                continue
+            if neighbor in visiting:
+                raise RegistryValidationError(f"{label} cycle detected at {neighbor}")
+            if neighbor in visited:
+                continue
+            visiting.add(neighbor)
+            stack.append((neighbor, iter(graph[neighbor])))
 
 
 def validate_registry(registry: Mapping[str, Any]) -> None:
