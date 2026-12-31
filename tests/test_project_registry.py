@@ -41,6 +41,32 @@ def parse_utc(value):
     return parsed
 
 
+
+
+class HostileString(str):
+    def strip(self, *args, **kwargs):
+        raise AssertionError("hostile string strip executed")
+
+    def endswith(self, *args, **kwargs):
+        raise AssertionError("hostile string endswith executed")
+
+    def __hash__(self):
+        raise AssertionError("hostile string hash executed")
+
+
+class HostileDict(dict):
+    def __iter__(self):
+        raise AssertionError("hostile dictionary iteration executed")
+
+    def keys(self):
+        raise AssertionError("hostile dictionary keys executed")
+
+
+class HostileList(list):
+    def __iter__(self):
+        raise AssertionError("hostile list iteration executed")
+
+
 class ProjectRegistryContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -245,6 +271,62 @@ class ProjectRegistryContractTests(unittest.TestCase):
             "notes": "Unknown usage remains explicit.",
         }
         validate_registry(candidate)
+
+
+    def test_registry_rejects_hostile_container_subclasses_before_traversal(self):
+        cases = []
+        cases.append(("root dictionary", HostileDict(self.registry)))
+
+        hostile_projects = deepcopy(self.registry)
+        hostile_projects["projects"] = HostileList(hostile_projects["projects"])
+        cases.append(("projects list", hostile_projects))
+
+        hostile_project = deepcopy(self.registry)
+        hostile_project["projects"][0] = HostileDict(hostile_project["projects"][0])
+        cases.append(("project dictionary", hostile_project))
+
+        hostile_dependencies = deepcopy(self.registry)
+        hostile_dependencies["projects"][0]["dependencies"] = HostileList(
+            hostile_dependencies["projects"][0]["dependencies"]
+        )
+        cases.append(("dependencies list", hostile_dependencies))
+
+        hostile_budget = deepcopy(self.registry)
+        hostile_budget["projects"][0]["resource_budget"] = HostileDict(
+            hostile_budget["projects"][0]["resource_budget"]
+        )
+        cases.append(("resource budget dictionary", hostile_budget))
+
+        for label, candidate in cases:
+            with self.subTest(container=label):
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(candidate)
+
+    def test_registry_rejects_hostile_string_subclasses_before_string_methods(self):
+        mutations = (
+            lambda candidate: candidate.__setitem__("generated_at_utc", HostileString(candidate["generated_at_utc"])),
+            lambda candidate: candidate["projects"][0].__setitem__("title", HostileString("title")),
+            lambda candidate: candidate["projects"][0].__setitem__("status", HostileString("READY")),
+            lambda candidate: candidate["projects"][0].__setitem__("project_id", HostileString(candidate["projects"][0]["project_id"])),
+            lambda candidate: candidate["projects"][0].__setitem__("dependencies", [HostileString("20261201-000000-000")]),
+        )
+        for index, mutate in enumerate(mutations):
+            with self.subTest(field=index):
+                candidate = deepcopy(self.registry)
+                mutate(candidate)
+                with self.assertRaises(RegistryValidationError):
+                    validate_registry(candidate)
+
+    def test_registry_rejects_hostile_resource_budget_keys_and_values(self):
+        candidate = deepcopy(self.registry)
+        candidate["projects"][0]["resource_budget"] = {HostileString("limit"): 1}
+        with self.assertRaises(RegistryValidationError):
+            validate_registry(candidate)
+
+        candidate = deepcopy(self.registry)
+        candidate["projects"][0]["resource_budget"] = {"limit": HostileString("unmeasured")}
+        with self.assertRaises(RegistryValidationError):
+            validate_registry(candidate)
 
     def test_archived_projects_require_a_reason(self):
         for project in self.projects:
