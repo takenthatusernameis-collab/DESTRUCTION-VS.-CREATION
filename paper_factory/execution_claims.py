@@ -1370,6 +1370,17 @@ class ExecutionLedger:
             # reconciliation so established diagnostics remain deterministic.
             for row, payload in receipt_rows:
                 self._validate_event_receipt_binding(connection, row, execution_id, payload)
+            orphaned_receipt = connection.execute(
+                "SELECT operation_id FROM execution_operations AS receipt "
+                "WHERE receipt.execution_id = ? AND NOT EXISTS ("
+                "SELECT 1 FROM execution_events AS event "
+                "WHERE event.operation_id = receipt.operation_id) LIMIT 1",
+                (execution_id,),
+            ).fetchone()
+            if orphaned_receipt is not None:
+                raise ExecutionClaimError(
+                    "execution operation receipt has no matching event"
+                )
             current = connection.execute(
                 "SELECT * FROM executions WHERE execution_id = ?", (execution_id,)
             ).fetchone()

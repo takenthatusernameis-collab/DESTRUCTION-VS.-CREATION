@@ -922,6 +922,33 @@ class ExecutionLedgerTests(unittest.TestCase):
         ):
             self.ledger.events(replacement.execution_id)
 
+    def test_event_reader_rejects_deleted_event_with_orphaned_receipt(self):
+        execution = self.claim(operation_id="orphan-check-claim")
+        self.ledger.heartbeat(
+            execution.execution_id, operation_id="orphan-check-heartbeat",
+            now_utc="2026-12-27T02:00:02Z",
+        )
+
+        # Simulate out-of-band history deletion after bypassing the append-only
+        # trigger. The immutable operation receipt remains, but its event is gone.
+        connection = sqlite3.connect(self.database)
+        try:
+            connection.execute("DROP TRIGGER execution_events_no_delete")
+            connection.execute(
+                "DELETE FROM execution_events WHERE operation_id=?",
+                ("orphan-check-heartbeat",),
+            )
+            connection.commit()
+        finally:
+            connection.close()
+
+        self.assertEqual(self.ledger.get(execution.execution_id).status, "ACTIVE")
+        with self.assertRaisesRegex(
+            ExecutionClaimError,
+            "operation receipt has no matching event",
+        ):
+            self.ledger.events(execution.execution_id)
+
     def test_event_reader_rejects_corrupted_persisted_payloads(self):
         execution = self.claim()
         connection = sqlite3.connect(self.database)
