@@ -6793,3 +6793,10 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Gamma isolation:** run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711) remains reported `in_progress`. The PR touches no Gamma-watched source or workflow path, and no ingestion workflow was dispatched, rerun or cancelled.
 - **Next action:** inspect the new PR-head Foundation run to terminal and verify compilation plus the full unit suite on the exact latest PR SHA. If green, re-inspect the complete diff and live main head, then integrate only through repository policy and verify exact-main CI. If failing, diagnose the exact failing test and repair the existing PR. Keep issue #11 and the catalogue acceptance gate unchanged; no CLOB integration or paper exposure.
 - **Safety:** no Polymarket endpoint, authenticated access, wallet/signing, order submission, trading, deposit, withdrawal, paper-position or external-account operation was introduced or performed.
+
+
+### Verification correction — 2026-12-31 21:20 UTC
+
+- PR-head run [#53039950547](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53039950547) on `44a4c468840ff86a8929a3862699537d897084ab0c9eb4b3727428a7d698c312` completed with one test failure; compilation passed and **865/866 tests passed**.
+- The new adversarial test dropped the update trigger to simulate an offline edit. The implementation correctly failed earlier at the append-only guard preflight (`append-only protection triggers are missing`), while the test incorrectly expected the later event-digest diagnostic. Updated both filtered and unfiltered assertions to require the established guard-preflight error. No production code was changed by this correction.
+- Corrected code/test head: `fda4319f4e1e25026d8c4c5dbdb7d12af9ac5b5d03fd373d17cd73e836411d54`. A fresh exact-head Foundation run is required; no pass is claimed yet.
