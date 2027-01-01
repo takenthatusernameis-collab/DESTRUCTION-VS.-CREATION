@@ -272,7 +272,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         from unittest.mock import patch
 
         with patch.object(
-            self.ledger, "events",
+            AppendOnlyLedger, "events",
             side_effect=AssertionError("Polymarket replay must use the streaming API"),
         ):
             account = PolymarketPaperAccountProjection.from_ledger(
