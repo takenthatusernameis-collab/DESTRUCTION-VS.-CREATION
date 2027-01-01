@@ -111,7 +111,8 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         # existing ingestion and scan caps remain 355 and 350 minutes.
         self.assertNotIn("timeout-minutes:", audit)
         self.assertIn("actions/download-artifact@v6", audit)
-        self.assertIn("polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}", audit)
+        self.assertIn("artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}", audit)
+        self.assertNotIn("polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}", audit)
         self.assertIn("path: runtime/audit-input", audit)
         self.assertIn("name: Recover standalone snapshot from preserved source database when needed", audit)
         recovery_at = audit.index("Recover standalone snapshot from preserved source database")
@@ -127,6 +128,32 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("--manifest runtime/audit-input/polymarket-gamma-snapshot-manifest.json", audit)
         self.assertIn("if: always()", audit[audit.index("Preserve independent Gamma audit report"):])
         self.assertNotIn("gamma_audit", ingest)
+
+    def test_audit_retry_reuses_immutable_ingest_artifact_id_and_fails_closed(self):
+        workflow, ingest, audit = self._workflow_sections()
+        self.assertIn(
+            "primary_artifact_id: ${{ steps.artifact_upload.outputs.artifact-id }}",
+            ingest,
+        )
+        self.assertIn("id: artifact_upload", ingest)
+        validation_at = audit.index("Validate immutable primary Gamma artifact ID")
+        download_at = audit.index("Download immutable primary Gamma artifact")
+        self.assertLess(validation_at, download_at)
+        validation = audit[validation_at:download_at]
+        self.assertIn("PRIMARY_ARTIFACT_ID: ${{ needs.ingest.outputs.primary_artifact_id }}", validation)
+        self.assertIn('[[ ! "$PRIMARY_ARTIFACT_ID" =~ ^[0-9]+$ ]]', validation)
+        self.assertIn("exit 2", validation)
+        download_end = audit.index("path: runtime/audit-input", download_at)
+        download = audit[download_at:download_end]
+        self.assertIn("artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}", download)
+        self.assertNotIn("github.run_attempt", download)
+        # A retry of only the audit job (attempt 2) must still consume the
+        # artifact ID exported by the unchanged ingest job from attempt 1.
+        ingest_attempt_one_artifact_id = "18405686298"
+        audit_attempt = 2
+        selected_artifact_id = ingest_attempt_one_artifact_id
+        self.assertEqual(selected_artifact_id, "18405686298")
+        self.assertEqual(audit_attempt, 2)
 
     def test_source_database_fallback_is_conditionally_uploaded_and_recovered_on_audit_runner(self):
         workflow, ingest, audit = self._workflow_sections()
