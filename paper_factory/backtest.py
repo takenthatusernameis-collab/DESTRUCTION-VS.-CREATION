@@ -161,7 +161,17 @@ MAX_BACKTEST_EVIDENCE_TEXT_BYTES = 4096
 
 def _validate_evidence_text(value: object, field_name: str) -> str:
     """Require bounded, UTF-8-serializable text for persisted evidence fields."""
-    if type(value) is not str or not value.strip():
+    if type(value) is not str:
+        raise BacktestError(f"{field_name} must be a non-empty string")
+    # UTF-8 uses at least one byte per code point. Reject an oversized input
+    # before strip() scans it or encode() allocates a second, potentially huge
+    # byte string. The byte check below remains necessary for multibyte text.
+    if len(value) > MAX_BACKTEST_EVIDENCE_TEXT_BYTES:
+        raise BacktestError(
+            f"{field_name} exceeds supported UTF-8 byte budget "
+            f"({MAX_BACKTEST_EVIDENCE_TEXT_BYTES})"
+        )
+    if not value.strip():
         raise BacktestError(f"{field_name} must be a non-empty string")
     try:
         encoded_size = len(value.encode("utf-8"))
