@@ -25,6 +25,8 @@ jobs:
     # Hard cap requested for this workflow. Leave a five-minute shutdown
     # reserve after the bounded scan step for checkpoint cache/artifact export.
     timeout-minutes: 355
+    outputs:
+      primary_artifact_id: ${{ steps.artifact_upload.outputs.artifact-id }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -197,11 +199,22 @@ jobs:
         with:
           python-version: "3.13"
 
+      - name: Validate immutable primary Gamma artifact ID
+        if: always()
+        shell: bash
+        env:
+          PRIMARY_ARTIFACT_ID: ${{ needs.ingest.outputs.primary_artifact_id }}
+        run: |
+          if [[ ! "$PRIMARY_ARTIFACT_ID" =~ ^[0-9]+$ ]]; then
+            echo "Ingest job did not export a valid primary artifact ID; refusing mutable fallback."
+            exit 2
+          fi
+
       - name: Download immutable primary Gamma artifact
         if: always()
         uses: actions/download-artifact@v6
         with:
-          name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}
           path: runtime/audit-input
 
       - name: Recover standalone snapshot from preserved source database when needed
