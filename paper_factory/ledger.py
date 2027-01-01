@@ -69,6 +69,10 @@ class AppendOnlyLedger:
         if type(self) is not AppendOnlyLedger:
             raise TypeError("AppendOnlyLedger does not support subclassing")
         with _LEDGER_IDENTITY_LOCK:
+            # Recheck after acquiring the lock: a concurrent __class__
+            # reassignment while this lookup waited must not pass the guard.
+            if type(self) is not AppendOnlyLedger:
+                raise TypeError("AppendOnlyLedger does not support subclassing")
             try:
                 return _LEDGER_DATABASE_PATHS[self]
             except KeyError as exc:
