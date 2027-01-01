@@ -1,4 +1,5 @@
 import unittest
+import itertools
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
@@ -1312,6 +1313,20 @@ class DeterministicBacktestTests(unittest.TestCase):
                 unrealized_pnl=settled_result.unrealized_pnl - D("1"),
             )
 
+
+    def test_backtest_result_bounds_untrusted_fill_and_settlement_iterables(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+        )
+
+        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(BacktestError, "settlements exceeds"):
+                replace(result, settlements=itertools.repeat(object()))
+
+        with patch("paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 1):
+            with self.assertRaisesRegex(BacktestError, "fills exceeds"):
+                replace(result, fills=itertools.repeat(object()))
 
     def test_equity_curve_ordering_uses_utc_instants_across_dst_fold(self):
         result = run_backtest(
