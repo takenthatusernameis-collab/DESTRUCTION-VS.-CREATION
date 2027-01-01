@@ -22,6 +22,7 @@ from typing import Any
 from .gamma_reconcile import reconcile_gamma_catalogue
 from .gamma_payload import decode_payload
 from .polymarket import (
+    EVENT_PARSER_REVISION,
     EventIdentity,
     GammaCheckpoint,
     GammaDiscoveryError,
@@ -79,6 +80,7 @@ def _audit_partition(
     raw_closed = scan["closed"]
     raw_page_size = scan["page_size"]
     raw_scan_id = scan["scan_id"]
+    raw_parser_revision = scan["parser_revision"] if "parser_revision" in scan.keys() else 1
 
     if type(raw_collection) is not str or raw_collection not in {"events", "markets"}:
         errors.append("gamma_scans collection must be an exact supported string")
@@ -90,12 +92,22 @@ def _audit_partition(
         errors.append("gamma_scans page_size must be a positive exact integer")
     if type(raw_scan_id) is not str:
         errors.append("gamma_scans scan_id must be an exact string")
+    if type(raw_parser_revision) is not int or raw_parser_revision < 1:
+        errors.append("gamma_scans parser_revision must be a positive exact integer")
 
     collection = raw_collection if type(raw_collection) is str else ""
     version = raw_version if type(raw_version) is str else ""
     closed = raw_closed == 1 if type(raw_closed) is int and raw_closed in (0, 1) else False
     page_size = raw_page_size if type(raw_page_size) is int and raw_page_size > 0 else 0
     scan_id = raw_scan_id if type(raw_scan_id) is str else ""
+    parser_revision = raw_parser_revision if type(raw_parser_revision) is int and raw_parser_revision > 0 else 0
+    expected_parser_revision = EVENT_PARSER_REVISION if collection == "events" else 1
+    if parser_revision and parser_revision < expected_parser_revision:
+        errors.append(
+            f"event parser revision is obsolete: stored={parser_revision}, current={expected_parser_revision}"
+            if collection == "events" else
+            f"parser revision is obsolete: stored={parser_revision}, current={expected_parser_revision}"
+        )
     expected_scan_id = f"{collection}:{version}:closed={int(closed)}:limit={page_size}"
     endpoint = f"/{collection}/keyset"
     result: dict[str, Any] = {
@@ -104,6 +116,7 @@ def _audit_partition(
         "protocol_version": version,
         "closed": closed,
         "page_size": page_size,
+        "parser_revision": parser_revision,
         "complete": False,
         "pages": 0,
         "records_seen": 0,
@@ -439,6 +452,8 @@ def _audit_partition(
                 "rejected_count": page_rejected,
                 "scan_complete": next_cursor is None,
             }
+            if "parser_revision" in receipt or parser_revision > 1:
+                expected_receipt["parser_revision"] = parser_revision
             for key, value in expected_receipt.items():
                 if receipt.get(key) != value:
                     errors.append(f"page {page_number} receipt field {key} mismatch")
@@ -730,10 +745,17 @@ def audit_gamma_database(
             if missing_tables:
                 errors.append("missing required tables: " + ", ".join(sorted(missing_tables)))
             else:
+                scan_columns = {
+                    row["name"] for row in db.execute("PRAGMA table_info(gamma_scans)")
+                }
+                parser_revision_expression = (
+                    "parser_revision" if "parser_revision" in scan_columns
+                    else "1 AS parser_revision"
+                )
                 scans = db.execute(
-                    """SELECT scan_id, collection, protocol_version, closed,
-                              page_size, checkpoint_json
-                       FROM gamma_scans ORDER BY collection, protocol_version, closed, page_size"""
+                    f"""SELECT scan_id, collection, protocol_version, closed,
+                               page_size, {parser_revision_expression}, checkpoint_json
+                        FROM gamma_scans ORDER BY collection, protocol_version, closed, page_size"""
                 ).fetchall()
                 scan_groups: dict[tuple[str, str, bool], list[sqlite3.Row]] = defaultdict(list)
                 unexpected: list[str] = []

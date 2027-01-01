@@ -139,6 +139,26 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(result["integrity_check"], ["ok"])
             self.assertEqual(result["foreign_key_violations"], [])
 
+    def test_audit_rejects_event_partitions_from_obsolete_parser_revision(self):
+        def mark_obsolete(db):
+            db.execute(
+                """UPDATE gamma_scans SET parser_revision=1
+                   WHERE collection='events' AND protocol_version='v1' AND closed=0"""
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutation=mark_obsolete)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertFalse(result["accepted"])
+            partition = next(
+                item for item in result["partitions"]
+                if item["collection"] == "events"
+                and item["protocol_version"] == "v1"
+                and item["closed"] is False
+            )
+            self.assertEqual(partition["parser_revision"], 1)
+            self.assertTrue(any("event parser revision is obsolete" in error
+                                for error in partition["errors"]))
+
     def test_partition_audit_streams_large_sqlite_tables(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot, manifest = make_snapshot(Path(tmp))
@@ -148,7 +168,7 @@ class GammaAuditTests(unittest.TestCase):
                 connection.row_factory = sqlite3.Row
                 scan = connection.execute(
                     """SELECT scan_id, collection, protocol_version, closed,
-                              page_size, checkpoint_json
+                              page_size, parser_revision, checkpoint_json
                        FROM gamma_scans
                        WHERE collection='events' AND protocol_version='v1' AND closed=0"""
                 ).fetchone()
