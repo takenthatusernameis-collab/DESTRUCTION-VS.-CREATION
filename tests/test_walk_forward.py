@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
 from decimal import Context, Decimal, ROUND_DOWN, ROUND_UP, localcontext
 from pathlib import Path
 
@@ -170,6 +171,17 @@ class WalkForwardTests(unittest.TestCase):
                 strategy_factory=lambda rows, fold: FixedStrategy(),
             )
         self.assertEqual(calls, [])
+
+    def test_dst_fold_cannot_reverse_walk_forward_training_and_oos_boundary(self):
+        zone = ZoneInfo("America/New_York")
+        earlier = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=0)
+        later = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=1)
+        self.assertLess(earlier.astimezone(UTC), later.astimezone(UTC))
+        with self.assertRaisesRegex(WalkForwardError, "strictly chronological"):
+            WalkForwardFold(
+                "fold-dst", later, earlier,
+                datetime(2026, 11, 1, 2, 30, tzinfo=zone),
+            )
 
     def test_fold_rejects_hostile_timezone_without_invoking_callbacks(self):
         calls = []

@@ -176,6 +176,24 @@ class DeterministicBacktestTests(unittest.TestCase):
             valid_settlement.as_dict()
         self.assertEqual(calls, [])
 
+    def test_dst_fold_timestamps_cannot_reverse_execution_or_resolution_availability(self):
+        zone = ZoneInfo("America/New_York")
+        earlier = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=0)
+        later = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=1)
+        self.assertLess(earlier.astimezone(UTC), later.astimezone(UTC))
+        with self.assertRaisesRegex(BacktestError, "quote available_at cannot precede"):
+            replace(quote(1), observed_at=later, available_at=earlier)
+        with self.assertRaisesRegex(BacktestError, "resolution available_at cannot precede"):
+            replace(resolution(4), resolved_at=later, available_at=earlier)
+        settlement = BacktestSettlement(
+            market_id="m1", token_id="yes", resolved_at=dt(4),
+            available_at=dt(4), settled_at=dt(4), payout_per_token=D("1"),
+            quantity=D("1"), cost_basis=D("0.5"), resolution_id="res-4",
+            source="fixture-resolution", source_hash="settlement-hash",
+        )
+        with self.assertRaisesRegex(BacktestError, "settlement available_at cannot precede"):
+            replace(settlement, resolved_at=later, available_at=earlier, settled_at=earlier)
+
     def test_backtest_accepts_standard_zoneinfo_timestamps(self):
         stamp = datetime(2026, 1, 1, tzinfo=ZoneInfo("UTC"))
         item = replace(quote(1), observed_at=stamp, available_at=stamp)

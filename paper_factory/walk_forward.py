@@ -20,7 +20,7 @@ from typing import Callable, Mapping, Sequence
 from .backtest import BacktestConfig, BacktestError, BacktestFill, BacktestResult, BacktestSettlement, ExecutionQuote, Resolution, run_backtest
 from .research import (
     MAX_RESEARCH_OBSERVATIONS, ExperimentManifest, HistoricalObservation,
-    ResearchValidationError, validate_observations,
+    ResearchValidationError, _utc_instant, validate_observations,
 )
 from .decimal_safety import financial_precision, is_supported_decimal
 
@@ -111,6 +111,7 @@ class WalkForwardFold:
                 raise WalkForwardError(
                     f"{name} must be timezone-aware with a trusted timezone"
                 )
+            object.__setattr__(self, name, _utc_instant(value))
         if self.oos_start <= self.training_cutoff or self.oos_end <= self.oos_start:
             raise WalkForwardError("fold windows must be strictly chronological")
         if type(self.embargo) is not timedelta or self.embargo < timedelta(0):
@@ -315,18 +316,22 @@ class FoldEvaluation:
                 raise WalkForwardError(
                     "result timestamps must be timezone-aware with a trusted timezone"
                 )
-        if self.training_max_available_at < self.training_max_observed_at:
+        training_max_observed_at = _utc_instant(self.training_max_observed_at)
+        training_max_available_at = _utc_instant(self.training_max_available_at)
+        oos_min_observed_at = _utc_instant(self.oos_min_observed_at)
+        oos_max_observed_at = _utc_instant(self.oos_max_observed_at)
+        if training_max_available_at < training_max_observed_at:
             raise WalkForwardError("training availability precedes observations")
-        if self.oos_max_observed_at < self.oos_min_observed_at:
+        if oos_max_observed_at < oos_min_observed_at:
             raise WalkForwardError("OOS summary timestamps are reversed")
         return FoldEvaluation(
             fold_id=self.fold_id,
             training_observations=self.training_observations,
             oos_observations=self.oos_observations,
-            training_max_observed_at=self.training_max_observed_at,
-            training_max_available_at=self.training_max_available_at,
-            oos_min_observed_at=self.oos_min_observed_at,
-            oos_max_observed_at=self.oos_max_observed_at,
+            training_max_observed_at=training_max_observed_at,
+            training_max_available_at=training_max_available_at,
+            oos_min_observed_at=oos_min_observed_at,
+            oos_max_observed_at=oos_max_observed_at,
             oos_late_arrivals=self.oos_late_arrivals,
             result_json=self.result_json,
         )
@@ -480,7 +485,7 @@ def run_walk_forward(
     try:
         rows = validate_observations(
             supplied_rows,
-            dataset_as_of=max(row.available_at for row in supplied_rows),
+            dataset_as_of=max(_utc_instant(row.available_at) for row in supplied_rows),
         )
     except ResearchValidationError as exc:
         raise WalkForwardError(str(exc)) from exc

@@ -225,6 +225,31 @@ class HistoricalResearchContractTests(unittest.TestCase):
                 ):
                     ResearchSplit(training=training, out_of_sample=oos)
 
+    def test_dst_fold_timestamps_use_absolute_instants_for_availability_and_order(self):
+        zone = ZoneInfo("America/New_York")
+        first = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=0)
+        second = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=1)
+        self.assertLess(first.astimezone(UTC), second.astimezone(UTC))
+        with self.assertRaisesRegex(ResearchValidationError, "availability precedes observation"):
+            replace(obs(1), observed_at=second, available_at=first)
+        with self.assertRaisesRegex(ResearchValidationError, "OOS must begin strictly after"):
+            replace(manifest(), decision_cutoff=second, oos_start=first,
+                    oos_end=datetime(2026, 11, 1, 2, 30, tzinfo=zone))
+        ordered = validate_observations(
+            [replace(obs(1), observed_at=first, available_at=first),
+             replace(obs(2), observed_at=second, available_at=second)],
+            dataset_as_of=second,
+        )
+        self.assertNotEqual(ordered[0].observed_at, ordered[1].observed_at)
+        self.assertEqual(ordered[0].observed_at.tzinfo, UTC)
+        self.assertEqual(ordered[1].observed_at.tzinfo, UTC)
+        with self.assertRaisesRegex(ResearchValidationError, "chronologically ordered"):
+            validate_observations(
+                [replace(obs(1), observed_at=second, available_at=second),
+                 replace(obs(2), observed_at=first, available_at=second)],
+                dataset_as_of=second,
+            )
+
     def test_chronological_split_is_disjoint_and_point_in_time(self):
         rows = [obs(1), obs(2), obs(3), obs(5), obs(6), obs(8)]
         split = chronological_split(rows, manifest())
