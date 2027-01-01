@@ -125,20 +125,6 @@ class PaperAccountProjection:
         self.account_currency = self.account_currency.upper()
 
     @classmethod
-    def from_events(
-        cls, account_id: str, account_currency: str, events: Iterable[LedgerEvent]
-    ) -> "PaperAccountProjection":
-        """Replay a complete, globally ordered ledger history from its genesis event.
-
-        The iterable must include events for every account. Filtering before this
-        boundary would hide global sequence/hash links and is therefore rejected.
-        """
-        projection = cls(account_id=account_id, account_currency=account_currency)
-        for event in events:
-            projection.apply(event)
-        return projection
-
-    @classmethod
     def from_ledger(
         cls, account_id: str, account_currency: str, ledger
     ) -> "PaperAccountProjection":
