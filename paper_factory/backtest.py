@@ -1068,6 +1068,20 @@ class BacktestResult:
             freeze_string_mapping(item, "unfilled_orders")
             for item in supplied_unfilled_orders
         ))
+        all_fills_quote_backed = bool(fill_snapshots) and all(
+            fill.execution_quote is not None for fill in fill_snapshots
+        )
+        expected_execution_classification = (
+            "executable_quote_backed_with_unfilled_orders"
+            if all_fills_quote_backed and supplied_unfilled_orders
+            else "executable_quote_backed"
+            if all_fills_quote_backed
+            else "mark_based_exploratory"
+        )
+        if self.execution_classification != expected_execution_classification:
+            raise BacktestError(
+                "result execution_classification does not match fill and unfilled-order evidence"
+            )
         provenance_snapshots = tuple(
             freeze_string_mapping(item, "provenance")
             for item in supplied_provenance
