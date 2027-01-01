@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2027-01-01T21:48:17Z",
+  "generated_at_utc": "2027-01-01T21:53:48Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
@@ -88,13 +88,13 @@
       "title": "Polymarket Gamma catalogue recovery",
       "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2027-01-01T21:48:17Z",
+      "updated_at_utc": "2027-01-01T21:53:48Z",
       "status": "BLOCKED",
       "priority": "P0",
       "project_type": "data-acquisition",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "Continue non-invasive observation of Gamma run 53198828584 (immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3; ingest job 164741036150, scan step 7 active). Do not dispatch, rerun, cancel, merge scanner-path changes, or alter workflow controls. At terminal completion, inspect ingest/audit jobs, primary artifact bytes/digest and independent SQLite audit against all eight acceptance partitions. Keep PR #650 unmerged while the equivalent scan is active.",
+      "next_action": "Continue non-invasive observation of Gamma run 53198828584 (immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3; ingest job 164741036150, scan step 7 active). Do not dispatch, rerun, cancel, merge scanner-path changes, or alter workflow controls. At terminal completion, inspect ingest/audit jobs, the immutable primary artifact by exact artifact ID and digest, snapshot/manifest, and independent SQLite audit against all eight acceptance partitions. Do not treat run #53032708711's 285-byte missing-database report as a catalogue integrity result: its audit job selected the wrong artifact name, while the actual 5.52 GB primary artifact remains uninspected. Keep PR #650 unmerged while the equivalent scan is active; after terminal completion reconcile it against the then-current main without force-pushing and rerun exact-head CI before any merge.",
       "acceptance_criteria": [
         "Reconcile the latest scheduled Gamma run and all equivalent active or queued runs using repository-wide Actions evidence.",
         "Obtain an independently inspectable SQLite database/report from a terminal run, or document the precise external/technical blocker and durable progress.",
@@ -103,7 +103,7 @@
         "Keep CLOB integration and paper exposure disabled until the catalogue acceptance gate passes."
       ],
       "last_progress_at_utc": "2027-01-01T21:43:18Z",
-      "last_execution_id": "repository-work-order-20270101T214318Z",
+      "last_execution_id": "repository-work-order-20270101T215348Z",
       "owner_role": "data-acquisition",
       "branch": null,
       "evidence_paths": [
@@ -132,7 +132,23 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53203683700",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53203800070",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11#issuecomment-8291565805",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11#issuecomment-8291660599"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11#issuecomment-8291660599",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711/artifacts/18367764631",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711/artifacts/18371500441",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/659",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/6fc8640e2a43925544b59603494c953e82d031d75491f51a73e41a715f7258c4",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53204134616",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53204233162",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/21411ada7bc6f1e281bb02415a22c8aa9919161afe2e3af4efcf66ef1ef4b3c6",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53204999082",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/663",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/6f7f42a93675e7fd457dba9f1449e18d803b8ed75c6256940d97165d07f3d605",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53204712283",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11#issuecomment-8291668438",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/661",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53204847812",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53205161608"
       ],
       "risk_level": "high",
       "resource_budget": {
@@ -145,7 +161,7 @@
         "notes": "The issue-level hard boundary prohibits dispatch, rerun, cancellation and workflow-control changes. Follow only the natural scheduled run."
       },
       "archive_reason": null,
-      "blocker": "Gamma run 53198828584 remains API-reported in_progress on immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3 (ingest job 164741036150; scan step 7 active; snapshot/export steps pending; artifact inventory empty at the latest inventory check). The latest retrieved event is 2027-01-01T21:43:18.731Z for events/v1/closed page 7,439, 743,584 cumulative unique records, 316 rejects, zero duplicates, cursor advanced, checkpoint_complete=false. Relative to the 21:35:08.449Z event (page 6,194; 619,087 unique; 313 rejects), the retrieved window advanced 1,245 pages and 124,597 unique records over 8m10.282s, with three additional rejections and no duplicates. This is one incomplete partition only; catalogue acceptance remains NOT_ESTABLISHED. Run metadata updated_at remains 20:59:37Z while job status is in_progress and later logs exist; treat metadata freshness as an observability limitation, not a stall or terminal result. PR #650 remains draft/unmerged and changes scanner-watched paths; do not reconcile or merge while the equivalent scan is active.",
+      "blocker": "Gamma run 53198828584 remains API-reported in_progress on immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3 (ingest job 164741036150; scan step 7 active; snapshot/export steps pending; artifact inventory empty at the latest inventory check). The latest retrieved page event is 2027-01-01T21:43:18.7316337Z for events/v1/closed page 7,439, 743,584 cumulative unique records, 316 rejects, zero duplicates, cursor advanced, checkpoint_complete=false. Relative to the 21:35:08.4490987Z event (page 6,194; 619,087 unique; 313 rejects), the retrieved window advanced 1,245 pages and 124,497 unique records, with three additional rejections and no duplicates in 8m10.282s. This is one incomplete partition only; catalogue acceptance remains NOT_ESTABLISHED. PR #650 remains draft/unmerged and changes scanner-watched paths; do not reconcile or merge while the equivalent scan is active. Recovery-handoff PRs #658 and #659 are merged; their exact-head Foundation runs #53203683700 and #53204134616 passed 1,006 tests, and resulting-main runs #53203800070 and #53204233162 passed. Current main telemetry correction commit 6f7f42a93675e7fd457dba9f1449e18d803b8ed75c6256940d97165d07f3d605 passed exact-main Foundation run #53204712283 (1,006 tests).\n\nHistorical artifact-access issue: run 53032708711 primary artifact 18367764631 is 5,517,187,423 bytes (SHA-256 57f4505ce4d312a59f0dcb666e3da560a21f97662d689a581598d4bc626f794b) and remains uninspected because the connected artifact-download action returned UNKNOWN. Its audit job 164317008166 requested nonexistent artifact name polymarket-gamma-catalogue-53032708711-2 rather than the actual -1 artifact. The resulting 285-byte report is an audit-input failure, not a substantive SQLite/catalogue rejection. Recovery-handoff PR #658 merged as 01dd1ec and PR #659 merged as 6fc8640; their exact-head and resulting-main Foundation runs passed. Current main commit 21411ada7bc6f1e281bb02415a22c8aa9919161afe2e3af4efcf66ef1ef4b3c6 passed exact-main Foundation run #53204999082 (1,006 tests).",
       "independent_work": "The independent orchestration-registry/lifecycle workstream is COMPLETED as project 20261227-011421-001 on main commit 1e84f721fc8a0da54df36f15f231385cb285531bc5ca7a1410f953f2906b85f5; exact-main Foundation run #53201790384 passed all 1,006 tests. Do not repeat that completed work or create a duplicate project. Continue only newly evidenced independent defects that do not touch Gamma scanner-watched paths or workflow controls."
     }
   ]
