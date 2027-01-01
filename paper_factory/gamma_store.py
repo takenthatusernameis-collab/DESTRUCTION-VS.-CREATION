@@ -719,7 +719,6 @@ class GammaDiscoveryStore:
                        WHERE scan_id=?""",
                     (target_parser_revision, self._encode_checkpoint_head(head), migrated_at, scan_id),
                 )
-                db.execute("COMMIT")
             except Exception:
                 if db.in_transaction:
                     db.execute("ROLLBACK")
@@ -861,6 +860,14 @@ class GammaDiscoveryStore:
             restored.validate()
         except GammaDiscoveryError as exc:
             raise GammaStoreError(f"normalized checkpoint reconstruction failed: {exc}") from exc
+        if reclassify_parser_rows:
+            # Do not publish the new parser revision until every ordinary
+            # checkpoint, receipt, cursor, identity and rejection check passed.
+            # If any check above fails, the caller's connection close rolls back
+            # the open transaction and the legacy revision remains resumable.
+            if not db.in_transaction:
+                raise GammaStoreError("parser revision promotion lost its atomic transaction")
+            db.execute("COMMIT")
         return restored
 
     def load_checkpoint(self, collection: str, protocol_version: str,
