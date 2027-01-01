@@ -41,10 +41,16 @@ class GammaSnapshotTests(unittest.TestCase):
                     "paper_factory.gamma_snapshot._backup_database",
                     side_effect=AssertionError("backup copy must not be attempted"),
                 ) as backup,
+                mock.patch(
+                    "paper_factory.gamma_snapshot._sha256",
+                    wraps=snapshot_module._sha256,
+                ) as hash_file,
             ):
                 result = create_verified_snapshot(source, snapshot, manifest)
 
             backup.assert_not_called()
+            self.assertEqual(hash_file.call_count, 1)
+            self.assertEqual(Path(hash_file.call_args.args[0]), source)
             self.assertTrue(result["verification"]["snapshot_created_by_hard_link"])
             self.assertEqual(os.stat(source).st_ino, os.stat(snapshot).st_ino)
             verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
