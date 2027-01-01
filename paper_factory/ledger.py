@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from zoneinfo import ZoneInfo
 
 _GENESIS = "0" * 64
@@ -613,6 +613,42 @@ class AppendOnlyLedger:
             sequence, event_id, account_id, event_type, timestamp,
             json.loads(payload_json), previous_hash, event_hash
         )
+
+    @contextmanager
+    def verified_event_stream(
+        self, account_id: str | None = None
+    ) -> Iterator[tuple[Iterator[LedgerEvent], int, str]]:
+        """Yield verified events and their terminal anchor from one SQLite snapshot.
+
+        The complete hash chain is authenticated before replay begins. Rows are
+        then decoded incrementally while the same read transaction remains open,
+        avoiding a second in-memory copy of every event and payload during account
+        projection. The terminal anchor is read from that same snapshot.
+        """
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN")
+            self._verify_integrity_connection(connection)
+            anchor = connection.execute(
+                "SELECT sequence, event_hash FROM ledger_events "
+                "ORDER BY sequence DESC LIMIT 1"
+            ).fetchone()
+            final_sequence = anchor["sequence"] if anchor is not None else 0
+            final_hash = anchor["event_hash"] if anchor is not None else _GENESIS
+            if account_id is None:
+                cursor = connection.execute(
+                    "SELECT * FROM ledger_events ORDER BY sequence"
+                )
+            else:
+                cursor = connection.execute(
+                    "SELECT * FROM ledger_events WHERE account_id = ? ORDER BY sequence",
+                    (account_id,),
+                )
+
+            def stream() -> Iterator[LedgerEvent]:
+                for row in cursor:
+                    yield self._to_event(row)
+
+            yield stream(), final_sequence, final_hash
 
     def events(self, account_id: str | None = None) -> list[LedgerEvent]:
         with closing(self._connect()) as connection:
