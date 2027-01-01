@@ -1342,5 +1342,25 @@ class LedgerTests(unittest.TestCase):
                 self.ledger.events()
 
 
+    def test_persisted_json_depth_is_rejected_before_json_parser(self):
+        from unittest.mock import patch
+
+        self.ledger.append(
+            event_id="evt-persisted-deep-payload",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"nested": {"value": "safe"}},
+        )
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_DEPTH", 1):
+            with patch(
+                "paper_factory.ledger.json.loads",
+                side_effect=AssertionError("deep persisted JSON reached parser"),
+            ):
+                with self.assertRaisesRegex(
+                    LedgerIntegrityError, "nesting depth"
+                ):
+                    self.ledger.verify_integrity()
+
+
 if __name__ == "__main__":
     unittest.main()
