@@ -62,13 +62,6 @@ class IdentityTests(unittest.TestCase):
                 "id": "partial-outcomes", "version": "v1",
                 "outcomes": {"YES": {"tokenId": "1"}},
             },
-            {
-                "id": "missing-selected-v2-id", "version": "v2",
-                "outcomes": {
-                    "YES": {"positionId": None, "tokenId": "201"},
-                    "NO": {"positionId": "202", "tokenId": "203"},
-                },
-            },
         )
         for market in invalid_markets:
             with self.subTest(market=market):
@@ -95,6 +88,19 @@ class IdentityTests(unittest.TestCase):
             EventIdentity.from_payload(
                 {"id": "event", "markets": [market]},
                 requested_version="v1",
+            )
+
+        missing_selected_id = {
+            "id": "missing-selected-v2-id", "version": "v2",
+            "outcomes": {
+                "YES": {"positionId": None, "tokenId": "201"},
+                "NO": {"positionId": "202", "tokenId": "203"},
+            },
+        }
+        with self.assertRaisesRegex(GammaDiscoveryError, "positionId"):
+            EventIdentity.from_payload(
+                {"id": "event", "markets": [missing_selected_id]},
+                requested_version="v2",
             )
 
     def test_event_embedded_markets_still_require_object_entries_and_unique_ids(self):
