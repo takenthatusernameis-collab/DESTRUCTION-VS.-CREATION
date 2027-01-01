@@ -69,7 +69,7 @@ class AppendOnlyLedger:
                 ) from exc
 
     def __init__(self, database_path: str | Path):
-        # IdentityWeakKeyDictionary and IdentityWeakSet honor overridable subclass key semantics.
+        # IdentityWeakKeyDictionary and IdentityWeakSet never invoke overridable hash/equality semantics.
         # Keep this ledger's identity registry strictly instance-based.
         if type(self) is not AppendOnlyLedger:
             raise TypeError("AppendOnlyLedger does not support subclassing")
