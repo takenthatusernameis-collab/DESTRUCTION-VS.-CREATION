@@ -572,19 +572,15 @@ class BacktestSettlement:
         if type(self) is not BacktestSettlement:
             raise BacktestError("settlement must be an exact BacktestSettlement instance")
         try:
-            return BacktestSettlement(
-                market_id=self.market_id,
-                token_id=self.token_id,
-                resolved_at=self.resolved_at,
-                available_at=self.available_at,
-                settled_at=self.settled_at,
-                payout_per_token=self.payout_per_token,
-                quantity=self.quantity,
-                cost_basis=self.cost_basis,
-                resolution_id=self.resolution_id,
-                source=self.source,
-                source_hash=self.source_hash,
+            values = tuple(
+                BacktestSettlement.__dict__[name].__get__(self, BacktestSettlement)
+                for name in (
+                    "market_id", "token_id", "resolved_at", "available_at",
+                    "settled_at", "payout_per_token", "quantity", "cost_basis",
+                    "resolution_id", "source", "source_hash",
+                )
             )
+            return BacktestSettlement(*values)
         except BacktestError:
             raise
         except Exception:
@@ -721,20 +717,15 @@ class BacktestFill:
         if type(self) is not BacktestFill:
             raise BacktestError("fill must be an exact BacktestFill instance")
         try:
-            return BacktestFill(
-                timestamp=self.timestamp,
-                market_id=self.market_id,
-                token_id=self.token_id,
-                side=self.side,
-                quantity=self.quantity,
-                price=self.price,
-                fee=self.fee,
-                slippage_cost=self.slippage_cost,
-                notional=self.notional,
-                realized_pnl=self.realized_pnl,
-                execution_basis=self.execution_basis,
-                execution_quote=self.execution_quote,
+            values = tuple(
+                BacktestFill.__dict__[name].__get__(self, BacktestFill)
+                for name in (
+                    "timestamp", "market_id", "token_id", "side", "quantity",
+                    "price", "fee", "slippage_cost", "notional", "realized_pnl",
+                    "execution_basis", "execution_quote",
+                )
             )
+            return BacktestFill(*values)
         except BacktestError:
             raise
         except Exception:
