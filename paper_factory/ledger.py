@@ -12,14 +12,14 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
-from weakref import WeakKeyDictionary, WeakSet
+from .identity_registry import IdentityWeakKeyDictionary, IdentityWeakSet
 
 _GENESIS = "0" * 64
 
 # Keep the constructor-selected path outside the instance so even object-level
 # attribute primitives cannot redirect an authenticated ledger to another file.
-_LEDGER_DATABASE_PATHS: WeakKeyDictionary[object, Path] = WeakKeyDictionary()
-_LEDGER_INITIALIZING: WeakSet[object] = WeakSet()
+_LEDGER_DATABASE_PATHS: IdentityWeakKeyDictionary[object, Path] = IdentityWeakKeyDictionary()
+_LEDGER_INITIALIZING: IdentityWeakSet[object] = IdentityWeakSet()
 _LEDGER_IDENTITY_LOCK = Lock()
 
 # Bound untrusted event payloads before expensive JSON serialization.
@@ -54,7 +54,7 @@ class AppendOnlyLedger:
     """
 
     # No instance dictionary or writable storage-path slot: the identity lives
-    # in a private weak-key registry and cannot be changed through object APIs.
+    # in a private identity-keyed weak registry and cannot be changed through object APIs.
     __slots__ = ("__weakref__",)
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
@@ -65,7 +65,7 @@ class AppendOnlyLedger:
     @property
     def database_path(self) -> Path:
         """Return the constructor-selected SQLite path for this ledger."""
-        # __new__ can bypass __init__; guard before WeakKeyDictionary hashes self.
+        # Enforce the exact-class identity contract before exposing registry state.
         if type(self) is not AppendOnlyLedger:
             raise TypeError("AppendOnlyLedger does not support subclassing")
         with _LEDGER_IDENTITY_LOCK:
@@ -77,7 +77,7 @@ class AppendOnlyLedger:
                 ) from exc
 
     def __init__(self, database_path: str | Path):
-        # WeakKeyDictionary and WeakSet honor overridable subclass key semantics.
+        # IdentityWeakKeyDictionary and IdentityWeakSet use object identity only.
         # Keep this ledger's identity registry strictly instance-based.
         if type(self) is not AppendOnlyLedger:
             raise TypeError("AppendOnlyLedger does not support subclassing")
