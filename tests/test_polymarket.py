@@ -53,8 +53,8 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(len(item.raw_sha256), 64)
         self.assertEqual(json.loads(item.raw_json)["id"], "e1")
 
-    def test_event_embedded_market_summaries_allow_missing_version_or_partial_outcomes(self):
-        markets = (
+    def test_event_embedded_markets_require_explicit_typed_identity(self):
+        invalid_markets = (
             {"id": "missing-version"},
             {"id": "null-version", "version": None},
             {
@@ -62,21 +62,13 @@ class IdentityTests(unittest.TestCase):
                 "outcomes": {"YES": {"tokenId": "1"}},
             },
         )
-        item = EventIdentity.from_payload(
-            {"id": "event", "markets": list(markets)},
-            requested_version="v1",
-        )
-        self.assertEqual(item.market_ids, (
-            "missing-version", "null-version", "partial-outcomes"
-        ))
-        self.assertEqual(json.loads(item.raw_json)["markets"], list(markets))
-
-        # Typed market records remain strict in the authoritative market
-        # partitions; this is not a relaxation of /markets/keyset validation.
-        for market in markets:
+        for market in invalid_markets:
             with self.subTest(market=market):
                 with self.assertRaises(GammaDiscoveryError):
-                    MarketIdentity.from_payload(market, requested_version="v1")
+                    EventIdentity.from_payload(
+                        {"id": "event", "markets": [market]},
+                        requested_version="v1",
+                    )
 
     def test_event_embedded_markets_still_require_object_entries_and_unique_ids(self):
         with self.assertRaisesRegex(GammaDiscoveryError, "entries must be objects"):
@@ -205,7 +197,7 @@ class KeysetTests(unittest.TestCase):
     def test_cursor_pagination_emits_provenance_and_completion(self):
         pages = {
             ("events", "v1", False, None): {
-                "events": [{"id": "e1", "markets": [{"id": "m1"}]},
+                "events": [{"id": "e1", "markets": [sample_market()]},
                            {"id": "e2", "markets": []}],
                 "next_cursor": "next-1",
             },
