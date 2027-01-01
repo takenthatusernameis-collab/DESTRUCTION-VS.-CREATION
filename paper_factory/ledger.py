@@ -391,6 +391,65 @@ class AppendOnlyLedger:
         return canonical
 
     @staticmethod
+    def _preflight_persisted_payload_json(raw: str) -> None:
+        """Bound persisted JSON before json.loads can allocate or recurse."""
+        if type(raw) is not str:
+            raise ValueError("persisted payload must be text")
+        if len(raw) > MAX_LEDGER_PAYLOAD_BYTES:
+            raise ValueError(
+                "payload exceeds supported serialized byte budget "
+                f"({MAX_LEDGER_PAYLOAD_BYTES})"
+            )
+        try:
+            if len(raw.encode("utf-8")) > MAX_LEDGER_PAYLOAD_BYTES:
+                raise ValueError(
+                    "payload exceeds supported serialized byte budget "
+                    f"({MAX_LEDGER_PAYLOAD_BYTES})"
+                )
+        except UnicodeEncodeError:
+            raise ValueError("persisted payload must contain valid UTF-8 text") from None
+
+        depth = 0
+        nodes = 0
+        in_string = False
+        escaped = False
+        previous = None
+        for character in raw:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif character == "\\\\":
+                    escaped = True
+                elif character == '"':
+                    in_string = False
+                continue
+
+            if character == '"':
+                nodes += 1  # count both object keys and string values
+                in_string = True
+            elif character in "{[":
+                if previous in (None, ":", ",", "["):
+                    nodes += 1
+                depth += 1
+                if depth > MAX_LEDGER_PAYLOAD_DEPTH:
+                    raise ValueError(
+                        "payload exceeds supported nesting depth "
+                        f"({MAX_LEDGER_PAYLOAD_DEPTH})"
+                    )
+            elif character in "}]":
+                depth -= 1
+            elif character in "-0123456789tfn" and previous in (None, ":", ",", "["):
+                nodes += 1
+
+            if nodes > MAX_LEDGER_PAYLOAD_NODES:
+                raise ValueError(
+                    "payload exceeds supported node budget "
+                    f"({MAX_LEDGER_PAYLOAD_NODES})"
+                )
+            if not character.isspace():
+                previous = character
+
+    @staticmethod
     def _hash_event(
         sequence: int,
         event_id: str,
@@ -614,6 +673,7 @@ class AppendOnlyLedger:
             # shape. Validate persisted JSON through the same canonical contract
             # used by append() before exposing it as a LedgerEvent.
             try:
+                cls._preflight_persisted_payload_json(row["payload_json"])
                 payload = json.loads(row["payload_json"])
                 canonical_payload = cls._canonical_payload(payload)
             except (TypeError, ValueError, json.JSONDecodeError) as exc:
