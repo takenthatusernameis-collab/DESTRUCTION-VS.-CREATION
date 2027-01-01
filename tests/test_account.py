@@ -431,6 +431,28 @@ class PaperAccountProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(AccountIntegrityError, "event digest mismatch"):
             projection.apply(event)
 
+    def test_from_ledger_ignores_instance_method_overrides(self):
+        self.add(
+            "paper_account_initialized",
+            {"initial_capital": "100", "account_currency": "USDT"},
+        )
+        from unittest.mock import patch
+
+        with (
+            patch.object(
+                self.ledger, "verified_event_stream",
+                side_effect=AssertionError("instance stream override must not execute"),
+            ),
+            patch.object(
+                self.ledger, "_connect",
+                side_effect=AssertionError("instance connection override must not execute"),
+            ),
+        ):
+            account = PaperAccountProjection.from_ledger(
+                "paper-1", "USDT", self.ledger
+            )
+        self.assertEqual(account.cash, Decimal("100"))
+
     def test_from_ledger_verifies_hash_chain(self):
         self.add("paper_account_initialized", {"initial_capital": "100", "account_currency": "USDT"})
         from unittest.mock import patch
