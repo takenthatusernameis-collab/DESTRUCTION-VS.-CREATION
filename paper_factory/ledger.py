@@ -38,7 +38,20 @@ class LedgerEvent:
 
 class AppendOnlyLedger:
     # Prevent per-instance overrides of authenticated storage methods.
-    __slots__ = ("database_path",)
+    __slots__ = ("_database_path",)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name != "_database_path" or hasattr(self, "_database_path"):
+            raise AttributeError("AppendOnlyLedger storage identity is immutable")
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("AppendOnlyLedger storage identity is immutable")
+
+    @property
+    def database_path(self) -> Path:
+        """Return the immutable SQLite file identity authenticated by this ledger."""
+        return self._database_path
 
     """SQLite event store with idempotent appends and hash-chain checks.
 
