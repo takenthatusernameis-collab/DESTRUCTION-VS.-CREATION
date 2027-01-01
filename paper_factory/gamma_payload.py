@@ -9,6 +9,23 @@ PAYLOAD_MAGIC = b"GPZ1"
 MAX_RAW_JSON_BYTES = 50_000_000
 MIN_COMPRESSION_INPUT_BYTES = 2_048
 COMPRESSION_LEVEL = 6
+# Bound temporary Unicode slices and UTF-8 buffers while measuring hostile
+# TEXT values. This is a character count, not a byte limit.
+UTF8_LENGTH_CHUNK_CHARS = 64 * 1024
+
+
+def _exceeds_utf8_byte_limit(value: str, limit: int) -> bool:
+    """Measure UTF-8 length without allocating one bytes object for all text."""
+    if len(value) > limit:
+        # Every Unicode code point needs at least one UTF-8 byte.
+        return True
+    byte_count = 0
+    for start in range(0, len(value), UTF8_LENGTH_CHUNK_CHARS):
+        chunk = value[start:start + UTF8_LENGTH_CHUNK_CHARS]
+        byte_count += len(chunk.encode("utf-8"))
+        if byte_count > limit:
+            return True
+    return False
 
 
 def encode_payload(raw_json: str) -> tuple[str, bytes | None]:
@@ -20,9 +37,10 @@ def encode_payload(raw_json: str) -> tuple[str, bytes | None]:
     """
     if type(raw_json) is not str:
         raise TypeError("raw Gamma JSON must be exact text")
-    # Every Unicode code point occupies at least one UTF-8 byte. Reject
-    # oversized text before encode() can allocate a proportional byte copy.
-    if len(raw_json) > MAX_RAW_JSON_BYTES:
+    # Measure UTF-8 bytes in bounded chunks: code-point length alone is not
+    # sufficient for multibyte text, and a full encode() here would allocate
+    # an unbounded temporary before the safety ceiling could reject it.
+    if _exceeds_utf8_byte_limit(raw_json, MAX_RAW_JSON_BYTES):
         raise ValueError("raw Gamma JSON exceeds the 50 MB storage safety ceiling")
     raw = raw_json.encode("utf-8")
     if len(raw) > MAX_RAW_JSON_BYTES:
@@ -40,7 +58,9 @@ def decode_payload(raw_json: Any, compressed_payload: Any) -> str:
     if compressed_payload is None:
         if type(raw_json) is not str:
             raise ValueError("legacy Gamma raw_json must be exact TEXT")
-        if len(raw_json.encode("utf-8")) > MAX_RAW_JSON_BYTES:
+        # Legacy rows must receive the same pre-allocation UTF-8 bound as new
+        # writes. A full .encode() before checking would duplicate hostile TEXT.
+        if _exceeds_utf8_byte_limit(raw_json, MAX_RAW_JSON_BYTES):
             raise ValueError("legacy Gamma raw_json exceeds the 50 MB safety ceiling")
         return raw_json
     if type(raw_json) is not str or raw_json != "":
