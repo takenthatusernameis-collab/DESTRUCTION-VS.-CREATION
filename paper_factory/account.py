@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
-from typing import Iterable
 
 from .ledger import AppendOnlyLedger, LedgerEvent
 from .decimal_safety import financial_precision, is_supported_decimal
