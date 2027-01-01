@@ -1069,3 +1069,18 @@ Gamma single-flight observation at 2026-12-31 22:06 UTC: the existing run [#5303
 
 - The handoff-only main head [810e8c1b](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/810e8c1bab6c189ef2d283a3e7d112ae4bbb052e9f916f106654ddef8f9c73ff) passed exact-head Foundation run [#53208433310](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53208433310): source/test compilation succeeded and all **1,015 tests** passed. This supersedes the earlier pending-CI sentence in the 22:19 status note.
 - The current Gamma single-flight and catalogue acceptance disposition is unchanged: run #53198828584 remains active, only two of eight partitions are evidenced, and CLOB/paper exposure remain disabled.
+
+
+## Current verified status — 2027-01-01 22:51 UTC
+
+### Serializer and execution-record integrity hardening
+
+- PR [#678](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/678) merged normally as [`a4723792`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/a47237922531aef40a4a1656b9965ef98d6d527b9c230690eb30272af5143e24). Research-statistics serializers now read slotted result and row fields through trusted defining-class descriptors and snapshot OOS fields before validation/recomputation. Adversarial regressions cover runtime-class reassignment during result, row and OOS validation.
+- PR [#679](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/679) merged normally as [`8206851c`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/8206851c7c32f692c10d30bc67c833c3b609ba282267f98280335f9850855332). `ExecutionRecord.__post_init__` now requires exact class identity, snapshots its instance dictionary through the original class's trusted descriptor, and validates only that snapshot. Its adversarial regression confirms post-guard reassignment cannot execute hostile `__getattribute__`.
+- Exact PR-head Foundation run [#53211856109](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53211856109) passed compilation and **1,021 tests**. Exact resulting-main run [#53211927800](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53211927800) passed compilation and **1,023 tests** on merge SHA `8206851c7c32f692c10d30bc67c833c3b609ba282267f98280335f9850855332`.
+
+### Gamma single-flight remains incomplete
+
+- Existing run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584) remains API-reported `in_progress`, ingest job `164741036150`, scan step 7 active; snapshot/export steps remain pending and artifact inventory is empty.
+- Latest retrieved durable page event: `events/v1/closed` page **17,393**, **1,368,053 cumulative unique records**, **322 rejects**, **0 duplicates**, request limit **25**, `checkpoint_complete=false`, `complete=false`, at `2027-01-01T22:49:11.128Z`. Relative to the 22:44:39.123Z event (page 16,146; 1,336,878 unique), this window advanced **1,247 pages** and **31,175 unique records** in approximately **4m32s**, with no new rejects or duplicates. This is page-log telemetry, not persisted-receipt or catalogue acceptance evidence; only two of eight partitions are evidenced.
+- Keep PR [#650](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/650) unmerged while the scan is active and until the immutable primary artifact, independent audit and all eight-partition acceptance gates pass. No ingestion dispatch, rerun or cancellation; no Gamma scanner/workflow paths, source data, checkpoints, ledgers or paper positions changed. Public-read-only Polymarket and paper-only boundaries remain unchanged.
