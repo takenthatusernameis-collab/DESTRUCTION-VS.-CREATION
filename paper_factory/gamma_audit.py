@@ -172,10 +172,12 @@ def _audit_partition(
                             OR length(CAST(raw_json AS BLOB)) <= ?
                        THEN raw_json ELSE NULL END AS raw_json,
                   CASE WHEN {page_payload_column} IS NULL
-                            OR length({page_payload_column}) <= ?
+                            OR (typeof({page_payload_column})='blob'
+                                AND length({page_payload_column}) <= ?)
                        THEN {page_payload_column} ELSE NULL END AS raw_json_zlib,
                   length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
                   length({page_payload_column}) AS raw_json_zlib_bytes,
+                  typeof({page_payload_column}) AS raw_json_zlib_type,
                   raw_sha256, receipt_json, retrieved_at
            FROM gamma_pages WHERE scan_id=? ORDER BY page_number""",
         (MAX_RAW_JSON_BYTES, MAX_COMPRESSED_PAYLOAD_BYTES, scan_id),
@@ -350,12 +352,13 @@ def _audit_partition(
 
         compressed_size = page["raw_json_zlib_bytes"]
         if compressed_size is not None and (
-            type(compressed_size) is not int
+            page["raw_json_zlib_type"] != "blob"
+            or type(compressed_size) is not int
             or compressed_size > MAX_COMPRESSED_PAYLOAD_BYTES
         ):
             errors.append(
-                f"page {page_number} compressed raw JSON exceeds the "
-                f"{MAX_COMPRESSED_PAYLOAD_BYTES}-byte encoded-input ceiling"
+                f"page {page_number} compressed raw JSON is not a bounded "
+                f"SQLite BLOB (maximum {MAX_COMPRESSED_PAYLOAD_BYTES} bytes)"
             )
             continue
         raw_text_size = page["raw_json_bytes"]
