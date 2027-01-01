@@ -700,7 +700,7 @@ class BacktestResult:
                 raise BacktestError("equity_curve timestamps must be strictly increasing")
             previous_timestamp = timestamp
             normalized_curve.append((timestamp, equity))
-            if normalized_curve:
+            if len(normalized_curve) > 1:
                 curve_text_chars += 1  # comma between JSON array elements
             curve_text_chars += 28 + len(timestamp.isoformat()) + len(str(equity))
             if curve_text_chars > MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS:
