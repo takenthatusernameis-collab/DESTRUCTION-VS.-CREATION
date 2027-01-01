@@ -52,6 +52,9 @@ class AppendOnlyLedger:
             raise AttributeError("ledger database path is immutable")
         object.__setattr__(self, name, value)
 
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("ledger database path is immutable")
+
     @property
     def database_path(self) -> Path:
         """Return the immutable SQLite path selected at construction."""
