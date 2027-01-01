@@ -131,6 +131,38 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result.fills[0], token_id="t" * (limit + 1))
 
 
+    def test_result_mapping_keys_and_values_must_be_utf8_serializable(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}),
+            config=config(),
+        )
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions must contain valid UTF-8 text"
+        ):
+            replace(
+                result,
+                assumptions={
+                    "fee_rate": "0.01",
+                    "max_quote_age_seconds": "300",
+                    "\ud800": "invalid-key",
+                },
+            )
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions must contain valid UTF-8 text"
+        ):
+            replace(
+                result,
+                assumptions={
+                    "fee_rate": "0.01",
+                    "max_quote_age_seconds": "300",
+                    "invalid-value": "\ud800",
+                },
+            )
+
     def test_all_backtest_timestamp_boundaries_reject_untrusted_timezone_callbacks(self):
         calls = []
 

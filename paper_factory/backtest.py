@@ -61,8 +61,9 @@ def _bounded_mapping_snapshot(values, name: str, *, aggregate_text_budget=None):
         aggregate_text_budget[0] if aggregate_text_budget is not None else 0
     )
 
-    def account_text(size: int) -> None:
+    def account_text(value: str) -> None:
         nonlocal text_chars, aggregate_text_chars
+        size = len(value)
         text_chars += size
         aggregate_text_chars += size
         if (text_chars > MAX_BACKTEST_MAPPING_TEXT_CHARS
@@ -73,6 +74,13 @@ def _bounded_mapping_snapshot(values, name: str, *, aggregate_text_budget=None):
             )
         if aggregate_text_budget is not None:
             aggregate_text_budget[0] = aggregate_text_chars
+        # JSON serialization uses ensure_ascii=False. Reject lone surrogates
+        # at the snapshot boundary instead of allowing an unencodable result
+        # to escape and fail later during UTF-8 persistence.
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise BacktestError(f"{name} must contain valid UTF-8 text") from None
 
     while len(rows) <= MAX_BACKTEST_CALLBACK_OBSERVATIONS:
         try:
@@ -90,14 +98,14 @@ def _bounded_mapping_snapshot(values, name: str, *, aggregate_text_budget=None):
             raise BacktestError(f"{name} must contain exact string keys")
         if key in seen:
             raise BacktestError(f"{name} contains duplicate keys")
-        account_text(len(key))
+        account_text(key)
         seen.add(key)
         try:
             item = values[key]
         except Exception:
             raise BacktestError(f"{name} value lookup failed") from None
         if type(item) is str:
-            account_text(len(item))
+            account_text(item)
         rows.append((key, item))
     return tuple(rows)
 
