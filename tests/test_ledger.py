@@ -116,6 +116,46 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
 
+    def test_public_operations_pin_connection_factory_after_runtime_class_reassignment(self):
+        ledger = self.ledger
+        hostile_connect_calls = []
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+            _canonical_payload = staticmethod(AppendOnlyLedger._canonical_payload)
+            _timestamp = staticmethod(AppendOnlyLedger._timestamp)
+
+            def _connect(self):
+                hostile_connect_calls.append(True)
+                raise AssertionError("hostile connection factory must not be dispatched")
+
+        ledger.__class__ = HostileLayout
+        try:
+            operations = (
+                lambda: AppendOnlyLedger.events(ledger),
+                lambda: AppendOnlyLedger.verify_integrity(ledger),
+                lambda: AppendOnlyLedger.append(
+                    ledger,
+                    event_id="hostile-dispatch-attempt",
+                    account_id="paper-1",
+                    event_type="observation",
+                    payload={"source": "class-reassignment"},
+                ),
+                lambda: AppendOnlyLedger.verified_event_stream(ledger).__enter__(),
+            )
+            for operation in operations:
+                with self.subTest(operation=operation):
+                    with self.assertRaisesRegex(
+                        TypeError, "does not support subclassing"
+                    ):
+                        operation()
+        finally:
+            ledger.__class__ = AppendOnlyLedger
+
+        self.assertEqual(hostile_connect_calls, [])
+        self.assertTrue(ledger.verify_integrity())
+        self.assertEqual(ledger.events(), [])
+
     def test_database_path_uses_identity_registry_across_class_reassignment_race(self):
         alternate_path = Path(self.temp_dir.name) / "identity-race-peer.sqlite3"
         alternate = AppendOnlyLedger(alternate_path)
