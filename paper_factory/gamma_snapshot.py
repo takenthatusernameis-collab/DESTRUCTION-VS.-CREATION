@@ -162,6 +162,14 @@ def _create_in_place_snapshot_after_disk_full(
                     f"in-place snapshot could not switch source to DELETE journal mode: {journal_mode!r}"
                 )
             source_rw.commit()
+            # Pin a read-only observer before the integrity check. Reusing that
+            # result for the hard-link alias is safe only if no other connection
+            # commits between the check and final hashing/publication.
+            source_ro = sqlite3.connect(
+                source_path.as_uri() + "?mode=ro", uri=True, timeout=30
+            )
+            source_ro.execute("PRAGMA busy_timeout = 30000")
+            version_before = _data_version(source_ro)
             integrity_rows = [
                 str(row[0]) for row in source_rw.execute("PRAGMA integrity_check")
             ]
@@ -199,11 +207,6 @@ def _create_in_place_snapshot_after_disk_full(
         # fail closed rather than silently falling back to a space-consuming copy.
         os.link(source_path, temporary_path)
 
-        source_ro = sqlite3.connect(
-            source_path.as_uri() + "?mode=ro", uri=True, timeout=30
-        )
-        source_ro.execute("PRAGMA busy_timeout = 30000")
-        version_before = _data_version(source_ro)
         source_stat = source_path.stat()
         snapshot_stat = temporary_path.stat()
         if (source_stat.st_dev, source_stat.st_ino) != (snapshot_stat.st_dev, snapshot_stat.st_ino):
