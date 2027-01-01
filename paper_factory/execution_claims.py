@@ -214,6 +214,8 @@ class ExecutionLedger:
 
     @property
     def max_active_tasks(self) -> int:
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][2]
