@@ -226,6 +226,100 @@ class GammaAuditTests(unittest.TestCase):
         # never crosses the SQLite/Python boundary or reaches the decoder.
         self.assertEqual(decoded_compressed_sizes, [])
 
+    def test_audit_rejects_oversized_identity_text_before_loading_it(self):
+        def inject_oversized_text(db):
+            event = db.execute(
+                "SELECT scan_id,event_id FROM gamma_events ORDER BY event_id LIMIT 1"
+            ).fetchone()
+            market = db.execute(
+                "SELECT scan_id,market_id FROM gamma_markets ORDER BY market_id LIMIT 1"
+            ).fetchone()
+            db.execute(
+                """UPDATE gamma_events SET raw_json=?,raw_json_zlib=NULL
+                   WHERE scan_id=? AND event_id=?""",
+                ("x" * 513, event["scan_id"], event["event_id"]),
+            )
+            db.execute(
+                """UPDATE gamma_markets SET raw_json=?,raw_json_zlib=NULL
+                   WHERE scan_id=? AND market_id=?""",
+                ("x" * 513, market["scan_id"], market["market_id"]),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutation=inject_oversized_text)
+            from paper_factory.gamma_payload import decode_payload as decode
+            observed_text_sizes = []
+
+            def observe_decode(raw_json, compressed_payload):
+                if type(raw_json) is str:
+                    observed_text_sizes.append(len(raw_json.encode("utf-8")))
+                    self.assertLessEqual(observed_text_sizes[-1], 512)
+                return decode(raw_json, compressed_payload)
+
+            with (
+                patch("paper_factory.gamma_audit.MAX_RAW_JSON_BYTES", 512),
+                patch("paper_factory.gamma_audit.decode_payload", side_effect=observe_decode),
+            ):
+                result = audit_gamma_database(snapshot, manifest_path=manifest)
+
+        self.assertFalse(result["accepted"])
+        all_errors = [error for part in result["partitions"] for error in part["errors"]]
+        self.assertTrue(any("event event-1 raw JSON exceeds" in error for error in all_errors),
+                        all_errors)
+        self.assertTrue(any("market market-1 raw JSON exceeds" in error for error in all_errors),
+                        all_errors)
+        # Oversized identity TEXT is rejected using SQLite byte-length metadata.
+        self.assertLessEqual(max(observed_text_sizes, default=0), 512)
+
+    def test_audit_rejects_oversized_identity_blob_before_loading_it(self):
+        def inject_oversized_blob(db):
+            event = db.execute(
+                "SELECT scan_id,event_id FROM gamma_events ORDER BY event_id LIMIT 1"
+            ).fetchone()
+            market = db.execute(
+                "SELECT scan_id,market_id FROM gamma_markets ORDER BY market_id LIMIT 1"
+            ).fetchone()
+            db.execute(
+                """UPDATE gamma_events SET raw_json='',raw_json_zlib=zeroblob(513)
+                   WHERE scan_id=? AND event_id=?""",
+                (event["scan_id"], event["event_id"]),
+            )
+            db.execute(
+                """UPDATE gamma_markets SET raw_json='',raw_json_zlib=zeroblob(513)
+                   WHERE scan_id=? AND market_id=?""",
+                (market["scan_id"], market["market_id"]),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutation=inject_oversized_blob)
+            from paper_factory.gamma_payload import decode_payload as decode
+            observed_blob_sizes = []
+
+            def observe_decode(raw_json, compressed_payload):
+                if compressed_payload is not None:
+                    observed_blob_sizes.append(memoryview(compressed_payload).nbytes)
+                    self.assertLessEqual(observed_blob_sizes[-1], 512)
+                return decode(raw_json, compressed_payload)
+
+            with (
+                patch("paper_factory.gamma_audit.MAX_COMPRESSED_PAYLOAD_BYTES", 512),
+                patch("paper_factory.gamma_audit.decode_payload", side_effect=observe_decode),
+            ):
+                result = audit_gamma_database(snapshot, manifest_path=manifest)
+
+        self.assertFalse(result["accepted"])
+        all_errors = [error for part in result["partitions"] for error in part["errors"]]
+        self.assertTrue(any(
+            "event event-1 compressed raw JSON is not a bounded SQLite BLOB" in error
+            for error in all_errors
+        ), all_errors)
+        self.assertTrue(any(
+            "market market-1 compressed raw JSON is not a bounded SQLite BLOB" in error
+            for error in all_errors
+        ), all_errors)
+        # Oversized identity BLOBs never cross the SQLite/Python boundary.
+        self.assertLessEqual(max(observed_blob_sizes, default=0), 512)
+
     def test_audit_rejects_event_partitions_from_obsolete_parser_revision(self):
         def mark_obsolete(db):
             db.execute(
