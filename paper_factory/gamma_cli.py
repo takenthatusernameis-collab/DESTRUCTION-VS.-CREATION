@@ -90,7 +90,7 @@ def run_and_write_report(
         "event": "legacy_payload_compaction",
         **compaction,
     }, sort_keys=True, separators=(",", ":"), allow_nan=False),
-          file=sys.stderr, flush=True))
+          file=sys.stderr, flush=True)
     if not compaction["complete"]:
         raise GammaStoreError(
             "legacy Gamma payload compaction did not complete within its bounded "
