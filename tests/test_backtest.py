@@ -801,31 +801,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.settled_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
 
-    def test_market_resolved_unfilled_order_is_bound_to_exact_resolution_provenance(self):
-        strategy = FixedTarget(
-            lambda context: {"yes": D("1")} if context.decision_at == dt(1) else {"yes": D("2")}
-        )
-        result = run_backtest(
-            manifest=manifest(),
-            observations=[observation(1, "0.5"), observation(3, "0.6", token="no")],
-            strategy=strategy,
-            config=config(slippage_rate=D("0")),
-            resolutions=[resolution(2, available_day=3)],
-        )
-        self.assertEqual(len(result.unfilled_orders), 1)
-        evidence = dict(result.unfilled_orders[0])
-        self.assertEqual(evidence["reason"], "market_resolved")
-        self.assertEqual(evidence["resolution_id"], "resolution-2-yes")
-        self.assertEqual(evidence["resolution_available_at"], dt(3).isoformat())
-
-        evidence["resolution_source_hash"] = "fabricated-resolution-hash"
-        with self.assertRaisesRegex(
-            BacktestError,
-            "unfilled-order resolution is missing or differs from result provenance",
-        ):
-            replace(result, unfilled_orders=(evidence,))
-
-    def test_market_resolved_reason_without_resolution_provenance_is_rejected(self):
+    def test_market_resolved_unfilled_reason_is_rejected_as_unreachable(self):
         quote_backed = run_backtest(
             manifest=manifest(),
             observations=[observation(1)],
@@ -833,27 +809,16 @@ class DeterministicBacktestTests(unittest.TestCase):
             config=config(),
             quotes=[quote(1)],
         )
-        resolved = resolution(2)
-        evidence = {
-            "timestamp": dt(2).isoformat(),
+        fabricated = {
+            "timestamp": dt(1).isoformat(),
             "token_id": "yes",
             "side": "sell",
             "reason": "market_resolved",
-            "resolution_market_id": resolved.market_id,
-            "resolution_source": resolved.source,
-            "resolution_source_hash": resolved.source_hash,
-            "resolution_id": resolved.resolution_id,
-            "resolution_resolved_at": resolved.resolved_at.isoformat(),
-            "resolution_available_at": resolved.available_at.isoformat(),
-            "resolution_payout_per_token": str(resolved.payout_per_token),
         }
-        with self.assertRaisesRegex(
-            BacktestError,
-            "unfilled-order resolution is missing or differs from result provenance",
-        ):
+        with self.assertRaisesRegex(BacktestError, "unfilled_orders reason is unsupported"):
             replace(
                 quote_backed,
-                unfilled_orders=(evidence,),
+                unfilled_orders=(fabricated,),
                 execution_classification="executable_quote_backed_with_unfilled_orders",
             )
 
