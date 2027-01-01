@@ -266,6 +266,25 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         with self.assertRaises(PolymarketAccountIntegrityError):
             self.projection()
 
+    def test_from_ledger_ignores_instance_method_overrides(self):
+        self.initialize("50")
+        self.fill("buy", "2", "0.25")
+
+        with (
+            mock.patch.object(
+                self.ledger, "verified_event_stream",
+                side_effect=AssertionError("instance stream override must not execute"),
+            ),
+            mock.patch.object(
+                self.ledger, "_connect",
+                side_effect=AssertionError("instance connection override must not execute"),
+            ),
+        ):
+            account = PolymarketPaperAccountProjection.from_ledger(
+                "pm-paper", "USDC", self.ledger
+            )
+        self.assertEqual(account.cash, Decimal("49.50"))
+
     def test_from_ledger_verifies_hash_chain(self):
         self.initialize("50")
         self.fill("buy", "2", "0.25")
@@ -345,7 +364,8 @@ class PolymarketPaperAccountTests(unittest.TestCase):
                 yield iter(events[:-1]), final_sequence, final_hash
 
         with mock.patch.object(
-            self.ledger, "verified_event_stream", side_effect=truncated_stream
+            AppendOnlyLedger, "verified_event_stream",
+            new=lambda ledger: truncated_stream(),
         ):
             with self.assertRaisesRegex(
                 PolymarketAccountIntegrityError, "truncated or differs"
@@ -369,7 +389,8 @@ class PolymarketPaperAccountTests(unittest.TestCase):
                 yield iter(self.ledger.events("pm-paper")), final_sequence, final_hash
 
         with mock.patch.object(
-            self.ledger, "verified_event_stream", side_effect=account_filtered_stream
+            AppendOnlyLedger, "verified_event_stream",
+            new=lambda ledger: account_filtered_stream(),
         ):
             with self.assertRaisesRegex(
                 PolymarketAccountIntegrityError, "sequence discontinuity"
