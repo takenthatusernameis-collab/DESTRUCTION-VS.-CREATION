@@ -985,7 +985,7 @@ class ExecutionLedger:
         request = {
             "kind": "claim", "registry_version": actual_version, "project_id": project_id,
             "owner_role": owner_role, "now_utc": now_utc,
-            "lease_seconds": lease_seconds, "max_active_tasks": self.max_active_tasks,
+            "lease_seconds": lease_seconds, "max_active_tasks": ExecutionLedger.max_active_tasks.fget(self),
         }
         request_hash = hashlib.sha256(_json(request).encode("utf-8")).hexdigest()
         execution_id = uuid.uuid4().hex
@@ -1032,7 +1032,7 @@ class ExecutionLedger:
             active = connection.execute(
                 "SELECT COUNT(*) FROM executions WHERE status = 'ACTIVE'"
             ).fetchone()[0]
-            if active >= self.max_active_tasks:
+            if active >= ExecutionLedger.max_active_tasks.fget(self):
                 raise ClaimConflictError("global active-task limit has been reached")
             try:
                 connection.execute(
