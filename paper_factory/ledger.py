@@ -48,9 +48,12 @@ class AppendOnlyLedger:
     __slots__ = ("_database_path",)
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if name in {"database_path", "_database_path"} and hasattr(self, "_database_path"):
-            raise AttributeError("ledger database path is immutable")
+        if name != "_database_path" or hasattr(self, "_database_path"):
+            raise AttributeError("AppendOnlyLedger storage identity is immutable")
         object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("AppendOnlyLedger storage identity is immutable")
 
     @property
     def database_path(self) -> Path:
