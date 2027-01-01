@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 _GENESIS = "0" * 64
 
-# Bound untrusted event payloads before recursive/expensive JSON serialization.
+# Bound untrusted event payloads before expensive JSON serialization.
 MAX_LEDGER_PAYLOAD_BYTES = 1024 * 1024
 MAX_LEDGER_PAYLOAD_NODES = 100_000
 MAX_LEDGER_PAYLOAD_DEPTH = 64
@@ -308,20 +308,14 @@ class AppendOnlyLedger:
             escaped_size = encoded_size + 2  # JSON string quotes
             for character in value:
                 codepoint = ord(character)
-                if character in ('"', "\\\\"):
+                if codepoint in (34, 92):  # quote or backslash
                     escaped_size += 1
                 elif codepoint < 0x20:
-                    escaped_size += 1 if character in "\\b\\t\\n\\f\\r" else 5
+                    escaped_size += 1 if codepoint in (8, 9, 10, 12, 13) else 5
             return escaped_size
 
         while stack:
             value, depth = stack.pop()
-            visited_nodes += 1
-            if visited_nodes > MAX_LEDGER_PAYLOAD_NODES:
-                raise ValueError(
-                    "payload exceeds supported node budget "
-                    f"({MAX_LEDGER_PAYLOAD_NODES})"
-                )
             if depth > MAX_LEDGER_PAYLOAD_DEPTH:
                 raise ValueError(
                     "payload exceeds supported nesting depth "
@@ -331,7 +325,7 @@ class AppendOnlyLedger:
             if value_type is dict:
                 estimated_bytes += 2  # braces
                 for index, (key, child) in enumerate(dict.items(value)):
-                    visited_nodes += 1  # object key
+                    visited_nodes += 2  # object key and child value
                     if visited_nodes > MAX_LEDGER_PAYLOAD_NODES:
                         raise ValueError(
                             "payload exceeds supported node budget "
@@ -346,6 +340,12 @@ class AppendOnlyLedger:
             elif value_type is list or value_type is tuple:
                 estimated_bytes += 2  # brackets
                 for index, child in enumerate(value):
+                    visited_nodes += 1
+                    if visited_nodes > MAX_LEDGER_PAYLOAD_NODES:
+                        raise ValueError(
+                            "payload exceeds supported node budget "
+                            f"({MAX_LEDGER_PAYLOAD_NODES})"
+                        )
                     if index:
                         estimated_bytes += 1  # comma
                     stack.append((child, depth + 1))
