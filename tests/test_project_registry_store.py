@@ -2386,5 +2386,59 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 "wal",
             )
 
+    def test_post_rename_directory_fsync_failure_recovers_committed_operation(self):
+        original_fsync = os.fsync
+        calls = 0
+
+        def fail_directory_fsync(descriptor):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError(errno.EIO, "simulated directory fsync failure after rename")
+            return original_fsync(descriptor)
+
+        with patch(
+            "paper_factory.project_registry_store.os.fsync",
+            side_effect=fail_directory_fsync,
+        ):
+            with self.assertRaises(SnapshotRecoveryError):
+                self.store.apply(
+                    self.candidate,
+                    expected_version=self.initial.version,
+                    operation_id="post-rename-directory-fsync-recovery",
+                )
+
+        # The file fsync and atomic rename completed; only directory-entry
+        # durability was unavailable. The SQLite CAS and receipt must already
+        # be committed, and a same-ID retry must repair/verify the snapshot.
+        self.assertEqual(calls, 2)
+        expected_payload = canonical_registry_bytes(self.candidate)
+        self.assertEqual(self.snapshot.read_bytes(), expected_payload)
+        with closing(sqlite3.connect(self.database)) as connection:
+            state = connection.execute(
+                "SELECT payload, version FROM registry_state WHERE singleton = 1"
+            ).fetchone()
+            self.assertEqual(bytes(state[0]), expected_payload)
+            self.assertEqual(state[1], hashlib.sha256(expected_payload).hexdigest())
+            receipt = connection.execute(
+                "SELECT result_payload, result_version FROM registry_operations "
+                "WHERE operation_id = ?",
+                ("post-rename-directory-fsync-recovery",),
+            ).fetchone()
+            self.assertIsNotNone(receipt)
+            self.assertEqual(bytes(receipt[0]), expected_payload)
+            self.assertEqual(receipt[1], state[1])
+
+        replay = self.store.apply(
+            self.candidate,
+            expected_version=self.initial.version,
+            operation_id="post-rename-directory-fsync-recovery",
+        )
+        self.assertTrue(replay.replayed)
+        self.assertEqual(replay.version, hashlib.sha256(expected_payload).hexdigest())
+        self.assertEqual(replay.registry, self.candidate)
+        self.assertEqual(self.snapshot.read_bytes(), expected_payload)
+
+
 if __name__ == "__main__":
     unittest.main()
