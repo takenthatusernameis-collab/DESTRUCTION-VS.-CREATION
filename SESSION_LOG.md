@@ -7645,3 +7645,12 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Validation:** implementation is on an isolated branch; exact-head Foundation CI and full-suite results are pending. No local test run is claimed. No scanner paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts were changed.
 - **Next action:** run exact-head Foundation CI, inspect the complete diff and any failures, then use normal PR review/merge gates and verify resulting-main CI. Continue following the same Gamma run to terminal and reconcile its primary artifact and eight-partition audit; keep issue #11 open and CLOB/paper exposure disabled until catalogue acceptance is independently proven.
 - **Safety:** no Polymarket endpoint access, authenticated access, wallet/signing, order submission, trading, funds movement, paper-position mutation, scanner dispatch/retry/cancellation or workflow-control change.
+
+
+
+## 2027-01-01 18:07 UTC — correction: retire unreachable market-resolved execution classification
+
+- **Red-team correction to the preceding 18:04 draft:** control-flow inspection showed that `market_resolved` cannot be emitted by the current engine. At each decision timestamp, publicly available resolutions are added to `resolution_known`; `visible_latest` then excludes those tokens; and `_snapshot_strategy_targets` only permits targets from `visible_latest`. Therefore the execution callback cannot reach the `trading_locked` branch for a publicly resolved token. A not-yet-public terminal event correctly emits `execution_unavailable` without disclosing future resolution identity.
+- **Revised implementation:** remove the dead `market_resolved` emission/validation path rather than add provenance fields to an unreachable branch. Keep `execution_unavailable` as the only resolution-lock reason and preserve the existing no-future-information behavior. Reject manually fabricated `market_resolved` records as unsupported.
+- **Regression:** a fabricated `market_resolved` row is rejected at the `BacktestResult` trust boundary. Existing delayed-resolution tests continue to verify that hidden resolution status and identity are not exposed.
+- **Disposition:** this supersedes the proposed resolution-field implementation in the immediately preceding draft entry; no merge or CI claim was made for that superseded version. PR #561 now carries the pruned implementation.
