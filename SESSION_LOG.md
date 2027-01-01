@@ -8315,3 +8315,13 @@ PR [#633](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION
 - **Validation:** no local repository checkout/test runner is exposed through this GitHub-only route. Exact-branch Foundation CI is required; no test pass is claimed until GitHub reports compilation and the complete suite for this code/test head.
 - **Gamma single-flight:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains the sole active Gamma scan at the latest observation. Do not dispatch, rerun, cancel, or edit scanner-watched paths while it remains active. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action occurred.
+
+
+## 2027-01-01 20:37 UTC — exact-main verification: ProjectRegistryStore class-check race
+
+- PR [#645](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/645) merged normally as `1cca3a4c40a11bf42cf8373f2aab601e17a9283a028ada0f2b6db97d3f68ab4a` after its deterministic class-reassignment/identity-lock regression passed.
+- Exact PR-head Foundation run [#53196005957](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53196005957) completed successfully: compilation and **997 tests** passed on `1526a018b6eac18e8608e1ca22ed6f48e8e92a4e78fdeac2481ffb1bb3fcc1f1`.
+- Exact resulting-main Foundation run [#53196122962](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53196122962) also completed successfully: compilation and **997 tests** passed on the exact merge SHA above. Main now points to that SHA.
+- The previously recorded ProjectRegistryStore lock-wait TOCTOU gap is therefore merged and verified; no further duplicate implementation is warranted.
+- The independent Gamma run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains API-reported `in_progress`. Its latest retrievable job-log event remains 2027-01-01T20:17:16.6998872Z (events/v1/closed, page 17,395, 1,368,104 unique records, 321 rejects, zero duplicates); a later retrieval returned the same 35,058-line log window. This is stale telemetry, not evidence of a stalled or terminal runner. Preserve the active scan and all eight-partition acceptance gates.
+- No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledger history or paper positions changed. Public-read-only Polymarket and paper-only boundaries remain unchanged.
