@@ -1633,40 +1633,38 @@ def run_backtest(
             price = quote.ask if side == "buy" else quote.bid
             depth = quote.ask_size if side == "buy" else quote.bid_size
             basis = "ask_depth" if side == "buy" else "bid_depth"
+            quote_evidence = {
+                "quote_market_id": quote.market_id,
+                "quote_source": quote.source,
+                "quote_source_hash": quote.source_hash,
+                "quote_observed_at": quote.observed_at.isoformat(),
+                "quote_available_at": quote.available_at.isoformat(),
+                "quote_bid": str(quote.bid),
+                "quote_ask": str(quote.ask),
+                "quote_bid_size": str(quote.bid_size),
+                "quote_ask_size": str(quote.ask_size),
+            }
             if depth <= _ZERO:
-                unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
-                                 "side": side, "reason": "zero_visible_depth",
-                                 "quote_market_id": quote.market_id, "quote_source": quote.source,
-                                 "quote_source_hash": quote.source_hash,
-                                 "quote_observed_at": quote.observed_at.isoformat(),
-                                 "quote_available_at": quote.available_at.isoformat(),
-                                 "quote_bid": str(quote.bid), "quote_ask": str(quote.ask),
-                                 "quote_bid_size": str(quote.bid_size),
-                                 "quote_ask_size": str(quote.ask_size)})
+                unfilled.append({
+                    "timestamp": timestamp.isoformat(), "token_id": token_id,
+                    "side": side, "reason": "zero_visible_depth", **quote_evidence,
+                })
                 return
             if requested > depth:
                 if config.insufficient_liquidity_policy == "reject":
-                    unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
-                                     "side": side, "reason": "insufficient_visible_depth",
-                                     "requested": str(requested), "available": str(depth),
-                                     "quote_market_id": quote.market_id, "quote_source": quote.source,
-                                     "quote_source_hash": quote.source_hash,
-                                 "quote_observed_at": quote.observed_at.isoformat(),
-                                 "quote_available_at": quote.available_at.isoformat(),
-                                 "quote_bid": str(quote.bid), "quote_ask": str(quote.ask),
-                                 "quote_bid_size": str(quote.bid_size),
-                                 "quote_ask_size": str(quote.ask_size)})
+                    unfilled.append({
+                        "timestamp": timestamp.isoformat(), "token_id": token_id,
+                        "side": side, "reason": "insufficient_visible_depth",
+                        "requested": str(requested), "available": str(depth),
+                        **quote_evidence,
+                    })
                     return
-                unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
-                                 "side": side, "reason": "partially_filled",
-                                 "requested": str(requested), "available": str(depth),
-                                 "quote_market_id": quote.market_id, "quote_source": quote.source,
-                                     "quote_source_hash": quote.source_hash,
-                                 "quote_observed_at": quote.observed_at.isoformat(),
-                                 "quote_available_at": quote.available_at.isoformat(),
-                                 "quote_bid": str(quote.bid), "quote_ask": str(quote.ask),
-                                 "quote_bid_size": str(quote.bid_size),
-                                 "quote_ask_size": str(quote.ask_size)})
+                unfilled.append({
+                    "timestamp": timestamp.isoformat(), "token_id": token_id,
+                    "side": side, "reason": "partially_filled",
+                    "requested": str(requested), "available": str(depth),
+                    **quote_evidence,
+                })
                 requested = depth
             fill_price = price
             slip_cost = _ZERO
