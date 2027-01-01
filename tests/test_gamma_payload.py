@@ -26,6 +26,22 @@ class GammaPayloadTests(unittest.TestCase):
         self.assertIsNone(stored_blob)
         self.assertEqual(decode_payload(stored_text, stored_blob), raw)
 
+    def test_oversized_raw_text_is_rejected_before_utf8_allocation(self):
+        import tracemalloc
+
+        raw = "x" * (16 * 1024 * 1024)
+        with patch("paper_factory.gamma_payload.MAX_RAW_JSON_BYTES", 64):
+            tracemalloc.start()
+            try:
+                with self.assertRaisesRegex(
+                    ValueError, "raw Gamma JSON exceeds the 50 MB storage safety ceiling"
+                ):
+                    encode_payload(raw)
+                _current, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+        self.assertLess(peak, 1024 * 1024)
+
     def test_short_and_incompressible_inputs_remain_legacy_text(self):
         short = '{"id":"short"}'
         self.assertEqual(encode_payload(short), (short, None))
