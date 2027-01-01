@@ -219,7 +219,7 @@ class GammaAuditTests(unittest.TestCase):
         )
         self.assertFalse(result["accepted"])
         self.assertTrue(any(
-            "compressed raw JSON exceeds the 512-byte encoded-input ceiling" in error
+            "compressed raw JSON is not a bounded SQLite BLOB" in error
             for error in partition["errors"]
         ), partition["errors"])
         # The oversized SQLite BLOB is rejected using SQL length metadata; it
