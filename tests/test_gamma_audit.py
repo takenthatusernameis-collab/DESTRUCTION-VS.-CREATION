@@ -474,7 +474,8 @@ class GammaAuditTests(unittest.TestCase):
             for item in partition["rejection_reason_counts"]
         ))
         self.assertEqual(
-            sum(item["count"] for item in partition["rejection_reason_counts"]),
+            sum(item["count"] for item in partition["rejection_reason_counts"])
+            + partition["rejection_reason_records_omitted"],
             unique_reasons,
         )
         self.assertTrue(all(
@@ -486,10 +487,11 @@ class GammaAuditTests(unittest.TestCase):
             len(partition["rejection_reason_counts"]),
         )
         self.assertEqual(
-            partition["rejection_reason_aggregation"], "sha256-prefix-mod-50"
+            partition["rejection_reason_aggregation"], "sha256-full-reason-first-50"
         )
-        self.assertEqual(partition["rejection_reason_buckets_omitted"], 0)
-        self.assertEqual(partition["rejection_reason_records_omitted"], 0)
+        self.assertEqual(partition["rejection_reason_buckets_omitted"], 10)
+        self.assertTrue(partition["rejection_reason_buckets_omitted_is_upper_bound"])
+        self.assertEqual(partition["rejection_reason_records_omitted"], 10)
         self.assertEqual(
             partition["rejection_reason_records_total"], unique_reasons
         )
@@ -554,7 +556,7 @@ class GammaAuditTests(unittest.TestCase):
             for item in partition["rejection_samples"]
         ))
 
-    def test_rejection_bucket_truncation_is_order_independent(self):
+    def test_rejection_bucket_truncation_disambiguates_same_prefix_in_both_orders(self):
         prefix = "r" * MAX_REJECTION_REASON_PREFIX_CHARS
         scan_id = "events:v2:closed=1:limit=100"
         cases = (
@@ -583,11 +585,19 @@ class GammaAuditTests(unittest.TestCase):
                     )
 
                 self.assertFalse(result["accepted"])
-                self.assertEqual(len(partition["rejection_reason_counts"]), 1)
-                bucket = partition["rejection_reason_counts"][0]
-                self.assertEqual(bucket["count"], 2)
-                self.assertTrue(bucket["truncated"])
-                self.assertEqual(bucket["reason"], prefix + "...")
+                buckets = partition["rejection_reason_counts"]
+                self.assertEqual(len(buckets), 2)
+                self.assertEqual([item["count"] for item in buckets], [1, 1])
+                self.assertEqual(len({item["reason_hash"] for item in buckets}), 2)
+                self.assertEqual(
+                    {item["reason"] for item in buckets},
+                    {
+                        prefix,
+                        prefix + "...#" + hashlib.sha256(
+                            (prefix + "tail").encode("utf-8")
+                        ).hexdigest()[:16],
+                    },
+                )
                 self.assertEqual(
                     [sample["reason_truncated"] for sample in partition["rejection_samples"]],
                     [first_reason != prefix, second_reason != prefix],
