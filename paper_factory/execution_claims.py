@@ -626,8 +626,11 @@ class ExecutionLedger:
             )
 
     def _initialize(self) -> None:
-        connection = ExecutionLedger._connect(self)
+        # Read all identity-backed configuration before opening the native handle.
+        # If a concurrent class reassignment occurs, the exact-class property
+        # rejects it without leaving a connection outside the cleanup block.
         max_active_tasks = ExecutionLedger.max_active_tasks.fget(self)
+        connection = ExecutionLedger._connect(self)
         try:
             # Reserve the writer before reading schema. This serializes
             # concurrent initializers without shared-lock upgrade deadlocks.
