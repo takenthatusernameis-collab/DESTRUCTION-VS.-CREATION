@@ -250,6 +250,38 @@ def _audit_partition(
 
     # Keep one ordered rejection row pending; only one page's rejected items
     # are materialized while that page is checked against its raw JSON.
+    # Stage entity and token indexes before opening the page/rejection cursors.
+    # Create disk-backed staging once per audit connection. Reuse the same
+    # TEMP tables for all eight partitions; reconfiguring temp_store or dropping
+    # a TEMP schema while the connection has active statements can lock SQLite.
+    temp_table_names = {
+        row["name"] for row in db.execute(
+            "SELECT name FROM temp.sqlite_schema WHERE type='table'"
+        )
+    }
+    if "gamma_audit_seen" not in temp_table_names and "gamma_audit_expected_tokens" not in temp_table_names:
+        db.execute("PRAGMA temp_store=FILE")
+        db.execute("PRAGMA temp.cache_size=-8192")
+    db.execute("""CREATE TEMP TABLE IF NOT EXISTS gamma_audit_seen (
+        record_id TEXT PRIMARY KEY,
+        raw_sha256 TEXT NOT NULL,
+        first_seen_order INTEGER NOT NULL UNIQUE
+    ) WITHOUT ROWID""")
+    db.execute("""CREATE TEMP TABLE IF NOT EXISTS gamma_audit_expected_tokens (
+        market_id TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        identifier_kind TEXT NOT NULL,
+        identifier_value TEXT NOT NULL,
+        token_id TEXT
+    )""")
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS temp.gamma_audit_expected_tokens_uq
+        ON gamma_audit_expected_tokens (
+            market_id, outcome, identifier_kind, identifier_value,
+            token_id IS NULL, COALESCE(token_id, '')
+        )""")
+    db.execute("DELETE FROM temp.gamma_audit_seen")
+    db.execute("DELETE FROM temp.gamma_audit_expected_tokens")
+
     rejected_rows = db.execute(
         """SELECT page_number, item_index, raw_json, reason
            FROM gamma_rejected_records WHERE scan_id=?
@@ -258,7 +290,6 @@ def _audit_partition(
     )
     pending_rejected = next(iter(rejected_rows), None)
 
-    seen: dict[str, str] = {}
     page_hashes: list[str] = []
     cursor_history: set[str] = set()
     request_cursor: str | None = None
@@ -269,10 +300,6 @@ def _audit_partition(
     request_limits: list[int] = []
     attempt_history_seen = False
     previous_request_limit: int | None = None
-
-    # Only IDs and hashes are retained for accepted source identities. Raw
-    # payloads are streamed and discarded rather than kept in Python maps.
-    expected_tokens: set[tuple[str, str, str, str, str | None]] = set()
 
     for expected_page_number, page in enumerate(pages, start=1):
         raw_page_number = page["page_number"]
@@ -351,25 +378,41 @@ def _audit_partition(
                 )
                 continue
 
-            previous_hash = seen.get(record_id)
-            if previous_hash is not None:
-                if previous_hash == record_hash:
-                    page_duplicates += 1
-                else:
-                    expected_rejected[item_index] = (
-                        record.raw_json,
-                        f"GammaDiscoveryError: duplicate {collection[:-1]} ID has conflicting raw payload: {record_id}",
-                    )
+            inserted = db.execute(
+                """INSERT OR IGNORE INTO temp.gamma_audit_seen
+                   (record_id, raw_sha256, first_seen_order)
+                   VALUES (?, ?, ?)""",
+                (record_id, record_hash, sum_unique + page_unique),
+            )
+            if inserted.rowcount == 1:
+                page_unique += 1
+                if isinstance(record, MarketIdentity):
+                    for token in record.outcome_tokens:
+                        db.execute(
+                            """INSERT OR IGNORE INTO temp.gamma_audit_expected_tokens
+                               (market_id, outcome, identifier_kind, identifier_value, token_id)
+                               VALUES (?, ?, ?, ?, ?)""",
+                            (
+                                record_id, token.outcome, token.identifier_kind,
+                                token.identifier_value, token.token_id,
+                            ),
+                        )
                 continue
 
-            seen[record_id] = record_hash
-            page_unique += 1
-            if isinstance(record, MarketIdentity):
-                for token in record.outcome_tokens:
-                    expected_tokens.add((
-                        record_id, token.outcome, token.identifier_kind,
-                        token.identifier_value, token.token_id,
-                    ))
+            prior = db.execute(
+                "SELECT raw_sha256 FROM temp.gamma_audit_seen WHERE record_id=?",
+                (record_id,),
+            ).fetchone()
+            if prior is None:
+                errors.append(f"identity staging lost record {record_id}")
+                continue
+            if prior["raw_sha256"] == record_hash:
+                page_duplicates += 1
+            else:
+                expected_rejected[item_index] = (
+                    record.raw_json,
+                    f"GammaDiscoveryError: duplicate {collection[:-1]} ID has conflicting raw payload: {record_id}",
+                )
 
         persisted_by_index: dict[int, tuple[str, str]] = {}
         while pending_rejected is not None:
@@ -528,6 +571,9 @@ def _audit_partition(
         pending_rejected = next(iter(rejected_rows), None)
     if page_count != checkpoint.pages_completed:
         errors.append("gamma_pages count differs from checkpoint pages_completed")
+    seen_count = int(db.execute(
+        "SELECT COUNT(*) FROM temp.gamma_audit_seen"
+    ).fetchone()[0])
     if checkpoint.compact_storage:
         # Compact schema-v4 heads intentionally externalize page hashes, cursor
         # history and identity fingerprints into normalized SQLite ledgers.
@@ -538,11 +584,17 @@ def _audit_partition(
             errors.append("ordered raw page hashes differ from checkpoint")
         if tuple(sorted(cursor_history)) != checkpoint.cursor_history:
             errors.append("page cursor chain differs from checkpoint cursor_history")
-        if len(checkpoint.seen_fingerprints) != len(seen) or any(
-            seen.get(record_id) != record_hash
-            for record_id, record_hash in checkpoint.seen_fingerprints
-        ):
-            errors.append("recomputed record ID/SHA-256 fingerprints differ from checkpoint")
+        if len(checkpoint.seen_fingerprints) != seen_count:
+            errors.append("recomputed record ID/SHA-256 fingerprint count differs from checkpoint")
+        else:
+            reconstructed = db.execute(
+                "SELECT record_id, raw_sha256 FROM temp.gamma_audit_seen ORDER BY first_seen_order"
+            )
+            if any(
+                (row["record_id"], row["raw_sha256"]) != pair
+                for row, pair in zip(reconstructed, checkpoint.seen_fingerprints)
+            ):
+                errors.append("recomputed record ID/SHA-256 fingerprints differ from checkpoint")
     if request_cursor != checkpoint.after_cursor:
         errors.append("final page cursor differs from checkpoint after_cursor")
     if request_limits:
@@ -550,7 +602,7 @@ def _audit_partition(
             errors.append("final page request_limit differs from checkpoint effective_page_size")
         if any(later > earlier for earlier, later in zip(request_limits, request_limits[1:])):
             errors.append("page request_limit increased after an adaptive reduction")
-    if sum_unique != checkpoint.records_seen or len(seen) != checkpoint.records_seen:
+    if sum_unique != checkpoint.records_seen or seen_count != checkpoint.records_seen:
         errors.append("unique page record count differs from checkpoint records_seen")
     if sum_duplicates != checkpoint.duplicate_records:
         errors.append("duplicate page count differs from checkpoint duplicate_records")
@@ -564,8 +616,25 @@ def _audit_partition(
         errors.append("partition contains rejected records and is not acceptable")
 
     if collection == "events":
-        observed_count = 0
-        identity_rows_match = True
+        observed_count = int(db.execute(
+            "SELECT COUNT(*) FROM gamma_events WHERE scan_id=?", (scan_id,)
+        ).fetchone()[0])
+        mismatch_count = int(db.execute(
+            """SELECT COUNT(*) FROM gamma_events AS actual
+               LEFT JOIN temp.gamma_audit_seen AS expected
+                 ON expected.record_id=actual.event_id
+               WHERE actual.scan_id=?
+                 AND (expected.record_id IS NULL OR expected.raw_sha256 != actual.raw_sha256)""",
+            (scan_id,),
+        ).fetchone()[0]) + int(db.execute(
+            """SELECT COUNT(*) FROM temp.gamma_audit_seen AS expected
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM gamma_events AS actual
+                   WHERE actual.scan_id=? AND actual.event_id=expected.record_id
+               )""",
+            (scan_id,),
+        ).fetchone()[0])
+        identity_rows_match = mismatch_count == 0 and observed_count == seen_count
         event_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(gamma_events)")
         }
@@ -579,7 +648,6 @@ def _audit_partition(
             (scan_id,),
         )
         for row in rows:
-            observed_count += 1
             event_id = str(row["event_id"])
             try:
                 raw_json = decode_payload(row["raw_json"], row["raw_json_zlib"])
@@ -591,8 +659,6 @@ def _audit_partition(
             if digest != row["raw_sha256"]:
                 errors.append(f"event {event_id} stored raw SHA-256 mismatch")
                 identity_rows_match = False
-            if seen.get(event_id) != digest:
-                identity_rows_match = False
             try:
                 payload = json.loads(raw_json)
                 if _canonical_json(payload) != raw_json or payload.get("id") != event_id:
@@ -601,14 +667,29 @@ def _audit_partition(
             except (TypeError, ValueError, json.JSONDecodeError):
                 errors.append(f"event {event_id} stored raw JSON is invalid")
                 identity_rows_match = False
-        if observed_count != len(seen):
-            identity_rows_match = False
         if not identity_rows_match:
             errors.append("persisted event identity rows differ from accepted raw page records")
         result["unique_events"] = observed_count
     else:
-        observed_market_count = 0
-        identity_rows_match = True
+        observed_market_count = int(db.execute(
+            "SELECT COUNT(*) FROM gamma_markets WHERE scan_id=?", (scan_id,)
+        ).fetchone()[0])
+        mismatch_count = int(db.execute(
+            """SELECT COUNT(*) FROM gamma_markets AS actual
+               LEFT JOIN temp.gamma_audit_seen AS expected
+                 ON expected.record_id=actual.market_id
+               WHERE actual.scan_id=?
+                 AND (expected.record_id IS NULL OR expected.raw_sha256 != actual.raw_sha256)""",
+            (scan_id,),
+        ).fetchone()[0]) + int(db.execute(
+            """SELECT COUNT(*) FROM temp.gamma_audit_seen AS expected
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM gamma_markets AS actual
+                   WHERE actual.scan_id=? AND actual.market_id=expected.record_id
+               )""",
+            (scan_id,),
+        ).fetchone()[0])
+        identity_rows_match = mismatch_count == 0 and observed_market_count == seen_count
         market_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(gamma_markets)")
         }
@@ -622,7 +703,6 @@ def _audit_partition(
             (scan_id,),
         )
         for row in rows:
-            observed_market_count += 1
             market_id = str(row["market_id"])
             try:
                 raw_json = decode_payload(row["raw_json"], row["raw_json_zlib"])
@@ -633,8 +713,6 @@ def _audit_partition(
             digest = _sha256_text(raw_json)
             if digest != row["raw_sha256"]:
                 errors.append(f"market {market_id} stored raw SHA-256 mismatch")
-                identity_rows_match = False
-            if seen.get(market_id) != digest:
                 identity_rows_match = False
             try:
                 parsed = MarketIdentity.from_payload(
@@ -651,35 +729,39 @@ def _audit_partition(
             except (GammaDiscoveryError, TypeError, ValueError, json.JSONDecodeError) as exc:
                 errors.append(f"market {market_id} stored record invalid: {exc}")
                 identity_rows_match = False
-        if observed_market_count != len(seen):
-            identity_rows_match = False
         if not identity_rows_match:
             errors.append("persisted market identity rows differ from accepted raw page records")
 
-        observed_token_count = 0
-        token_rows_match = True
-        token_rows = db.execute(
-            """SELECT market_id, outcome, identifier_kind, identifier_value, token_id
-               FROM gamma_tokens WHERE scan_id=?
-               ORDER BY market_id, outcome""",
+        observed_token_count = int(db.execute(
+            "SELECT COUNT(*) FROM gamma_tokens WHERE scan_id=?", (scan_id,)
+        ).fetchone()[0])
+        expected_token_count = int(db.execute(
+            "SELECT COUNT(*) FROM temp.gamma_audit_expected_tokens"
+        ).fetchone()[0])
+        token_mismatch_count = int(db.execute(
+            """SELECT COUNT(*) FROM gamma_tokens AS actual
+               WHERE actual.scan_id=? AND NOT EXISTS (
+                   SELECT 1 FROM temp.gamma_audit_expected_tokens AS expected
+                   WHERE expected.market_id=actual.market_id
+                     AND expected.outcome=actual.outcome
+                     AND expected.identifier_kind=actual.identifier_kind
+                     AND expected.identifier_value=actual.identifier_value
+                     AND expected.token_id IS actual.token_id
+               )""",
             (scan_id,),
-        )
-        # Consume the expected set in place; do not make a second full token copy.
-        remaining_expected_tokens = expected_tokens
-        for row in token_rows:
-            observed_token_count += 1
-            token = (
-                str(row["market_id"]), str(row["outcome"]),
-                str(row["identifier_kind"]), str(row["identifier_value"]),
-                row["token_id"],
-            )
-            if token not in remaining_expected_tokens:
-                token_rows_match = False
-            else:
-                remaining_expected_tokens.remove(token)
-        if remaining_expected_tokens:
-            token_rows_match = False
-        if not token_rows_match:
+        ).fetchone()[0]) + int(db.execute(
+            """SELECT COUNT(*) FROM temp.gamma_audit_expected_tokens AS expected
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM gamma_tokens AS actual
+                   WHERE actual.scan_id=? AND actual.market_id=expected.market_id
+                     AND actual.outcome=expected.outcome
+                     AND actual.identifier_kind=expected.identifier_kind
+                     AND actual.identifier_value=expected.identifier_value
+                     AND actual.token_id IS expected.token_id
+               )""",
+            (scan_id,),
+        ).fetchone()[0])
+        if token_mismatch_count != 0 or observed_token_count != expected_token_count:
             errors.append("persisted typed outcome-token rows differ from market records")
         result["unique_markets"] = observed_market_count
         result["unique_tokens"] = observed_token_count

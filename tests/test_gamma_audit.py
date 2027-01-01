@@ -187,6 +187,34 @@ class GammaAuditTests(unittest.TestCase):
             self.assertTrue(any("event parser revision is obsolete" in error
                                 for error in partition["errors"]))
 
+    def test_partition_audit_stages_large_identity_sets_in_sqlite_temp_tables(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp))
+            del manifest
+            uri = snapshot.resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as connection:
+                connection.row_factory = sqlite3.Row
+                scan = connection.execute(
+                    """SELECT scan_id, collection, protocol_version, closed,
+                              page_size, parser_revision, checkpoint_json
+                       FROM gamma_scans
+                       WHERE collection='markets' AND protocol_version='v1' AND closed=0"""
+                ).fetchone()
+                guarded = NoFetchAllConnection(connection)
+                partition = _audit_partition(guarded, scan)
+                expected_identity_count = guarded.execute(
+                    "SELECT COUNT(*) FROM temp.gamma_audit_seen"
+                ).fetchone()[0]
+                expected_token_count = guarded.execute(
+                    "SELECT COUNT(*) FROM temp.gamma_audit_expected_tokens"
+                ).fetchone()[0]
+
+            self.assertTrue(partition["complete"], partition["errors"])
+            self.assertEqual(expected_identity_count, 1)
+            self.assertEqual(expected_token_count, 2)
+            self.assertEqual(partition["unique_markets"], 1)
+            self.assertEqual(partition["unique_tokens"], 2)
+
     def test_partition_audit_streams_large_sqlite_tables(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot, manifest = make_snapshot(Path(tmp))
