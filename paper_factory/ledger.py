@@ -116,10 +116,16 @@ class AppendOnlyLedger:
             with _LEDGER_IDENTITY_LOCK:
                 _LEDGER_INITIALIZING.discard(self)
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(
-            AppendOnlyLedger.database_path.fget(self), timeout=30, isolation_level=None
+    def _connect(self, database_path: Path | None = None) -> sqlite3.Connection:
+        # Public operations may snapshot the constructor-selected path before
+        # invoking caller-controlled validation. A compatible runtime-class
+        # reassignment during that validation must not make this trusted base
+        # helper re-run the instance type guard and fail after the snapshot.
+        path = (
+            AppendOnlyLedger.database_path.fget(self)
+            if database_path is None else database_path
         )
+        connection = sqlite3.connect(path, timeout=30, isolation_level=None)
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA busy_timeout = 30000")
@@ -624,10 +630,11 @@ class AppendOnlyLedger:
     ) -> LedgerEvent:
         """Append an event; same-id/same-content retries return the original."""
         # Reject a compatible runtime-class replacement before invoking any
-        # instance-dispatched validator. The connection factory repeats this
-        # check at the SQLite boundary to close reassignment races after entry.
+        # instance-dispatched validator, then snapshot storage identity before
+        # payload validation can execute caller-controlled serialization hooks.
         if type(self) is not AppendOnlyLedger:
             raise TypeError("AppendOnlyLedger does not support subclassing")
+        database_path = AppendOnlyLedger.database_path.fget(self)
         for field_name, value in (
             ("event_id", event_id),
             ("account_id", account_id),
@@ -649,7 +656,7 @@ class AppendOnlyLedger:
         # An explicitly supplied event time is part of the idempotency identity.
         # An omitted time on retry means "replay the original event", not "now".
         requested_timestamp = AppendOnlyLedger._timestamp(occurred_at) if occurred_at is not None else None
-        with closing(AppendOnlyLedger._connect(self)) as connection:
+        with closing(AppendOnlyLedger._connect(self, database_path)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
                 "SELECT * FROM ledger_events WHERE event_id = ?", (event_id,)
