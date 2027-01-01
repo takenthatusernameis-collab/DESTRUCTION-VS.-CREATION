@@ -757,6 +757,13 @@ class LedgerTests(unittest.TestCase):
         # A privileged/offline writer can bypass SQL guards and recompute the
         # public digest. Integrity must still enforce the same value contract
         # as append(), rather than treating a valid hash as valid domain data.
+        with closing(sqlite3.connect(self.db)) as connection:
+            connection.row_factory = sqlite3.Row
+            baseline_values = dict(connection.execute(
+                "SELECT * FROM ledger_events WHERE sequence = ?",
+                (event.sequence,),
+            ).fetchone())
+
         for field_name, invalid_value, diagnostic in (
             ("event_id", "", "invalid event_id value at sequence 1"),
             ("account_id", "  ", "invalid account_id value at sequence 1"),
@@ -779,12 +786,22 @@ class LedgerTests(unittest.TestCase):
             with self.subTest(field=field_name, value=invalid_value):
                 with closing(sqlite3.connect(self.db)) as connection, connection:
                     connection.row_factory = sqlite3.Row
-                    original = connection.execute(
-                        "SELECT * FROM ledger_events WHERE sequence = ?",
-                        (event.sequence,),
-                    ).fetchone()
-                    original_values = dict(original)
                     connection.execute("DROP TRIGGER ledger_events_reject_update")
+                    # Each subtest starts from the same valid row. Without this
+                    # reset, a prior oversized identifier masks later fields.
+                    connection.execute(
+                        """
+                        UPDATE ledger_events
+                        SET event_id = ?, account_id = ?, event_type = ?,
+                            occurred_at = ?, event_hash = ?
+                        WHERE sequence = ?
+                        """,
+                        (
+                            baseline_values["event_id"], baseline_values["account_id"],
+                            baseline_values["event_type"], baseline_values["occurred_at"],
+                            baseline_values["event_hash"], event.sequence,
+                        ),
+                    )
                     connection.execute(
                         f"UPDATE ledger_events SET {field_name} = ? WHERE sequence = ?",
                         (invalid_value, event.sequence),
@@ -834,9 +851,9 @@ class LedgerTests(unittest.TestCase):
                         WHERE sequence = ?
                         """,
                         (
-                            original_values["event_id"], original_values["account_id"],
-                            original_values["event_type"], original_values["occurred_at"],
-                            original_values["event_hash"], event.sequence,
+                            baseline_values["event_id"], baseline_values["account_id"],
+                            baseline_values["event_type"], baseline_values["occurred_at"],
+                            baseline_values["event_hash"], event.sequence,
                         ),
                     )
                     connection.execute(
