@@ -60,6 +60,9 @@ class AppendOnlyLedger:
     @property
     def database_path(self) -> Path:
         """Return the constructor-selected SQLite path for this ledger."""
+        # __new__ can bypass __init__; guard before WeakKeyDictionary hashes self.
+        if type(self) is not AppendOnlyLedger:
+            raise TypeError("AppendOnlyLedger does not support subclassing")
         with _LEDGER_IDENTITY_LOCK:
             try:
                 return _LEDGER_DATABASE_PATHS[self]
