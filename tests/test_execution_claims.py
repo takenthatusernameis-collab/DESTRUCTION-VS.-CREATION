@@ -95,13 +95,14 @@ class ExecutionLedgerTests(unittest.TestCase):
 
     def test_execution_ledger_identity_registry_rejects_subclasses_with_custom_equality(self):
         alternate_path = Path(self.temp.name) / "subclass-executions.sqlite3"
+        existing_hash = hash(self.ledger)
 
         class EqualLedger(ExecutionLedger):
             def __eq__(self, other):
                 return True
 
             def __hash__(self):
-                return hash(self.ledger)
+                return existing_hash
 
         class UnhashableLedger(ExecutionLedger):
             __hash__ = None
