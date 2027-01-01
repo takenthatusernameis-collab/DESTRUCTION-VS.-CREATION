@@ -477,5 +477,30 @@ class ProjectRegistryContractTests(unittest.TestCase):
         self.assertEqual(selected["project_id"], active["project_id"])
         self.assertEqual(selected["status"], "ACTIVE")
 
+    def test_dispatch_orders_variable_precision_progress_timestamps_chronologically(self):
+        candidate = deepcopy(self.registry)
+        earlier, later = candidate["projects"]
+        for project in candidate["projects"]:
+            project["status"] = "ACTIVE"
+            project["priority"] = "P1"
+            project["dependencies"] = []
+            project["blocker"] = None
+            project["independent_work"] = None
+            project["archive_reason"] = None
+
+        # RFC 3339 permits variable fractional precision. Lexical ordering
+        # incorrectly places .12Z before .1Z because '2' sorts before 'Z',
+        # even though 120 ms is later than 100 ms.
+        earlier["last_progress_at_utc"] = "2027-01-01T21:24:06.1Z"
+        earlier["updated_at_utc"] = "2027-01-01T21:24:06.1Z"
+        later["last_progress_at_utc"] = "2027-01-01T21:24:06.12Z"
+        later["updated_at_utc"] = "2027-01-01T21:24:06.12Z"
+
+        selected = select_next_project(candidate, max_active_projects=4)
+
+        self.assertEqual(selected["project_id"], earlier["project_id"])
+        self.assertEqual(selected["status"], "ACTIVE")
+
+
 if __name__ == "__main__":
     unittest.main()
