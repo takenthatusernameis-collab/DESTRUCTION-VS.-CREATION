@@ -43,6 +43,14 @@ def decode_payload(raw_json: Any, compressed_payload: Any) -> str:
         raise ValueError("compressed Gamma payload must not also contain inline raw_json")
     if not isinstance(compressed_payload, (bytes, bytearray, memoryview)):
         raise ValueError("compressed Gamma payload must be a SQLite BLOB")
+    # The writer only stores compressed values when they are strictly smaller
+    # than the original UTF-8 payload, which is itself capped at 50,000,000
+    # bytes. Reject impossible/hostile BLOB sizes before bytes() can duplicate
+    # the allocation or zlib can retain an oversized unused_data tail.
+    if memoryview(compressed_payload).nbytes >= MAX_RAW_JSON_BYTES:
+        raise ValueError(
+            "compressed Gamma payload exceeds the 50 MB encoded-input safety ceiling"
+        )
     encoded = bytes(compressed_payload)
     if not encoded.startswith(PAYLOAD_MAGIC) or len(encoded) <= len(PAYLOAD_MAGIC):
         raise ValueError("compressed Gamma payload has an invalid format marker")
