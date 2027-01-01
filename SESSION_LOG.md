@@ -7374,3 +7374,11 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Validation:** exact-head Foundation CI is pending; no source or workflow changes are proposed.
 - **Next action:** inspect exact PR-head CI and merge only if the new regression passes. Gamma run #53032708711 remains independently active; no scanner-watched paths or workflow controls are touched.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no ingestion dispatch/rerun/cancellation, wallet/signing, order submission, trading, paper-position mutation or external account mutation.
+
+
+## 2027-01-01 — final verification: BacktestResult mapping lookup regression
+
+- PR [#535](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/535) was squash-merged normally as `437281060443f1e734d7ecfb8623ceab8c252713909eb227e5eab598e6dc47df`; exact resulting-main Foundation run [#53064229163](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53064229163) passed source/test compilation and all **930 unit tests** on that SHA. The exact PR-head run [#53064107033](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53064107033) also passed all 930 tests. The production mapping-bound fix already present on main was independently verified by exact-main run [#53063982000](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53063982000), which passed all 929 tests on its exact SHA.
+- The duplicate implementation PR #533 remains closed/unmerged; no duplicate source change was merged.
+- Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711) remains `in_progress` because its independent audit job is active. Its ingest job is terminal failure; the last durable evidence still shows only two incomplete event partitions and a 5.52 GB preserved artifact. No catalogue acceptance is claimed. Issue #11 remains open; PR #514 remains draft and unmerged.
+- No scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts were changed by this session. No ingestion was dispatched, rerun or cancelled.
