@@ -105,18 +105,22 @@ class EventIdentity:
         markets = payload.get("markets", [])
         if not isinstance(markets, list):
             raise GammaDiscoveryError("event.markets must be an array")
-        market_ids = tuple(
-            _identifier(item.get("id"), f"event.markets[{index}].id")
-            for index, item in enumerate(markets)
-            if isinstance(item, Mapping)
-        )
-        if len(market_ids) != len(markets):
-            raise GammaDiscoveryError("event.markets entries must be objects")
+        if requested_version not in {"v1", "v2"}:
+            raise GammaDiscoveryError("requested_version must be v1 or v2")
+        market_ids_list = []
+        for index, item in enumerate(markets):
+            if not isinstance(item, Mapping):
+                raise GammaDiscoveryError("event.markets entries must be objects")
+            # Embedded event markets are authoritative identity-bearing records,
+            # not trusted references: apply the same protocol and outcome-token
+            # validation used for /markets/keyset records.
+            market = MarketIdentity.from_payload(
+                item, requested_version=requested_version
+            )
+            market_ids_list.append(market.market_id)
+        market_ids = tuple(market_ids_list)
         if len(set(market_ids)) != len(market_ids):
             raise GammaDiscoveryError("event.markets contains duplicate market IDs")
-        # Event responses may embed intentionally partial market summaries.
-        # Treat these only as references: authoritative typed market identity,
-        # protocol version and outcome-token validation belongs to /markets pages.
         return cls(
             event_id, _optional_text(payload.get("slug"), "event.slug"),
             _optional_text(payload.get("title"), "event.title"),
