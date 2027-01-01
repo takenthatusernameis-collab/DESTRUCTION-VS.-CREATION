@@ -1417,6 +1417,53 @@ class GammaLegacyPayloadCompactionTests(unittest.TestCase):
                 ).fetchone()
                 self.assertEqual(row, (raw_json, None))
 
+    def test_compaction_preflights_utf8_byte_limit_before_encoding_legacy_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "oversized-legacy.sqlite"
+            store = GammaDiscoveryStore(path)
+            scan_id = "events:v1:closed=0:limit=2"
+            raw_json = json.dumps({"payload": "€" * 100},
+                                  sort_keys=True, separators=(",", ":"))
+            digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(
+                    """INSERT INTO gamma_scans
+                       (scan_id, collection, protocol_version, closed, page_size,
+                        parser_revision, checkpoint_json, updated_at)
+                       VALUES (?, 'events', 'v1', 0, 2, 1, '{}', '2027-01-01T00:00:00Z')""",
+                    (scan_id,),
+                )
+                db.execute(
+                    """INSERT INTO gamma_events
+                       (scan_id, event_id, raw_json, raw_sha256)
+                       VALUES (?, 'event-1', ?, ?)""",
+                    (scan_id, raw_json, digest),
+                )
+                db.commit()
+
+            with patch("paper_factory.gamma_store.MAX_RAW_JSON_BYTES", 8):
+                with patch(
+                    "paper_factory.gamma_store._exceeds_utf8_byte_limit",
+                    return_value=True,
+                ) as preflight:
+                    with self.assertRaisesRegex(
+                        GammaStoreError, "legacy payload exceeds the 50 MB safety ceiling"
+                    ):
+                        store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
+                    preflight.assert_called_once_with(raw_json, 8)
+
+            with closing(sqlite3.connect(path)) as db:
+                progress = db.execute(
+                    """SELECT last_rowid, complete FROM gamma_payload_compaction
+                       WHERE table_name='gamma_events'"""
+                ).fetchone()
+                row = db.execute(
+                    "SELECT raw_json, raw_json_zlib FROM gamma_events WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                self.assertEqual(progress, (0, 0))
+                self.assertEqual(row, (raw_json, None))
+
     def test_compaction_rejects_legacy_hash_mismatch_before_mutating_payload(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "legacy.sqlite"
