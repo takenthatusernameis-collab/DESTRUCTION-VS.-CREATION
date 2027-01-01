@@ -1281,5 +1281,66 @@ class LedgerTests(unittest.TestCase):
             )
 
 
+    def test_payload_byte_budget_rejects_before_serialization_or_database_write(self):
+        from unittest.mock import patch
+
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_BYTES", 64):
+            with patch(
+                "paper_factory.ledger.json.dumps",
+                side_effect=AssertionError("oversized payload reached JSON serialization"),
+            ):
+                with self.assertRaisesRegex(ValueError, "serialized byte budget"):
+                    self.ledger.append(
+                        event_id="evt-oversized-payload",
+                        account_id="paper-1",
+                        event_type="observation",
+                        payload={"value": "x" * 100},
+                    )
+        self.assertEqual(self.ledger.events(), [])
+
+    def test_payload_depth_and_node_budgets_fail_closed_without_recursion(self):
+        from unittest.mock import patch
+
+        too_deep = {"a": {"b": {"c": {"d": "value"}}}}
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_DEPTH", 2):
+            with self.assertRaisesRegex(ValueError, "nesting depth"):
+                self.ledger.append(
+                    event_id="evt-deep-payload",
+                    account_id="paper-1",
+                    event_type="observation",
+                    payload=too_deep,
+                )
+
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_NODES", 3):
+            with self.assertRaisesRegex(ValueError, "node budget"):
+                self.ledger.append(
+                    event_id="evt-wide-payload",
+                    account_id="paper-1",
+                    event_type="observation",
+                    payload={"a": "one", "b": "two"},
+                )
+        self.assertEqual(self.ledger.events(), [])
+
+    def test_integrity_rechecks_persisted_payload_resource_budget(self):
+        from unittest.mock import patch
+
+        event = self.ledger.append(
+            event_id="evt-persisted-payload-budget",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"value": "x" * 100},
+        )
+        self.assertTrue(self.ledger.verify_integrity())
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_BYTES", 64):
+            with self.assertRaisesRegex(
+                LedgerIntegrityError, "serialized byte budget"
+            ):
+                self.ledger.verify_integrity()
+            with self.assertRaisesRegex(
+                LedgerIntegrityError, "serialized byte budget"
+            ):
+                self.ledger.events()
+
+
 if __name__ == "__main__":
     unittest.main()
