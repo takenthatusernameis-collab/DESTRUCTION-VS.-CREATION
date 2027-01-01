@@ -292,6 +292,9 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.snapshot()["processed_events"], 2)
         self.assertFalse(hasattr(account, "processed_sequences"))
 
+    def test_unanchored_raw_event_constructor_is_not_exposed(self):
+        self.assertFalse(hasattr(PolymarketPaperAccountProjection, "from_events"))
+
     def test_event_replay_order_is_strict(self):
         self.initialize()
         event = self.ledger.events("pm-paper")[0]
