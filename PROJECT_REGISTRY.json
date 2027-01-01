@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2027-01-01T21:41:00Z",
+  "generated_at_utc": "2027-01-01T21:45:18Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
@@ -88,13 +88,13 @@
       "title": "Polymarket Gamma catalogue recovery",
       "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2027-01-01T21:41:00Z",
+      "updated_at_utc": "2027-01-01T21:45:18Z",
       "status": "BLOCKED",
       "priority": "P0",
       "project_type": "data-acquisition",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "Continue non-invasive observation of Gamma run 53198828584 (immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3; ingest job 164741036150, scan step 7 active). Do not dispatch, rerun, cancel, merge scanner-path changes, or alter workflow controls. At terminal completion, inspect ingest/audit jobs, primary artifact bytes/digest and independent SQLite audit against all eight acceptance partitions. Keep PR #650 unmerged while the equivalent scan is active.",
+      "next_action": "Continue non-invasive observation of Gamma run 53198828584 (immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3; ingest job 164741036150, scan step 7 active). Do not dispatch, rerun, cancel, merge scanner-path changes, or alter workflow controls. At terminal completion, inspect ingest/audit jobs, the immutable primary artifact by exact artifact ID and digest, snapshot/manifest, and independent SQLite audit against all eight acceptance partitions. Keep PR #650 unmerged while the equivalent scan is active. The PR #658 timestamp correction has already passed exact PR-head Foundation CI (#53203683700) and exact-main Foundation CI (#53203800070); no PR #658 CI dependency remains. Prior run #53032708711's audit job selected the wrong artifact name (...-2 rather than primary ...-1), so its missing-database report is not a catalogue integrity result; the 5.52 GB primary artifact remains uninspected.",
       "acceptance_criteria": [
         "Reconcile the latest scheduled Gamma run and all equivalent active or queued runs using repository-wide Actions evidence.",
         "Obtain an independently inspectable SQLite database/report from a terminal run, or document the precise external/technical blocker and durable progress.",
@@ -102,7 +102,7 @@
         "Require ingestion_complete=true and conflict-free complete=true before calling the catalogue complete.",
         "Keep CLOB integration and paper exposure disabled until the catalogue acceptance gate passes."
       ],
-      "last_progress_at_utc": "2027-01-01T21:41:00Z",
+      "last_progress_at_utc": "2027-01-01T21:45:18Z",
       "last_execution_id": "repository-work-order-20270101T214100Z",
       "owner_role": "data-acquisition",
       "branch": null,
@@ -131,7 +131,10 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/01dd1ec3074d6d47576a63428a0aff8cd3c989c456bbba8e2eb6fbfd1052f372",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53203683700",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53203800070",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11#issuecomment-8291565805"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11#issuecomment-8291565805",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711/artifacts/18367764631",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711/artifacts/18371500441",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711"
       ],
       "risk_level": "high",
       "resource_budget": {
