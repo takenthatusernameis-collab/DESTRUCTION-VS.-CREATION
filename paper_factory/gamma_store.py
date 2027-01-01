@@ -148,6 +148,27 @@ class GammaDiscoveryStore:
                     FOREIGN KEY(scan_id, market_id)
                         REFERENCES gamma_markets(scan_id, market_id)
                 );
+                CREATE TABLE IF NOT EXISTS gamma_parser_revision_history (
+                    scan_id TEXT NOT NULL, from_revision INTEGER NOT NULL,
+                    to_revision INTEGER NOT NULL, migrated_at TEXT NOT NULL,
+                    previous_checkpoint_json TEXT NOT NULL, page_count INTEGER NOT NULL,
+                    previous_records_seen INTEGER NOT NULL, previous_duplicate_records INTEGER NOT NULL,
+                    previous_rejected_records INTEGER NOT NULL, current_records_seen INTEGER NOT NULL,
+                    current_duplicate_records INTEGER NOT NULL, current_rejected_records INTEGER NOT NULL,
+                    raw_page_hash_chain_sha256 TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, from_revision, to_revision)
+                );
+                CREATE TABLE IF NOT EXISTS gamma_parser_receipt_history (
+                    scan_id TEXT NOT NULL, from_revision INTEGER NOT NULL,
+                    page_number INTEGER NOT NULL, receipt_json TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, from_revision, page_number)
+                );
+                CREATE TABLE IF NOT EXISTS gamma_parser_rejection_history (
+                    scan_id TEXT NOT NULL, from_revision INTEGER NOT NULL,
+                    page_number INTEGER NOT NULL, item_index INTEGER NOT NULL,
+                    raw_json TEXT NOT NULL, reason TEXT NOT NULL,
+                    PRIMARY KEY(scan_id, from_revision, page_number, item_index)
+                );
             """)
             # Additive parser revision: existing rows are revision 1 and must be
             # replayed from immutable raw pages before using newer Event semantics.
@@ -199,6 +220,14 @@ class GammaDiscoveryStore:
         if type(closed) is not bool or isinstance(page_size, bool) or not isinstance(page_size, int) or page_size <= 0:
             raise GammaStoreError("invalid scan filter or page size")
         return f"{collection}:{protocol_version}:closed={int(closed)}:limit={page_size}"
+
+    @staticmethod
+    def _parser_revision(collection: str) -> int:
+        if collection == "events":
+            return EVENT_PARSER_REVISION
+        if collection == "markets":
+            return 1
+        raise GammaStoreError("invalid collection for parser revision")
 
     @staticmethod
     def _canonical_hash(raw_json: str) -> str:
@@ -268,6 +297,21 @@ class GammaDiscoveryStore:
         # Compact restore must not materialize every raw page and normalized
         # identity payload in Python at once. SQLite's file-backed TEMP tables
         # provide an independently reconciled staging area for expected rows.
+        scan_meta = db.execute(
+            "SELECT collection, parser_revision, checkpoint_json FROM gamma_scans WHERE scan_id=?",
+            (scan_id,),
+        ).fetchone()
+        if scan_meta is None:
+            raise GammaStoreError("compact checkpoint scan row disappeared")
+        stored_parser_revision = scan_meta["parser_revision"] if "parser_revision" in scan_meta.keys() else 1
+        if type(stored_parser_revision) is not int or stored_parser_revision < 1:
+            raise GammaStoreError("persisted parser revision is invalid")
+        target_parser_revision = self._parser_revision(str(scan_meta["collection"]))
+        if stored_parser_revision > target_parser_revision:
+            raise GammaStoreError("checkpoint parser revision is newer than supported revision")
+        reclassify_parser_rows = stored_parser_revision < target_parser_revision
+        if reclassify_parser_rows and head.collection != "events":
+            raise GammaStoreError("unsupported obsolete parser revision for non-event partition")
         db.execute("PRAGMA temp_store=FILE")
         if int(db.execute("PRAGMA temp_store").fetchone()[0]) != 1:
             raise GammaStoreError("file-backed temporary staging is unavailable")
@@ -285,6 +329,15 @@ class GammaDiscoveryStore:
                 raw_json TEXT NOT NULL,
                 reason TEXT NOT NULL,
                 PRIMARY KEY (page_number, item_index)
+            )
+        """)
+        db.execute("""
+            CREATE TEMP TABLE gamma_restore_page_reclassification (
+                page_number INTEGER PRIMARY KEY,
+                receipt_json TEXT NOT NULL,
+                unique_count INTEGER NOT NULL,
+                duplicate_count INTEGER NOT NULL,
+                rejected_count INTEGER NOT NULL
             )
         """)
 
@@ -333,6 +386,9 @@ class GammaDiscoveryStore:
                 raise GammaStoreError(f"compact checkpoint page {expected_page} receipt is invalid") from exc
             if not isinstance(receipt, dict) or canonical_receipt != receipt_text:
                 raise GammaStoreError(f"compact checkpoint page {expected_page} receipt is not canonical")
+            receipt_revision = receipt.get("parser_revision", stored_parser_revision)
+            if type(receipt_revision) is not int or receipt_revision != stored_parser_revision:
+                raise GammaStoreError("compact checkpoint page parser revision differs from scan revision")
             if (
                 receipt.get("source_host") != "gamma-api.polymarket.com"
                 or receipt.get("endpoint") != f"/{head.collection}/keyset"
@@ -515,7 +571,26 @@ class GammaDiscoveryStore:
                         ),
                     )
                     page_rejected += 1
-            if (
+            if reclassify_parser_rows:
+                updated_receipt = dict(receipt)
+                updated_receipt.update({
+                    "parser_revision": target_parser_revision,
+                    "unique_count": page_unique,
+                    "duplicate_count": page_duplicates,
+                    "rejected_count": page_rejected,
+                })
+                updated_receipt_text = json.dumps(
+                    updated_receipt, sort_keys=True, separators=(",", ":"),
+                    ensure_ascii=False, allow_nan=False,
+                )
+                db.execute(
+                    """INSERT INTO temp.gamma_restore_page_reclassification
+                       (page_number, receipt_json, unique_count, duplicate_count, rejected_count)
+                       VALUES (?, ?, ?, ?, ?)""",
+                    (page_number, updated_receipt_text, page_unique,
+                     page_duplicates, page_rejected),
+                )
+            elif (
                 page_unique != receipt["unique_count"]
                 or page_duplicates != receipt["duplicate_count"]
                 or page_rejected != receipt["rejected_count"]
@@ -523,6 +598,134 @@ class GammaDiscoveryStore:
                 raise GammaStoreError(
                     f"compact checkpoint raw page {page_number} records do not reconcile with receipt"
                 )
+
+        if reclassify_parser_rows:
+            if rejected_total != head.rejected_records:
+                raise GammaStoreError("obsolete parser rejection receipts differ from checkpoint")
+            new_unique_total = int(db.execute(
+                "SELECT COALESCE(SUM(unique_count),0) FROM temp.gamma_restore_page_reclassification"
+            ).fetchone()[0])
+            new_duplicate_total = int(db.execute(
+                "SELECT COALESCE(SUM(duplicate_count),0) FROM temp.gamma_restore_page_reclassification"
+            ).fetchone()[0])
+            new_rejected_total = int(db.execute(
+                "SELECT COALESCE(SUM(rejected_count),0) FROM temp.gamma_restore_page_reclassification"
+            ).fetchone()[0])
+            old_event_count = int(db.execute(
+                "SELECT COUNT(*) FROM gamma_events WHERE scan_id=?", (scan_id,)
+            ).fetchone()[0])
+            old_rejected_count = int(db.execute(
+                "SELECT COUNT(*) FROM gamma_rejected_records WHERE scan_id=?", (scan_id,)
+            ).fetchone()[0])
+            if old_event_count != head.records_seen or old_rejected_count != head.rejected_records:
+                raise GammaStoreError("old parser counters differ from normalized rows")
+            removed_old_identity = db.execute(
+                """SELECT event_id FROM gamma_events WHERE scan_id=?
+                   EXCEPT SELECT record_id FROM temp.gamma_restore_expected_identities LIMIT 1""",
+                (scan_id,),
+            ).fetchone()
+            changed_old_identity = db.execute(
+                """SELECT actual.event_id FROM gamma_events AS actual
+                   JOIN temp.gamma_restore_expected_identities AS expected
+                     ON expected.record_id=actual.event_id
+                   WHERE actual.scan_id=? AND actual.raw_sha256 != expected.raw_sha256 LIMIT 1""",
+                (scan_id,),
+            ).fetchone()
+            if removed_old_identity is not None or changed_old_identity is not None:
+                raise GammaStoreError("new parser would remove or alter an accepted event identity")
+
+            hash_chain = hashlib.sha256()
+            for digest in page_hashes:
+                hash_chain.update(digest.encode("ascii"))
+                hash_chain.update(b"\n")
+            migrated_at = datetime.now(timezone.utc).isoformat()
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(
+                    """INSERT INTO gamma_parser_receipt_history
+                       (scan_id, from_revision, page_number, receipt_json)
+                       SELECT scan_id, ?, page_number, receipt_json FROM gamma_pages WHERE scan_id=?""",
+                    (stored_parser_revision, scan_id),
+                )
+                db.execute(
+                    """INSERT INTO gamma_parser_rejection_history
+                       (scan_id, from_revision, page_number, item_index, raw_json, reason)
+                       SELECT scan_id, ?, page_number, item_index, raw_json, reason
+                       FROM gamma_rejected_records WHERE scan_id=?""",
+                    (stored_parser_revision, scan_id),
+                )
+                db.execute(
+                    """INSERT INTO gamma_parser_revision_history
+                       (scan_id, from_revision, to_revision, migrated_at,
+                        previous_checkpoint_json, page_count,
+                        previous_records_seen, previous_duplicate_records, previous_rejected_records,
+                        current_records_seen, current_duplicate_records, current_rejected_records,
+                        raw_page_hash_chain_sha256)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        scan_id, stored_parser_revision, target_parser_revision,
+                        migrated_at, str(scan_meta["checkpoint_json"]), page_count,
+                        head.records_seen, head.duplicate_records, head.rejected_records,
+                        new_unique_total, new_duplicate_total, new_rejected_total,
+                        hash_chain.hexdigest(),
+                    ),
+                )
+                new_events = db.execute(
+                    """SELECT expected.record_id, expected.raw_json, expected.raw_sha256
+                       FROM temp.gamma_restore_expected_identities AS expected
+                       LEFT JOIN gamma_events AS actual
+                         ON actual.scan_id=? AND actual.event_id=expected.record_id
+                       WHERE actual.event_id IS NULL ORDER BY expected.record_id""",
+                    (scan_id,),
+                )
+                for event_row in new_events:
+                    stored_json, compressed_json = encode_payload(event_row["raw_json"])
+                    db.execute(
+                        """INSERT INTO gamma_events
+                           (scan_id,event_id,raw_json,raw_json_zlib,raw_sha256)
+                           VALUES(?,?,?,?,?)""",
+                        (scan_id, event_row["record_id"], stored_json,
+                         compressed_json, event_row["raw_sha256"]),
+                    )
+                db.execute("DELETE FROM gamma_rejected_records WHERE scan_id=?", (scan_id,))
+                db.execute(
+                    """INSERT INTO gamma_rejected_records
+                       (scan_id,page_number,item_index,raw_json,reason)
+                       SELECT ?,page_number,item_index,raw_json,reason
+                       FROM temp.gamma_restore_expected_rejections""",
+                    (scan_id,),
+                )
+                db.execute(
+                    """UPDATE gamma_pages
+                       SET receipt_json=(
+                           SELECT receipt_json FROM temp.gamma_restore_page_reclassification AS r
+                           WHERE r.page_number=gamma_pages.page_number
+                       )
+                       WHERE scan_id=? AND EXISTS(
+                           SELECT 1 FROM temp.gamma_restore_page_reclassification AS r
+                           WHERE r.page_number=gamma_pages.page_number
+                       )""",
+                    (scan_id,),
+                )
+                head = replace(
+                    head, records_seen=new_unique_total,
+                    duplicate_records=new_duplicate_total,
+                    rejected_records=new_rejected_total,
+                    seen_fingerprints=(), page_hashes=(), cursor_history=(),
+                    compact_storage=True,
+                )
+                db.execute(
+                    """UPDATE gamma_scans SET parser_revision=?, checkpoint_json=?, updated_at=?
+                       WHERE scan_id=?""",
+                    (target_parser_revision, self._encode_checkpoint_head(head), migrated_at, scan_id),
+                )
+                db.execute("COMMIT")
+            except Exception:
+                if db.in_transaction:
+                    db.execute("ROLLBACK")
+                raise
+            duplicate_total = new_duplicate_total
+            rejected_total = new_rejected_total
 
         expected_rejection_count = int(db.execute(
             "SELECT COUNT(*) FROM temp.gamma_restore_expected_rejections"
@@ -662,12 +865,13 @@ class GammaDiscoveryStore:
 
     def load_checkpoint(self, collection: str, protocol_version: str,
                         *, closed: bool, page_size: int):
-        """Return a fully reconstructed in-memory checkpoint, or None before page one."""
+        """Return a fully reconstructed checkpoint, reclassifying obsolete Event derivations."""
         from .polymarket import GammaCheckpoint
         scan_id = self.scan_id(collection, protocol_version, closed, page_size)
         with closing(self._connect()) as db:
             row = db.execute(
-                """SELECT collection, protocol_version, closed, page_size, checkpoint_json
+                """SELECT collection, protocol_version, closed, page_size,
+                          parser_revision, checkpoint_json
                    FROM gamma_scans WHERE scan_id = ?""",
                 (scan_id,),
             ).fetchone()
@@ -682,7 +886,11 @@ class GammaDiscoveryStore:
                 collection, protocol_version, closed, page_size
             ):
                 raise GammaStoreError("checkpoint identity differs from requested partition")
-            if checkpoint.compact_storage:
+            stored_revision = row["parser_revision"] if "parser_revision" in row.keys() else 1
+            target_revision = self._parser_revision(collection)
+            if type(stored_revision) is not int or stored_revision > target_revision:
+                raise GammaStoreError("persisted parser revision is invalid or newer than this code")
+            if checkpoint.compact_storage or stored_revision < target_revision:
                 return self._restore_compact_checkpoint(db, scan_id, checkpoint)
             return checkpoint
 
@@ -742,10 +950,11 @@ class GammaDiscoveryStore:
                     db.execute(
                         """INSERT INTO gamma_scans
                         (scan_id, collection, protocol_version, closed, page_size,
-                         checkpoint_json, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                         parser_revision, checkpoint_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                         (scan_id, checkpoint.collection, checkpoint.protocol_version,
-                         int(checkpoint.closed), checkpoint.page_size, encoded, updated_at),
+                         int(checkpoint.closed), checkpoint.page_size,
+                         self._parser_revision(checkpoint.collection), encoded, updated_at),
                     )
                 else:
                     prior = GammaCheckpoint.from_json(current["checkpoint_json"])
@@ -780,8 +989,8 @@ class GammaDiscoveryStore:
                             "adaptive checkpoint may only lower the effective page size"
                         )
                     db.execute(
-                        "UPDATE gamma_scans SET checkpoint_json = ?, updated_at = ? WHERE scan_id = ?",
-                        (encoded, updated_at, scan_id),
+                        "UPDATE gamma_scans SET parser_revision=?, checkpoint_json = ?, updated_at = ? WHERE scan_id = ?",
+                        (self._parser_revision(checkpoint.collection), encoded, updated_at, scan_id),
                     )
                 db.execute("COMMIT")
             except Exception:
@@ -901,7 +1110,9 @@ class GammaDiscoveryStore:
             (time.perf_counter_ns() - checkpoint_started) / 1_000_000, 3
         )
         receipt_started = time.perf_counter_ns()
+        parser_revision = self._parser_revision(checkpoint.collection)
         receipt_json = json.dumps({
+            "parser_revision": parser_revision,
             "source_host": receipt.source_host, "endpoint": receipt.endpoint,
             "protocol_version": receipt.protocol_version, "closed": receipt.closed,
             "request_cursor": receipt.request_cursor, "next_cursor": receipt.next_cursor,
@@ -979,13 +1190,15 @@ class GammaDiscoveryStore:
 
                 db.execute(
                     """INSERT INTO gamma_scans
-                    (scan_id, collection, protocol_version, closed, page_size, checkpoint_json, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    (scan_id, collection, protocol_version, closed, page_size,
+                     parser_revision, checkpoint_json, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(scan_id) DO UPDATE SET
+                    parser_revision=excluded.parser_revision,
                     checkpoint_json=excluded.checkpoint_json, updated_at=excluded.updated_at""",
                     (scan_id, checkpoint.collection, checkpoint.protocol_version,
-                     int(checkpoint.closed), checkpoint.page_size, checkpoint_json,
-                     receipt.retrieved_at),
+                     int(checkpoint.closed), checkpoint.page_size, parser_revision,
+                     checkpoint_json, receipt.retrieved_at),
                 )
                 db.execute(
                     """INSERT INTO gamma_pages
