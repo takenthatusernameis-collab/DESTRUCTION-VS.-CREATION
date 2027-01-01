@@ -780,8 +780,8 @@ class LedgerTests(unittest.TestCase):
                 "event_type", "x" * 257,
                 "invalid event_type value at sequence 1: exceeds supported UTF-8 byte budget (256)",
             ),
-            ("occurred_at", "not-a-timestamp", "invalid occurred_at at sequence 1"),
-            ("occurred_at", "2026-01-02T03:04:05+01:00", "invalid occurred_at at sequence 1"),
+            ("occurred_at", "not-a-timestamp", "invalid occurred_at at sequence 1: occurred_at must be a canonical UTC timestamp"),
+            ("occurred_at", "2026-01-02T03:04:05+01:00", "invalid occurred_at at sequence 1: occurred_at must be a canonical UTC timestamp"),
         ):
             with self.subTest(field=field_name, value=invalid_value):
                 with closing(sqlite3.connect(self.db)) as connection, connection:
