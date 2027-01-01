@@ -108,6 +108,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             def close(self):
                 self.closed = True
 
+        expected_busy_timeout = self.store._busy_timeout_milliseconds
         hostile_dispatches = []
         connection = FakeConnection()
 
@@ -131,7 +132,7 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             self.assertEqual(
                 connection.statements,
                 [
-                    "PRAGMA busy_timeout = %d" % self.store._busy_timeout_milliseconds,
+                    "PRAGMA busy_timeout = %d" % expected_busy_timeout,
                     "PRAGMA foreign_keys = ON",
                     "PRAGMA synchronous = FULL",
                 ],
