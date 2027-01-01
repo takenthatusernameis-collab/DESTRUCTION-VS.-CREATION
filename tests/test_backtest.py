@@ -88,6 +88,11 @@ class DeterministicBacktestTests(unittest.TestCase):
         with self.assertRaisesRegex(BacktestError, "source exceeds supported UTF-8 byte budget"):
             replace(quote(1), source="x" * (limit + 1))
 
+        # Oversized whitespace must hit the cheap character-count guard before
+        # the validator scans it for emptiness or attempts UTF-8 encoding.
+        with self.assertRaisesRegex(BacktestError, "source exceeds supported UTF-8 byte budget"):
+            replace(quote(1), source=" " * (limit + 1))
+
         # UTF-8 byte length, not code-point count, defines the limit. Reject
         # malformed Unicode before canonical ensure_ascii=False serialization.
         with self.assertRaisesRegex(BacktestError, "source_hash exceeds supported UTF-8 byte budget"):
