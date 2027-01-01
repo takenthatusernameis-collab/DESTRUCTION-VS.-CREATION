@@ -644,7 +644,7 @@ class AppendOnlyLedger:
         # An explicitly supplied event time is part of the idempotency identity.
         # An omitted time on retry means "replay the original event", not "now".
         requested_timestamp = self._timestamp(occurred_at) if occurred_at is not None else None
-        with closing(self._connect()) as connection:
+        with closing(AppendOnlyLedger._connect(self)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
                 "SELECT * FROM ledger_events WHERE event_id = ?", (event_id,)
@@ -748,7 +748,7 @@ class AppendOnlyLedger:
         avoiding a second in-memory copy of every event and payload during account
         projection. The terminal anchor is read from that same snapshot.
         """
-        with closing(self._connect()) as connection:
+        with closing(AppendOnlyLedger._connect(self)) as connection:
             connection.execute("BEGIN")
             self._verify_integrity_connection(connection)
             anchor = connection.execute(
@@ -774,7 +774,7 @@ class AppendOnlyLedger:
             yield stream(), final_sequence, final_hash
 
     def events(self, account_id: str | None = None) -> list[LedgerEvent]:
-        with closing(self._connect()) as connection:
+        with closing(AppendOnlyLedger._connect(self)) as connection:
             # Authenticate the complete ledger and its append-only guards on the
             # same read snapshot as the returned rows. A filtered read must not
             # hide corruption elsewhere in the global hash chain.
@@ -886,7 +886,7 @@ class AppendOnlyLedger:
 
     def verify_integrity(self) -> bool:
         """Verify schema, guards and the hash chain on one consistent read snapshot."""
-        with closing(self._connect()) as connection:
+        with closing(AppendOnlyLedger._connect(self)) as connection:
             # Keep schema, trigger and event checks in one SQLite snapshot. Without
             # an explicit read transaction, each SELECT in autocommit mode can see
             # a different database state if an offline writer replaces the schema
