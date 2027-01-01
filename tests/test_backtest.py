@@ -1250,6 +1250,62 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result, fills=[forged_fee], total_fees=D("0"))
 
 
+    def test_unfilled_order_evidence_requires_a_valid_reasoned_curve_linked_record(self):
+        quote_backed = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        valid_partial = {
+            "timestamp": dt(1).isoformat(),
+            "token_id": "yes",
+            "side": "buy",
+            "reason": "partially_filled",
+            "requested": "10",
+            "available": "2",
+        }
+        accepted = replace(
+            quote_backed,
+            unfilled_orders=(valid_partial,),
+            execution_classification="executable_quote_backed_with_unfilled_orders",
+        )
+        self.assertEqual(accepted.unfilled_orders[0]["reason"], "partially_filled")
+
+        invalid_records = (
+            ({"reason": "fabricated"}, "fields are invalid"),
+            (
+                {**valid_partial, "reason": "fabricated"},
+                "reason is unsupported",
+            ),
+            (
+                {**valid_partial, "available": "10"},
+                "depth quantities are inconsistent",
+            ),
+            (
+                {**valid_partial, "timestamp": dt(2).isoformat()},
+                "timestamp must match",
+            ),
+            (
+                {key: value for key, value in valid_partial.items() if key != "available"},
+                "fields are invalid",
+            ),
+            (
+                {**valid_partial, "requested": "NaN"},
+                "depth quantities are inconsistent",
+            ),
+        )
+        for record, message in invalid_records:
+            with self.subTest(record=record):
+                with self.assertRaisesRegex(BacktestError, message):
+                    replace(
+                        quote_backed,
+                        unfilled_orders=(record,),
+                        execution_classification="executable_quote_backed_with_unfilled_orders",
+                    )
+
+
     def test_execution_classification_must_match_fill_and_unfilled_order_evidence(self):
         quote_backed = run_backtest(
             manifest=manifest(),
