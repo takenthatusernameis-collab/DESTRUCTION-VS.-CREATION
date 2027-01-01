@@ -453,14 +453,14 @@ class MultipleTestingTests(unittest.TestCase):
                 raise AssertionError("hostile validation must not execute")
 
         original_class = type(result)
-        result.__class__ = HostileResult
+        object.__setattr__(result, "__class__", HostileResult)
         try:
             with self.assertRaisesRegex(
                 ResearchStatisticsError, "exact MultipleTestingResult"
             ):
                 MultipleTestingResult.as_dict(result)
         finally:
-            result.__class__ = original_class
+            object.__setattr__(result, "__class__", original_class)
 
         self.assertEqual(calls, [])
 
@@ -631,7 +631,7 @@ class OOSRobustnessTests(unittest.TestCase):
                 raise AssertionError("hostile validation must not execute")
 
         original_class = type(result)
-        result.__class__ = HostileSummary
+        object.__setattr__(result, "__class__", HostileSummary)
         try:
             with self.assertRaisesRegex(
                 ResearchStatisticsError, "exact OOSRobustnessSummary"
