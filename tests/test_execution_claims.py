@@ -3067,5 +3067,75 @@ class ExecutionLedgerTests(unittest.TestCase):
                     "wal",
                 )
 
+    def test_execution_public_methods_reject_reassigned_instances_before_dispatch(self):
+        calls = []
+
+        class HostileLayout:
+            def _validate_operation(self, *args, **kwargs):
+                calls.append('validate_operation')
+            def _lease_seconds(self, *args, **kwargs):
+                calls.append('lease_seconds')
+            def _transition(self, *args, **kwargs):
+                calls.append('transition')
+            def _connect(self, *args, **kwargs):
+                calls.append('connect')
+            def _replay_or_conflict(self, *args, **kwargs):
+                calls.append('replay_or_conflict')
+            def _validated_current_record(self, *args, **kwargs):
+                calls.append('validated_current_record')
+            def _validated_event_payload(self, *args, **kwargs):
+                calls.append('validated_event_payload')
+            def _validate_event_receipt_binding(self, *args, **kwargs):
+                calls.append('validate_event_receipt_binding')
+            def _validate_recovery_origin(self, *args, **kwargs):
+                calls.append('validate_recovery_origin')
+            def _append(self, *args, **kwargs):
+                calls.append('append')
+            def _receipt(self, *args, **kwargs):
+                calls.append('receipt')
+            def _record_from_receipt(self, *args, **kwargs):
+                calls.append('record_from_receipt')
+
+        operations = (
+            lambda: ExecutionLedger.claim(
+                self.ledger, REGISTRY,
+                expected_registry_version=self.version,
+                project_id=PROJECT_ID,
+                operation_id='class-guard-claim',
+                owner_role='research', now_utc=T0, lease_seconds=10,
+            ),
+            lambda: ExecutionLedger.heartbeat(
+                self.ledger, 'missing', operation_id='class-guard-heartbeat', now_utc=T0,
+            ),
+            lambda: ExecutionLedger.finish(
+                self.ledger, 'missing', operation_id='class-guard-finish',
+                status='FAILED', now_utc=T0, reason='class-guard-regression',
+            ),
+            lambda: ExecutionLedger.recover(
+                self.ledger, 'missing', operation_id='class-guard-recover',
+                owner_role='research', now_utc=T0, lease_seconds=10,
+                reason='class-guard-regression',
+            ),
+            lambda: ExecutionLedger.get(self.ledger, 'missing'),
+            lambda: ExecutionLedger.events(self.ledger, 'missing'),
+        )
+
+        for index, operation in enumerate(operations):
+            with self.subTest(operation=index):
+                self.ledger.__class__ = HostileLayout
+                try:
+                    with self.assertRaisesRegex(
+                        TypeError, 'ExecutionLedger does not support subclassing'
+                    ):
+                        operation()
+                finally:
+                    self.ledger.__class__ = ExecutionLedger
+
+        self.assertEqual(calls, [])
+        with closing(self.ledger._connect()) as connection:
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM executions').fetchone()[0], 0)
+            self.assertEqual(connection.execute('SELECT COUNT(*) FROM execution_events').fetchone()[0], 0)
+            self.assertEqual(connection.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
+
 if __name__ == "__main__":
     unittest.main()
