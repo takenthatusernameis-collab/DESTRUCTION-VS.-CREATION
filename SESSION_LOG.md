@@ -8752,3 +8752,12 @@ This entry supersedes the immediately preceding PR #650 status, which described 
 - **Safety/state:** no Gamma scanner-watched paths, workflow controls, source data, checkpoints, append-only ledger records, paper positions, CLOB integration, paper exposure or external accounts were changed. Catalogue acceptance remains **NOT_ESTABLISHED**; keep PR #650 blocked until the active scan is terminal and its immutable primary artifact, independent audit and all eight-partition/provenance/reconciliation gates are verified.
 - **Next action:** verify resulting-main Foundation run #53210274655 on exact SHA `6371d12b88ac3d28e1a6cc9cacc372f7f42693548c43be7fe5cc0e260fb440f5`; continue non-invasive observation of Gamma run #53198828584 and inspect its terminal primary artifact/audit before reconsidering PR #650.
 
+
+
+## 2027-01-01 22:36 UTC — correction: resulting-main Foundation retry status
+
+- Follow-up inspection of Foundation run [#53210274655](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53210274655) showed its initial attempt was cancelled during Python setup; compilation and unit-test steps were skipped. This is not a test failure and is not a pass.
+- The cancelled test job was explicitly re-run through the authorized GitHub Actions job-retry route. At this correction, the run is `pending` and exposes no jobs yet. No ingestion workflow was dispatched, rerun or cancelled.
+- Main's latest SHA is `4e3f12ae6ee9fd0fcdc61f0448b482c2fdeef83e2f373543dfa7f8b76daee58d`, a SESSION_LOG-only descendant of the code-bearing merge SHA `6371d12b88ac3d28e1a6cc9cacc372f7f42693548c43be7fe5cc0e260fb440f5`. The doc-only push has no associated Foundation run. PR-head CI remains a verified pass (1,016 tests); resulting-main CI remains pending retry.
+- Next action: inspect run #53210274655 after the retry becomes terminal and record its actual result. Keep the existing Gamma run #53198828584 untouched and PR #650 blocked pending its terminal artifact/audit gates.
+
