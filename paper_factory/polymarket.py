@@ -20,6 +20,11 @@ class GammaDiscoveryError(ValueError):
     """Raised when a Gamma response or resumable scan state is unsafe."""
 
 
+# Increment when the accepted Event payload schema changes. The durable store
+# uses this revision to rebuild only derived rows from immutable raw pages.
+EVENT_PARSER_REVISION = 2
+
+
 def _identifier(value: Any, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise GammaDiscoveryError(f"{name} must be a non-empty string")

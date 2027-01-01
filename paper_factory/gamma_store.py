@@ -17,7 +17,8 @@ from contextlib import closing
 from pathlib import Path
 
 from .polymarket import (
-    EventIdentity, GammaDiscoveryError, GammaScanPage, MarketIdentity,
+    EVENT_PARSER_REVISION, EventIdentity, GammaDiscoveryError, GammaScanPage,
+    MarketIdentity,
 )
 from .gamma_payload import decode_payload, encode_payload
 
@@ -80,6 +81,7 @@ class GammaDiscoveryStore:
                     protocol_version TEXT NOT NULL CHECK(protocol_version IN ('v1','v2')),
                     closed INTEGER NOT NULL CHECK(closed IN (0,1)),
                     page_size INTEGER NOT NULL CHECK(page_size > 0),
+                    parser_revision INTEGER NOT NULL DEFAULT 1 CHECK(parser_revision > 0),
                     checkpoint_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -147,6 +149,15 @@ class GammaDiscoveryStore:
                         REFERENCES gamma_markets(scan_id, market_id)
                 );
             """)
+            # Additive parser revision: existing rows are revision 1 and must be
+            # replayed from immutable raw pages before using newer Event semantics.
+            scan_columns = {
+                row["name"] for row in db.execute("PRAGMA table_info(gamma_scans)")
+            }
+            if "parser_revision" not in scan_columns:
+                db.execute(
+                    "ALTER TABLE gamma_scans ADD COLUMN parser_revision INTEGER NOT NULL DEFAULT 1"
+                )
             # Additive nullable columns preserve every legacy TEXT payload. New rows
             # store compressed JSON in the BLOB and leave the TEXT field empty.
             for table in ("gamma_pages", "gamma_events", "gamma_markets"):
