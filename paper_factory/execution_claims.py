@@ -224,7 +224,7 @@ class ExecutionLedger:
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
     ) -> None:
-        # IdentityWeakKeyDictionary and IdentityWeakSet honor overridable subclass key semantics.
+        # IdentityWeakKeyDictionary and IdentityWeakSet never invoke overridable hash/equality semantics.
         # Keep this ledger's identity registry strictly instance-based.
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")
