@@ -1980,5 +1980,79 @@ class DeterministicBacktestTests(unittest.TestCase):
             result.to_json()
 
 
+
+    def test_backtest_result_bounds_untrusted_mapping_snapshots(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class EndlessMapping(Mapping):
+            def __init__(self, values):
+                self.values = values
+                self.consumed = []
+
+            def __iter__(self):
+                for key in ("first", "second", "overflow"):
+                    self.consumed.append(key)
+                    yield key
+
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __getitem__(self, key):
+                return self.values[key]
+
+        with patch("paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 2):
+            string_mapping = EndlessMapping({
+                "first": "a", "second": "b", "overflow": "c",
+            })
+            with self.assertRaisesRegex(
+                BacktestError, "assumptions exceeds supported input budget"
+            ):
+                replace(result, assumptions=string_mapping)
+            self.assertEqual(
+                string_mapping.consumed, ["first", "second", "overflow"]
+            )
+
+            decimal_mapping = EndlessMapping({
+                "first": D("0"), "second": D("0"), "overflow": D("0"),
+            })
+            with self.assertRaisesRegex(
+                BacktestError, "unresolved_inventory exceeds supported input budget"
+            ):
+                replace(result, unresolved_inventory=decimal_mapping)
+            self.assertEqual(
+                decimal_mapping.consumed, ["first", "second", "overflow"]
+            )
+
+    def test_backtest_result_normalizes_mapping_iteration_failures(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class BrokenMapping(Mapping):
+            def __iter__(self):
+                raise RuntimeError("private mapping iterator detail")
+
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __getitem__(self, key):
+                raise AssertionError("mapping lookup must not follow failed iteration")
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions key iteration failed"
+        ) as raised:
+            replace(result, assumptions=BrokenMapping())
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
+
 if __name__ == "__main__":
     unittest.main()
