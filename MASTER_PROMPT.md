@@ -117,3 +117,16 @@ When an artifact is large or a connector download fails:
 8. If all authorized byte-materialization routes fail, continue with available job logs and metadata, document exactly what was verified and what remains uninspected, and leave the acceptance state NOT_ESTABLISHED. Do not invent a local database, infer its contents from artifact size/digest, or claim a global blocker from one failed route.
 
 Never expose credentials, signed artifact URLs or temporary redirect URLs in durable logs or user-facing reports. Do not weaken artifact retention, access controls, audit criteria or paper-only boundaries to make a large artifact easier to retrieve.
+
+## Long-running audit progress and resumability
+
+A successful artifact download and extraction can still be followed by an audit that outlives its runner. For independent audits of multi-gigabyte SQLite snapshots:
+
+1. Before execution, record the audit input's immutable artifact ID, verified digest, extracted snapshot/manifest identities, database size, free disk space, and the audit job's effective time/resource limits. Do not assume the ingest job's timeout applies to the separate audit job.
+2. Instrument the audit as bounded, observable phases (manifest/input verification, SQLite integrity and foreign-key checks, schema/checkpoint validation, per-partition page/provenance reconstruction, identity/reconciliation checks, and final acceptance synthesis). Emit durable progress with partition identity and monotonic counters; never expose raw payloads.
+3. Prefer streaming rows and bounded batches. Inspect query plans and existing indexes before adding indexes or materializing large intermediate dictionaries. Any optimization must preserve the audit's independent reconstruction and must be tested against adversarial incomplete, conflicting, malformed, and compressed/legacy fixtures.
+4. Persist only resumable audit progress that is cryptographically bound to the exact artifact digest and audit-code revision. Resume must revalidate the input identity and completed phase outputs; it must not trust a mutable path, run-attempt-derived artifact name, or an unverified partial report.
+5. Keep partial progress explicitly non-accepting. Only a complete final audit over the exact immutable input may emit an acceptance decision. Runner shutdown, timeout, or process interruption is an incomplete audit—not a catalogue rejection and not acceptance.
+6. Preserve the final report in an unconditional cleanup step, but do not rely on that step alone for progress durability. Record which phases completed before interruption and the exact missing phase. Do not change runner, timeout, concurrency, or workflow controls without explicit authorization.
+
+This requirement is an observability and resumability contract, not permission to weaken any eight-partition, zero-unresolved-rejection/conflict/orphan, cursor/provenance, typed-identity, SQLite-integrity, or foreign-key acceptance criterion.
