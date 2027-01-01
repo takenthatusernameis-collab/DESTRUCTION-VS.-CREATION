@@ -439,11 +439,10 @@ class ExecutionLedgerTests(unittest.TestCase):
 
         ledger.__class__ = HostileLayout
         try:
-            observed = ExecutionLedger.get(ledger, record.execution_id)
+            with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                ExecutionLedger.get(ledger, record.execution_id)
         finally:
             ledger.__class__ = ExecutionLedger
-
-        self.assertEqual(observed, record)
 
     def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
         original_path = self.ledger.database_path
