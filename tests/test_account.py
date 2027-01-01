@@ -448,7 +448,7 @@ class PaperAccountProjectionTests(unittest.TestCase):
         from unittest.mock import patch
 
         with patch.object(
-            self.ledger, "events",
+            AppendOnlyLedger, "events",
             side_effect=AssertionError("account replay must use the streaming API"),
         ):
             p = PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
