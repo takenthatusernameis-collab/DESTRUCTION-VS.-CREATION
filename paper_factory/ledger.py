@@ -14,6 +14,11 @@ from zoneinfo import ZoneInfo
 
 _GENESIS = "0" * 64
 
+# Bound untrusted event payloads before recursive/expensive JSON serialization.
+MAX_LEDGER_PAYLOAD_BYTES = 1024 * 1024
+MAX_LEDGER_PAYLOAD_NODES = 100_000
+MAX_LEDGER_PAYLOAD_DEPTH = 64
+
 
 class LedgerIntegrityError(RuntimeError):
     """Raised when event history is inconsistent or an event id is reused."""
@@ -282,28 +287,94 @@ class AppendOnlyLedger:
         if type(payload) is not dict:
             raise TypeError("payload must be an exact built-in dictionary")
 
-        def validate_json(value: Any, path: str = "payload") -> None:
-            value_type = type(value)
-            if value_type is float:
+        # Preflight iteratively before JSON encoding. The payload is untrusted
+        # caller input: without explicit depth, node and serialized-byte budgets,
+        # deeply nested or very large objects can exhaust recursion or memory
+        # before SQLite has a chance to reject the write.
+        estimated_bytes = 0
+        visited_nodes = 0
+        stack = [(payload, 0)]
+
+        def account_string(value: str) -> int:
+            if len(value) > MAX_LEDGER_PAYLOAD_BYTES:
                 raise ValueError(
-                    f"{path} contains a binary float; store exact financial values as decimal strings"
+                    "payload exceeds supported serialized byte budget "
+                    f"({MAX_LEDGER_PAYLOAD_BYTES})"
                 )
-            if value_type is dict:
-                for key, child in dict.items(value):
-                    if type(key) is not str:
-                        raise ValueError(f"{path} contains a non-string JSON object key")
-                    validate_json(child, f"{path}.{key}")
-            elif value_type is list or value_type is tuple:
-                for index, child in enumerate(value):
-                    validate_json(child, f"{path}[{index}]")
-            elif value_type not in (str, int, bool, type(None)):
+            try:
+                encoded_size = len(value.encode("utf-8"))
+            except UnicodeEncodeError:
+                raise ValueError("payload must contain valid UTF-8 text") from None
+            escaped_size = encoded_size + 2  # JSON string quotes
+            for character in value:
+                codepoint = ord(character)
+                if character in ('"', "\\\\"):
+                    escaped_size += 1
+                elif codepoint < 0x20:
+                    escaped_size += 1 if character in "\\b\\t\\n\\f\\r" else 5
+            return escaped_size
+
+        while stack:
+            value, depth = stack.pop()
+            visited_nodes += 1
+            if visited_nodes > MAX_LEDGER_PAYLOAD_NODES:
                 raise ValueError(
-                    f"{path} contains an unsupported value; use exact built-in JSON types"
+                    "payload exceeds supported node budget "
+                    f"({MAX_LEDGER_PAYLOAD_NODES})"
+                )
+            if depth > MAX_LEDGER_PAYLOAD_DEPTH:
+                raise ValueError(
+                    "payload exceeds supported nesting depth "
+                    f"({MAX_LEDGER_PAYLOAD_DEPTH})"
+                )
+            value_type = type(value)
+            if value_type is dict:
+                estimated_bytes += 2  # braces
+                for index, (key, child) in enumerate(dict.items(value)):
+                    visited_nodes += 1  # object key
+                    if visited_nodes > MAX_LEDGER_PAYLOAD_NODES:
+                        raise ValueError(
+                            "payload exceeds supported node budget "
+                            f"({MAX_LEDGER_PAYLOAD_NODES})"
+                        )
+                    if type(key) is not str:
+                        raise ValueError("payload contains a non-string JSON object key")
+                    estimated_bytes += account_string(key) + 1  # key and colon
+                    if index:
+                        estimated_bytes += 1  # comma
+                    stack.append((child, depth + 1))
+            elif value_type is list or value_type is tuple:
+                estimated_bytes += 2  # brackets
+                for index, child in enumerate(value):
+                    if index:
+                        estimated_bytes += 1  # comma
+                    stack.append((child, depth + 1))
+            elif value_type is str:
+                estimated_bytes += account_string(value)
+            elif value_type is int:
+                bits = abs(value).bit_length()
+                digits = 1 if bits == 0 else (bits * 30_103 + 99_999) // 100_000
+                estimated_bytes += digits + (1 if value < 0 else 0)
+            elif value_type is bool:
+                estimated_bytes += 4 if value else 5
+            elif value_type is type(None):
+                estimated_bytes += 4
+            elif value_type is float:
+                raise ValueError(
+                    "payload contains a binary float; store exact financial values as decimal strings"
+                )
+            else:
+                raise ValueError(
+                    "payload contains an unsupported value; use exact built-in JSON types"
+                )
+            if estimated_bytes > MAX_LEDGER_PAYLOAD_BYTES:
+                raise ValueError(
+                    "payload exceeds supported serialized byte budget "
+                    f"({MAX_LEDGER_PAYLOAD_BYTES})"
                 )
 
-        validate_json(payload)
         try:
-            return json.dumps(
+            canonical = json.dumps(
                 payload,
                 sort_keys=True,
                 separators=(",", ":"),
@@ -312,6 +383,12 @@ class AppendOnlyLedger:
             )
         except (TypeError, ValueError) as exc:
             raise ValueError(f"payload must contain finite JSON values: {exc}") from exc
+        if len(canonical.encode("utf-8")) > MAX_LEDGER_PAYLOAD_BYTES:
+            raise ValueError(
+                "payload exceeds supported serialized byte budget "
+                f"({MAX_LEDGER_PAYLOAD_BYTES})"
+            )
+        return canonical
 
     @staticmethod
     def _hash_event(
