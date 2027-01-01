@@ -128,8 +128,8 @@ class GammaPayloadTests(unittest.TestCase):
         import tracemalloc
 
         # The input exists before tracing. Its code-point count is below the
-        # patched limit, but its UTF-8 representation is three times larger.
-        raw = "€" * 1_000_000
+        # patched limit, but four-byte UTF-8 encoding would allocate 4 MB.
+        raw = "😀" * 1_000_000
         with patch("paper_factory.gamma_payload.MAX_RAW_JSON_BYTES", 2_000_000):
             tracemalloc.start()
             try:
