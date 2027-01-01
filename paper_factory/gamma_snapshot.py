@@ -204,7 +204,11 @@ def _create_in_place_snapshot_after_disk_full(
         )
         source_ro.execute("PRAGMA busy_timeout = 30000")
         version_before = _data_version(source_ro)
-        snapshot_sqlite = _verify_sqlite_snapshot(temporary_path)
+        source_stat = source_path.stat()
+        snapshot_stat = temporary_path.stat()
+        if (source_stat.st_dev, source_stat.st_ino) != (snapshot_stat.st_dev, snapshot_stat.st_ino):
+            raise GammaSnapshotError("in-place snapshot is not the same filesystem object as its source")
+        snapshot_sqlite = _verify_sqlite_snapshot(temporary_path, verified_integrity_rows=integrity_rows)
         if snapshot_sqlite["integrity_check"] != integrity_rows:
             raise GammaSnapshotError("in-place snapshot integrity changed after hard-link publication")
         if snapshot_sqlite["foreign_key_violations"] != foreign_key_violations:
@@ -246,7 +250,11 @@ def _create_in_place_snapshot_after_disk_full(
             })
 
         snapshot_bytes = temporary_path.stat().st_size
-        snapshot_hash = _sha256(temporary_path)
+        # The verified hard-link alias has identical bytes; reuse the source digest.
+        database_component = next((item for item in source_files if item["name"] == source_path.name), None)
+        if database_component is None or not database_component["present"]:
+            raise GammaSnapshotError("source database digest is unavailable for hard-link snapshot")
+        snapshot_hash = database_component["sha256"]
         if source_ro is None or _data_version(source_ro) != version_before:
             raise GammaSnapshotError("source changed while in-place snapshot hashes were recorded")
         if _component_metadata(source_path) != source_metadata:
@@ -631,8 +639,12 @@ def create_verified_snapshot(
                     pass
 
 
-def _verify_sqlite_snapshot(path: Path) -> dict[str, Any]:
-    """Reopen a standalone snapshot read-only and independently verify SQLite invariants."""
+def _verify_sqlite_snapshot(
+    path: Path,
+    *,
+    verified_integrity_rows: list[str] | None = None,
+) -> dict[str, Any]:
+    """Verify a standalone snapshot; reuse integrity evidence only for a proven hard link."""
     if not path.is_file() or path.stat().st_size <= 0:
         raise GammaSnapshotError("snapshot file is missing or empty")
     if any(Path(str(path) + suffix).exists() for suffix in ("-wal", "-shm")):
@@ -641,7 +653,7 @@ def _verify_sqlite_snapshot(path: Path) -> dict[str, Any]:
         connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
             journal_mode = str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower()
-            integrity = [str(row[0]) for row in connection.execute("PRAGMA integrity_check")]
+            integrity = (list(verified_integrity_rows) if verified_integrity_rows is not None else [str(row[0]) for row in connection.execute("PRAGMA integrity_check")])
             foreign_keys = [list(row) for row in connection.execute("PRAGMA foreign_key_check")]
             page_count = int(connection.execute("PRAGMA page_count").fetchone()[0])
             page_size = int(connection.execute("PRAGMA page_size").fetchone()[0])
