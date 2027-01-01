@@ -68,7 +68,6 @@ def _validate_unfilled_order_evidence(
     reason = record["reason"]
     depth_reasons = {"insufficient_visible_depth", "partially_filled"}
     quote_reasons = depth_reasons | {"zero_visible_depth"}
-    simple_reasons = {"market_resolved", "execution_unavailable"}
     if reason in quote_reasons:
         expected = required | quote_fields
         if reason in depth_reasons:
