@@ -114,6 +114,8 @@ class PaperAccountProjection:
     account_initialized: bool = False
     positions: dict[str, Position] = field(default_factory=dict)
     processed_sequences: list[int] = field(default_factory=list)
+    _last_sequence: int = field(default=0, init=False, repr=False)
+    _last_event_hash: str = field(default="0" * 64, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if type(self.account_id) is not str or not self.account_id.strip():
@@ -126,6 +128,11 @@ class PaperAccountProjection:
     def from_events(
         cls, account_id: str, account_currency: str, events: Iterable[LedgerEvent]
     ) -> "PaperAccountProjection":
+        """Replay a complete, globally ordered ledger history from its genesis event.
+
+        The iterable must include events for every account. Filtering before this
+        boundary would hide global sequence/hash links and is therefore rejected.
+        """
         projection = cls(account_id=account_id, account_currency=account_currency)
         for event in events:
             projection.apply(event)
@@ -136,7 +143,7 @@ class PaperAccountProjection:
         cls, account_id: str, account_currency: str, ledger
     ) -> "PaperAccountProjection":
         """Verify the complete ledger chain before replaying one account."""
-        with ledger.verified_event_stream(account_id) as (events, _, _):
+        with ledger.verified_event_stream() as (events, _, _):
             return cls.from_events(account_id, account_currency, events)
 
     def _currency(self, payload: dict) -> str:
@@ -181,10 +188,16 @@ class PaperAccountProjection:
     @financial_precision
     def apply(self, event: LedgerEvent) -> None:
         self._verify_event_digest(event)
+        if event.sequence != self._last_sequence + 1:
+            raise AccountIntegrityError(
+                "ledger events must form a contiguous global sequence"
+            )
+        if event.previous_hash != self._last_event_hash:
+            raise AccountIntegrityError("ledger event hash chain mismatch")
         if event.account_id != self.account_id:
+            self._last_sequence = event.sequence
+            self._last_event_hash = event.event_hash
             return
-        if self.processed_sequences and event.sequence <= self.processed_sequences[-1]:
-            raise AccountIntegrityError("ledger events must be replayed once in strictly increasing sequence order")
         payload = event.payload
         if not isinstance(payload, dict):
             raise AccountIntegrityError("ledger event payload must be an object")
@@ -298,6 +311,8 @@ class PaperAccountProjection:
             raise AccountIntegrityError(f"unsupported account event type: {event.event_type}")
 
         self.processed_sequences.append(event.sequence)
+        self._last_sequence = event.sequence
+        self._last_event_hash = event.event_hash
 
     def _require_initialized(self) -> None:
         if not self.account_initialized:
