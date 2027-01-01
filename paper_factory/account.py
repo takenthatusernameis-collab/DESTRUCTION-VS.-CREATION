@@ -164,6 +164,9 @@ class PaperAccountProjection:
                     f"ledger event {field_name} must be an exact string"
                 )
         try:
+            AppendOnlyLedger._validate_event_metadata(
+                event.event_id, event.account_id, event.event_type, event.occurred_at
+            )
             payload_json = AppendOnlyLedger._canonical_payload(event.payload)
             expected_hash = AppendOnlyLedger._hash_event(
                 event.sequence,
