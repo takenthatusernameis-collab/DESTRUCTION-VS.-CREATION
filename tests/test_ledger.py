@@ -175,6 +175,64 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
 
+    def test_constructor_rechecks_exact_class_after_identity_lock_wait(self):
+        ledger = AppendOnlyLedger.__new__(AppendOnlyLedger)
+        database = Path(self.temp_dir.name) / "constructor-race.sqlite3"
+        entered = threading.Event()
+        release = threading.Event()
+        outcomes = []
+        hostile_initializers = []
+
+        class PausingLock:
+            def __enter__(self):
+                entered.set()
+                if not release.wait(timeout=2):
+                    raise AssertionError("constructor identity lock was not released")
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+
+            def _initialize(self):
+                hostile_initializers.append(True)
+
+        def initialize():
+            try:
+                ledger.__init__(database)
+                outcomes.append("initialized")
+            except BaseException as exc:
+                outcomes.append(exc)
+
+        with mock.patch.object(
+            ledger_module, "_LEDGER_IDENTITY_LOCK", PausingLock()
+        ):
+            worker = threading.Thread(target=initialize)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(timeout=2))
+                ledger.__class__ = HostileLayout
+            finally:
+                release.set()
+                worker.join(timeout=2)
+
+        self.assertFalse(worker.is_alive())
+        ledger.__class__ = AppendOnlyLedger
+        self.assertEqual(len(outcomes), 1)
+        self.assertIsInstance(outcomes[0], TypeError)
+        self.assertIn("does not support subclassing", str(outcomes[0]))
+        self.assertEqual(hostile_initializers, [])
+        self.assertFalse(database.exists())
+        with self.assertRaisesRegex(LedgerIntegrityError, "identity is not initialized"):
+            _ = ledger.database_path
+
+        # A rejected race must not poison the one-time initialization reservation.
+        ledger.__init__(database)
+        self.assertEqual(ledger.database_path, database)
+        self.assertTrue(ledger.verify_integrity())
+
     def test_database_path_is_immutable_after_ledger_initialization(self):
         self.ledger.append(
             event_id="immutable-path-original",
