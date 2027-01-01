@@ -202,6 +202,8 @@ class ExecutionLedger:
 
     @property
     def timeout_seconds(self) -> float:
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][1]
