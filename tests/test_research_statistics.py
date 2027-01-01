@@ -507,9 +507,10 @@ class MultipleTestingTests(unittest.TestCase):
                 "paper_factory.research_statistics._decimal",
                 side_effect=reassign_during_validation,
             ):
-                serialized = MultipleTestingResult.as_dict(result)
-            self.assertEqual(serialized["tested_count"], 1)
-            self.assertEqual(serialized["results"][0]["hypothesis_id"], "a")
+                with self.assertRaisesRegex(
+                    ResearchStatisticsError, "identity changed during validation"
+                ):
+                    MultipleTestingResult.as_dict(result)
             self.assertEqual(hostile_reads, [])
         finally:
             object.__setattr__(result, "__class__", MultipleTestingResult)
