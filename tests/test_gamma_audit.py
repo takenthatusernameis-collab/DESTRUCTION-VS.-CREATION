@@ -139,6 +139,34 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(result["integrity_check"], ["ok"])
             self.assertEqual(result["foreign_key_violations"], [])
 
+    def test_complete_snapshot_audits_compressed_pages_and_identity_rows(self):
+        event = event_record("v1")
+        event["description"] = "repeated-event-description-" * 300
+        market = market_record("v1")
+        market["description"] = "repeated-market-description-" * 300
+        responses_override = {
+            ("events", "v1", False): {"events": [event], "next_cursor": None},
+            ("markets", "v1", False): {"markets": [market], "next_cursor": None},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(
+                Path(tmp), responses_override=responses_override,
+            )
+            with closing(sqlite3.connect(snapshot)) as db:
+                compressed_counts = {
+                    table: db.execute(
+                        f"SELECT COUNT(*) FROM {table} WHERE raw_json_zlib IS NOT NULL"
+                    ).fetchone()[0]
+                    for table in ("gamma_pages", "gamma_events", "gamma_markets")
+                }
+            self.assertTrue(all(count > 0 for count in compressed_counts.values()),
+                            compressed_counts)
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            self.assertTrue(result["accepted"], result["errors"])
+            self.assertEqual(result["partitions_verified"], 8)
+            self.assertEqual(result["integrity_check"], ["ok"])
+            self.assertEqual(result["foreign_key_violations"], [])
+
     def test_audit_rejects_event_partitions_from_obsolete_parser_revision(self):
         def mark_obsolete(db):
             db.execute(
