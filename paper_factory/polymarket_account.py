@@ -193,7 +193,7 @@ class PolymarketPaperAccountProjection:
             raise PolymarketAccountIntegrityError(
                 "Polymarket replay requires an exact AppendOnlyLedger"
             )
-        with ledger.verified_event_stream() as (events, final_sequence, final_hash):
+        with AppendOnlyLedger.verified_event_stream(ledger) as (events, final_sequence, final_hash):
             if type(final_sequence) is not int or final_sequence < 0:
                 raise PolymarketAccountIntegrityError(
                     "verified ledger final sequence must be a non-negative integer"
