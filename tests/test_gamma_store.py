@@ -313,7 +313,7 @@ class GammaStoreTests(unittest.TestCase):
                 )
                 db.execute("DELETE FROM gamma_events WHERE scan_id=?", (scan_id,))
                 db.execute(
-                    """INSERT INTO gamma_rejected_records
+                    """INSERT OR REPLACE INTO gamma_rejected_records
                        (scan_id,page_number,item_index,raw_json,reason)
                        VALUES(?,1,0,?,?)""",
                     (
