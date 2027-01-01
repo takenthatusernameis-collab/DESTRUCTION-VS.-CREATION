@@ -357,7 +357,9 @@ class ExecutionLedgerTests(unittest.TestCase):
                     raise AssertionError("constructor bootstrap was not released")
             return original_mkdir(path, *args, **kwargs)
 
-        class HostileLayout:
+        class HostileLayout(ExecutionLedger):
+            __slots__ = ()
+
             def _initialize(self):
                 hostile_initializers.append(True)
 
@@ -398,6 +400,38 @@ class ExecutionLedgerTests(unittest.TestCase):
             self.assertEqual(
                 connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
             )
+
+    def test_connect_does_not_dispatch_timeout_property_after_class_reassignment(self):
+        ledger = self.ledger
+        hostile_property_calls = []
+        original_connect = execution_claims_module.sqlite3.connect
+
+        class HostileLayout(ExecutionLedger):
+            __slots__ = ()
+
+            @property
+            def timeout_seconds(self):
+                hostile_property_calls.append(True)
+                raise AssertionError("hostile timeout property must not be dispatched")
+
+        def connect_then_reassign(*args, **kwargs):
+            connection = original_connect(*args, **kwargs)
+            ledger.__class__ = HostileLayout
+            return connection
+
+        with patch.object(
+            execution_claims_module.sqlite3, "connect", new=connect_then_reassign
+        ):
+            try:
+                connection = ExecutionLedger._connect(ledger)
+            finally:
+                ledger.__class__ = ExecutionLedger
+
+        with closing(connection) as opened:
+            self.assertEqual(
+                opened.execute("PRAGMA busy_timeout").fetchone()[0], 30000
+            )
+        self.assertEqual(hostile_property_calls, [])
 
     def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
         original_path = self.ledger.database_path
