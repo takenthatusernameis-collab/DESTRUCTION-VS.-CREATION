@@ -28,23 +28,52 @@ from .decimal_safety import (
 )
 
 
-def _bounded_input_snapshot(values, name: str):
+def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
     """Snapshot an untrusted iterable with one-row overflow detection."""
+    if max_items is None:
+        max_items = MAX_RESEARCH_OBSERVATIONS
     try:
         iterator = iter(values)
     except Exception:
         raise BacktestError(f"{name} must be iterable") from None
     rows = []
-    while len(rows) <= MAX_RESEARCH_OBSERVATIONS:
+    while len(rows) <= max_items:
         try:
             rows.append(next(iterator))
         except StopIteration:
             return tuple(rows)
         except Exception:
             raise BacktestError(f"{name} iteration failed") from None
-    raise BacktestError(
-        f"{name} exceeds supported input budget ({MAX_RESEARCH_OBSERVATIONS})"
+    raise BacktestError(f"{name} exceeds supported input budget ({max_items})")
+
+
+def _bounded_equity_curve_snapshot(values):
+    """Bound outer curve rows and each untrusted timestamp/equity pair."""
+    points = _bounded_input_snapshot(
+        values,
+        "equity_curve",
+        max_items=2 * MAX_RESEARCH_OBSERVATIONS + 1,
     )
+    snapshot = []
+    for point in points:
+        try:
+            iterator = iter(point)
+            timestamp = next(iterator)
+            equity = next(iterator)
+            try:
+                next(iterator)
+            except StopIteration:
+                pass
+            else:
+                raise BacktestError(
+                    "equity_curve entries must be timestamp/equity pairs"
+                )
+        except Exception:
+            raise BacktestError(
+                "equity_curve entries must be timestamp/equity pairs"
+            ) from None
+        snapshot.append((timestamp, equity))
+    return tuple(snapshot)
 
 
 _ZERO = Decimal("0")
@@ -561,10 +590,7 @@ class BacktestResult:
         if self.net_return != expected_return:
             raise BacktestError("result net_return does not match ending_equity and initial_cash")
 
-        try:
-            curve = tuple(tuple(point) for point in self.equity_curve)
-        except (TypeError, ValueError) as exc:
-            raise BacktestError("equity_curve must contain timestamp/equity pairs") from exc
+        curve = _bounded_equity_curve_snapshot(self.equity_curve)
         if not curve:
             raise BacktestError("equity_curve must not be empty")
         normalized_curve = []
