@@ -41,6 +41,9 @@ EXPECTED_PARTITIONS = {
 # buckets and the byte length of each reason string in the report.
 MAX_REJECTION_REASON_BUCKETS = 50
 MAX_REJECTION_REASON_BYTES = 192
+# 47 Unicode code points are at most 188 UTF-8 bytes; the optional 3-byte
+# ellipsis therefore keeps every rendered diagnostic within the 192-byte cap.
+MAX_REJECTION_REASON_PREFIX_CHARS = (MAX_REJECTION_REASON_BYTES - 3) // 4
 MAX_REJECTION_SAMPLES = 5
 
 
@@ -168,47 +171,64 @@ def _audit_partition(
         errors.append("partition has no persisted source pages")
 
     reason_totals = db.execute(
-        """SELECT COUNT(*) AS records, COUNT(DISTINCT reason) AS buckets
+        """SELECT COUNT(*) AS records
            FROM gamma_rejected_records
            WHERE scan_id=? AND typeof(reason)='text'""",
         (scan_id,),
     ).fetchone()
+    # Do not GROUP BY the untrusted full reason: LIMIT would apply only after
+    # SQLite had built/sorted a potentially enormous high-cardinality temp
+    # B-tree. Stream bounded prefixes in primary-key order and retain only 50
+    # deterministic SHA-256 buckets, so Python memory stays O(bucket_count).
     reason_rows = db.execute(
-        """SELECT substr(CAST(reason AS BLOB), 1, ?) AS reason_prefix,
-                  length(CAST(reason AS BLOB)) > ? AS reason_truncated,
-                  COUNT(*) AS count
+        """SELECT substr(reason, 1, ?) AS reason_prefix,
+                  length(substr(reason, 1, ?)) > ? AS reason_truncated
            FROM gamma_rejected_records
            WHERE scan_id=? AND typeof(reason)='text'
-           GROUP BY reason ORDER BY count DESC, reason
-           LIMIT ?""",
+           ORDER BY page_number, item_index""",
         (
-            MAX_REJECTION_REASON_BYTES - 3,
-            MAX_REJECTION_REASON_BYTES - 3,
+            MAX_REJECTION_REASON_PREFIX_CHARS,
+            MAX_REJECTION_REASON_PREFIX_CHARS + 1,
+            MAX_REJECTION_REASON_PREFIX_CHARS,
             scan_id,
-            MAX_REJECTION_REASON_BUCKETS,
         ),
     )
-    reason_counts = []
-    selected_reason_records = 0
-    selected_reason_buckets = 0
+    reason_buckets: dict[int, dict[str, Any]] = {}
     for row in reason_rows:
-        truncated = bool(row["reason_truncated"])
         prefix = row["reason_prefix"]
-        reason = bytes(prefix).decode("utf-8", errors="ignore")
-        if truncated:
-            reason += "..."
-        count = int(row["count"])
-        reason_counts.append({
-            "reason": reason,
-            "count": count,
-            "truncated": truncated,
-        })
-        selected_reason_records += count
-        selected_reason_buckets += 1
+        truncated = bool(row["reason_truncated"])
+        bucket = int.from_bytes(
+            hashlib.sha256(prefix.encode("utf-8")).digest()[:8], "big"
+        ) % MAX_REJECTION_REASON_BUCKETS
+        current = reason_buckets.get(bucket)
+        if current is None:
+            reason_buckets[bucket] = {
+                "bucket": bucket,
+                "prefix": prefix,
+                "reason": prefix + ("..." if truncated else ""),
+                "count": 1,
+                "truncated": truncated,
+            }
+        else:
+            current["count"] += 1
+            # Keep the representative deterministic regardless of row order.
+            if prefix < current["prefix"]:
+                current["prefix"] = prefix
+                current["reason"] = prefix + ("..." if truncated else "")
+                current["truncated"] = truncated
+
+    reason_counts = [
+        {key: value for key, value in item.items() if key != "prefix"}
+        for item in sorted(
+            reason_buckets.values(), key=lambda item: (-item["count"], item["bucket"])
+        )
+    ]
+    selected_reason_records = sum(item["count"] for item in reason_counts)
+    result["rejection_reason_aggregation"] = "sha256-prefix-mod-50"
     result["rejection_reason_counts"] = reason_counts
-    result["rejection_reason_buckets_omitted"] = max(
-        0, int(reason_totals["buckets"]) - selected_reason_buckets
-    )
+    # Every rejection is represented in one of the fixed 50 buckets; counts
+    # are bucket frequencies, not exact full-string reason frequencies.
+    result["rejection_reason_buckets_omitted"] = 0
     result["rejection_reason_records_omitted"] = max(
         0, int(reason_totals["records"]) - selected_reason_records
     )
@@ -216,14 +236,15 @@ def _audit_partition(
 
     sample_rows = db.execute(
         """SELECT page_number, item_index, raw_json,
-                  substr(CAST(reason AS BLOB), 1, ?) AS reason_prefix,
-                  length(CAST(reason AS BLOB)) > ? AS reason_truncated
+                  substr(reason, 1, ?) AS reason_prefix,
+                  length(substr(reason, 1, ?)) > ? AS reason_truncated
            FROM gamma_rejected_records
            WHERE scan_id=? AND typeof(reason)='text'
            ORDER BY page_number, item_index LIMIT ?""",
         (
-            MAX_REJECTION_REASON_BYTES - 3,
-            MAX_REJECTION_REASON_BYTES - 3,
+            MAX_REJECTION_REASON_PREFIX_CHARS,
+            MAX_REJECTION_REASON_PREFIX_CHARS + 1,
+            MAX_REJECTION_REASON_PREFIX_CHARS,
             scan_id,
             MAX_REJECTION_SAMPLES,
         ),
@@ -232,9 +253,7 @@ def _audit_partition(
     for row in sample_rows:
         truncated = bool(row["reason_truncated"])
         prefix = row["reason_prefix"]
-        reason = bytes(prefix).decode("utf-8", errors="ignore")
-        if truncated:
-            reason += "..."
+        reason = prefix + "..." if truncated else prefix
         raw_json = row["raw_json"]
         rejection_samples.append({
             "page_number": row["page_number"] if type(row["page_number"]) is int else None,
