@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from contextlib import contextmanager
 from decimal import Decimal, localcontext
 from pathlib import Path
 
@@ -485,6 +486,20 @@ class PaperAccountProjectionTests(unittest.TestCase):
         self.assertFalse(hasattr(account, "processed_sequences"))
         with self.assertRaisesRegex(AccountIntegrityError, "contiguous global sequence"):
             account.apply(last_event)
+
+    def test_replay_rejects_ledger_subclass_overriding_authenticated_stream(self):
+        class ForgedLedger(AppendOnlyLedger):
+            @contextmanager
+            def verified_event_stream(self, account_id=None):
+                # A hostile subclass can otherwise self-certify a fabricated
+                # empty history and matching terminal anchor.
+                yield iter(()), 0, "0" * 64
+
+        forged = object.__new__(ForgedLedger)
+        with self.assertRaisesRegex(
+            AccountIntegrityError, "account replay requires an exact AppendOnlyLedger"
+        ):
+            PaperAccountProjection.from_ledger("paper-1", "USDT", forged)
 
     def test_unknown_event_type_fails_closed(self):
         self.add("mystery", {})
