@@ -233,7 +233,7 @@ class GammaStoreTests(unittest.TestCase):
             def fail_after_batch_commit(db):
                 nonlocal calls
                 calls += 1
-                if calls == 2:
+                if calls == 5:
                     raise GammaStoreError("injected WAL checkpoint failure")
                 return original_checkpoint(db)
 
