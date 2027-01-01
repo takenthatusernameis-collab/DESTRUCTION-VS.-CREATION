@@ -21,8 +21,10 @@ import re
 from pathlib import Path
 import sqlite3
 import tempfile
+from threading import Lock
 from typing import Any, Mapping
 
+from .identity_registry import IdentityWeakKeyDictionary, IdentityWeakSet
 from .project_registry import validate_registry
 
 
@@ -49,6 +51,30 @@ _RFC3339_UTC_TIMESTAMP_RE = re.compile(
 
 class SnapshotRecoveryError(RegistryStoreError):
     """The SQLite commit succeeded but the JSON snapshot could not be refreshed."""
+
+
+# Bind each store instance to its constructor-selected files and timeout. These
+# values must not be redirectable through attribute mutation or a second
+# __init__ call after the store has become the durable registry boundary.
+_PROJECT_REGISTRY_STORE_CONFIGS: IdentityWeakKeyDictionary[
+    object, tuple[Path, Path, int, float]
+] = IdentityWeakKeyDictionary()
+_PROJECT_REGISTRY_STORE_INITIALIZING: IdentityWeakSet[object] = IdentityWeakSet()
+_PROJECT_REGISTRY_STORE_IDENTITY_LOCK = Lock()
+
+
+def _project_registry_store_config(
+    store: object,
+) -> tuple[Path, Path, int, float]:
+    if type(store) is not ProjectRegistryStore:
+        raise TypeError("ProjectRegistryStore does not support subclassing")
+    with _PROJECT_REGISTRY_STORE_IDENTITY_LOCK:
+        try:
+            return _PROJECT_REGISTRY_STORE_CONFIGS[store]
+        except KeyError as exc:
+            raise RegistryStoreError(
+                "ProjectRegistryStore storage identity is not initialized"
+            ) from exc
 
 
 @dataclass(frozen=True, init=False)
@@ -146,6 +172,25 @@ class ProjectRegistryStore:
     GENESIS_OPERATION_ID = "__registry_genesis__"
     MAX_BUSY_TIMEOUT_MILLISECONDS = 2_147_483_647
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        raise TypeError("ProjectRegistryStore does not support subclassing")
+
+    @property
+    def database_path(self) -> Path:
+        return _project_registry_store_config(self)[0]
+
+    @property
+    def snapshot_path(self) -> Path:
+        return _project_registry_store_config(self)[1]
+
+    @property
+    def _busy_timeout_milliseconds(self) -> int:
+        return _project_registry_store_config(self)[2]
+
+    @property
+    def timeout_seconds(self) -> float:
+        return _project_registry_store_config(self)[3]
+
     def __init__(
         self,
         database_path: str | os.PathLike[str],
@@ -153,41 +198,76 @@ class ProjectRegistryStore:
         *,
         timeout_seconds: float = 30.0,
     ) -> None:
-        if type(timeout_seconds) not in (int, float):
-            raise ValueError("timeout_seconds must be a finite positive number")
+        if type(self) is not ProjectRegistryStore:
+            raise TypeError("ProjectRegistryStore does not support subclassing")
+        with _PROJECT_REGISTRY_STORE_IDENTITY_LOCK:
+            if type(self) is not ProjectRegistryStore:
+                raise TypeError("ProjectRegistryStore does not support subclassing")
+            if self in _PROJECT_REGISTRY_STORE_CONFIGS or self in _PROJECT_REGISTRY_STORE_INITIALIZING:
+                raise RegistryStoreError(
+                    "ProjectRegistryStore storage identity is already initialized or initializing"
+                )
+            _PROJECT_REGISTRY_STORE_INITIALIZING.add(self)
+
         try:
-            timeout_milliseconds = float(timeout_seconds) * 1000.0
-        except (OverflowError, ValueError) as exc:
-            raise ValueError("timeout_seconds must fit SQLite's busy_timeout range") from exc
-        if (
-            not math.isfinite(timeout_milliseconds)
-            or timeout_milliseconds < 1
-            or timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS
-        ):
-            raise ValueError(
-                "timeout_seconds must be at least 0.001 seconds and fit SQLite's busy_timeout range"
-            )
-        database_file = Path(database_path)
-        snapshot_file = Path(snapshot_path)
-        try:
-            same_file = database_file.resolve(strict=False) == snapshot_file.resolve(strict=False)
-            if not same_file and database_file.exists() and snapshot_file.exists():
-                same_file = os.path.samefile(database_file, snapshot_file)
-        except OSError as exc:
-            raise ValueError(
-                "database_path and snapshot_path could not be safely distinguished"
-            ) from exc
-        if same_file:
-            raise ValueError("database_path and snapshot_path must refer to different files")
-        self.database_path = database_file
-        self.snapshot_path = snapshot_file
-        self._busy_timeout_milliseconds = int(round(timeout_milliseconds))
-        if self._busy_timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS:
-            raise ValueError("timeout_seconds exceeds SQLite's busy_timeout range")
-        self.timeout_seconds = self._busy_timeout_milliseconds / 1000.0
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self.snapshot_path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+            if type(timeout_seconds) not in (int, float):
+                raise ValueError("timeout_seconds must be a finite positive number")
+            try:
+                timeout_milliseconds = float(timeout_seconds) * 1000.0
+            except (OverflowError, ValueError) as exc:
+                raise ValueError(
+                    "timeout_seconds must fit SQLite's busy_timeout range"
+                ) from exc
+            if (
+                not math.isfinite(timeout_milliseconds)
+                or timeout_milliseconds < 1
+                or timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS
+            ):
+                raise ValueError(
+                    "timeout_seconds must be at least 0.001 seconds and fit SQLite's busy_timeout range"
+                )
+            database_file = Path(database_path)
+            snapshot_file = Path(snapshot_path)
+            try:
+                same_file = database_file.resolve(strict=False) == snapshot_file.resolve(strict=False)
+                if not same_file and database_file.exists() and snapshot_file.exists():
+                    same_file = os.path.samefile(database_file, snapshot_file)
+            except OSError as exc:
+                raise ValueError(
+                    "database_path and snapshot_path could not be safely distinguished"
+                ) from exc
+            if same_file:
+                raise ValueError("database_path and snapshot_path must refer to different files")
+            busy_timeout_milliseconds = int(round(timeout_milliseconds))
+            if busy_timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS:
+                raise ValueError("timeout_seconds exceeds SQLite's busy_timeout range")
+            normalized_timeout_seconds = busy_timeout_milliseconds / 1000.0
+
+            # PathLike.__fspath__ may execute caller code. Reserve the instance
+            # before conversion, then recheck its exact class before publishing
+            # the constructor-selected identity.
+            if type(self) is not ProjectRegistryStore:
+                raise TypeError("ProjectRegistryStore does not support subclassing")
+            with _PROJECT_REGISTRY_STORE_IDENTITY_LOCK:
+                if type(self) is not ProjectRegistryStore:
+                    raise TypeError("ProjectRegistryStore does not support subclassing")
+                _PROJECT_REGISTRY_STORE_CONFIGS[self] = (
+                    database_file,
+                    snapshot_file,
+                    busy_timeout_milliseconds,
+                    normalized_timeout_seconds,
+                )
+
+            database_file.parent.mkdir(parents=True, exist_ok=True)
+            snapshot_file.parent.mkdir(parents=True, exist_ok=True)
+            self._initialize()
+        except BaseException:
+            with _PROJECT_REGISTRY_STORE_IDENTITY_LOCK:
+                _PROJECT_REGISTRY_STORE_CONFIGS.pop(self, None)
+            raise
+        finally:
+            with _PROJECT_REGISTRY_STORE_IDENTITY_LOCK:
+                _PROJECT_REGISTRY_STORE_INITIALIZING.discard(self)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(

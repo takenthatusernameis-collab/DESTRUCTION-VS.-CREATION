@@ -107,6 +107,101 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.candidate["projects"][0]["last_progress_at_utc"] = CANDIDATE_TIME
         self.candidate["projects"][0]["next_action"] = "Verify durable CAS persistence."
 
+    def test_store_storage_identity_is_immutable_and_cannot_be_reinitialized(self):
+        original = {
+            "database_path": self.database,
+            "snapshot_path": self.snapshot,
+            "timeout_seconds": 30.0,
+            "_busy_timeout_milliseconds": 30_000,
+        }
+        alternate_database = self.database.parent / "redirected" / "registry.sqlite3"
+        alternate_snapshot = self.snapshot.parent / "redirected" / "PROJECT_REGISTRY.json"
+        replacements = {
+            "database_path": alternate_database,
+            "snapshot_path": alternate_snapshot,
+            "timeout_seconds": 0.001,
+            "_busy_timeout_milliseconds": 1,
+        }
+
+        for name, replacement in replacements.items():
+            with self.subTest(attribute=name):
+                with self.assertRaises(AttributeError):
+                    setattr(self.store, name, replacement)
+                with self.assertRaises(AttributeError):
+                    object.__setattr__(self.store, name, replacement)
+                with self.assertRaises(AttributeError):
+                    delattr(self.store, name)
+
+                # Even direct instance-dictionary injection cannot shadow a
+                # read-only data descriptor backed by the identity registry.
+                self.store.__dict__[name] = replacement
+                self.assertEqual(getattr(self.store, name), original[name])
+
+        with self.assertRaisesRegex(
+            RegistryStoreError, "already initialized or initializing"
+        ):
+            self.store.__init__(
+                alternate_database, alternate_snapshot, timeout_seconds=0.001
+            )
+
+        self.assertEqual(self.store.database_path, self.database)
+        self.assertEqual(self.store.snapshot_path, self.snapshot)
+        self.assertEqual(self.store.timeout_seconds, 30.0)
+        self.assertEqual(self.store._busy_timeout_milliseconds, 30_000)
+        self.assertFalse(alternate_database.exists())
+        self.assertFalse(alternate_snapshot.exists())
+        self.assertEqual(self.store.load().registry, SEED)
+
+    def test_pathlike_callback_cannot_reenter_store_initialization(self):
+        database = self.database.parent / "reentrant" / "registry.sqlite3"
+        snapshot = self.snapshot.parent / "reentrant" / "PROJECT_REGISTRY.json"
+        alternate_database = self.database.parent / "reentrant-redirect" / "registry.sqlite3"
+        alternate_snapshot = self.snapshot.parent / "reentrant-redirect" / "PROJECT_REGISTRY.json"
+        store = ProjectRegistryStore.__new__(ProjectRegistryStore)
+
+        class ReentrantPath:
+            def __fspath__(inner_self):
+                with self.assertRaisesRegex(
+                    RegistryStoreError, "already initialized or initializing"
+                ):
+                    store.__init__(alternate_database, alternate_snapshot)
+                return str(database)
+
+        store.__init__(ReentrantPath(), snapshot)
+        loaded = store.load(SEED)
+        self.assertEqual(loaded.registry, SEED)
+        self.assertEqual(store.database_path, database)
+        self.assertEqual(store.snapshot_path, snapshot)
+        self.assertFalse(alternate_database.exists())
+        self.assertFalse(alternate_snapshot.exists())
+
+    def test_store_identity_properties_fail_closed_after_class_reassignment(self):
+        alternate_database = self.database.parent / "identity-peer.sqlite3"
+        alternate_snapshot = self.snapshot.parent / "identity-peer.json"
+        alternate = ProjectRegistryStore(alternate_database, alternate_snapshot)
+
+        class HostileLayout:
+            def __hash__(self):
+                return hash(alternate)
+
+            def __eq__(self, other):
+                return True
+
+        self.store.__class__ = HostileLayout
+        try:
+            with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                ProjectRegistryStore.database_path.fget(self.store)
+            with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                ProjectRegistryStore.snapshot_path.fget(self.store)
+        finally:
+            self.store.__class__ = ProjectRegistryStore
+
+        self.assertEqual(self.store.database_path, self.database)
+        self.assertEqual(self.store.snapshot_path, self.snapshot)
+        self.assertEqual(alternate.database_path, alternate_database)
+        self.assertEqual(alternate.snapshot_path, alternate_snapshot)
+        self.assertEqual(self.store.load().registry, SEED)
+
     def test_database_and_snapshot_reject_identical_path_before_initialization(self):
         root = self.database.parent / "aliased-path"
         shared = root / "registry.sqlite3"
