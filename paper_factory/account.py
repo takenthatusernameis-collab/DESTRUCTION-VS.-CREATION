@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
 from .ledger import AppendOnlyLedger, LedgerEvent
-from .decimal_safety import financial_precision
+from .decimal_safety import financial_precision, is_supported_decimal
 
 
 class AccountIntegrityError(RuntimeError):
@@ -33,6 +33,10 @@ def _decimal(value: object, field_name: str, *, must_be_positive: bool = False) 
         raise AccountIntegrityError(f"{field_name} is not a valid decimal") from exc
     if not parsed.is_finite():
         raise AccountIntegrityError(f"{field_name} must be finite")
+    if not is_supported_decimal(parsed):
+        raise AccountIntegrityError(
+            f"{field_name} exceeds supported Decimal resource bounds"
+        )
     if must_be_positive and parsed <= _ZERO:
         raise AccountIntegrityError(f"{field_name} must be greater than zero")
     return parsed
