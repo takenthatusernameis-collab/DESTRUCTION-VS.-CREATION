@@ -53,8 +53,8 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(len(item.raw_sha256), 64)
         self.assertEqual(json.loads(item.raw_json)["id"], "e1")
 
-    def test_event_embedded_markets_require_explicit_typed_identity(self):
-        invalid_markets = (
+    def test_event_accepts_partial_market_summaries_but_market_parser_rejects_them(self):
+        partial_markets = (
             {"id": "missing-version"},
             {"id": "null-version", "version": None},
             {
@@ -62,13 +62,15 @@ class IdentityTests(unittest.TestCase):
                 "outcomes": {"YES": {"tokenId": "1"}},
             },
         )
-        for market in invalid_markets:
+        for market in partial_markets:
             with self.subTest(market=market):
+                event = EventIdentity.from_payload(
+                    {"id": "event", "markets": [market]},
+                    requested_version="v1",
+                )
+                self.assertEqual(event.market_ids, (market["id"],))
                 with self.assertRaises(GammaDiscoveryError):
-                    EventIdentity.from_payload(
-                        {"id": "event", "markets": [market]},
-                        requested_version="v1",
-                    )
+                    MarketIdentity.from_payload(market, requested_version="v1")
 
     def test_event_embedded_markets_still_require_object_entries_and_unique_ids(self):
         with self.assertRaisesRegex(GammaDiscoveryError, "entries must be objects"):
