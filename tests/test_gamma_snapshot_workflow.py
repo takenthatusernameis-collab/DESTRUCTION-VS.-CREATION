@@ -111,7 +111,18 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         # existing ingestion and scan caps remain 355 and 350 minutes.
         self.assertNotIn("timeout-minutes:", audit)
         self.assertIn("actions/download-artifact@v6", audit)
-        self.assertIn("polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}", audit)
+        # Resolve the primary artifact from the ingest job's recorded upload
+        # output, not the current workflow attempt. A single-job audit rerun
+        # increments github.run_attempt without recreating the primary ZIP.
+        self.assertIn(
+            "primary_artifact_id: ${{ steps.artifact_upload.outputs.artifact-id }}",
+            ingest,
+        )
+        self.assertIn(
+            "artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}",
+            audit,
+        )
+        self.assertNotIn("polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}", audit)
         self.assertIn("path: runtime/audit-input", audit)
         self.assertIn("name: Recover standalone snapshot from preserved source database when needed", audit)
         recovery_at = audit.index("Recover standalone snapshot from preserved source database")
