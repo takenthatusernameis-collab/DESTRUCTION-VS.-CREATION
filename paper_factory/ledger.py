@@ -18,6 +18,7 @@ _GENESIS = "0" * 64
 MAX_LEDGER_PAYLOAD_BYTES = 1024 * 1024
 MAX_LEDGER_PAYLOAD_NODES = 100_000
 MAX_LEDGER_PAYLOAD_DEPTH = 64
+MAX_LEDGER_IDENTIFIER_BYTES = 256
 
 
 class LedgerIntegrityError(RuntimeError):
@@ -534,6 +535,15 @@ class AppendOnlyLedger:
         ):
             if type(value) is not str or not value.strip():
                 raise ValueError(f"{field_name} must be a non-empty string")
+            try:
+                encoded_size = len(value.encode("utf-8"))
+            except UnicodeEncodeError:
+                raise ValueError(f"{field_name} must contain valid UTF-8 text") from None
+            if encoded_size > MAX_LEDGER_IDENTIFIER_BYTES:
+                raise ValueError(
+                    f"{field_name} exceeds supported UTF-8 byte budget "
+                    f"({MAX_LEDGER_IDENTIFIER_BYTES})"
+                )
 
         payload_json = self._canonical_payload(payload)
         # An explicitly supplied event time is part of the idempotency identity.
