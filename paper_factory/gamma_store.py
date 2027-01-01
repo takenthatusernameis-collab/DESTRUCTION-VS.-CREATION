@@ -281,7 +281,7 @@ class GammaDiscoveryStore:
                     # only type/length metadata for compressed rows.
                     cursor = db.execute(
                         "SELECT rowid AS payload_rowid, raw_json, "
-                        "typeof(raw_json_zlib) AS raw_json_zlib_type, "
+                        "CASE WHEN raw_json_zlib IS NULL THEN NULL ELSE typeof(raw_json_zlib) END AS raw_json_zlib_type, "
                         "length(raw_json_zlib) AS raw_json_zlib_bytes, raw_sha256 "
                         "FROM " + table + " WHERE rowid > ? ORDER BY rowid LIMIT ?",
                         (state["last_rowid"], batch_rows),
