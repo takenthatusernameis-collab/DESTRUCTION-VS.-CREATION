@@ -1658,6 +1658,7 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
     def test_backtest_result_rejects_oversized_mutated_fill_identifiers_before_copy(self):
+        import tracemalloc
         result = run_backtest(
             manifest=manifest(),
             observations=[observation(1)],
