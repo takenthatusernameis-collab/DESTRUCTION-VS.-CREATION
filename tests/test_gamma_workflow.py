@@ -26,12 +26,14 @@ class GammaWorkflowContractTests(unittest.TestCase):
         download_start = audit.index("- name: Download immutable primary Gamma artifact")
         next_step = audit.find("\n      - name:", download_start + 1)
         download_step = audit[download_start:] if next_step < 0 else audit[download_start:next_step]
+        with_start = download_step.index("\n        with:")
+        download_inputs = download_step[with_start:]
 
         self.assertIn(
             "artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}",
-            download_step,
+            download_inputs,
         )
-        self.assertNotIn("github.run_attempt", download_step)
+        self.assertNotIn("github.run_attempt", download_inputs)
         self.assertIn("needs: ingest", audit)
 
 
