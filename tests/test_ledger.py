@@ -24,24 +24,34 @@ class LedgerTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_database_path_is_immutable_after_ledger_initialization(self):
+        self.ledger.append(
+            event_id="immutable-path-original",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"source": "original-ledger"},
+        )
         alternate_path = Path(self.temp_dir.name) / "alternate.sqlite3"
-        AppendOnlyLedger(alternate_path)
+        alternate = AppendOnlyLedger(alternate_path)
+        alternate.append(
+            event_id="immutable-path-alternate",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"source": "alternate-ledger"},
+        )
 
         self.assertEqual(self.ledger.database_path, self.db)
         for attribute in ("database_path", "_database_path"):
             with self.subTest(attribute=attribute):
                 with self.assertRaisesRegex(AttributeError, "immutable"):
                     setattr(self.ledger, attribute, alternate_path)
+                with self.assertRaisesRegex(AttributeError, "immutable"):
+                    delattr(self.ledger, attribute)
 
         self.assertEqual(self.ledger.database_path, self.db)
+        self.assertEqual([event.event_id for event in self.ledger.events()], ["immutable-path-original"])
+        self.assertEqual([event.event_id for event in alternate.events()], ["immutable-path-alternate"])
         self.assertTrue(self.ledger.verify_integrity())
-        self.ledger.append(
-            event_id="immutable-path-check",
-            account_id="paper-1",
-            event_type="observation",
-            payload={"source": "original-ledger"},
-        )
-        self.assertTrue(self.ledger.verify_integrity())
+        self.assertTrue(alternate.verify_integrity())
 
     def test_verify_integrity_checks_schema_inside_one_read_transaction(self):
         transaction_states = []
