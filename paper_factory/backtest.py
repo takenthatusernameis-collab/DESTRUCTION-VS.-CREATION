@@ -46,6 +46,40 @@ def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
             raise BacktestError(f"{name} iteration failed") from None
     raise BacktestError(f"{name} exceeds supported input budget ({max_items})")
 
+def _bounded_mapping_snapshot(values, name: str):
+    """Snapshot untrusted mapping keys/values with bounded iteration and lookup."""
+    if not isinstance(values, Mapping):
+        raise BacktestError(f"{name} must be a mapping")
+    try:
+        iterator = iter(values)
+    except Exception:
+        raise BacktestError(f"{name} keys must be iterable") from None
+    rows = []
+    seen = set()
+    while len(rows) <= MAX_BACKTEST_CALLBACK_OBSERVATIONS:
+        try:
+            key = next(iterator)
+        except StopIteration:
+            return tuple(rows)
+        except Exception:
+            raise BacktestError(f"{name} key iteration failed") from None
+        if len(rows) == MAX_BACKTEST_CALLBACK_OBSERVATIONS:
+            raise BacktestError(
+                f"{name} exceeds supported input budget "
+                f"({MAX_BACKTEST_CALLBACK_OBSERVATIONS})"
+            )
+        if type(key) is not str:
+            raise BacktestError(f"{name} must contain exact string keys")
+        if key in seen:
+            raise BacktestError(f"{name} contains duplicate keys")
+        seen.add(key)
+        try:
+            item = values[key]
+        except Exception:
+            raise BacktestError(f"{name} value lookup failed") from None
+        rows.append((key, item))
+    return tuple(rows)
+
 
 def _bounded_equity_curve_snapshot(values):
     """Bound outer curve rows and each untrusted timestamp/equity pair."""
@@ -621,22 +655,22 @@ class BacktestResult:
             raise BacktestError("result max_drawdown does not match equity_curve")
 
         def freeze_string_mapping(value: Mapping[str, str], field: str):
-            if not isinstance(value, Mapping):
-                raise BacktestError(f"{field} must be a mapping")
-            snapshot = dict(value)
-            if any(type(key) is not str or type(item) is not str
-                   for key, item in snapshot.items()):
-                raise BacktestError(f"{field} must contain only string keys and values")
+            snapshot = {}
+            for key, item in _bounded_mapping_snapshot(value, field):
+                if type(item) is not str:
+                    raise BacktestError(f"{field} must contain only string keys and values")
+                snapshot[key] = item
             return MappingProxyType(snapshot)
 
         def freeze_decimal_mapping(value: Mapping[str, Decimal], field: str):
-            if not isinstance(value, Mapping):
-                raise BacktestError(f"{field} must be a mapping")
-            snapshot = dict(value)
-            if any(type(key) is not str or type(item) is not Decimal
-                   or not item.is_finite() or item < _ZERO
-                   for key, item in snapshot.items()):
-                raise BacktestError(f"{field} must contain string keys and nonnegative finite Decimal values")
+            snapshot = {}
+            for key, item in _bounded_mapping_snapshot(value, field):
+                if (type(item) is not Decimal or not item.is_finite()
+                        or item < _ZERO):
+                    raise BacktestError(
+                        f"{field} must contain string keys and nonnegative finite Decimal values"
+                    )
+                snapshot[key] = item
             return MappingProxyType(snapshot)
 
         supplied_fills = _bounded_input_snapshot(
