@@ -285,6 +285,17 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.cash, Decimal("49.50"))
         self.assertTrue(self.ledger.verify_integrity())
 
+    def test_streaming_replay_does_not_retain_event_sequence_history(self):
+        self.initialize("100")
+        self.fill("buy", "1", "0.25")
+
+        account = PolymarketPaperAccountProjection.from_ledger(
+            "pm-paper", "USDC", self.ledger
+        )
+
+        self.assertEqual(account.snapshot()["processed_events"], 2)
+        self.assertFalse(hasattr(account, "processed_sequences"))
+
     def test_event_replay_order_is_strict(self):
         self.initialize()
         event = self.ledger.events("pm-paper")[0]
@@ -363,7 +374,8 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             "pm-paper", "USDC", self.ledger
         )
         self.assertEqual(account.cash, Decimal("999.50"))
-        self.assertEqual(account.processed_sequences, [1, 3])
+        self.assertEqual(account.snapshot()["processed_events"], 2)
+        self.assertFalse(hasattr(account, "processed_sequences"))
 
     def test_from_events_rejects_mutated_ledger_payload(self):
         event = self.add(
