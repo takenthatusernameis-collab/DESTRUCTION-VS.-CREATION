@@ -216,7 +216,7 @@ class DeterministicBacktestTests(unittest.TestCase):
                 raise AssertionError("target mapping length must not be trusted")
 
             def __getitem__(self, token_id):
-                return D("0")
+                return "0"
 
         with self.assertRaisesRegex(
             BacktestError, "strategy target mapping exceeds visible token budget"
