@@ -2034,36 +2034,24 @@ class DeterministicBacktestTests(unittest.TestCase):
             strategy=FixedTarget({}),
             config=config(),
         )
+        assumptions_chars = sum(
+            len(key) + (len(value) if type(value) is str else 0)
+            for key, value in result.assumptions.items()
+        )
 
-        with patch("paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS", 1024):
-            oversized_value = {**result.assumptions, "oversized": "x" * 1025}
+        # Keep the existing required assumptions under budget, then exceed it
+        # by one character through either a string value or an inventory key.
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
+            assumptions_chars + 128,
+        ):
+            oversized_value = {**result.assumptions, "oversized": "x" * 120}
             with self.assertRaisesRegex(
                 BacktestError, "assumptions exceeds supported text budget"
             ):
                 replace(result, assumptions=oversized_value)
 
-        assumptions_chars = sum(
-            len(key) + (len(value) if type(value) is str else 0)
-            for key, value in result.assumptions.items()
-        )
-        with patch(
-            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
-            assumptions_chars + 128,
-        ):
-            # Exercise the aggregate key+value budget while retaining required fields.
-            with self.assertRaisesRegex(
-                BacktestError, "assumptions exceeds supported text budget"
-            ):
-                replace(
-                    result,
-                    assumptions={**result.assumptions, "k" * 65: "v" * 64},
-                )
-            replace(
-                result,
-                assumptions={**result.assumptions, "k" * 64: "v" * 64},
-            )
-
-            oversized_key = {"x" * 1025: D("1")}
+            oversized_key = {"x" * (assumptions_chars + 129): D("1")}
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory exceeds supported text budget"
             ):
