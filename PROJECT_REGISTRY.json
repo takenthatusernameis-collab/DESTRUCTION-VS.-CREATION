@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2027-01-01T21:43:18Z",
+  "generated_at_utc": "2027-01-01T21:48:17Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
@@ -88,7 +88,7 @@
       "title": "Polymarket Gamma catalogue recovery",
       "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2027-01-01T21:43:18Z",
+      "updated_at_utc": "2027-01-01T21:48:17Z",
       "status": "BLOCKED",
       "priority": "P0",
       "project_type": "data-acquisition",
