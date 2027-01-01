@@ -1387,6 +1387,43 @@ class ExecutionLedgerTests(unittest.TestCase):
                         status=status, now_utc="2026-12-27T02:00:02Z",
                     )
 
+    def test_finish_snapshots_mutable_evidence_refs_before_transition(self):
+        execution = self.claim()
+        evidence_refs = ["reports/original.txt"]
+        captured = {}
+
+        def capture_transition(
+            ledger, execution_id, operation_id, request, now_utc, event_type,
+            values, *, require_unexpired=False,
+        ):
+            captured["request"] = request
+            captured["operation_id"] = operation_id
+            captured["event_type"] = event_type
+            captured["require_unexpired"] = require_unexpired
+            # Simulate caller mutation after finish() has prepared its request
+            # but before the transition serializes the projection value.
+            evidence_refs[:] = ["reports/substituted.txt"]
+            return values({
+                "lease_expires_at_utc": "2026-12-27T02:00:10Z",
+                "last_heartbeat_at_utc": "2026-12-27T02:00:00Z",
+            })
+
+        with patch.object(ExecutionLedger, "_transition", new=capture_transition):
+            result = self.ledger.finish(
+                execution.execution_id,
+                operation_id="finish-evidence-snapshot",
+                status="COMPLETED",
+                now_utc="2026-12-27T02:00:02Z",
+                evidence_refs=evidence_refs,
+            )
+
+        self.assertEqual(evidence_refs, ["reports/substituted.txt"])
+        self.assertEqual(captured["request"]["evidence_refs"], ["reports/original.txt"])
+        self.assertEqual(captured["operation_id"], "finish-evidence-snapshot")
+        self.assertEqual(captured["event_type"], "COMPLETED")
+        self.assertTrue(captured["require_unexpired"])
+        self.assertEqual(json.loads(result[4]), ["reports/original.txt"])
+
     def test_finish_is_terminal_and_event_history_is_append_only(self):
         execution = self.claim()
         with self.assertRaisesRegex(ValueError, "requires at least one evidence reference"):
