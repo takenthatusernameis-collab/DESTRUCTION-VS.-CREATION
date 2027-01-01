@@ -28,12 +28,14 @@ from .decimal_safety import (
 )
 
 
-def _validate_unfilled_order_evidence(record: Mapping[str, str], curve_timestamps: set[str]) -> None:
+def _validate_unfilled_order_evidence(
+    record: Mapping[str, str], curve_timestamps: set[str], max_quote_age_seconds: Decimal,
+) -> None:
     """Validate the bounded, serialized shape of one unfilled-order evidence row."""
     required = {"timestamp", "token_id", "side", "reason"}
     depth_fields = {"requested", "available"}
     quote_fields = {
-        "quote_source", "quote_source_hash", "quote_observed_at",
+        "quote_market_id", "quote_source", "quote_source_hash", "quote_observed_at",
         "quote_available_at", "quote_bid", "quote_ask",
         "quote_bid_size", "quote_ask_size",
     }
@@ -66,6 +68,7 @@ def _validate_unfilled_order_evidence(record: Mapping[str, str], curve_timestamp
             expected |= depth_fields
         if keys != expected:
             raise BacktestError("unfilled_orders quote/depth evidence is incomplete")
+        _validate_evidence_text(record["quote_market_id"], "unfilled_orders quote_market_id")
         _validate_evidence_text(record["quote_source"], "unfilled_orders quote_source")
         _validate_evidence_text(record["quote_source_hash"], "unfilled_orders quote_source_hash")
         try:
@@ -81,7 +84,8 @@ def _validate_unfilled_order_evidence(record: Mapping[str, str], curve_timestamp
                 or available_at.tzinfo is None or available_at.utcoffset() is None
                 or observed_at.isoformat() != record["quote_observed_at"]
                 or available_at.isoformat() != record["quote_available_at"]
-                or observed_at > available_at or available_at > timestamp):
+                or observed_at > available_at or available_at > timestamp
+                or Decimal(str((timestamp - observed_at).total_seconds())) > max_quote_age_seconds):
             raise BacktestError("unfilled_orders quote timestamps are inconsistent")
         if (any(not is_supported_decimal(value) for value in (bid, ask, bid_size, ask_size))
                 or not _ZERO <= bid <= ask <= _ONE
@@ -1150,7 +1154,7 @@ class BacktestResult:
         )
         curve_timestamps = {timestamp.isoformat() for timestamp, _ in curve}
         for record in unfilled_snapshots:
-            _validate_unfilled_order_evidence(record, curve_timestamps)
+            _validate_unfilled_order_evidence(record, curve_timestamps, max_quote_age_seconds)
         object.__setattr__(self, "unfilled_orders", unfilled_snapshots)
         all_fills_quote_backed = bool(fill_snapshots) and all(
             fill.execution_quote is not None for fill in fill_snapshots
@@ -1223,22 +1227,12 @@ class BacktestResult:
             if record["reason"] in {"zero_visible_depth", "insufficient_visible_depth", "partially_filled"}:
                 quote_identity = (
                     record["quote_source"], record["quote_source_hash"],
-                    next((item.get("market_id") for item in provenance_snapshots
-                          if item.get("record_type") == "execution_quote"
-                          and item.get("source") == record["quote_source"]
-                          and item.get("source_hash") == record["quote_source_hash"]
-                          and item.get("token_id") == record["token_id"]
-                          and item.get("observed_at") == record["quote_observed_at"]
-                          and item.get("available_at") == record["quote_available_at"]
-                          and item.get("bid") == record["quote_bid"]
-                          and item.get("ask") == record["quote_ask"]
-                          and item.get("bid_size") == record["quote_bid_size"]
-                          and item.get("ask_size") == record["quote_ask_size"]), None),
-                    record["token_id"], record["quote_observed_at"],
-                    record["quote_available_at"], record["quote_bid"], record["quote_ask"],
+                    record["quote_market_id"], record["token_id"],
+                    record["quote_observed_at"], record["quote_available_at"],
+                    record["quote_bid"], record["quote_ask"],
                     record["quote_bid_size"], record["quote_ask_size"],
                 )
-                if quote_identity[2] is None or quote_identity not in quote_provenance:
+                if quote_identity not in quote_provenance:
                     raise BacktestError(
                         "unfilled-order executable quote is missing or differs from result provenance"
                     )
@@ -1638,7 +1632,8 @@ def run_backtest(
             if depth <= _ZERO:
                 unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
                                  "side": side, "reason": "zero_visible_depth",
-                                 "quote_source": quote.source, "quote_source_hash": quote.source_hash,
+                                 "quote_market_id": quote.market_id, "quote_source": quote.source,
+                                 "quote_source_hash": quote.source_hash,
                                  "quote_observed_at": quote.observed_at.isoformat(),
                                  "quote_available_at": quote.available_at.isoformat(),
                                  "quote_bid": str(quote.bid), "quote_ask": str(quote.ask),
