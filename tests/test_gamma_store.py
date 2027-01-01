@@ -1420,6 +1420,8 @@ class GammaLegacyPayloadCompactionTests(unittest.TestCase):
                 self.assertEqual(row, (raw_json, None))
 
     def test_compaction_preflights_utf8_byte_limit_before_encoding_legacy_text(self):
+        import tracemalloc
+
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "oversized-legacy.sqlite"
             store = GammaDiscoveryStore(path)
@@ -1443,16 +1445,28 @@ class GammaLegacyPayloadCompactionTests(unittest.TestCase):
                 )
                 db.commit()
 
+            measured = {}
+            def measured_preflight(value, limit):
+                tracemalloc.start()
+                try:
+                    rejected = _exceeds_utf8_byte_limit(value, limit)
+                    _current, peak = tracemalloc.get_traced_memory()
+                    measured["peak_bytes"] = peak
+                finally:
+                    tracemalloc.stop()
+                return rejected
+
             with patch("paper_factory.gamma_store.MAX_RAW_JSON_BYTES", 256):
                 with patch(
                     "paper_factory.gamma_store._exceeds_utf8_byte_limit",
-                    wraps=_exceeds_utf8_byte_limit,
+                    side_effect=measured_preflight,
                 ) as preflight:
                     with self.assertRaisesRegex(
                         GammaStoreError, "legacy payload exceeds the 50 MB safety ceiling"
                     ):
                         store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
                     preflight.assert_called_once_with(raw_json, 256)
+                    self.assertLess(measured["peak_bytes"], 1024 * 1024)
                     self.assertGreater(len(raw_json), 0)
                     self.assertLess(len(raw_json), 256)
                     self.assertGreater(len(raw_json.encode("utf-8")), 256)
