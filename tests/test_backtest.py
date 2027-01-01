@@ -2190,6 +2190,62 @@ class DeterministicBacktestTests(unittest.TestCase):
             ):
                 replace(result, assumptions=assumptions, provenance=provenance)
 
+    def test_backtest_result_aggregate_text_budget_includes_fill_quote_and_settlement_identities(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+            resolutions=[resolution(4)],
+        )
+        self.assertTrue(result.fills)
+        self.assertTrue(result.settlements)
+        mapping_chars = sum(
+            len(key) + (len(value) if type(value) is str else 0)
+            for mapping in (
+                result.assumptions,
+                result.unresolved_inventory,
+                result.settled_inventory,
+                *result.unfilled_orders,
+                *result.provenance,
+            )
+            for key, value in mapping.items()
+        )
+        record_chars = sum(
+            len(fill.market_id) + len(fill.token_id)
+            + (
+                sum(len(getattr(fill.execution_quote, field))
+                    for field in ("market_id", "token_id", "source", "source_hash"))
+                if fill.execution_quote is not None else 0
+            )
+            for fill in result.fills
+        ) + sum(
+            sum(len(getattr(settlement, field)) for field in (
+                "market_id", "token_id", "resolution_id", "source", "source_hash"
+            ))
+            for settlement in result.settlements
+        )
+
+        # Individually bounded identifiers and mappings can still exceed the
+        # shared budget when their retained text is considered together.
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
+            mapping_chars + record_chars - 1,
+        ):
+            with self.assertRaisesRegex(
+                BacktestError, "provenance exceeds supported text budget"
+            ):
+                replace(result)
+
+        # The inclusive aggregate boundary remains accepted.
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
+            mapping_chars + record_chars,
+        ):
+            replace(result)
+
+
     def test_backtest_result_normalizes_mapping_iteration_failures(self):
         result = run_backtest(
             manifest=manifest(),
