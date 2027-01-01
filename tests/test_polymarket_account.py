@@ -327,6 +327,27 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         ):
             projection.apply(tampered)
 
+    def test_from_ledger_rejects_untrusted_ledger_implementations(self):
+        from contextlib import contextmanager
+
+        self.initialize()
+        event = self.ledger.events()[0]
+
+        class ForgedLedger:
+            @contextmanager
+            def verified_event_stream(self):
+                # A duck-typed implementation can bless any prefix with its
+                # own fabricated terminal anchor; only AppendOnlyLedger can
+                # authenticate the persisted global chain and anchor together.
+                yield iter([event]), event.sequence, event.event_hash
+
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "exact AppendOnlyLedger"
+        ):
+            PolymarketPaperAccountProjection.from_ledger(
+                "pm-paper", "USDC", ForgedLedger()
+            )
+
     def test_from_ledger_rejects_truncated_stream_against_authenticated_anchor(self):
         from contextlib import contextmanager
         from unittest.mock import patch
