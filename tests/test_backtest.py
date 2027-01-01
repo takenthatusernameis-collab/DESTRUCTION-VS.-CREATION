@@ -795,13 +795,14 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertIn(late_observation, day_three.observations)
         self.assertEqual(day_three.positions, {"yes": D("1")})
         self.assertEqual(result.fills[0].side, "buy")
-        # The result must not backdate the later-public resolution into this
-        # earlier decision's execution reason.
-        self.assertEqual(result.unfilled_orders[0]["reason"], "execution_unavailable")
+        # The internal terminal lock prevents a fill, but its not-yet-public
+        # cause must not be disclosed in the persisted result.
+        self.assertEqual(result.unfilled_orders, ())
+        self.assertNotIn("execution_unavailable", result.to_json())
         self.assertEqual(result.settled_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
 
-    def test_market_resolved_unfilled_reason_is_rejected_as_unreachable(self):
+    def test_hidden_resolution_lock_reasons_are_rejected_as_unreachable(self):
         quote_backed = run_backtest(
             manifest=manifest(),
             observations=[observation(1)],
@@ -809,18 +810,22 @@ class DeterministicBacktestTests(unittest.TestCase):
             config=config(),
             quotes=[quote(1)],
         )
-        fabricated = {
-            "timestamp": dt(1).isoformat(),
-            "token_id": "yes",
-            "side": "sell",
-            "reason": "market_resolved",
-        }
-        with self.assertRaisesRegex(BacktestError, "unfilled_orders reason is unsupported"):
-            replace(
-                quote_backed,
-                unfilled_orders=(fabricated,),
-                execution_classification="executable_quote_backed_with_unfilled_orders",
-            )
+        for reason in ("market_resolved", "execution_unavailable"):
+            fabricated = {
+                "timestamp": dt(1).isoformat(),
+                "token_id": "yes",
+                "side": "sell",
+                "reason": reason,
+            }
+            with self.subTest(reason=reason):
+                with self.assertRaisesRegex(
+                    BacktestError, "unfilled_orders reason is unsupported"
+                ):
+                    replace(
+                        quote_backed,
+                        unfilled_orders=(fabricated,),
+                        execution_classification="executable_quote_backed_with_unfilled_orders",
+                    )
 
 
     def test_resolution_payout_after_oos_end_is_excluded_from_oos_result(self):
@@ -874,8 +879,8 @@ class DeterministicBacktestTests(unittest.TestCase):
         # time or identity/status into the OOS result.
         curve_times = {timestamp for timestamp, _ in result.equity_curve}
         self.assertNotIn(dt(4), curve_times)
-        self.assertEqual(len(result.unfilled_orders), 1)
-        self.assertEqual(result.unfilled_orders[0]["reason"], "execution_unavailable")
+        self.assertEqual(result.unfilled_orders, ())
+        self.assertNotIn("execution_unavailable", result.to_json())
         self.assertNotIn("market_resolved", repr(result.unfilled_orders))
         self.assertNotIn("resolution-4-yes", repr(result.provenance))
         self.assertNotIn("resolution-hash-4-yes", repr(result.provenance))
@@ -1338,35 +1343,28 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
     def test_unfilled_order_token_identity_obeys_per_field_utf8_budget(self):
-        quote_backed = run_backtest(
+        token_id = "é" * 2048
+        observed = replace(
+            observation(1), token_id=token_id, source_hash="observation-hash"
+        )
+        executable_quote = replace(
+            quote(1, ask_size="1"), token_id=token_id, source_hash="quote-hash"
+        )
+        result = run_backtest(
             manifest=manifest(),
-            observations=[observation(1)],
-            strategy=FixedTarget({"yes": D("1")}),
+            observations=[observed],
+            strategy=FixedTarget({token_id: D("2")}),
             config=config(),
-            quotes=[quote(1)],
+            quotes=[executable_quote],
         )
-        base = {
-            "timestamp": dt(1).isoformat(),
-            "token_id": "é" * 2048,
-            "side": "buy",
-            "reason": "execution_unavailable",
-        }
-        accepted = replace(
-            quote_backed,
-            unfilled_orders=(base,),
-            execution_classification="executable_quote_backed_with_unfilled_orders",
-        )
-        self.assertEqual(accepted.unfilled_orders[0]["token_id"], "é" * 2048)
+        self.assertEqual(result.unfilled_orders[0]["token_id"], token_id)
+        self.assertEqual(replace(result).unfilled_orders[0]["token_id"], token_id)
 
-        oversized = {**base, "token_id": "é" * 2049}
+        oversized = {**result.unfilled_orders[0], "token_id": "é" * 2049}
         with self.assertRaisesRegex(
             BacktestError, "unfilled_orders token_id exceeds supported UTF-8 byte budget"
         ):
-            replace(
-                quote_backed,
-                unfilled_orders=(oversized,),
-                execution_classification="executable_quote_backed_with_unfilled_orders",
-            )
+            replace(result, unfilled_orders=(oversized,))
 
 
     def test_execution_classification_must_match_fill_and_unfilled_order_evidence(self):

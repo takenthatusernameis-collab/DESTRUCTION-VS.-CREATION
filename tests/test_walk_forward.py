@@ -563,7 +563,8 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(backtest["equity_curve"][-1]["timestamp"], dt(3).isoformat())
         self.assertEqual(backtest["settled_inventory"], {})
         self.assertEqual(backtest["unresolved_inventory"], {"yes": "1"})
-        self.assertEqual(backtest["unfilled_orders"][0]["reason"], "execution_unavailable")
+        self.assertEqual(backtest["unfilled_orders"], [])
+        self.assertNotIn("execution_unavailable", repr(backtest))
         self.assertEqual(backtest["fills"][0]["side"], "buy")
 
     def test_insufficient_oos_history_fails_closed(self):

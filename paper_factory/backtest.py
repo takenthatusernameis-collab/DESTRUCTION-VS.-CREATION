@@ -108,9 +108,6 @@ def _validate_unfilled_order_evidence(
                     or requested <= _ZERO or available <= _ZERO or available >= requested
                     or available != visible_depth):
                 raise BacktestError("unfilled_orders depth quantities are inconsistent")
-    elif reason == "execution_unavailable":
-        if keys != required:
-            raise BacktestError("unfilled_orders execution-unavailable reason cannot contain evidence")
     else:
         raise BacktestError("unfilled_orders reason is unsupported")
 
@@ -1614,18 +1611,8 @@ def run_backtest(
         if delta == _ZERO:
             return
         if token_id in trading_locked:
-            # A terminal event may be known to the simulator before its public
-            # resolution record is available. Do not expose that future status
-            # through the result artifact.
-            # Publicly resolved tokens are removed from visible_latest before
-            # strategy callbacks, so they cannot reach execute() after their
-            # resolution is available. A still-locked, not-yet-public outcome
-            # is deliberately classified without leaking its future status.
-            unfilled.append({
-                "timestamp": timestamp.isoformat(), "token_id": token_id,
-                "side": "buy" if delta > _ZERO else "sell",
-                "reason": "execution_unavailable",
-            })
+            # Preserve the internal terminal-event execution lock, but do not
+            # serialize a rejection marker: the resolution is not public yet.
             return
         side = "buy" if delta > _ZERO else "sell"
         requested = abs(delta)
