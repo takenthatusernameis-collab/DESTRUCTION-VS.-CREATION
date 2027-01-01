@@ -132,7 +132,7 @@ class PaperAccountProjection:
             raise AccountIntegrityError(
                 "account replay requires an exact AppendOnlyLedger"
             )
-        with ledger.verified_event_stream(account_id) as (events, final_sequence, final_hash):
+        with AppendOnlyLedger.verified_event_stream(ledger, account_id) as (events, final_sequence, final_hash):
             projection = cls(account_id=account_id, account_currency=account_currency)
             for event in events:
                 projection._apply_verified_event(event)
