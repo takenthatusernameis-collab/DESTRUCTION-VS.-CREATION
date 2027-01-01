@@ -638,7 +638,7 @@ class OOSRobustnessTests(unittest.TestCase):
             ):
                 OOSRobustnessSummary.as_dict(result)
         finally:
-            result.__class__ = original_class
+            object.__setattr__(result, "__class__", original_class)
 
         self.assertEqual(calls, [])
 
