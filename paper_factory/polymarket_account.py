@@ -189,6 +189,10 @@ class PolymarketPaperAccountProjection:
         ledger,
     ) -> "PolymarketPaperAccountProjection":
         """Replay the authenticated global ledger snapshot into this account."""
+        if type(ledger) is not AppendOnlyLedger:
+            raise PolymarketAccountIntegrityError(
+                "Polymarket account replay requires an exact AppendOnlyLedger"
+            )
         with ledger.verified_event_stream() as (events, final_sequence, final_hash):
             projection = cls(account_id=account_id, account_currency=account_currency)
             for event in events:
