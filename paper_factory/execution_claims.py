@@ -1154,21 +1154,26 @@ class ExecutionLedger:
         _require_text(reason, "reason")
         if status in {"FAILED", "BLOCKED"} and not reason.strip():
             raise ValueError(f"{status} requires a non-empty reason")
-        if type(evidence_refs) not in (tuple, list) or not all(
-            type(item) is str and item.strip() for item in evidence_refs
+        if type(evidence_refs) not in (tuple, list):
+            raise ValueError("evidence_refs must contain non-empty built-in strings")
+        # Snapshot caller-owned mutable input once. The request hash/event and
+        # the later projection update must describe the same immutable evidence.
+        evidence_snapshot = tuple(evidence_refs)
+        if not all(
+            type(item) is str and item.strip() for item in evidence_snapshot
         ):
             raise ValueError("evidence_refs must contain non-empty built-in strings")
-        if status == "COMPLETED" and not evidence_refs:
+        if status == "COMPLETED" and not evidence_snapshot:
             raise ValueError("COMPLETED requires at least one evidence reference")
-        if len(set(evidence_refs)) != len(evidence_refs):
+        if len(set(evidence_snapshot)) != len(evidence_snapshot):
             raise ValueError("evidence_refs must be unique")
         _timestamp(now_utc, "now_utc")
         request = {"kind": "finish", "execution_id": execution_id, "status": status,
-                   "now_utc": now_utc, "evidence_refs": list(evidence_refs), "reason": reason}
-        return ExecutionLedger._transition(self, 
+                   "now_utc": now_utc, "evidence_refs": list(evidence_snapshot), "reason": reason}
+        return ExecutionLedger._transition(self,
             execution_id, operation_id, request, now_utc, status,
             lambda row: (status, row["lease_expires_at_utc"], row["last_heartbeat_at_utc"],
-                         now_utc, _json(list(evidence_refs))),
+                         now_utc, _json(list(evidence_snapshot))),
             require_unexpired=True,
         )
 
