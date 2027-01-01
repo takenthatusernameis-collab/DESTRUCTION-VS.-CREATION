@@ -2053,5 +2053,31 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertTrue(raised.exception.__suppress_context__)
 
 
+    def test_backtest_result_normalizes_mapping_value_lookup_failures(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class BrokenLookupMapping(Mapping):
+            def __iter__(self):
+                yield "fee_rate"
+
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __getitem__(self, key):
+                raise RuntimeError("private mapping lookup detail")
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions value lookup failed"
+        ) as raised:
+            replace(result, assumptions=BrokenLookupMapping())
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
+
 if __name__ == "__main__":
     unittest.main()
