@@ -2060,7 +2060,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
             oversized_value = {**result.assumptions, "oversized": "x" * 120}
             with self.assertRaisesRegex(
-                BacktestError, "assumptions exceeds supported text budget"
+                BacktestError, "provenance exceeds supported text budget"
             ):
                 replace(result, assumptions=oversized_value)
 
