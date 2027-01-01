@@ -254,7 +254,7 @@ class GammaSnapshotTests(unittest.TestCase):
             verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
             self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
 
-    def test_disk_full_fallback_rejects_commit_after_integrity_check(self):
+    def test_disk_full_fallback_blocks_writer_after_integrity_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
@@ -264,22 +264,26 @@ class GammaSnapshotTests(unittest.TestCase):
                 db.execute("CREATE TABLE sample (value INTEGER NOT NULL)")
                 db.execute("INSERT INTO sample VALUES (1)")
 
+            writer_was_blocked = False
             original_metadata = snapshot_module._component_metadata
-            mutation_applied = False
 
-            def mutate_after_integrity_metadata(database):
-                nonlocal mutation_applied
+            def attempt_writer_after_integrity_metadata(database):
+                nonlocal writer_was_blocked
                 metadata = original_metadata(database)
-                if database == source and not mutation_applied:
-                    mutation_applied = True
-                    # A second writer commits after integrity_check and after
-                    # the metadata vector is sampled. Restore mtime so metadata
-                    # comparison alone cannot detect the changed same-size DB.
-                    stat = source.stat()
-                    with closing(sqlite3.connect(source)) as writer:
+                if database == source and not writer_was_blocked:
+                    # The read transaction must already pin the validated
+                    # database before component metadata is sampled. A writer
+                    # may begin, but it must not commit before publication.
+                    with closing(sqlite3.connect(source, timeout=0)) as writer:
                         writer.execute("INSERT INTO sample VALUES (2)")
-                        writer.commit()
-                    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                        try:
+                            writer.commit()
+                        except sqlite3.OperationalError as exc:
+                            self.assertIn("locked", str(exc).lower())
+                            writer.rollback()
+                            writer_was_blocked = True
+                        else:
+                            self.fail("concurrent writer committed after integrity validation")
                 return metadata
 
             with (
@@ -290,23 +294,19 @@ class GammaSnapshotTests(unittest.TestCase):
                 mock.patch.object(
                     snapshot_module,
                     "_component_metadata",
-                    side_effect=mutate_after_integrity_metadata,
+                    side_effect=attempt_writer_after_integrity_metadata,
                 ),
             ):
-                with self.assertRaisesRegex(
-                    GammaSnapshotError,
-                    "source changed while in-place snapshot hashes were recorded",
-                ):
-                    create_verified_snapshot(source, snapshot, manifest)
+                result = create_verified_snapshot(source, snapshot, manifest)
 
-            self.assertTrue(mutation_applied)
-            self.assertFalse(snapshot.exists())
-            self.assertFalse(manifest.exists())
-            with closing(sqlite3.connect(source)) as db:
-                self.assertEqual(
-                    db.execute("SELECT COUNT(*) FROM sample").fetchone()[0],
-                    2,
-                )
+            self.assertTrue(writer_was_blocked)
+            self.assertTrue(snapshot.is_file())
+            self.assertTrue(manifest.is_file())
+            self.assertTrue(result["verification"]["source_data_version_stable"])
+            with closing(sqlite3.connect(snapshot)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM sample").fetchone()[0], 1)
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
 
     def test_non_disk_full_backup_error_does_not_mutate_source_or_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
