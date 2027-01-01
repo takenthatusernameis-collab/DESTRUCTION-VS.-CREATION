@@ -147,14 +147,8 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         download = audit[download_at:download_end]
         self.assertIn("artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}", download)
         self.assertNotIn("github.run_attempt", download)
-        # A retry of only the audit job (attempt 2) must still consume the
-        # artifact ID exported by the unchanged ingest job from attempt 1.
-        ingest_attempt_one_artifact_id = "18405686298"
-        audit_attempt = 2
-        selected_artifact_id = ingest_attempt_one_artifact_id
-        self.assertEqual(selected_artifact_id, "18405686298")
-        self.assertEqual(audit_attempt, 2)
-
+        # Because the only selector is the ingest job output, an audit-only
+        # retry cannot drift to an artifact name derived from attempt 2.
     def test_source_database_fallback_is_conditionally_uploaded_and_recovered_on_audit_runner(self):
         workflow, ingest, audit = self._workflow_sections()
         stage_at = ingest.index("name: Select durable SQLite artifact inputs")
