@@ -30,6 +30,12 @@ The permitted venue integration is public and read-only. No wallet, authenticate
 ### Gamma payload identity hardening (2026-12-30)
 
 
+### Gamma immutable primary-artifact handoff — 2027-01-01 17:46 UTC
+
+The production workflow fix from [PR #554](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/554) is merged on main as [commit 1982b55a](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6). The ingest job now exports the upload action's immutable artifact ID as a job output, and the independent audit downloads that exact ID rather than reconstructing the primary artifact name from the current workflow attempt. The workflow-contract regression asserts the producer-to-consumer ID handoff and rejects attempt-derived primary selection. Exact PR-head Foundation CI [#53126548701](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53126548701) passed; exact resulting-main Foundation CI [#53175461177](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461177) is in progress, so no post-merge CI pass is claimed yet.
+
+The normal workflow push trigger naturally started Gamma run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) on the merge SHA. Its ingest job restored the checkpoint, verified/restored the standalone snapshot and compiled source successfully; scan step 7 is active, with finalization/export/audit not yet available. Follow this exact run without dispatching, rerunning or cancelling it. This retry-handoff repair does not establish catalogue acceptance: issue #11 remains open, the eight-partition independent SQLite/provenance/reconciliation gate remains unmet, and CLOB integration/paper exposure remain disabled.
+
 ### Gamma run terminal checkpoint — 2027-01-01 00:47 UTC
 
 Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53032708711) is terminal `failure`; catalogue acceptance remains **NOT_ESTABLISHED**.
