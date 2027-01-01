@@ -57,6 +57,11 @@ class AppendOnlyLedger:
     # in a private weak-key registry and cannot be changed through object APIs.
     __slots__ = ("__weakref__",)
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        # A custom subclass __init__ could bypass the constructor guard and
+        # still alias weak-key-backed properties through custom hash/equality.
+        raise TypeError("AppendOnlyLedger does not support subclassing")
+
     @property
     def database_path(self) -> Path:
         """Return the constructor-selected SQLite path for this ledger."""
