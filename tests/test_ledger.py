@@ -1362,5 +1362,20 @@ class LedgerTests(unittest.TestCase):
                     self.ledger.verify_integrity()
 
 
+    def test_payload_depth_limit_matches_persisted_integrity_boundary(self):
+        from unittest.mock import patch
+
+        payload = {"a": {"b": {}}}
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_DEPTH", 2):
+            self.ledger.append(
+                event_id="evt-payload-depth-boundary",
+                account_id="paper-1",
+                event_type="observation",
+                payload=payload,
+            )
+            self.assertTrue(self.ledger.verify_integrity())
+            self.assertEqual(self.ledger.events()[0].payload, payload)
+
+
 if __name__ == "__main__":
     unittest.main()
