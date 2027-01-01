@@ -7454,6 +7454,13 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated access, wallet/signing, order submission, trading, deposits, withdrawals or external account mutation.
 
 
+## 2027-01-01 01:15 UTC — verification update: BacktestResult ledger repair merged
+
+- **Correction/final disposition for the preceding entry:** PR #542's final exact head was `41418175ca04fe2592e27e3f2307c4a647dad5652fe84664bcda0e7694354a4b`. Foundation run [#53067545273](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53067545273) passed compilation and all **936 unit tests** on that exact PR head.
+- **Delivery:** PR #542 was marked ready and squash-merged normally as `e95d5c573307d46e5be444471f201c3923403a4720ff0bb18391bcc1b02b13ae`. Exact-main Foundation run [#53067634535](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53067634535) also completed successfully on that exact merge SHA; compilation and all **936 unit tests** passed.
+- **Concurrent work:** PR #544 is a separate, still-draft change to preflight oversized backtest evidence strings. It is not part of PR #542 and must be rechecked against the updated main base before any merge.
+- **Remaining priority:** Gamma issue #11 remains open and catalogue acceptance remains NOT_ESTABLISHED. The preserved primary artifact still lacks independent byte-level inspection; only 2/8 partitions have incomplete checkpoints, with 327 rejected event records and six partitions unevidenced. Keep PR #514 draft, CLOB integration disabled and paper exposure disabled until the artifact is independently inspected and all eight-partition acceptance gates pass.
+- **Safety:** PR #542 changed only `paper_factory/backtest.py`, `tests/test_backtest.py` and this append-only log. No Gamma scanner paths/workflows, source data, checkpoints, ledger state, paper positions, venue access or external accounts were changed. No ingestion was dispatched, rerun or cancelled; no live trading or external account mutation occurred.
 
 ## 2027-01-01 01:17 UTC — duplicate prevention: close superseded evidence-text preflight PR
 
