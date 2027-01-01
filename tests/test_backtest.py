@@ -1980,5 +1980,78 @@ class DeterministicBacktestTests(unittest.TestCase):
             result.to_json()
 
 
+
+    def test_backtest_result_bounds_untrusted_mapping_snapshots(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class EndlessMapping(Mapping):
+            def __init__(self, limit, value):
+                self.limit = limit
+                self.value = value
+                self.consumed = []
+
+            def __iter__(self):
+                for index in range(self.limit + 1):
+                    key = f"key-{index}"
+                    self.consumed.append(key)
+                    yield key
+
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __getitem__(self, key):
+                return self.value
+
+        with patch("paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 2):
+            string_mapping = EndlessMapping(2, "value")
+            with self.assertRaisesRegex(
+                BacktestError, "assumptions exceeds supported input budget"
+            ):
+                replace(result, assumptions=string_mapping)
+            self.assertEqual(
+                string_mapping.consumed, ["key-0", "key-1", "key-2"]
+            )
+
+        # Leave room for the ordinary assumptions mapping while independently
+        # overflowing the untrusted inventory mapping.
+        with patch("paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 20):
+            decimal_mapping = EndlessMapping(20, D("0"))
+            with self.assertRaisesRegex(
+                BacktestError, "unresolved_inventory exceeds supported input budget"
+            ):
+                replace(result, unresolved_inventory=decimal_mapping)
+            self.assertEqual(len(decimal_mapping.consumed), 21)
+
+    def test_backtest_result_normalizes_mapping_iteration_failures(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class BrokenMapping(Mapping):
+            def __iter__(self):
+                raise RuntimeError("private mapping iterator detail")
+
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __getitem__(self, key):
+                raise AssertionError("mapping lookup must not follow failed iteration")
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions keys must be iterable"
+        ) as raised:
+            replace(result, assumptions=BrokenMapping())
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
+
 if __name__ == "__main__":
     unittest.main()
