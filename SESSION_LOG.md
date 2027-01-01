@@ -8096,6 +8096,18 @@ The prior 19:13 handoff was appended before the resulting-main workflow finished
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action occurred.
 
 
+## 2027-01-01 19:48 UTC — destruction: enforce identifier bounds on persisted ledger history
+
+- **Starting main:** `5e11603f0ea1bc6bdf1c4105e05641c0496b624bb1a82c729ccb1fccaa6759ed`.
+- **Verified defect:** `append()` rejects `event_id`, `account_id` and `event_type` values exceeding 256 UTF-8 bytes, but `_verify_integrity_connection()` previously checked only non-empty text. A privileged/offline writer could persist an oversized identifier, recompute the event digest, and pass the integrity boundary despite violating the canonical write contract.
+- **Implementation:** persisted-history verification now validates UTF-8 encodability and the same 256-byte ceiling for all three identifier fields before accepting a row. Existing empty-value diagnostics are preserved; malformed UTF-8 and over-budget values fail closed with sequence/field-specific diagnostics.
+- **Regression:** the existing adversarial persisted-value test now modifies each identifier in turn (including a multibyte UTF-8 overrun), recomputes a valid event hash, restores the append-only trigger, and verifies that `verify_integrity()`, `events()` and a subsequent `append()` all reject the tampered history. The existing exact-budget append test continues to cover the 256-byte boundary.
+- **Scope:** `paper_factory/ledger.py`, `tests/test_ledger.py`, and this append-only handoff. No Gamma scanner-watched path, workflow, ingestion run, source data, checkpoint, or paper position changed.
+- **Gamma single-flight:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains API-reported `in_progress` on immutable scan head `1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6`; ingest job `164666931619` remains in scan step 7 and its artifact inventory is empty. No dispatch, rerun, cancellation or watched-path edit was performed.
+- **Validation:** no local checkout/test runner is exposed through this GitHub-only execution route. Exact-PR-head Foundation CI is required; no test pass is claimed until GitHub reports it for the resulting head.
+- **Next action:** inspect exact-head Foundation CI for the PR, then re-fetch main and PR state before normal merge consideration. Continue following the existing Gamma run independently; catalogue acceptance remains `NOT_ESTABLISHED`, and CLOB/paper exposure remain disabled.
+
+
 ## 2027-01-01 19:54 UTC — destruction: seal execution-claim ledger identity
 
 - **Starting main:** `5e11603f0ea1bc6bdf1c4105e05641c0496b624bb1a82c729ccb1fccaa6759ed`. The current highest-priority Gamma acceptance issue remains #11, but its single-flight scan [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) was still API-reported `in_progress` on immutable scan head `1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6`; ingest job `164666931619` remained in scan step 7, later snapshot/cache/artifact steps were pending, and artifact inventory was zero. Two of eight partitions were evidenced in the latest handoff; six remained unevidenced. No Gamma scanner-watched paths or workflow controls were edited, and no dispatch/rerun/cancellation occurred.
