@@ -20,7 +20,9 @@ from .polymarket import (
     EVENT_PARSER_REVISION, EventIdentity, GammaDiscoveryError, GammaScanPage,
     MarketIdentity,
 )
-from .gamma_payload import MAX_RAW_JSON_BYTES, decode_payload, encode_payload
+from .gamma_payload import (
+    MAX_RAW_JSON_BYTES, _exceeds_utf8_byte_limit, decode_payload, encode_payload,
+)
 
 
 LEGACY_PAYLOAD_COMPACTION_MAX_SECONDS = 45 * 60
@@ -287,12 +289,18 @@ class GammaDiscoveryStore:
                         if compressed is None:
                             if type(raw_json) is not str:
                                 raise GammaStoreError("legacy payload must be exact TEXT")
+                            # Reject oversized TEXT in bounded Unicode chunks before
+                            # creating a full UTF-8 copy. The SQLite TEXT value is
+                            # already materialized, but this prevents a second
+                            # attacker-sized allocation before the 50 MB ceiling.
+                            if _exceeds_utf8_byte_limit(raw_json, MAX_RAW_JSON_BYTES):
+                                raise GammaStoreError(
+                                    "legacy payload exceeds the 50 MB safety ceiling"
+                                )
                             try:
                                 raw_bytes = raw_json.encode("utf-8")
                             except UnicodeEncodeError as exc:
                                 raise GammaStoreError("legacy payload is not valid UTF-8") from exc
-                            if len(raw_bytes) > MAX_RAW_JSON_BYTES:
-                                raise GammaStoreError("legacy payload exceeds the 50 MB safety ceiling")
                             if (type(row["raw_sha256"]) is not str
                                     or hashlib.sha256(raw_bytes).hexdigest() != row["raw_sha256"]):
                                 raise GammaStoreError("legacy payload SHA-256 mismatch")
