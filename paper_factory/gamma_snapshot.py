@@ -169,6 +169,10 @@ def _create_in_place_snapshot_after_disk_full(
                 source_path.as_uri() + "?mode=ro", uri=True, timeout=30
             )
             source_ro.execute("PRAGMA busy_timeout = 30000")
+            # Hold a rollback-journal read lock through publication. A final
+            # data_version comparison alone leaves a race before os.replace().
+            source_ro.execute("BEGIN")
+            source_ro.execute("SELECT rootpage FROM sqlite_master LIMIT 1").fetchone()
             version_before = _data_version(source_ro)
             integrity_rows = [
                 str(row[0]) for row in source_rw.execute("PRAGMA integrity_check")
@@ -271,9 +275,9 @@ def _create_in_place_snapshot_after_disk_full(
             raise GammaSnapshotError("source changed while in-place snapshot hashes were recorded")
         if _component_metadata(source_path) != source_metadata:
             raise GammaSnapshotError("source component set changed before in-place manifest publication")
-        source_ro.close()
-        source_ro = None
-
+        # Keep the read transaction open until the hard-link name and its
+        # manifest are atomically published. In DELETE journal mode this
+        # prevents a concurrent writer from committing after the final check.
         os.replace(temporary_path, snapshot)
         published = True
         payload: dict[str, Any] = {
@@ -305,6 +309,8 @@ def _create_in_place_snapshot_after_disk_full(
             "catalogue_acceptance": "not_assessed",
         }
         _atomic_json(manifest, payload)
+        source_ro.close()
+        source_ro = None
         if telemetry_path is not None:
             _record_phase_event_best_effort(
                 telemetry_path, phase, "complete",

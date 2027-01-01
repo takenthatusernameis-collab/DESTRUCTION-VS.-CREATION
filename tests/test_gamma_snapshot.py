@@ -205,6 +205,55 @@ class GammaSnapshotTests(unittest.TestCase):
                 True,
             )
 
+    def test_disk_full_fallback_blocks_writer_until_manifest_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value INTEGER NOT NULL)")
+                db.execute("INSERT INTO sample VALUES (1)")
+
+            original_replace = os.replace
+            writer_was_blocked = False
+
+            def attempt_writer_before_snapshot_publish(src, dst):
+                nonlocal writer_was_blocked
+                if Path(dst) == snapshot:
+                    with closing(sqlite3.connect(source, timeout=0)) as writer:
+                        writer.execute("INSERT INTO sample VALUES (2)")
+                        try:
+                            writer.commit()
+                        except sqlite3.OperationalError as exc:
+                            self.assertIn("locked", str(exc).lower())
+                            writer.rollback()
+                            writer_was_blocked = True
+                        else:
+                            self.fail("concurrent writer committed before snapshot publication")
+                return original_replace(src, dst)
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot._backup_database",
+                    side_effect=sqlite3.OperationalError("database or disk is full"),
+                ),
+                mock.patch.object(
+                    snapshot_module.os, "replace",
+                    side_effect=attempt_writer_before_snapshot_publish,
+                ),
+            ):
+                result = create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertTrue(writer_was_blocked)
+            self.assertTrue(snapshot.is_file())
+            self.assertTrue(manifest.is_file())
+            self.assertTrue(result["verification"]["source_data_version_stable"])
+            with closing(sqlite3.connect(snapshot)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM sample").fetchone()[0], 1)
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
+
     def test_disk_full_fallback_rejects_commit_after_integrity_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
