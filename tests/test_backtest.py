@@ -10,7 +10,7 @@ from types import MappingProxyType
 from collections.abc import Mapping
 
 from paper_factory.backtest import (
-    BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, BacktestSettlement, ExecutionQuote,
+    BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, BacktestResult, BacktestSettlement, ExecutionQuote,
     Resolution, run_backtest, MAX_BACKTEST_EVIDENCE_TEXT_BYTES,
     MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS, _bounded_input_snapshot,
 )
@@ -2725,6 +2725,84 @@ class DeterministicBacktestTests(unittest.TestCase):
                 result,
                 unfilled_orders=(record,),
             )
+
+
+    def test_serializers_reject_runtime_class_reassignment_before_overrides(self):
+        class HostileExecutionQuote(ExecutionQuote):
+            __slots__ = ()
+
+            def _validated_copy(self):
+                return self
+
+        class HostileBacktestSettlement(BacktestSettlement):
+            __slots__ = ()
+
+            def _validated_copy(self):
+                return self
+
+            def _as_dict_validated(self):
+                return {"forged": True}
+
+        class HostileBacktestFill(BacktestFill):
+            __slots__ = ()
+
+            def _validated_copy(self):
+                return self
+
+            def _as_dict_validated(self):
+                return {"forged": True}
+
+        class HostileBacktestResult(BacktestResult):
+            __slots__ = ()
+
+            def _validated_snapshot(self):
+                return self
+
+            def _as_dict_validated(self):
+                return {"forged": True}
+
+            def as_dict(self):
+                return {"forged": True}
+
+        valid_quote = quote(1)
+        object.__setattr__(valid_quote, "__class__", HostileExecutionQuote)
+        with self.assertRaisesRegex(
+            BacktestError, "execution quote must be an exact ExecutionQuote instance"
+        ):
+            ExecutionQuote.as_dict(valid_quote)
+
+        valid_settlement = BacktestSettlement(
+            market_id="m1", token_id="yes", resolved_at=dt(4),
+            available_at=dt(4), settled_at=dt(4), payout_per_token=D("1"),
+            quantity=D("1"), cost_basis=D("0.5"), resolution_id="res-4",
+            source="fixture-resolution", source_hash="settlement-hash",
+        )
+        object.__setattr__(valid_settlement, "__class__", HostileBacktestSettlement)
+        with self.assertRaisesRegex(
+            BacktestError, "settlement must be an exact BacktestSettlement instance"
+        ):
+            BacktestSettlement.as_dict(valid_settlement)
+
+        valid_result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        valid_fill = valid_result.fills[0]
+        object.__setattr__(valid_fill, "__class__", HostileBacktestFill)
+        with self.assertRaisesRegex(
+            BacktestError, "fill must be an exact BacktestFill instance"
+        ):
+            BacktestFill.as_dict(valid_fill)
+
+        object.__setattr__(valid_result, "__class__", HostileBacktestResult)
+        with self.assertRaisesRegex(
+            BacktestError, "result must be an exact BacktestResult instance"
+        ):
+            BacktestResult.as_dict(valid_result)
+        with self.assertRaisesRegex(
+            BacktestError, "result must be an exact BacktestResult instance"
+        ):
+            BacktestResult.to_json(valid_result)
 
 
 if __name__ == "__main__":
