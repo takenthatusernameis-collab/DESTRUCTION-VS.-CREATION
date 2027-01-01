@@ -2,6 +2,7 @@
 
 from contextlib import closing
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -91,6 +92,94 @@ class ExecutionLedgerTests(unittest.TestCase):
             now_utc=T0,
             lease_seconds=lease_seconds,
         )
+
+    def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
+        original_path = self.ledger.database_path
+        alternate_path = Path(self.temp.name) / "alternate-executions.sqlite3"
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "storage identity is already initialized"
+        ):
+            self.ledger.__init__(
+                alternate_path, timeout_seconds=1, max_active_tasks=4
+            )
+
+        self.assertEqual(self.ledger.database_path, original_path)
+        self.assertEqual(self.ledger.timeout_seconds, 30.0)
+        self.assertEqual(self.ledger.max_active_tasks, 1)
+        self.assertFalse(alternate_path.exists())
+        for attribute, value in (
+            ("database_path", alternate_path),
+            ("timeout_seconds", 1.0),
+            ("max_active_tasks", 4),
+        ):
+            with self.subTest(attribute=attribute):
+                with self.assertRaises(AttributeError):
+                    setattr(self.ledger, attribute, value)
+                with self.assertRaises(AttributeError):
+                    object.__setattr__(self.ledger, attribute, value)
+        # Even direct dictionary injection cannot shadow data-descriptor identity.
+        self.ledger.__dict__["database_path"] = alternate_path
+        self.assertEqual(self.ledger.database_path, original_path)
+        with closing(self.ledger._connect()) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
+            )
+
+    def test_execution_ledger_rejects_reentrant_pathlike_before_callback(self):
+        ledger = ExecutionLedger.__new__(ExecutionLedger)
+        original_path = Path(self.temp.name) / "reentrant-original.sqlite3"
+        alternate_path = Path(self.temp.name) / "reentrant" / "alternate.sqlite3"
+        callback_called = False
+
+        class ReentrantPath:
+            def __fspath__(self):
+                nonlocal callback_called
+                callback_called = True
+                ledger.__init__(alternate_path)
+                return str(original_path)
+
+        with self.assertRaisesRegex(TypeError, "built-in str or pathlib.Path"):
+            ledger.__init__(ReentrantPath())
+
+        self.assertFalse(callback_called)
+        self.assertFalse(alternate_path.parent.exists())
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "identity is not initialized"
+        ):
+            _ = ledger.database_path
+
+        ledger.__init__(original_path)
+        self.assertEqual(ledger.database_path, original_path)
+        with closing(ledger._connect()) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
+            )
+
+    def test_execution_ledger_allows_only_one_concurrent_initialization(self):
+        ledger = ExecutionLedger.__new__(ExecutionLedger)
+        barrier = threading.Barrier(2)
+        paths = (
+            Path(self.temp.name) / "concurrent-executions-a.sqlite3",
+            Path(self.temp.name) / "concurrent-executions-b.sqlite3",
+        )
+
+        def initialize(path):
+            barrier.wait()
+            try:
+                ledger.__init__(path)
+                return "initialized"
+            except ExecutionClaimError:
+                return "rejected"
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(initialize, paths))
+
+        self.assertCountEqual(outcomes, ["initialized", "rejected"])
+        self.assertIn(ledger.database_path, paths)
+        with closing(ledger._connect()) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
+            )
 
     def test_event_lookup_indexes_bound_current_projection_query_plans(self):
         expected = {

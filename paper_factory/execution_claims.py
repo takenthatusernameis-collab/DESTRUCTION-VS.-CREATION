@@ -15,7 +15,9 @@ import re
 from pathlib import Path
 import sqlite3
 import uuid
+from threading import Lock
 from typing import Any, Mapping
+from weakref import WeakKeyDictionary, WeakSet
 
 from .project_registry import validate_registry
 from .project_registry_store import ProjectRegistryStore, registry_version
@@ -166,6 +168,13 @@ def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+# Keep constructor-selected identity/configuration outside the instance so
+# re-entrant or concurrent __init__ calls cannot redirect an active claim ledger.
+_EXECUTION_LEDGER_CONFIGS: WeakKeyDictionary[object, tuple[Path, float, int]] = WeakKeyDictionary()
+_EXECUTION_LEDGER_INITIALIZING: WeakSet[object] = WeakSet()
+_EXECUTION_LEDGER_IDENTITY_LOCK = Lock()
+
+
 class ExecutionLedger:
     """SQLite ledger with one global active claim by default and append-only events.
 
@@ -178,6 +187,36 @@ class ExecutionLedger:
     ACTIVE = "ACTIVE"
     TERMINAL = frozenset({"COMPLETED", "FAILED", "BLOCKED", "EXPIRED"})
 
+    @property
+    def database_path(self) -> Path:
+        with _EXECUTION_LEDGER_IDENTITY_LOCK:
+            try:
+                return _EXECUTION_LEDGER_CONFIGS[self][0]
+            except KeyError as exc:
+                raise ExecutionClaimError(
+                    "execution-ledger storage identity is not initialized"
+                ) from exc
+
+    @property
+    def timeout_seconds(self) -> float:
+        with _EXECUTION_LEDGER_IDENTITY_LOCK:
+            try:
+                return _EXECUTION_LEDGER_CONFIGS[self][1]
+            except KeyError as exc:
+                raise ExecutionClaimError(
+                    "execution-ledger storage identity is not initialized"
+                ) from exc
+
+    @property
+    def max_active_tasks(self) -> int:
+        with _EXECUTION_LEDGER_IDENTITY_LOCK:
+            try:
+                return _EXECUTION_LEDGER_CONFIGS[self][2]
+            except KeyError as exc:
+                raise ExecutionClaimError(
+                    "execution-ledger storage identity is not initialized"
+                ) from exc
+
     def __init__(
         self,
         database_path: str | os.PathLike[str],
@@ -185,6 +224,8 @@ class ExecutionLedger:
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
     ) -> None:
+        # Validate inert scalar options, then reserve the exact instance before
+        # path conversion or filesystem work can execute caller-controlled code.
         if (
             type(timeout_seconds) not in (int, float)
             or not math.isfinite(timeout_seconds)
@@ -193,11 +234,32 @@ class ExecutionLedger:
             raise ValueError("timeout_seconds must be a finite positive number")
         if type(max_active_tasks) is not int or max_active_tasks < 1:
             raise ValueError("max_active_tasks must be a positive integer")
-        self.max_active_tasks = max_active_tasks
-        self.database_path = Path(database_path)
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self.timeout_seconds = timeout_seconds
-        self._initialize()
+        with _EXECUTION_LEDGER_IDENTITY_LOCK:
+            if self in _EXECUTION_LEDGER_CONFIGS or self in _EXECUTION_LEDGER_INITIALIZING:
+                raise ExecutionClaimError(
+                    "execution-ledger storage identity is already initialized"
+                )
+            _EXECUTION_LEDGER_INITIALIZING.add(self)
+
+        try:
+            # Custom PathLike.__fspath__ callbacks could re-enter this constructor
+            # or redirect storage; accept only inert built-in path representations.
+            if type(database_path) not in (str, type(Path())):
+                raise TypeError("database_path must be a built-in str or pathlib.Path")
+            path = Path(database_path)
+            with _EXECUTION_LEDGER_IDENTITY_LOCK:
+                _EXECUTION_LEDGER_CONFIGS[self] = (
+                    path, float(timeout_seconds), max_active_tasks
+                )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._initialize()
+        except BaseException:
+            with _EXECUTION_LEDGER_IDENTITY_LOCK:
+                _EXECUTION_LEDGER_CONFIGS.pop(self, None)
+            raise
+        finally:
+            with _EXECUTION_LEDGER_IDENTITY_LOCK:
+                _EXECUTION_LEDGER_INITIALIZING.discard(self)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
