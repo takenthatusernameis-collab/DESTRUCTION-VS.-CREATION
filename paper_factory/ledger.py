@@ -643,10 +643,12 @@ class AppendOnlyLedger:
 
         expected_sequence = 1
         expected_previous_hash = _GENESIS
-        rows = connection.execute(
+        # Iterate the SQLite cursor directly. Integrity checks must remain
+        # linear in history length, but retaining every row and payload at once
+        # makes append/verification memory grow with the lifetime of the ledger.
+        for row in connection.execute(
             "SELECT * FROM ledger_events ORDER BY sequence"
-        ).fetchall()
-        for row in rows:
+        ):
             # The INTEGER PRIMARY KEY is a rowid alias and SQLite enforces
             # integer storage for it. Keep the integrity boundary explicit
             # rather than coercing an unexpected driver value into the hash.
