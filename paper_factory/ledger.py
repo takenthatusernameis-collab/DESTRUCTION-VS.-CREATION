@@ -69,6 +69,12 @@ class AppendOnlyLedger:
                 ) from exc
 
     def __init__(self, database_path: str | Path):
+        # WeakKeyDictionary and WeakSet use user-overridable __hash__/__eq__;
+        # accepting subclasses could therefore alias two distinct ledgers in
+        # the identity registries. This class is deliberately non-extensible.
+        if type(self) is not AppendOnlyLedger:
+            raise TypeError("AppendOnlyLedger does not support subclassing")
+
         # Reserve this exact instance before any path conversion or filesystem
         # operation. This prevents re-entrant PathLike callbacks and concurrent
         # constructor calls from replacing its storage identity.
