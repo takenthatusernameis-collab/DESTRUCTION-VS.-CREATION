@@ -464,6 +464,40 @@ class PaperAccountProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "account_id must be a non-empty string"):
             PaperAccountProjection(HostileString("paper-1"), "USDT")
 
+    def test_apply_rejects_rehashed_invalid_ledger_metadata_before_account_filtering(self):
+        invalid_metadata = (
+            ("event_id", " "),
+            ("event_id", "\ud800"),
+            ("account_id", "x" * 257),
+            ("event_type", "x" * 257),
+            ("occurred_at", "2027-01-01T01:00:00+01:00"),
+        )
+        for field_name, invalid_value in invalid_metadata:
+            with self.subTest(field=field_name, value=repr(invalid_value)[:24]):
+                event = self.add(
+                    "paper_account_initialized",
+                    {"initial_capital": "100", "account_currency": "USDT"},
+                )
+                object.__setattr__(event, field_name, invalid_value)
+                payload_json = AppendOnlyLedger._canonical_payload(event.payload)
+                digest = AppendOnlyLedger._hash_event(
+                    event.sequence,
+                    event.event_id,
+                    event.account_id,
+                    event.event_type,
+                    event.occurred_at,
+                    payload_json,
+                    event.previous_hash,
+                )
+                object.__setattr__(event, "event_hash", digest)
+                projection = PaperAccountProjection("paper-1", "USDT")
+                with self.assertRaisesRegex(
+                    AccountIntegrityError, "ledger event cannot be integrity-validated"
+                ):
+                    projection.apply(event)
+                self.assertFalse(projection.account_initialized)
+                self.assertEqual(projection.cash, Decimal("0"))
+
     def test_event_sequence_rejects_hostile_integer_subclass_before_comparison(self):
         class HostileInt(int):
             def __lt__(self, other):
