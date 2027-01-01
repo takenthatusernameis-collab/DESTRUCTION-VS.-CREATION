@@ -7362,3 +7362,8 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Validation status:** PR-head Foundation CI is required; no local Python execution is available through the connected GitHub integration. Gamma run #53032708711 remains active at the independent audit stage, so this branch deliberately touches no scanner-watched paths or workflow controls.
 - **Next action:** run exact-PR-head compilation and the full unit suite; inspect the complete diff and exact-head CI before normal merge. Continue following the existing Gamma audit independently; issue #11 and PR #514 remain unchanged.
 - **Safety:** no Polymarket endpoint access, ingestion dispatch/rerun/cancellation, wallet/signing, order submission, trading, paper-position mutation, or external account mutation.
+
+
+## 2027-01-01 — CI correction: isolate result-mapping budget
+
+The first PR-head Foundation run (#53063800272) passed compilation but failed two unit tests because the mapping regression patched `MAX_RESEARCH_OBSERVATIONS`, which also reduced the budget for the existing default assumptions map. This was test isolation, not a production-path failure. Added a dedicated `MAX_BACKTEST_RESULT_MAPPING_ENTRIES` cap (initialized to the same conservative 100,000-row budget) and changed the mapping tests to patch only that cap. The pre-existing fill/settlement budget tests remain independent. Re-run the exact updated PR head; no failure is waived.
