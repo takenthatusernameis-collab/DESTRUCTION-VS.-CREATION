@@ -211,11 +211,16 @@ def _audit_partition(
             }
         else:
             current["count"] += 1
+            # A bucket may combine an exact-length prefix and a longer reason
+            # with the same prefix. Preserve truncation if any member needs it,
+            # independent of which row was encountered first.
+            current["truncated"] = current["truncated"] or truncated
             # Keep the representative deterministic regardless of row order.
             if prefix < current["prefix"]:
                 current["prefix"] = prefix
-                current["reason"] = prefix + ("..." if truncated else "")
-                current["truncated"] = truncated
+            current["reason"] = current["prefix"] + (
+                "..." if current["truncated"] else ""
+            )
 
     reason_counts = [
         {key: value for key, value in item.items() if key != "prefix"}
