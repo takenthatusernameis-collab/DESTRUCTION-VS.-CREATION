@@ -599,5 +599,31 @@ class HistoricalResearchContractTests(unittest.TestCase):
                     replace(manifest(), **{field: HostileString("hostile")})
 
 
+    def test_promotion_rejects_hostile_evidence_subclasses_before_field_access(self):
+        class HostilePromotionEvidence(PromotionEvidence):
+            def __getattribute__(self, name):
+                forged = {
+                    "manifest_id": "forged",
+                    "training_complete": True,
+                    "oos_complete": True,
+                    "costs_included": True,
+                    "leakage_checks_passed": True,
+                    "robustness_checks_passed": True,
+                    "multiple_testing_accounted_for": True,
+                    "oos_observations": 1,
+                    "oos_net_return": Decimal("0.5"),
+                    "oos_max_drawdown": Decimal("0.1"),
+                }
+                if name in forged:
+                    return forged[name]
+                return super().__getattribute__(name)
+
+        evidence = HostilePromotionEvidence(
+            "invalid", False, False, False, False, False, False, -1,
+            Decimal("-1"), Decimal("2"),
+        )
+        self.assertFalse(evidence.eligible_for_forward_testing())
+
+
 if __name__ == "__main__":
     unittest.main()
