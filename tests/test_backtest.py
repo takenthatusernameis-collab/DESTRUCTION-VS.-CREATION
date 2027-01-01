@@ -2190,6 +2190,48 @@ class DeterministicBacktestTests(unittest.TestCase):
             ):
                 replace(result, assumptions=assumptions, provenance=provenance)
 
+    def test_backtest_result_aggregate_text_budget_includes_fill_identities(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+        )
+        self.assertTrue(result.fills)
+        mapping_chars = sum(
+            len(key) + (len(value) if type(value) is str else 0)
+            for mapping in (
+                result.assumptions,
+                result.unresolved_inventory,
+                result.settled_inventory,
+                *result.unfilled_orders,
+                *result.provenance,
+            )
+            for key, value in mapping.items()
+        )
+        fill_identity_chars = sum(
+            len(fill.market_id) + len(fill.token_id) for fill in result.fills
+        )
+
+        # Every individual field and mapping remains valid, but the result-wide
+        # retained text exceeds the shared budget once fill identities are counted.
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
+            mapping_chars + fill_identity_chars - 1,
+        ):
+            with self.assertRaisesRegex(
+                BacktestError, "fills exceeds supported result text budget"
+            ):
+                replace(result)
+
+        # The inclusive aggregate boundary remains accepted.
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
+            mapping_chars + fill_identity_chars,
+        ):
+            replace(result)
+
+
     def test_backtest_result_normalizes_mapping_iteration_failures(self):
         result = run_backtest(
             manifest=manifest(),

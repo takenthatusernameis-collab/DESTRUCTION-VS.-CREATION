@@ -697,9 +697,20 @@ class BacktestResult:
         if self.max_drawdown != expected_drawdown:
             raise BacktestError("result max_drawdown does not match equity_curve")
 
-        # One aggregate budget covers every mapping retained by this result,
-        # not merely each mapping in isolation (e.g. all provenance records).
+        # One aggregate budget covers all text retained by this result:
+        # mapping keys/values and per-record fill, quote and settlement identities.
+        # Per-field byte limits alone still permit a million 4 KiB identities.
         mapping_text_budget = [0]
+
+        def account_result_text(value: str, field: str) -> None:
+            if type(value) is not str:
+                raise BacktestError(f"{field} must be an exact string")
+            mapping_text_budget[0] += len(value)
+            if mapping_text_budget[0] > MAX_BACKTEST_MAPPING_TEXT_CHARS:
+                raise BacktestError(
+                    f"{field} exceeds supported result text budget "
+                    f"({MAX_BACKTEST_MAPPING_TEXT_CHARS} characters)"
+                )
 
         def freeze_string_mapping(value: Mapping[str, str], field: str):
             snapshot = {}
@@ -755,13 +766,22 @@ class BacktestResult:
             if any(type(value) is not Decimal or not value.is_finite()
                    for value in (quantity, price, fee, slippage_cost, notional, realized_pnl)):
                 raise BacktestError("fill numeric fields must be finite Decimals")
-            fill_snapshots.append(BacktestFill(
+            validated_fill = BacktestFill(
                 timestamp=timestamp, market_id=market_id, token_id=token_id,
                 side=side, quantity=quantity, price=price, fee=fee,
                 slippage_cost=slippage_cost, notional=notional,
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
                 execution_quote=fill.execution_quote,
-            ))
+            )
+            account_result_text(validated_fill.market_id, "fills")
+            account_result_text(validated_fill.token_id, "fills")
+            if validated_fill.execution_quote is not None:
+                for field in ("market_id", "token_id", "source", "source_hash"):
+                    account_result_text(
+                        getattr(validated_fill.execution_quote, field),
+                        "fill execution_quote",
+                    )
+            fill_snapshots.append(validated_fill)
         object.__setattr__(self, "fills", tuple(fill_snapshots))
         assumptions_snapshot = freeze_string_mapping(self.assumptions, "assumptions")
         try:
@@ -787,7 +807,7 @@ class BacktestResult:
         for settlement in supplied_settlements:
             if type(settlement) is not BacktestSettlement:
                 raise BacktestError("settlements must contain only BacktestSettlement values")
-            settlement_snapshots.append(BacktestSettlement(
+            validated_settlement = BacktestSettlement(
                 market_id=settlement.market_id,
                 token_id=settlement.token_id,
                 resolved_at=settlement.resolved_at,
@@ -799,7 +819,10 @@ class BacktestResult:
                 resolution_id=settlement.resolution_id,
                 source=settlement.source,
                 source_hash=settlement.source_hash,
-            ))
+            )
+            for field in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
+                account_result_text(getattr(validated_settlement, field), "settlements")
+            settlement_snapshots.append(validated_settlement)
         settlement_snapshots.sort(key=lambda item: (item.settled_at, item.token_id))
         object.__setattr__(self, "settlements", tuple(settlement_snapshots))
         if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
