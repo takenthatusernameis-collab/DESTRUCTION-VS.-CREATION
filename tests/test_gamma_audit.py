@@ -357,6 +357,49 @@ class GammaAuditTests(unittest.TestCase):
         )
         self.assertTrue(all("raw_json" not in sample for sample in partition["rejection_samples"]))
 
+    def test_rejection_reason_diagnostics_bound_utf8_bytes_for_multibyte_ids(self):
+        # The diagnostic cap is in UTF-8 bytes, not Python/SQLite characters.
+        # A long multibyte ID reaches the duplicate-conflict reason without
+        # changing the raw rejected payload or acceptance semantics.
+        event_id = "event-" + ("😀" * 300)
+        responses_override = {
+            ("events", "v1", False): {
+                "events": [
+                    {"id": event_id, "slug": "first", "title": "first observation"},
+                    {"id": event_id, "slug": "second", "title": "conflicting observation"},
+                ],
+                "next_cursor": None,
+            }
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(
+                Path(tmp),
+                responses_override=responses_override,
+                allow_rejections=True,
+            )
+            result = audit_gamma_database(snapshot, manifest_path=manifest)
+            partition = next(
+                item for item in result["partitions"]
+                if item["collection"] == "events"
+                and item["protocol_version"] == "v1"
+                and item["closed"] is False
+            )
+
+        self.assertFalse(result["accepted"])
+        self.assertEqual(partition["rejected_records"], 1)
+        self.assertEqual(
+            sum(item["count"] for item in partition["rejection_reason_counts"]),
+            1,
+        )
+        self.assertTrue(all(
+            len(item["reason"].encode("utf-8")) <= MAX_REJECTION_REASON_BYTES
+            for item in partition["rejection_reason_counts"]
+        ))
+        self.assertTrue(all(
+            len(item["reason"].encode("utf-8")) <= MAX_REJECTION_REASON_BYTES
+            for item in partition["rejection_samples"]
+        ))
+
     def test_non_boolean_closed_partition_value_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot, manifest = make_snapshot(Path(tmp))
