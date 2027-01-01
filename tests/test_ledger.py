@@ -24,45 +24,35 @@ class LedgerTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_database_identity_registry_rejects_subclasses_with_custom_equality(self):
+    def test_ledger_subclass_creation_is_rejected_before_weak_key_registry_access(self):
         alternate_path = Path(self.temp_dir.name) / "subclass-ledger.sqlite3"
         existing_hash = hash(self.ledger)
 
-        class EqualLedger(AppendOnlyLedger):
-            def __eq__(self, other):
-                return True
-
-            def __hash__(self):
-                return existing_hash
-
-        class UnhashableLedger(AppendOnlyLedger):
-            __hash__ = None
-
-        equality_probe = EqualLedger.__new__(EqualLedger)
-        self.assertEqual(hash(equality_probe), hash(self.ledger))
-        self.assertTrue(equality_probe == self.ledger)
         with self.assertRaisesRegex(TypeError, "does not support subclassing"):
-            _ = equality_probe.database_path
+            class EqualLedger(AppendOnlyLedger):
+                def __init__(self, database_path):
+                    pass
 
-        unhashable_probe = UnhashableLedger.__new__(UnhashableLedger)
+                def __eq__(self, other):
+                    return True
+
+                def __hash__(self):
+                    return existing_hash
+
         with self.assertRaisesRegex(TypeError, "does not support subclassing"):
-            _ = unhashable_probe.database_path
+            class UnhashableLedger(AppendOnlyLedger):
+                __hash__ = None
 
-        class HashTrapLedger(AppendOnlyLedger):
+        class HashTrap:
             def __hash__(self):
                 raise AssertionError("weak-key hashing must not execute")
 
             def __eq__(self, other):
                 raise AssertionError("weak-key equality must not execute")
 
-        hash_trap_probe = HashTrapLedger.__new__(HashTrapLedger)
-        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
-            _ = hash_trap_probe.database_path
-
-        for ledger_type in (EqualLedger, UnhashableLedger):
-            with self.subTest(ledger_type=ledger_type.__name__):
-                with self.assertRaisesRegex(TypeError, "does not support subclassing"):
-                    ledger_type(alternate_path)
+        for probe in (HashTrap(), []):
+            with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                AppendOnlyLedger.database_path.fget(probe)
 
         self.assertFalse(alternate_path.exists())
         self.assertEqual(self.ledger.database_path, self.db)
