@@ -42,6 +42,41 @@ class GammaPayloadTests(unittest.TestCase):
                 tracemalloc.stop()
         self.assertLess(peak, 1024 * 1024)
 
+    def test_oversized_multibyte_text_is_rejected_with_bounded_writer_allocation(self):
+        import tracemalloc
+
+        # 8 MiB of UTF-8 data whose Python character count is below the
+        # patched 64-byte limit; a whole-string encode would allocate 8 MiB.
+        raw = "💥" * (2 * 1024 * 1024)
+        with patch("paper_factory.gamma_payload.MAX_RAW_JSON_BYTES", 64):
+            tracemalloc.start()
+            try:
+                with self.assertRaisesRegex(
+                    ValueError, "raw Gamma JSON exceeds the 50 MB storage safety ceiling"
+                ):
+                    encode_payload(raw)
+                _current, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+        self.assertLess(peak, 1024 * 1024)
+
+    def test_oversized_multibyte_legacy_text_is_rejected_with_bounded_allocation(self):
+        import tracemalloc
+
+        # Exercise the historical TEXT read path independently of new writes.
+        raw = "💥" * (2 * 1024 * 1024)
+        with patch("paper_factory.gamma_payload.MAX_RAW_JSON_BYTES", 64):
+            tracemalloc.start()
+            try:
+                with self.assertRaisesRegex(
+                    ValueError, "legacy Gamma raw_json exceeds the 50 MB safety ceiling"
+                ):
+                    decode_payload(raw, None)
+                _current, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+        self.assertLess(peak, 1024 * 1024)
+
     def test_short_and_incompressible_inputs_remain_legacy_text(self):
         short = '{"id":"short"}'
         self.assertEqual(encode_payload(short), (short, None))
@@ -94,7 +129,7 @@ class GammaPayloadTests(unittest.TestCase):
             decode_payload("", blob)
 
     def test_rejects_non_utf8_decompressed_payload(self):
-        blob = PAYLOAD_MAGIC + zlib.compress(b"\xff")
+        blob = PAYLOAD_MAGIC + zlib.compress(b"\\xff")
         with self.assertRaisesRegex(ValueError, "not valid UTF-8"):
             decode_payload("", blob)
 
