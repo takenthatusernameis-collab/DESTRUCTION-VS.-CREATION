@@ -32,6 +32,8 @@ class LedgerTests(unittest.TestCase):
             with self.subTest(attribute=attribute):
                 with self.assertRaisesRegex(AttributeError, "immutable"):
                     setattr(self.ledger, attribute, alternate_path)
+                with self.assertRaisesRegex(AttributeError, "storage identity is immutable"):
+                    delattr(self.ledger, attribute)
 
         self.assertEqual(self.ledger.database_path, self.db)
         self.assertTrue(self.ledger.verify_integrity())
