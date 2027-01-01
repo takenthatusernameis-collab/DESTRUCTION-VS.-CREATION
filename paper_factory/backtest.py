@@ -28,6 +28,49 @@ from .decimal_safety import (
 )
 
 
+def _validate_unfilled_order_evidence(record: Mapping[str, str], curve_timestamps: set[str]) -> None:
+    """Validate the bounded, serialized shape of one unfilled-order evidence row."""
+    required = {"timestamp", "token_id", "side", "reason"}
+    depth_fields = {"requested", "available"}
+    keys = set(record)
+    if keys not in (required, required | depth_fields):
+        raise BacktestError("unfilled_orders record fields are invalid")
+    if not record["token_id"].strip():
+        raise BacktestError("unfilled_orders token_id must be non-empty")
+    if record["side"] not in {"buy", "sell"}:
+        raise BacktestError("unfilled_orders side is invalid")
+    try:
+        timestamp = datetime.fromisoformat(record["timestamp"])
+    except (TypeError, ValueError):
+        raise BacktestError("unfilled_orders timestamp is invalid") from None
+    if (timestamp.tzinfo is None or timestamp.utcoffset() is None
+            or timestamp.isoformat() != record["timestamp"]
+            or record["timestamp"] not in curve_timestamps):
+        raise BacktestError(
+            "unfilled_orders timestamp must match a timezone-aware equity-curve instant"
+        )
+
+    reason = record["reason"]
+    depth_reasons = {"insufficient_visible_depth", "partially_filled"}
+    simple_reasons = {"market_resolved", "execution_unavailable", "zero_visible_depth"}
+    if reason in depth_reasons:
+        if keys != required | depth_fields:
+            raise BacktestError("unfilled_orders depth evidence is incomplete")
+        try:
+            requested = Decimal(record["requested"])
+            available = Decimal(record["available"])
+        except (InvalidOperation, TypeError, ValueError):
+            raise BacktestError("unfilled_orders depth quantities are invalid") from None
+        if (not is_supported_decimal(requested) or not is_supported_decimal(available)
+                or requested <= _ZERO or available <= _ZERO or available >= requested):
+            raise BacktestError("unfilled_orders depth quantities are inconsistent")
+    elif reason in simple_reasons:
+        if keys != required:
+            raise BacktestError("unfilled_orders simple reason cannot contain depth quantities")
+    else:
+        raise BacktestError("unfilled_orders reason is unsupported")
+
+
 def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
     """Snapshot an untrusted iterable with one-row overflow detection."""
     if max_items is None:
@@ -1064,10 +1107,14 @@ class BacktestResult:
         object.__setattr__(self, "equity_curve", curve)
         object.__setattr__(self, "unresolved_inventory", unresolved_inventory)
         object.__setattr__(self, "settled_inventory", settled_inventory)
-        object.__setattr__(self, "unfilled_orders", tuple(
+        unfilled_snapshots = tuple(
             freeze_string_mapping(item, "unfilled_orders")
             for item in supplied_unfilled_orders
-        ))
+        )
+        curve_timestamps = {timestamp.isoformat() for timestamp, _ in curve}
+        for record in unfilled_snapshots:
+            _validate_unfilled_order_evidence(record, curve_timestamps)
+        object.__setattr__(self, "unfilled_orders", unfilled_snapshots)
         all_fills_quote_backed = bool(fill_snapshots) and all(
             fill.execution_quote is not None for fill in fill_snapshots
         )
