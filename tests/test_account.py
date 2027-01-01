@@ -312,7 +312,8 @@ class PaperAccountProjectionTests(unittest.TestCase):
         # can mutate the returned snapshot without changing its stored digest.
         event.payload["initial_capital"] = "900000"
         with self.assertRaisesRegex(AccountIntegrityError, "event digest mismatch"):
-            self.projection().apply(event)
+            projection = PaperAccountProjection("paper-1", "USDT")
+            projection.apply(event)
 
     def test_apply_rejects_self_consistent_but_unlinked_event(self):
         first = self.add(
