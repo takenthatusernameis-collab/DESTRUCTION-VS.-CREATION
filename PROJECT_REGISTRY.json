@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2027-01-01T21:20:32Z",
+  "generated_at_utc": "2027-01-01T21:23:00Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
@@ -84,13 +84,13 @@
       "title": "Polymarket Gamma catalogue recovery",
       "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2027-01-01T21:05:00Z",
+      "updated_at_utc": "2027-01-01T21:23:00Z",
       "status": "BLOCKED",
       "priority": "P0",
       "project_type": "data-acquisition",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "Follow the existing Gamma run 53198828584 non-invasively until terminal; then inspect its ingest/audit jobs, durable checkpoint, immutable primary artifact and independent audit against all eight acceptance partitions. PR #650 is not mergeable: its exact-head Foundation run 53199435787 failed compileall because its branch version of paper_factory/gamma_cli.py has an unmatched closing parenthesis at line 93. After the active Gamma run is terminal, correct that branch-only syntax defect, rerun exact-head Foundation CI, and re-check repository-wide single-flight state before any scanner-path merge. Do not dispatch, rerun, cancel or change workflow controls.",
+      "next_action": "Continue observing existing Gamma run 53198828584 non-invasively until terminal; its ingest job 164741036150 is in scan step 7, while standalone snapshot, checkpoint-save and artifact-export steps remain pending and the artifact inventory is empty. At terminal completion, inspect the immutable primary artifact and independent audit against all eight acceptance partitions and every provenance, rejection, identity, relationship, conflict/orphan, SQLite integrity and foreign-key gate. PR #650 current head b7ff9d7b5a49bfbb1855303c8385cc7a193d3b3c4d117776ab41258da9da4b2a passed exact-head Foundation CI run 53201085174 (1,047 tests); it is 12 commits ahead and 17 behind current main 1e84f721fc8a0da54df36f15f231385cb285531bc5ca7a1410f953f2906b85f5 and changes Gamma scanner-watched paths. After the active run is terminal, reconcile the branch with current main, inspect the full diff, rerun exact-head Foundation CI and re-check repository-wide single-flight state before any scanner-path merge. Do not dispatch, rerun, cancel or change workflow controls.",
       "acceptance_criteria": [
         "Reconcile the latest scheduled Gamma run and all equivalent active or queued runs using repository-wide Actions evidence.",
         "Obtain an independently inspectable SQLite database/report from a terminal run, or document the precise external/technical blocker and durable progress.",
@@ -98,8 +98,8 @@
         "Require ingestion_complete=true and conflict-free complete=true before calling the catalogue complete.",
         "Keep CLOB integration and paper exposure disabled until the catalogue acceptance gate passes."
       ],
-      "last_progress_at_utc": "2027-01-01T21:05:00Z",
-      "last_execution_id": "repository-work-order-20270101T210500Z",
+      "last_progress_at_utc": "2027-01-01T21:23:00Z",
+      "last_execution_id": "repository-work-order-20270101T212300Z",
       "owner_role": "data-acquisition",
       "branch": null,
       "evidence_paths": [
@@ -115,7 +115,9 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53199435787",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/650",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/78f58bb9ac6b0f1283c6b6dc7e61e73b44b20fbe29931615b4658aa8e10c97fd"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/78f58bb9ac6b0f1283c6b6dc7e61e73b44b20fbe29931615b4658aa8e10c97fd",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53201085174",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53201790384"
       ],
       "risk_level": "high",
       "resource_budget": {
@@ -128,7 +130,7 @@
         "notes": "The issue-level hard boundary prohibits dispatch, rerun, cancellation and workflow-control changes. Follow only the natural scheduled run."
       },
       "archive_reason": null,
-      "blocker": "Gamma run 53198828584 remains in_progress on immutable main SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3 (ingest job 164741036150, scan step 7 active; snapshot/cache/artifact steps pending). PR #650 head 2d2cc8d645b5ab1621cd591ef53af09daff78750a64be1cdc440333b2531f93 failed Foundation run 53199435787 during compileall: paper_factory/gamma_cli.py line 93 raises SyntaxError: unmatched ')'; unit tests were skipped. gamma_cli.py is a Gamma workflow-watched path, so do not edit it while run 53198828584 is active. The PR is draft/unmerged; catalogue acceptance remains NOT_ESTABLISHED.",
+      "blocker": "Gamma run 53198828584 remains in_progress on immutable main SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3 (ingest job 164741036150, scan step 7 active; standalone snapshot, checkpoint-save, and artifact-export steps pending; artifact inventory empty at 2027-01-01T21:23Z). PR #650 previous syntax-error disposition is stale: current PR head is b7ff9d7b5a49bfbb1855303c8385cc7a193d3b3c4d117776ab41258da9da4b2a and exact-head Foundation run 53201085174 passed compilation and 1,047 tests. However, comparison against current main 1e84f721fc8a0da54df36f15f231385cb285531bc5ca7a1410f953f2906b85f5 shows the PR branch is diverged (12 commits ahead, 17 behind) across 15 Gamma/scanner-watched paths. Keep the PR draft and unmerged; do not reconcile or edit scanner-watched paths until the active run is terminal. Catalogue acceptance remains NOT_ESTABLISHED.",
       "independent_work": "Continue independent orchestration-registry and lifecycle validation work. Preserve the Polymarket public-read-only and paper-only boundaries; do not start CLOB integration or paper exposure before catalogue acceptance."
     }
   ]
