@@ -1250,6 +1250,54 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result, fills=[forged_fee], total_fees=D("0"))
 
 
+    def test_execution_classification_must_match_fill_and_unfilled_order_evidence(self):
+        quote_backed = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        with self.assertRaisesRegex(
+            BacktestError, "execution_classification does not match"
+        ):
+            replace(quote_backed, execution_classification="mark_based_exploratory")
+
+        mark_based = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}),
+            config=config(),
+        )
+        with self.assertRaisesRegex(
+            BacktestError, "execution_classification does not match"
+        ):
+            replace(mark_based, execution_classification="executable_quote_backed")
+
+        partially_filled = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(insufficient_liquidity_policy="partial"),
+            quotes=[quote(1, ask_size="2")],
+        )
+        self.assertTrue(partially_filled.unfilled_orders)
+        with self.assertRaisesRegex(
+            BacktestError, "execution_classification does not match"
+        ):
+            replace(
+                partially_filled,
+                execution_classification="executable_quote_backed",
+            )
+        with self.assertRaisesRegex(
+            BacktestError, "execution_classification does not match"
+        ):
+            replace(
+                partially_filled,
+                execution_classification="mark_based_exploratory",
+            )
+
+
     def test_sell_fill_realized_pnl_cannot_exceed_binary_payoff_bounds(self):
         result = run_backtest(
             manifest=manifest(),
