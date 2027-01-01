@@ -132,8 +132,8 @@ class PaperAccountProjection:
         cls, account_id: str, account_currency: str, ledger
     ) -> "PaperAccountProjection":
         """Verify the complete ledger chain before replaying one account."""
-        ledger.verify_integrity()
-        return cls.from_events(account_id, account_currency, ledger.events(account_id))
+        with ledger.verified_event_stream(account_id) as (events, _, _):
+            return cls.from_events(account_id, account_currency, events)
 
     def _currency(self, payload: dict) -> str:
         currency = _required_text(payload, "quote_currency").upper()
