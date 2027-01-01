@@ -183,6 +183,10 @@ class ExecutionLedger:
     registry snapshot/version when claiming a task.
     """
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        # Prevent a custom subclass initializer from bypassing the constructor guard.
+        raise TypeError("ExecutionLedger does not support subclassing")
+
     SCHEMA_VERSION = 1
     ACTIVE = "ACTIVE"
     TERMINAL = frozenset({"COMPLETED", "FAILED", "BLOCKED", "EXPIRED"})
