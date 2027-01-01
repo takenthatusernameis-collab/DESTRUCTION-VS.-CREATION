@@ -1281,5 +1281,121 @@ class LedgerTests(unittest.TestCase):
             )
 
 
+    def test_payload_byte_budget_rejects_before_serialization_or_database_write(self):
+        from unittest.mock import patch
+
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_BYTES", 64):
+            with patch(
+                "paper_factory.ledger.json.dumps",
+                side_effect=AssertionError("oversized payload reached JSON serialization"),
+            ):
+                with self.assertRaisesRegex(ValueError, "serialized byte budget"):
+                    self.ledger.append(
+                        event_id="evt-oversized-payload",
+                        account_id="paper-1",
+                        event_type="observation",
+                        payload={"value": "x" * 100},
+                    )
+        self.assertEqual(self.ledger.events(), [])
+
+    def test_oversized_negative_integer_is_rejected_without_abs_or_json_serialization(self):
+        from unittest.mock import patch
+
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_BYTES", 64):
+            with patch(
+                "paper_factory.ledger.json.dumps",
+                side_effect=AssertionError("oversized integer reached JSON serialization"),
+            ):
+                with patch("builtins.abs") as absolute_value:
+                    with self.assertRaisesRegex(ValueError, "serialized byte budget"):
+                        self.ledger.append(
+                            event_id="evt-oversized-negative-integer",
+                            account_id="paper-1",
+                            event_type="observation",
+                            payload={"value": -(1 << 1024)},
+                        )
+                    absolute_value.assert_not_called()
+        self.assertEqual(self.ledger.events(), [])
+
+
+    def test_payload_depth_and_node_budgets_fail_closed_without_recursion(self):
+        from unittest.mock import patch
+
+        too_deep = {"a": {"b": {"c": {"d": "value"}}}}
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_DEPTH", 2):
+            with self.assertRaisesRegex(ValueError, "nesting depth"):
+                self.ledger.append(
+                    event_id="evt-deep-payload",
+                    account_id="paper-1",
+                    event_type="observation",
+                    payload=too_deep,
+                )
+
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_NODES", 3):
+            with self.assertRaisesRegex(ValueError, "node budget"):
+                self.ledger.append(
+                    event_id="evt-wide-payload",
+                    account_id="paper-1",
+                    event_type="observation",
+                    payload={"a": "one", "b": "two"},
+                )
+        self.assertEqual(self.ledger.events(), [])
+
+    def test_integrity_rechecks_persisted_payload_resource_budget(self):
+        from unittest.mock import patch
+
+        event = self.ledger.append(
+            event_id="evt-persisted-payload-budget",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"value": "x" * 100},
+        )
+        self.assertTrue(self.ledger.verify_integrity())
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_BYTES", 64):
+            with self.assertRaisesRegex(
+                LedgerIntegrityError, "serialized byte budget"
+            ):
+                self.ledger.verify_integrity()
+            with self.assertRaisesRegex(
+                LedgerIntegrityError, "serialized byte budget"
+            ):
+                self.ledger.events()
+
+
+    def test_persisted_json_depth_is_rejected_before_json_parser(self):
+        from unittest.mock import patch
+
+        self.ledger.append(
+            event_id="evt-persisted-deep-payload",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"nested": {"value": "safe"}},
+        )
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_DEPTH", 1):
+            with patch(
+                "paper_factory.ledger.json.loads",
+                side_effect=AssertionError("deep persisted JSON reached parser"),
+            ):
+                with self.assertRaisesRegex(
+                    LedgerIntegrityError, "nesting depth"
+                ):
+                    self.ledger.verify_integrity()
+
+
+    def test_payload_depth_limit_matches_persisted_integrity_boundary(self):
+        from unittest.mock import patch
+
+        payload = {"a": {"b": {}}}
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_DEPTH", 2):
+            self.ledger.append(
+                event_id="evt-payload-depth-boundary",
+                account_id="paper-1",
+                event_type="observation",
+                payload=payload,
+            )
+            self.assertTrue(self.ledger.verify_integrity())
+            self.assertEqual(self.ledger.events()[0].payload, payload)
+
+
 if __name__ == "__main__":
     unittest.main()
