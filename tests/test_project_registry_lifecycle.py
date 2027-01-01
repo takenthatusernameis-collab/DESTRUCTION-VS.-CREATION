@@ -37,7 +37,10 @@ BASE_TIME = max(
 )
 NEXT_TIME = _format_utc(BASE_TIME + timedelta(minutes=1))
 AFTER_TIME = _format_utc(BASE_TIME + timedelta(minutes=2))
-EARLIER_TIME = _format_utc(BASE_TIME - timedelta(seconds=1))
+ACTIVE_PROJECT = next(project for project in REGISTRY["projects"] if project["status"] == "ACTIVE")
+EARLIER_TIME = _format_utc(
+    _utc(ACTIVE_PROJECT["updated_at_utc"]) - timedelta(seconds=1)
+)
 
 
 class ProjectRegistryLifecycleTests(unittest.TestCase):
