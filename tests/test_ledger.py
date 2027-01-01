@@ -55,6 +55,9 @@ class LedgerTests(unittest.TestCase):
                         else:
                             mutate(self.ledger, attribute, alternate_path)
 
+        with self.assertRaisesRegex(LedgerIntegrityError, "storage identity is already initialized"):
+            self.ledger.__init__(alternate_path)
+
         self.assertEqual(self.ledger.database_path, self.db)
         self.assertEqual([event.event_id for event in self.ledger.events()], ["immutable-path-original"])
         self.assertEqual([event.event_id for event in alternate.events()], ["immutable-path-alternate"])
