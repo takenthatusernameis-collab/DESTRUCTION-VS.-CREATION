@@ -220,19 +220,29 @@ class RiskGateTests(unittest.TestCase):
     def test_require_allowed_rejects_forged_and_mutated_decisions(self):
         from types import SimpleNamespace
 
+        decision_type = type(evaluate())
+        with self.assertRaisesRegex(TypeError, "takes no arguments"):
+            decision_type(True, ())
+
+        forged = decision_type()
+        with self.assertRaisesRegex(PermissionError, "not issued by the risk evaluator"):
+            require_allowed(forged)
+
         with self.assertRaisesRegex(PermissionError, "exact RiskDecision"):
             require_allowed(SimpleNamespace(allowed=True, violations=()))
 
-        malformed = type(evaluate())(True, ())
+        malformed = evaluate()
         object.__setattr__(malformed, "allowed", 1)
         with self.assertRaisesRegex(PermissionError, "malformed"):
             require_allowed(malformed)
 
-        contradictory = type(evaluate())(True, ("daily loss limit reached",))
+        contradictory = evaluate()
+        object.__setattr__(contradictory, "violations", ("daily loss limit reached",))
         with self.assertRaisesRegex(PermissionError, "inconsistent"):
             require_allowed(contradictory)
 
-        contradictory_block = type(evaluate())(False, ())
+        contradictory_block = evaluate(daily_loss_fraction=Decimal("0.05"))
+        object.__setattr__(contradictory_block, "violations", ())
         with self.assertRaisesRegex(PermissionError, "inconsistent"):
             require_allowed(contradictory_block)
 
