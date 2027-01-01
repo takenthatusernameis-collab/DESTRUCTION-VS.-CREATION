@@ -104,6 +104,11 @@ A terminal job or step conclusion identifies the outcome, not necessarily its ca
 
 ## Large-artifact access and independent-audit continuity
 
+### Immutable primary-artifact identity across audit retries
+
+For any ingestion workflow that exports a primary artifact for a separate audit job, treat the artifact ID emitted by the ingest job as the authoritative immutable input identity. The audit job and every audit-only retry must consume that exact ID (or a manifest that pins the same immutable ID and digest); never reconstruct an artifact name from the current `github.run_attempt`, a mutable latest-artifact query, or an assumed attempt suffix. Persist the selected ID, originating run/attempt, artifact name, digest and size in the audit provenance before download. Fail closed if the ID is missing, ambiguous, expired or does not match the expected run/repository; do not silently fall back to another artifact. A retry may repeat the audit against the same immutable artifact without rerunning ingestion, but must preserve a distinct audit-attempt record and must not overwrite prior audit evidence. Add a workflow-contract regression that simulates an ingest artifact created on attempt 1 followed by an audit-only retry on attempt 2, and proves the retry selects the attempt-1 artifact ID. This rule protects audit reproducibility; it does not establish that the artifact bytes or database have passed integrity or catalogue acceptance.
+
+
 Treat artifact metadata, transfer, byte-level integrity, extraction, database inspection, and catalogue acceptance as separate evidence stages. For every primary artifact, preserve its immutable artifact ID, exact name, byte size, SHA-256 digest, creation/expiry timestamps, originating run/attempt, and the exact route used to obtain it.
 
 When an artifact is large or a connector download fails:
