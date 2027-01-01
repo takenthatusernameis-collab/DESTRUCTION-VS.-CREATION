@@ -2053,5 +2053,61 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertTrue(raised.exception.__suppress_context__)
 
 
+    def test_backtest_result_rejects_invalid_duplicate_and_unreadable_mapping_keys(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class InvalidKeyMapping(Mapping):
+            def __iter__(self):
+                yield 1
+
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __getitem__(self, key):
+                raise AssertionError("invalid keys must be rejected before lookup")
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions must contain exact string keys"
+        ):
+            replace(result, assumptions=InvalidKeyMapping())
+
+        class DuplicateKeyMapping(Mapping):
+            def __iter__(self):
+                yield "fee_rate"
+                yield "fee_rate"
+
+            def __len__(self):
+                return 2
+
+            def __getitem__(self, key):
+                raise AssertionError("duplicate keys must be rejected before lookup")
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions contains duplicate keys"
+        ):
+            replace(result, assumptions=DuplicateKeyMapping())
+
+        class UnreadableMapping(Mapping):
+            def __iter__(self):
+                yield "fee_rate"
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, key):
+                raise RuntimeError("private mapping lookup failure")
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions value lookup failed"
+        ) as raised:
+            replace(result, assumptions=UnreadableMapping())
+        self.assertNotIn("private mapping lookup failure", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
+
 if __name__ == "__main__":
     unittest.main()
