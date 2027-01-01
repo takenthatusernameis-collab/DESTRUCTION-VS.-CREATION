@@ -2220,7 +2220,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             mapping_chars + fill_identity_chars - 1,
         ):
             with self.assertRaisesRegex(
-                BacktestError, "assumptions exceeds supported text budget"
+                BacktestError, "provenance exceeds supported text budget"
             ):
                 replace(result)
 
