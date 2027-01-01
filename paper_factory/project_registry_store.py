@@ -108,9 +108,7 @@ class RegistryWriteResult:
         object.__setattr__(self, "_replayed", replayed)
 
     def _validated_state(self) -> tuple[dict[str, Any], str, bool]:
-        payload = self._registry_payload
-        version = self._version
-        replayed = self._replayed
+        payload, version, replayed = _trusted_registry_write_result_fields(self)
         if type(payload) is not bytes:
             raise RegistryStoreError("registry receipt payload has an invalid type")
         if (
@@ -134,15 +132,41 @@ class RegistryWriteResult:
 
     @property
     def registry(self) -> dict[str, Any]:
-        return self._validated_state()[0]
+        return RegistryWriteResult._validated_state(self)[0]
 
     @property
     def version(self) -> str:
-        return self._validated_state()[1]
+        return RegistryWriteResult._validated_state(self)[1]
 
     @property
     def replayed(self) -> bool:
-        return self._validated_state()[2]
+        return RegistryWriteResult._validated_state(self)[2]
+
+
+def _trusted_registry_write_result_fields(
+    result: RegistryWriteResult,
+) -> tuple[object, object, object]:
+    """Snapshot receipt state without dispatching through a reassigned class."""
+    if type(result) is not RegistryWriteResult:
+        raise RegistryStoreError(
+            "registry receipt must be an exact RegistryWriteResult"
+        )
+    try:
+        state = RegistryWriteResult.__dict__["__dict__"].__get__(
+            result, RegistryWriteResult
+        )
+    except (AttributeError, TypeError):
+        raise RegistryStoreError("registry receipt state is unavailable") from None
+    if type(state) is not dict:
+        raise RegistryStoreError("registry receipt state is invalid")
+    snapshot = dict.copy(state)
+    try:
+        return tuple(
+            dict.__getitem__(snapshot, name)
+            for name in ("_registry_payload", "_version", "_replayed")
+        )
+    except KeyError:
+        raise RegistryStoreError("registry receipt state is incomplete") from None
 
 
 def canonical_registry_bytes(registry: Mapping[str, Any]) -> bytes:
