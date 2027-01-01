@@ -32,10 +32,14 @@ class LedgerTests(unittest.TestCase):
                 return True
 
             def __hash__(self):
-                return 1
+                return hash(self.ledger)
 
         class UnhashableLedger(AppendOnlyLedger):
             __hash__ = None
+
+        equality_probe = EqualLedger.__new__(EqualLedger)
+        self.assertEqual(hash(equality_probe), hash(self.ledger))
+        self.assertTrue(equality_probe == self.ledger)
 
         for ledger_type in (EqualLedger, UnhashableLedger):
             with self.subTest(ledger_type=ledger_type.__name__):
