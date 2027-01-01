@@ -112,6 +112,13 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertTrue(equality_probe == self.ledger)
 
         for ledger_type in (EqualLedger, UnhashableLedger):
+            probe = ledger_type.__new__(ledger_type)
+            for property_name in ("database_path", "timeout_seconds", "max_active_tasks"):
+                with self.subTest(ledger_type=ledger_type.__name__, property=property_name):
+                    with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                        getattr(probe, property_name)
+
+        for ledger_type in (EqualLedger, UnhashableLedger):
             with self.subTest(ledger_type=ledger_type.__name__):
                 with self.assertRaisesRegex(TypeError, "does not support subclassing"):
                     ledger_type(alternate_path)
