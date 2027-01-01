@@ -334,6 +334,41 @@ class AppendOnlyLedger:
             raise ValueError("occurred_at must be a canonical UTC timestamp") from exc
 
     @staticmethod
+    def _validate_event_metadata(
+        event_id: str, account_id: str, event_type: str, occurred_at: str
+    ) -> None:
+        """Apply the ledger's persisted identity and timestamp contract to event snapshots."""
+        for field_name, value in (
+            ("event_id", event_id),
+            ("account_id", account_id),
+            ("event_type", event_type),
+        ):
+            if type(value) is not str:
+                raise ValueError(f"{field_name} must be an exact built-in string")
+            # Bound character count before UTF-8 allocation, then enforce the
+            # actual byte contract for multibyte identifiers.
+            if len(value) > MAX_LEDGER_IDENTIFIER_BYTES:
+                raise ValueError(
+                    f"{field_name} exceeds supported UTF-8 byte budget "
+                    f"({MAX_LEDGER_IDENTIFIER_BYTES})"
+                )
+            try:
+                encoded_size = len(value.encode("utf-8"))
+            except UnicodeEncodeError:
+                raise ValueError(f"{field_name} must contain valid UTF-8 text") from None
+            if encoded_size > MAX_LEDGER_IDENTIFIER_BYTES:
+                raise ValueError(
+                    f"{field_name} exceeds supported UTF-8 byte budget "
+                    f"({MAX_LEDGER_IDENTIFIER_BYTES})"
+                )
+            if not value.strip():
+                raise ValueError(f"{field_name} must be a non-empty string")
+
+        if type(occurred_at) is not str:
+            raise ValueError("occurred_at must be an exact built-in string")
+        AppendOnlyLedger._validate_persisted_timestamp(occurred_at)
+
+    @staticmethod
     def _canonical_payload(payload: dict[str, Any]) -> str:
         if type(payload) is not dict:
             raise TypeError("payload must be an exact built-in dictionary")
