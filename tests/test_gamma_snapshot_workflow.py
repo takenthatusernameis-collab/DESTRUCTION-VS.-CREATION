@@ -209,5 +209,28 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         self.assertIn("no dispatch", task.lower())
 
 
+    def test_audit_fails_closed_when_primary_artifact_id_is_missing(self):
+        _, _, audit = self._workflow_sections()
+        preflight_at = audit.index("name: Require immutable primary Gamma artifact ID")
+        download_at = audit.index("name: Download immutable primary Gamma artifact")
+        recovery_at = audit.index("name: Recover standalone snapshot from preserved source database when needed")
+        audit_at = audit.index("name: Independently audit standalone Gamma snapshot")
+        report_at = audit.index("name: Preserve independent Gamma audit report")
+
+        preflight = audit[preflight_at:download_at]
+        self.assertIn('PRIMARY_ARTIFACT_ID: ${{ needs.ingest.outputs.primary_artifact_id }}', preflight)
+        self.assertIn('echo "available=false" >> "$GITHUB_OUTPUT"', preflight)
+        self.assertIn('"primary_artifact_id_missing:', preflight)
+        self.assertIn("refusing an unpinned artifact download", preflight)
+        self.assertIn('echo "available=true" >> "$GITHUB_OUTPUT"', preflight)
+
+        gate = "if: ${{ always() && steps.primary_artifact_preflight.outputs.available == 'true' }}"
+        self.assertIn(gate, audit[download_at:recovery_at])
+        self.assertIn(gate, audit[recovery_at:audit_at])
+        self.assertIn(gate, audit[audit_at:report_at])
+        self.assertIn("if: always()", audit[report_at:])
+        self.assertIn("runtime/polymarket-gamma-audit-report.json", audit[report_at:])
+
+
 if __name__ == "__main__":
     unittest.main()
