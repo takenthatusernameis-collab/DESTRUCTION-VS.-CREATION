@@ -58,6 +58,39 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger.database_path, self.db)
         self.assertTrue(self.ledger.verify_integrity())
 
+
+    def test_database_path_fails_closed_after_layout_compatible_class_reassignment(self):
+        original_path = self.ledger.database_path
+        alternate_path = Path(self.temp_dir.name) / "class-reassigned-peer.sqlite3"
+        alternate = AppendOnlyLedger(alternate_path)
+        alternate_hash = hash(alternate)
+
+        class ReassignedLedger:
+            # Same weakref-only layout, but deliberately not a subclass: this
+            # bypasses __init_subclass__ while preserving Python class assignability.
+            __slots__ = ("__weakref__",)
+            database_path = AppendOnlyLedger.database_path
+
+            def __hash__(self):
+                return alternate_hash
+
+            def __eq__(self, other):
+                return True
+
+        self.ledger.__class__ = ReassignedLedger
+        try:
+            self.assertEqual(hash(self.ledger), alternate_hash)
+            self.assertTrue(self.ledger == alternate)
+            with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                _ = self.ledger.database_path
+        finally:
+            self.ledger.__class__ = AppendOnlyLedger
+
+        self.assertEqual(self.ledger.database_path, original_path)
+        self.assertEqual(alternate.database_path, alternate_path)
+        self.assertTrue(self.ledger.verify_integrity())
+        self.assertTrue(alternate.verify_integrity())
+
     def test_database_path_is_immutable_after_ledger_initialization(self):
         self.ledger.append(
             event_id="immutable-path-original",

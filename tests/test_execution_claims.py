@@ -133,6 +133,54 @@ class ExecutionLedgerTests(unittest.TestCase):
                 connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
             )
 
+
+    def test_execution_identity_properties_fail_closed_after_layout_compatible_class_reassignment(self):
+        original_path = self.ledger.database_path
+        alternate_path = Path(self.temp.name) / "class-reassigned-peer-executions.sqlite3"
+        alternate = ExecutionLedger(
+            alternate_path, timeout_seconds=7.0, max_active_tasks=2
+        )
+        alternate_hash = hash(alternate)
+
+        class ReassignedExecutionLedger:
+            # Default instance-dictionary/weakref layout matches ExecutionLedger.
+            # It is unrelated, so __init_subclass__ cannot prevent this class swap.
+            database_path = ExecutionLedger.database_path
+            timeout_seconds = ExecutionLedger.timeout_seconds
+            max_active_tasks = ExecutionLedger.max_active_tasks
+
+            def __hash__(self):
+                return alternate_hash
+
+            def __eq__(self, other):
+                return True
+
+        self.ledger.__class__ = ReassignedExecutionLedger
+        try:
+            self.assertEqual(hash(self.ledger), alternate_hash)
+            self.assertTrue(self.ledger == alternate)
+            for property_name in (
+                "database_path", "timeout_seconds", "max_active_tasks"
+            ):
+                with self.subTest(property=property_name):
+                    with self.assertRaisesRegex(
+                        TypeError, "does not support subclassing"
+                    ):
+                        getattr(self.ledger, property_name)
+        finally:
+            self.ledger.__class__ = ExecutionLedger
+
+        self.assertEqual(self.ledger.database_path, original_path)
+        self.assertEqual(self.ledger.timeout_seconds, 30.0)
+        self.assertEqual(self.ledger.max_active_tasks, 1)
+        self.assertEqual(alternate.database_path, alternate_path)
+        self.assertEqual(alternate.timeout_seconds, 7.0)
+        self.assertEqual(alternate.max_active_tasks, 2)
+        with closing(self.ledger._connect()) as connection:
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        with closing(alternate._connect()) as connection:
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
     def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
         original_path = self.ledger.database_path
         alternate_path = Path(self.temp.name) / "alternate-executions.sqlite3"
