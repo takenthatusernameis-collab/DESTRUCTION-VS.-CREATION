@@ -44,9 +44,9 @@ MAX_COMPRESSED_PAYLOAD_BYTES = MAX_RAW_JSON_BYTES - 1
 # buckets and the byte length of each reason string in the report.
 MAX_REJECTION_REASON_BUCKETS = 50
 MAX_REJECTION_REASON_BYTES = 192
-# 47 Unicode code points are at most 188 UTF-8 bytes; the optional 3-byte
-# ellipsis therefore keeps every rendered diagnostic within the 192-byte cap.
-MAX_REJECTION_REASON_PREFIX_CHARS = (MAX_REJECTION_REASON_BYTES - 3) // 4
+# 43 Unicode code points are at most 172 UTF-8 bytes; the 20-byte
+# suffix (ellipsis, separator and 16-hex digest) keeps labels within 192 bytes.
+MAX_REJECTION_REASON_PREFIX_CHARS = (MAX_REJECTION_REASON_BYTES - 20) // 4
 MAX_REJECTION_SAMPLES = 5
 
 
@@ -192,67 +192,62 @@ def _audit_partition(
            WHERE scan_id=? AND typeof(reason)='text'""",
         (scan_id,),
     ).fetchone()
-    # Do not GROUP BY the untrusted full reason: LIMIT would apply only after
-    # SQLite had built/sorted a potentially enormous high-cardinality temp
-    # B-tree. Stream bounded prefixes in primary-key order and retain only 50
-    # deterministic SHA-256 buckets, so Python memory stays O(bucket_count).
+    # Do not GROUP BY untrusted reasons or materialize an unbounded diagnostic
+    # value. Stream rows in stable source order, returning the full reason only
+    # when its UTF-8 byte length is within the source-payload ceiling. Hash each
+    # accepted full reason so equal display prefixes remain distinguishable.
     reason_rows = db.execute(
-        """SELECT substr(reason, 1, ?) AS reason_prefix,
-                  length(substr(reason, 1, ?)) > ? AS reason_truncated
+        """SELECT CASE
+                     WHEN length(CAST(reason AS BLOB)) <= ? THEN reason
+                     ELSE NULL
+                   END AS reason_full,
+                  length(CAST(reason AS BLOB)) AS reason_bytes
            FROM gamma_rejected_records
            WHERE scan_id=? AND typeof(reason)='text'
            ORDER BY page_number, item_index""",
-        (
-            MAX_REJECTION_REASON_PREFIX_CHARS,
-            MAX_REJECTION_REASON_PREFIX_CHARS + 1,
-            MAX_REJECTION_REASON_PREFIX_CHARS,
-            scan_id,
-        ),
+        (MAX_RAW_JSON_BYTES, scan_id),
     )
-    reason_buckets: dict[int, dict[str, Any]] = {}
+    reason_buckets: dict[str, dict[str, Any]] = {}
+    reason_records_omitted = 0
+    oversized_reason_records = 0
     for row in reason_rows:
-        prefix = row["reason_prefix"]
-        truncated = bool(row["reason_truncated"])
-        bucket = int.from_bytes(
-            hashlib.sha256(prefix.encode("utf-8")).digest()[:8], "big"
-        ) % MAX_REJECTION_REASON_BUCKETS
-        current = reason_buckets.get(bucket)
-        if current is None:
-            reason_buckets[bucket] = {
-                "bucket": bucket,
-                "prefix": prefix,
-                "reason": prefix + ("..." if truncated else ""),
-                "count": 1,
-                "truncated": truncated,
-            }
-        else:
+        full_reason = row["reason_full"]
+        if type(full_reason) is not str:
+            reason_records_omitted += 1
+            oversized_reason_records += 1
+            continue
+        reason_digest = hashlib.sha256(full_reason.encode("utf-8")).hexdigest()
+        prefix = full_reason[:MAX_REJECTION_REASON_PREFIX_CHARS]
+        truncated = len(full_reason) > len(prefix)
+        current = reason_buckets.get(reason_digest)
+        if current is not None:
             current["count"] += 1
-            # A bucket may combine an exact-length prefix and a longer reason
-            # with the same prefix. Preserve truncation if any member needs it,
-            # independent of which row was encountered first.
-            current["truncated"] = current["truncated"] or truncated
-            # Keep the representative deterministic regardless of row order.
-            if prefix < current["prefix"]:
-                current["prefix"] = prefix
-            current["reason"] = current["prefix"] + (
-                "..." if current["truncated"] else ""
-            )
-
-    reason_counts = [
-        {key: value for key, value in item.items() if key != "prefix"}
-        for item in sorted(
-            reason_buckets.values(), key=lambda item: (-item["count"], item["bucket"])
+            continue
+        if len(reason_buckets) >= MAX_REJECTION_REASON_BUCKETS:
+            reason_records_omitted += 1
+            continue
+        bucket = len(reason_buckets)
+        display_reason = (
+            prefix + "...#" + reason_digest[:16] if truncated else full_reason
         )
-    ]
-    selected_reason_records = sum(item["count"] for item in reason_counts)
-    result["rejection_reason_aggregation"] = "sha256-prefix-mod-50"
-    result["rejection_reason_counts"] = reason_counts
-    # Every rejection is represented in one of the fixed 50 buckets; counts
-    # are bucket frequencies, not exact full-string reason frequencies.
-    result["rejection_reason_buckets_omitted"] = 0
-    result["rejection_reason_records_omitted"] = max(
-        0, int(reason_totals["records"]) - selected_reason_records
+        reason_buckets[reason_digest] = {
+            "bucket": bucket,
+            "reason": display_reason,
+            "reason_hash": reason_digest,
+            "count": 1,
+            "truncated": truncated,
+        }
+
+    reason_counts = sorted(
+        reason_buckets.values(),
+        key=lambda item: (-item["count"], item["bucket"]),
     )
+    result["rejection_reason_aggregation"] = "sha256-full-reason-first-50"
+    result["rejection_reason_counts"] = reason_counts
+    result["rejection_reason_buckets_omitted"] = reason_records_omitted
+    result["rejection_reason_buckets_omitted_is_upper_bound"] = True
+    result["rejection_reason_records_omitted"] = reason_records_omitted
+    result["rejection_reason_oversized_records"] = oversized_reason_records
     result["rejection_reason_records_total"] = int(reason_totals["records"])
 
     sample_rows = db.execute(
@@ -262,33 +257,43 @@ def _audit_partition(
                        THEN raw_json ELSE NULL END AS raw_json,
                   typeof(raw_json) AS raw_json_type,
                   length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
-                  substr(reason, 1, ?) AS reason_prefix,
-                  length(substr(reason, 1, ?)) > ? AS reason_truncated
+                  CASE WHEN length(CAST(reason AS BLOB)) <= ?
+                       THEN reason ELSE NULL END AS reason_full,
+                  length(CAST(reason AS BLOB)) AS reason_bytes
            FROM gamma_rejected_records
            WHERE scan_id=? AND typeof(reason)='text'
            ORDER BY page_number, item_index LIMIT ?""",
         (
             MAX_RAW_JSON_BYTES,
-            MAX_REJECTION_REASON_PREFIX_CHARS,
-            MAX_REJECTION_REASON_PREFIX_CHARS + 1,
-            MAX_REJECTION_REASON_PREFIX_CHARS,
+            MAX_RAW_JSON_BYTES,
             scan_id,
             MAX_REJECTION_SAMPLES,
         ),
     )
     rejection_samples = []
     for row in sample_rows:
-        truncated = bool(row["reason_truncated"])
-        prefix = row["reason_prefix"]
-        reason = prefix + "..." if truncated else prefix
+        full_reason = row["reason_full"]
+        if type(full_reason) is str:
+            reason_digest = hashlib.sha256(full_reason.encode("utf-8")).hexdigest()
+            prefix = full_reason[:MAX_REJECTION_REASON_PREFIX_CHARS]
+            truncated = len(full_reason) > len(prefix)
+            reason = (
+                prefix + "...#" + reason_digest[:16] if truncated else full_reason
+            )
+        else:
+            reason_digest = None
+            truncated = True
+            reason = "oversized reason omitted"
         raw_json = row["raw_json"]
         rejection_samples.append({
             "page_number": row["page_number"] if type(row["page_number"]) is int else None,
             "item_index": row["item_index"] if type(row["item_index"]) is int else None,
             "reason": reason,
+            "reason_hash": reason_digest,
             "reason_truncated": truncated,
             "raw_sha256": _sha256_text(raw_json) if type(raw_json) is str else None,
         })
+
     result["rejection_samples"] = rejection_samples
     result["rejection_samples_omitted"] = max(
         0, int(reason_totals["records"]) - len(rejection_samples)
