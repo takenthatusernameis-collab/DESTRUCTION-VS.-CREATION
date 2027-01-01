@@ -282,11 +282,21 @@ class ExecutionLedger:
         connection = sqlite3.connect(
             self.database_path, timeout=self.timeout_seconds, isolation_level=None
         )
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = %d" % int(self.timeout_seconds * 1000))
-        connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA synchronous = FULL")
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout = %d" % int(self.timeout_seconds * 1000))
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("PRAGMA synchronous = FULL")
+            return connection
+        except BaseException:
+            # sqlite3.connect() has allocated a native handle, but no caller
+            # receives it when connection setup fails. Release it here without
+            # masking the original setup exception.
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+            raise
 
     @staticmethod
     def _preflight_ledger_tables(connection: sqlite3.Connection) -> None:
