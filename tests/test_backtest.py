@@ -1339,6 +1339,79 @@ class DeterministicBacktestTests(unittest.TestCase):
                 equity_curve=result.equity_curve + ((fold_one, equity), (fold_zero, equity)),
             )
 
+    def test_equity_curve_snapshot_enforces_point_budget_before_materialization(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+        consumed = []
+        def oversized():
+            for point in result.equity_curve + (
+                (dt(6), result.ending_equity),
+                (dt(7), result.ending_equity),
+            ):
+                consumed.append(point)
+                yield point
+
+        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 1):
+            with self.assertRaisesRegex(BacktestError, "equity_curve exceeds supported input budget"):
+                replace(result, equity_curve=oversized())
+        self.assertEqual(len(consumed), 4)
+
+    def test_equity_curve_snapshot_normalizes_outer_and_pair_iterator_failures(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class BrokenCurve:
+            def __iter__(self):
+                raise RuntimeError("private outer iterator detail")
+
+        with self.assertRaisesRegex(BacktestError, "equity_curve must be iterable") as caught:
+            replace(result, equity_curve=BrokenCurve())
+        self.assertNotIn("private outer iterator detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+        def broken_curve():
+            yield result.equity_curve[0]
+            raise RuntimeError("private curve iteration detail")
+
+        with self.assertRaisesRegex(BacktestError, "equity_curve iteration failed") as caught:
+            replace(result, equity_curve=broken_curve())
+        self.assertNotIn("private curve iteration detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+        def broken_pair():
+            yield result.equity_curve[0][0]
+            raise RuntimeError("private pair iteration detail")
+
+        with self.assertRaisesRegex(BacktestError, "timestamp/equity pairs") as caught:
+            replace(result, equity_curve=[broken_pair()])
+        self.assertNotIn("private pair iteration detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_equity_curve_snapshot_stops_unbounded_nested_pairs(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+        consumed = []
+        def endless_pair():
+            for value in (result.equity_curve[0][0], result.equity_curve[0][1]):
+                consumed.append(value)
+                yield value
+            while True:
+                consumed.append("extra")
+                yield "extra"
+
+        with self.assertRaisesRegex(BacktestError, "timestamp/equity pairs"):
+            replace(result, equity_curve=[endless_pair()])
+        self.assertEqual(consumed, [result.equity_curve[0][0], result.equity_curve[0][1], "extra"])
+
     def test_backtest_result_replays_multi_lot_fifo_and_resolution_lock(self):
         strategy = FixedTarget(
             lambda context: (
