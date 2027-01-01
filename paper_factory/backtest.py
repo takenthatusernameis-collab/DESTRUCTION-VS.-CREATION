@@ -28,10 +28,10 @@ from .decimal_safety import (
 )
 
 
-def _bounded_input_snapshot(
-    values, name: str, *, max_items: int = MAX_RESEARCH_OBSERVATIONS
-):
+def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
     """Snapshot an untrusted iterable with one-row overflow detection."""
+    if max_items is None:
+        max_items = MAX_RESEARCH_OBSERVATIONS
     try:
         iterator = iter(values)
     except Exception:
@@ -68,8 +68,6 @@ def _bounded_equity_curve_snapshot(values):
                 raise BacktestError(
                     "equity_curve entries must be timestamp/equity pairs"
                 )
-        except BacktestError:
-            raise
         except Exception:
             raise BacktestError(
                 "equity_curve entries must be timestamp/equity pairs"
