@@ -379,6 +379,51 @@ class ProjectRegistryContractTests(unittest.TestCase):
             with self.assertRaises(RegistryValidationError):
                 validate_registry(candidate)
 
+    def test_lifecycle_transition_requires_strictly_advancing_update_timestamp(self):
+        active = next(
+            project for project in self.projects if project["status"] == "ACTIVE"
+        )
+        with self.assertRaisesRegex(
+            InvalidTransitionError, "must advance beyond project creation/update"
+        ):
+            transition_project(
+                self.registry,
+                active["project_id"],
+                "BLOCKED",
+                at_utc=active["updated_at_utc"],
+                blocker="A verified blocker.",
+                independent_work="Continue independent work.",
+            )
+
+    def test_lifecycle_transition_accepts_a_later_timestamp(self):
+        active = next(
+            project for project in self.projects if project["status"] == "ACTIVE"
+        )
+        previous = datetime.fromisoformat(
+            active["updated_at_utc"][:-1] + "+00:00"
+        )
+        generated = datetime.fromisoformat(
+            self.registry["generated_at_utc"][:-1] + "+00:00"
+        )
+        later = (max(previous, generated) + timedelta(seconds=1)).isoformat().replace(
+            "+00:00", "Z"
+        )
+        candidate = deepcopy(self.registry)
+        transitioned = transition_project(
+            candidate,
+            active["project_id"],
+            "BLOCKED",
+            at_utc=later,
+            blocker="A verified blocker.",
+            independent_work="Continue independent work.",
+        )
+        updated = next(
+            project for project in transitioned["projects"]
+            if project["project_id"] == active["project_id"]
+        )
+        self.assertEqual(updated["updated_at_utc"], later)
+        validate_registry(transitioned)
+
     def test_public_lifecycle_inputs_reject_hostile_subclasses(self):
         active = next(project for project in self.projects if project["status"] == "ACTIVE")
         with self.assertRaises(InvalidTransitionError):
