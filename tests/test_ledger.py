@@ -23,6 +23,26 @@ class LedgerTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_database_path_is_immutable_after_ledger_initialization(self):
+        alternate_path = Path(self.temp_dir.name) / "alternate.sqlite3"
+        AppendOnlyLedger(alternate_path)
+
+        self.assertEqual(self.ledger.database_path, self.db)
+        for attribute in ("database_path", "_database_path"):
+            with self.subTest(attribute=attribute):
+                with self.assertRaisesRegex(AttributeError, "immutable"):
+                    setattr(self.ledger, attribute, alternate_path)
+
+        self.assertEqual(self.ledger.database_path, self.db)
+        self.assertTrue(self.ledger.verify_integrity())
+        self.ledger.append(
+            event_id="immutable-path-check",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"source": "original-ledger"},
+        )
+        self.assertTrue(self.ledger.verify_integrity())
+
     def test_verify_integrity_checks_schema_inside_one_read_transaction(self):
         transaction_states = []
         original_preflight = AppendOnlyLedger._preflight_existing_schema
