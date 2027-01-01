@@ -211,7 +211,9 @@ class RiskGateTests(unittest.TestCase):
                     raise AssertionError("hostile decision attribute access must not execute")
                 return object.__getattribute__(self, name)
 
-        hostile = HostileDecision(True, ())
+        hostile = object.__new__(HostileDecision)
+        object.__setattr__(hostile, "allowed", True)
+        object.__setattr__(hostile, "violations", ())
         HostileDecision.armed = True
         with self.assertRaisesRegex(PermissionError, "exact RiskDecision"):
             require_allowed(hostile)
