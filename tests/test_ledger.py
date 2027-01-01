@@ -12,6 +12,9 @@ from paper_factory.ledger import AppendOnlyLedger, LedgerIntegrityError
 
 
 class LedgerTests(unittest.TestCase):
+    def test_append_only_ledger_retains_its_class_docstring(self):
+        self.assertIn("SQLite event store", AppendOnlyLedger.__doc__)
+
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db = Path(self.temp_dir.name) / "ledger.sqlite3"
