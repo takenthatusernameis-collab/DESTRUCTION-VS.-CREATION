@@ -757,22 +757,51 @@ class LedgerTests(unittest.TestCase):
         # A privileged/offline writer can bypass SQL guards and recompute the
         # public digest. Integrity must still enforce the same value contract
         # as append(), rather than treating a valid hash as valid domain data.
+        with closing(sqlite3.connect(self.db)) as connection:
+            connection.row_factory = sqlite3.Row
+            baseline_values = dict(connection.execute(
+                "SELECT * FROM ledger_events WHERE sequence = ?",
+                (event.sequence,),
+            ).fetchone())
+
         for field_name, invalid_value, diagnostic in (
             ("event_id", "", "invalid event_id value at sequence 1"),
             ("account_id", "  ", "invalid account_id value at sequence 1"),
             ("event_type", "\t", "invalid event_type value at sequence 1"),
-            ("occurred_at", "not-a-timestamp", "invalid occurred_at at sequence 1"),
-            ("occurred_at", "2026-01-02T03:04:05+01:00", "invalid occurred_at at sequence 1"),
+            (
+                "event_id", "x" * 257,
+                "invalid event_id value at sequence 1: exceeds supported UTF-8 byte budget (256)",
+            ),
+            (
+                "account_id", "é" * 129,
+                "invalid account_id value at sequence 1: exceeds supported UTF-8 byte budget (256)",
+            ),
+            (
+                "event_type", "x" * 257,
+                "invalid event_type value at sequence 1: exceeds supported UTF-8 byte budget (256)",
+            ),
+            ("occurred_at", "not-a-timestamp", "invalid occurred_at at sequence 1: occurred_at must be a canonical UTC timestamp"),
+            ("occurred_at", "2026-01-02T03:04:05+01:00", "invalid occurred_at at sequence 1: occurred_at must be a canonical UTC timestamp"),
         ):
             with self.subTest(field=field_name, value=invalid_value):
                 with closing(sqlite3.connect(self.db)) as connection, connection:
                     connection.row_factory = sqlite3.Row
-                    original = connection.execute(
-                        "SELECT * FROM ledger_events WHERE sequence = ?",
-                        (event.sequence,),
-                    ).fetchone()
-                    original_values = dict(original)
                     connection.execute("DROP TRIGGER ledger_events_reject_update")
+                    # Each subtest starts from the same valid row. Without this
+                    # reset, a prior oversized identifier masks later fields.
+                    connection.execute(
+                        """
+                        UPDATE ledger_events
+                        SET event_id = ?, account_id = ?, event_type = ?,
+                            occurred_at = ?, event_hash = ?
+                        WHERE sequence = ?
+                        """,
+                        (
+                            baseline_values["event_id"], baseline_values["account_id"],
+                            baseline_values["event_type"], baseline_values["occurred_at"],
+                            baseline_values["event_hash"], event.sequence,
+                        ),
+                    )
                     connection.execute(
                         f"UPDATE ledger_events SET {field_name} = ? WHERE sequence = ?",
                         (invalid_value, event.sequence),
@@ -800,17 +829,20 @@ class LedgerTests(unittest.TestCase):
                         """
                     )
 
-                with self.assertRaisesRegex(LedgerIntegrityError, diagnostic):
+                with self.assertRaises(LedgerIntegrityError) as raised:
                     self.ledger.verify_integrity()
-                with self.assertRaisesRegex(LedgerIntegrityError, diagnostic):
+                self.assertEqual(str(raised.exception), diagnostic)
+                with self.assertRaises(LedgerIntegrityError) as raised:
                     self.ledger.events()
-                with self.assertRaisesRegex(LedgerIntegrityError, diagnostic):
+                self.assertEqual(str(raised.exception), diagnostic)
+                with self.assertRaises(LedgerIntegrityError) as raised:
                     self.ledger.append(
                         event_id="evt-after-invalid-persisted-value",
                         account_id="paper-1",
                         event_type="observation",
                         payload={"price": "21.00"},
                     )
+                self.assertEqual(str(raised.exception), diagnostic)
 
                 with closing(sqlite3.connect(self.db)) as connection, connection:
                     connection.execute("DROP TRIGGER ledger_events_reject_update")
@@ -822,9 +854,9 @@ class LedgerTests(unittest.TestCase):
                         WHERE sequence = ?
                         """,
                         (
-                            original_values["event_id"], original_values["account_id"],
-                            original_values["event_type"], original_values["occurred_at"],
-                            original_values["event_hash"], event.sequence,
+                            baseline_values["event_id"], baseline_values["account_id"],
+                            baseline_values["event_type"], baseline_values["occurred_at"],
+                            baseline_values["event_hash"], event.sequence,
                         ),
                     )
                     connection.execute(
