@@ -919,7 +919,7 @@ class ExecutionLedger:
         # The receipt's denormalized identity must agree with the FK identity
         # column. Otherwise a corrupted JSON payload could replay a different
         # execution while retaining a valid operation ID and request hash.
-        return self._record_from_receipt(
+        return ExecutionLedger._record_from_receipt(
             prior["result_json"], expected_execution_id=prior["execution_id"]
         )
 
@@ -970,8 +970,10 @@ class ExecutionLedger:
         lease_seconds: int = 300,
     ) -> ExecutionRecord:
         """Atomically claim an eligible task against the exact registry snapshot."""
-        self._validate_operation(operation_id)
-        self._lease_seconds(lease_seconds)
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
+        ExecutionLedger._validate_operation(operation_id)
+        ExecutionLedger._lease_seconds(lease_seconds)
         _require_text(expected_registry_version, "expected_registry_version", non_empty=True)
         _require_text(project_id, "project_id", non_empty=True)
         _require_text(owner_role, "owner_role", non_empty=True)
@@ -991,7 +993,7 @@ class ExecutionLedger:
         connection = ExecutionLedger._connect(self)
         try:
             connection.execute("BEGIN IMMEDIATE")
-            replay = self._replay_or_conflict(connection, operation_id, request_hash)
+            replay = ExecutionLedger._replay_or_conflict(self, connection, operation_id, request_hash)
             if replay is not None:
                 connection.commit()
                 return replay
@@ -1039,13 +1041,13 @@ class ExecutionLedger:
                 )
             except sqlite3.IntegrityError as exc:
                 raise ClaimConflictError("project already has an active execution") from exc
-            self._append(connection, execution_id, operation_id, "CLAIMED", now_utc, request)
-            self._receipt(connection, operation_id, request_hash, execution_id)
+            ExecutionLedger._append(self, connection, execution_id, operation_id, "CLAIMED", now_utc, request)
+            ExecutionLedger._receipt(self, connection, operation_id, request_hash, execution_id)
             receipt = connection.execute(
                 "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
                 (operation_id,),
             ).fetchone()
-            result_record = self._record_from_receipt(
+            result_record = ExecutionLedger._record_from_receipt(
                 receipt["result_json"], expected_execution_id=receipt["execution_id"]
             )
             connection.commit()
@@ -1060,16 +1062,18 @@ class ExecutionLedger:
         self, execution_id: str, *, operation_id: str, now_utc: str,
         lease_seconds: int = 300, progress: str = "",
     ) -> ExecutionRecord:
-        self._validate_operation(operation_id)
-        self._lease_seconds(lease_seconds)
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
+        ExecutionLedger._validate_operation(operation_id)
+        ExecutionLedger._lease_seconds(lease_seconds)
         _require_text(execution_id, "execution_id", non_empty=True)
         _require_text(progress, "progress")
         now = _timestamp(now_utc, "now_utc")
         request = {"kind": "heartbeat", "execution_id": execution_id,
                    "now_utc": now_utc, "lease_seconds": lease_seconds, "progress": progress}
-        return self._transition(
+        return ExecutionLedger._transition(self, 
             execution_id, operation_id, request, now_utc, "HEARTBEAT",
-            lambda row: (self.ACTIVE, _format(now + timedelta(seconds=lease_seconds)), now_utc, None, None),
+            lambda row: (ExecutionLedger.ACTIVE, _format(now + timedelta(seconds=lease_seconds)), now_utc, None, None),
             require_unexpired=True,
         )
 
@@ -1078,7 +1082,9 @@ class ExecutionLedger:
         now_utc: str, evidence_refs: tuple[str, ...] | list[str] = (),
         reason: str = "",
     ) -> ExecutionRecord:
-        self._validate_operation(operation_id)
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
+        ExecutionLedger._validate_operation(operation_id)
         _require_text(execution_id, "execution_id", non_empty=True)
         _require_text(status, "status")
         if status not in {"COMPLETED", "FAILED", "BLOCKED"}:
@@ -1097,7 +1103,7 @@ class ExecutionLedger:
         _timestamp(now_utc, "now_utc")
         request = {"kind": "finish", "execution_id": execution_id, "status": status,
                    "now_utc": now_utc, "evidence_refs": list(evidence_refs), "reason": reason}
-        return self._transition(
+        return ExecutionLedger._transition(self, 
             execution_id, operation_id, request, now_utc, status,
             lambda row: (status, row["lease_expires_at_utc"], row["last_heartbeat_at_utc"],
                          now_utc, _json(list(evidence_refs))),
@@ -1108,11 +1114,13 @@ class ExecutionLedger:
         self, execution_id: str, operation_id: str, request: Mapping[str, Any],
         now_utc: str, event_type: str, values: Any, *, require_unexpired: bool = False,
     ) -> ExecutionRecord:
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
         request_hash = hashlib.sha256(_json(dict(request)).encode("utf-8")).hexdigest()
         connection = ExecutionLedger._connect(self)
         try:
             connection.execute("BEGIN IMMEDIATE")
-            replay = self._replay_or_conflict(connection, operation_id, request_hash)
+            replay = ExecutionLedger._replay_or_conflict(self, connection, operation_id, request_hash)
             if replay is not None:
                 connection.commit()
                 return replay
@@ -1121,8 +1129,8 @@ class ExecutionLedger:
             ).fetchone()
             if row is None:
                 raise KeyError(execution_id)
-            self._validated_current_record(connection, row)
-            if row["status"] != self.ACTIVE:
+            ExecutionLedger._validated_current_record(self, connection, row)
+            if row["status"] != ExecutionLedger.ACTIVE:
                 raise ClaimTransitionError("only ACTIVE executions may transition")
             now = _timestamp(now_utc, "now_utc")
             if require_unexpired and now >= _timestamp(row["lease_expires_at_utc"], "lease_expires_at_utc"):
@@ -1138,13 +1146,13 @@ class ExecutionLedger:
                 "WHERE execution_id=?",
                 (status, expires, heartbeat, completed, evidence or row["evidence_refs_json"], execution_id),
             )
-            self._append(connection, execution_id, operation_id, event_type, now_utc, request)
-            self._receipt(connection, operation_id, request_hash, execution_id)
+            ExecutionLedger._append(self, connection, execution_id, operation_id, event_type, now_utc, request)
+            ExecutionLedger._receipt(self, connection, operation_id, request_hash, execution_id)
             receipt = connection.execute(
                 "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
                 (operation_id,),
             ).fetchone()
-            result_record = self._record_from_receipt(
+            result_record = ExecutionLedger._record_from_receipt(
                 receipt["result_json"], expected_execution_id=receipt["execution_id"]
             )
             connection.commit()
@@ -1160,8 +1168,10 @@ class ExecutionLedger:
         now_utc: str, lease_seconds: int = 300, reason: str,
     ) -> ExecutionRecord:
         """Expire an overdue attempt and create a linked new attempt atomically."""
-        self._validate_operation(operation_id)
-        self._lease_seconds(lease_seconds)
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
+        ExecutionLedger._validate_operation(operation_id)
+        ExecutionLedger._lease_seconds(lease_seconds)
         _require_text(execution_id, "execution_id", non_empty=True)
         _require_text(owner_role, "owner_role", non_empty=True)
         _require_text(reason, "recovery reason", non_empty=True)
@@ -1173,7 +1183,7 @@ class ExecutionLedger:
         connection = ExecutionLedger._connect(self)
         try:
             connection.execute("BEGIN IMMEDIATE")
-            replay = self._replay_or_conflict(connection, operation_id, request_hash)
+            replay = ExecutionLedger._replay_or_conflict(self, connection, operation_id, request_hash)
             if replay is not None:
                 connection.commit()
                 return replay
@@ -1182,8 +1192,8 @@ class ExecutionLedger:
             ).fetchone()
             if old is None:
                 raise KeyError(execution_id)
-            self._validated_current_record(connection, old)
-            if old["status"] != self.ACTIVE:
+            ExecutionLedger._validated_current_record(self, connection, old)
+            if old["status"] != ExecutionLedger.ACTIVE:
                 raise ClaimTransitionError("only an ACTIVE execution can be recovered")
             if now < _timestamp(old["lease_expires_at_utc"], "lease_expires_at_utc"):
                 raise ClaimTransitionError("lease has not expired")
@@ -1228,14 +1238,14 @@ class ExecutionLedger:
                 "UPDATE executions SET status='EXPIRED', completed_at_utc=? WHERE execution_id=?",
                 (now_utc, execution_id),
             )
-            self._append(connection, execution_id, operation_id, "EXPIRED_FOR_RECOVERY",
+            ExecutionLedger._append(self, connection, execution_id, operation_id, "EXPIRED_FOR_RECOVERY",
                          now_utc, {"reason": reason, "recovered_as": new_id})
             expires = _format(now + timedelta(seconds=lease_seconds))
             connection.execute(
                 "INSERT INTO executions VALUES (?, ?, ?, 'ACTIVE', ?, ?, ?, NULL, ?, '[]')",
                 (new_id, old["project_id"], owner_role, now_utc, expires, now_utc, execution_id),
             )
-            self._append(
+            ExecutionLedger._append(self, 
                 connection, new_id, operation_id, "RECOVERED", now_utc,
                 {
                     "reason": reason,
@@ -1243,12 +1253,12 @@ class ExecutionLedger:
                     "lease_seconds": lease_seconds,
                 },
             )
-            self._receipt(connection, operation_id, request_hash, new_id)
+            ExecutionLedger._receipt(self, connection, operation_id, request_hash, new_id)
             receipt = connection.execute(
                 "SELECT execution_id, result_json FROM execution_operations WHERE operation_id = ?",
                 (operation_id,),
             ).fetchone()
-            result_record = self._record_from_receipt(
+            result_record = ExecutionLedger._record_from_receipt(
                 receipt["result_json"], expected_execution_id=receipt["execution_id"]
             )
             connection.commit()
@@ -1284,10 +1294,10 @@ class ExecutionLedger:
             raise ExecutionClaimError(
                 "recovered execution has events before its recovery origin"
             )
-        recovery_payload = self._validated_event_payload(
+        recovery_payload = ExecutionLedger._validated_event_payload(
             recovery, record.execution_id
         )
-        self._validate_event_receipt_binding(
+        ExecutionLedger._validate_event_receipt_binding(
             connection, recovery, record.execution_id, recovery_payload
         )
 
@@ -1295,7 +1305,7 @@ class ExecutionLedger:
         self, connection: sqlite3.Connection, row: sqlite3.Row
     ) -> ExecutionRecord:
         """Bind the mutable execution projection to its immutable event/receipt tail."""
-        record = self._record(row)
+        record = ExecutionLedger._record(row)
         latest = connection.execute(
             "SELECT sequence, operation_id, event_type, occurred_at_utc, payload_json "
             "FROM execution_events WHERE execution_id = ? ORDER BY sequence DESC LIMIT 1",
@@ -1303,7 +1313,7 @@ class ExecutionLedger:
         ).fetchone()
         if latest is None:
             raise ExecutionClaimError("execution record has no immutable event history")
-        payload = self._validated_event_payload(latest, record.execution_id)
+        payload = ExecutionLedger._validated_event_payload(latest, record.execution_id)
         event_type = latest["event_type"]
         event_time = latest["occurred_at_utc"]
 
@@ -1319,10 +1329,10 @@ class ExecutionLedger:
             ).fetchone()
             if previous is None:
                 raise ExecutionClaimError("recovered execution has no prior event receipt")
-            previous_payload = self._validated_event_payload(
+            previous_payload = ExecutionLedger._validated_event_payload(
                 previous, record.execution_id
             )
-            self._validate_event_receipt_binding(
+            ExecutionLedger._validate_event_receipt_binding(
                 connection, previous, record.execution_id, previous_payload
             )
             prior_receipt = connection.execute(
@@ -1331,10 +1341,10 @@ class ExecutionLedger:
             ).fetchone()
             if prior_receipt is None or prior_receipt["execution_id"] != record.execution_id:
                 raise ExecutionClaimError("prior execution event receipt is missing or misbound")
-            prior_record = self._record_from_receipt(
+            prior_record = ExecutionLedger._record_from_receipt(
                 prior_receipt["result_json"], expected_execution_id=record.execution_id
             )
-            if prior_record.status != self.ACTIVE:
+            if prior_record.status != ExecutionLedger.ACTIVE:
                 raise ExecutionClaimError("recovery predecessor receipt is not active")
             expected_expired = ExecutionRecord(
                 execution_id=prior_record.execution_id,
@@ -1359,7 +1369,7 @@ class ExecutionLedger:
             ).fetchone()
             if paired is None or paired["occurred_at_utc"] != event_time:
                 raise ExecutionClaimError("execution recovery event pair is missing or inconsistent")
-            paired_payload = self._validated_event_payload(paired, replacement_id)
+            paired_payload = ExecutionLedger._validated_event_payload(paired, replacement_id)
             if (
                 paired_payload["recovered_from"] != record.execution_id
                 or paired_payload["reason"] != payload["reason"]
@@ -1372,7 +1382,7 @@ class ExecutionLedger:
             ).fetchone()
             if replacement_receipt is None or replacement_receipt["execution_id"] != replacement_id:
                 raise ExecutionClaimError("recovery operation receipt is missing or misbound")
-            replacement_record = self._record_from_receipt(
+            replacement_record = ExecutionLedger._record_from_receipt(
                 replacement_receipt["result_json"], expected_execution_id=replacement_id
             )
             if replacement_record.project_id != prior_record.project_id:
@@ -1384,7 +1394,7 @@ class ExecutionLedger:
                 + timedelta(seconds=paired_payload["lease_seconds"])
             )
             if (
-                replacement_record.status != self.ACTIVE
+                replacement_record.status != ExecutionLedger.ACTIVE
                 or replacement_record.recovered_from_execution_id != record.execution_id
                 or replacement_record.started_at_utc != event_time
                 or replacement_record.last_heartbeat_at_utc != event_time
@@ -1408,7 +1418,7 @@ class ExecutionLedger:
                 )
             # This expired execution may itself be a recovered replacement.
             # Validate its origin before the EXPIRED_FOR_RECOVERY early return.
-            self._validate_recovery_origin(connection, record)
+            ExecutionLedger._validate_recovery_origin(self, connection, record)
             return record
 
         receipt = connection.execute(
@@ -1417,7 +1427,7 @@ class ExecutionLedger:
         ).fetchone()
         if receipt is None or receipt["execution_id"] != record.execution_id:
             raise ExecutionClaimError("latest execution event receipt is missing or misbound")
-        receipt_record = self._record_from_receipt(
+        receipt_record = ExecutionLedger._record_from_receipt(
             receipt["result_json"], expected_execution_id=record.execution_id
         )
         if receipt_record != record:
@@ -1477,7 +1487,7 @@ class ExecutionLedger:
                 )
             # Preserve the local projection diagnostics above, then validate the
             # paired expiry event and predecessor's immutable operation receipt.
-            self._validate_event_receipt_binding(
+            ExecutionLedger._validate_event_receipt_binding(
                 connection, latest, record.execution_id, payload
             )
         elif (
@@ -1493,17 +1503,19 @@ class ExecutionLedger:
             record.recovered_from_execution_id is not None
             and event_type != "RECOVERED"
         ):
-            self._validate_recovery_origin(connection, record)
+            ExecutionLedger._validate_recovery_origin(self, connection, record)
 
         if event_type not in {"RECOVERED", "EXPIRED_FOR_RECOVERY"}:
             # Preserve event-specific projection diagnostics before checking
             # the latest event's immutable request and predecessor transition.
-            self._validate_event_receipt_binding(
+            ExecutionLedger._validate_event_receipt_binding(
                 connection, latest, record.execution_id, payload
             )
         return record
 
     def get(self, execution_id: str) -> ExecutionRecord:
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
         _require_text(execution_id, "execution_id", non_empty=True)
         connection = ExecutionLedger._connect(self)
         try:
@@ -1513,7 +1525,7 @@ class ExecutionLedger:
             ).fetchone()
             if row is None:
                 raise KeyError(execution_id)
-            return self._validated_current_record(connection, row)
+            return ExecutionLedger._validated_current_record(self, connection, row)
         finally:
             connection.close()
 
@@ -1949,6 +1961,8 @@ class ExecutionLedger:
             )
 
     def events(self, execution_id: str) -> list[dict[str, Any]]:
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
         _require_text(execution_id, "execution_id", non_empty=True)
         connection = ExecutionLedger._connect(self)
         try:
@@ -1966,7 +1980,7 @@ class ExecutionLedger:
             previous_sequence = 0
             previous_event_time: datetime | None = None
             for row in rows:
-                payload = self._validated_event_payload(row, execution_id)
+                payload = ExecutionLedger._validated_event_payload(row, execution_id)
                 if row["sequence"] <= previous_sequence:
                     raise ExecutionClaimError("execution event sequence is not increasing")
                 if row["operation_id"] in seen_operations:
@@ -1986,7 +2000,7 @@ class ExecutionLedger:
             # Complete structural and chronology validation before receipt
             # reconciliation so established diagnostics remain deterministic.
             for row, payload in receipt_rows:
-                self._validate_event_receipt_binding(connection, row, execution_id, payload)
+                ExecutionLedger._validate_event_receipt_binding(connection, row, execution_id, payload)
             orphaned_receipt = connection.execute(
                 "SELECT operation_id FROM execution_operations AS receipt "
                 "WHERE receipt.execution_id = ? AND NOT EXISTS ("
@@ -2004,7 +2018,7 @@ class ExecutionLedger:
             ).fetchone()
             if current is None:
                 raise KeyError(execution_id)
-            self._validated_current_record(connection, current)
+            ExecutionLedger._validated_current_record(self, connection, current)
             return result
         finally:
             connection.close()
