@@ -286,7 +286,7 @@ class GammaStoreTests(unittest.TestCase):
                     "SELECT checkpoint_json FROM gamma_scans WHERE scan_id=?",
                     (scan_id,),
                 ).fetchone()
-                legacy_head = json.loads(row["checkpoint_json"])
+                legacy_head = json.loads(row[0])
                 legacy_head["records_seen"] = 0
                 legacy_head["rejected_records"] = 1
                 db.execute(
@@ -298,7 +298,7 @@ class GammaStoreTests(unittest.TestCase):
                     "SELECT receipt_json FROM gamma_pages WHERE scan_id=? AND page_number=1",
                     (scan_id,),
                 ).fetchone()
-                legacy_receipt = json.loads(receipt_row["receipt_json"])
+                legacy_receipt = json.loads(receipt_row[0])
                 legacy_receipt.update({
                     "parser_revision": 1, "unique_count": 0,
                     "duplicate_count": 0, "rejected_count": 1,
