@@ -1273,37 +1273,6 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
         self.assertEqual(accepted.unfilled_orders[0]["reason"], "partially_filled")
 
-    def test_unfilled_order_token_identity_obeys_per_field_utf8_budget(self):
-        quote_backed = run_backtest(
-            manifest=manifest(),
-            observations=[observation(1)],
-            strategy=FixedTarget({"yes": D("1")}),
-            config=config(),
-            quotes=[quote(1)],
-        )
-        base = {
-            "timestamp": dt(1).isoformat(),
-            "token_id": "é" * 2048,
-            "side": "buy",
-            "reason": "execution_unavailable",
-        }
-        accepted = replace(
-            quote_backed,
-            unfilled_orders=(base,),
-            execution_classification="executable_quote_backed_with_unfilled_orders",
-        )
-        self.assertEqual(accepted.unfilled_orders[0]["token_id"], "é" * 2048)
-
-        oversized = {**base, "token_id": "é" * 2049}
-        with self.assertRaisesRegex(
-            BacktestError, "unfilled_orders token_id exceeds supported UTF-8 byte budget"
-        ):
-            replace(
-                quote_backed,
-                unfilled_orders=(oversized,),
-                execution_classification="executable_quote_backed_with_unfilled_orders",
-            )
-
         invalid_records = (
             ({"reason": "fabricated"}, "fields are invalid"),
             (
@@ -1335,6 +1304,38 @@ class DeterministicBacktestTests(unittest.TestCase):
                         unfilled_orders=(record,),
                         execution_classification="executable_quote_backed_with_unfilled_orders",
                     )
+
+
+    def test_unfilled_order_token_identity_obeys_per_field_utf8_budget(self):
+        quote_backed = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        base = {
+            "timestamp": dt(1).isoformat(),
+            "token_id": "é" * 2048,
+            "side": "buy",
+            "reason": "execution_unavailable",
+        }
+        accepted = replace(
+            quote_backed,
+            unfilled_orders=(base,),
+            execution_classification="executable_quote_backed_with_unfilled_orders",
+        )
+        self.assertEqual(accepted.unfilled_orders[0]["token_id"], "é" * 2048)
+
+        oversized = {**base, "token_id": "é" * 2049}
+        with self.assertRaisesRegex(
+            BacktestError, "unfilled_orders token_id exceeds supported UTF-8 byte budget"
+        ):
+            replace(
+                quote_backed,
+                unfilled_orders=(oversized,),
+                execution_classification="executable_quote_backed_with_unfilled_orders",
+            )
 
 
     def test_execution_classification_must_match_fill_and_unfilled_order_evidence(self):
