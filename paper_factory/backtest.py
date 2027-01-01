@@ -39,15 +39,8 @@ def _validate_unfilled_order_evidence(
         "quote_available_at", "quote_bid", "quote_ask",
         "quote_bid_size", "quote_ask_size",
     }
-    resolution_fields = {
-        "resolution_market_id", "resolution_source", "resolution_source_hash",
-        "resolution_id", "resolution_resolved_at", "resolution_available_at",
-        "resolution_payout_per_token",
-    }
     keys = set(record)
-    if not required.issubset(keys) or not keys.issubset(
-        required | depth_fields | quote_fields | resolution_fields
-    ):
+    if not required.issubset(keys) or not keys.issubset(required | depth_fields | quote_fields):
         raise BacktestError("unfilled_orders record fields are invalid")
     if keys.intersection(quote_fields) and not quote_fields.issubset(keys):
         raise BacktestError("unfilled_orders quote evidence is incomplete")
@@ -115,30 +108,6 @@ def _validate_unfilled_order_evidence(
                     or requested <= _ZERO or available <= _ZERO or available >= requested
                     or available != visible_depth):
                 raise BacktestError("unfilled_orders depth quantities are inconsistent")
-    elif reason == "market_resolved":
-        if keys != required | resolution_fields:
-            raise BacktestError("unfilled_orders resolution evidence is incomplete")
-        for field in (
-            "resolution_market_id", "resolution_source",
-            "resolution_source_hash", "resolution_id",
-        ):
-            _validate_evidence_text(record[field], f"unfilled_orders {field}")
-        try:
-            resolved_at = datetime.fromisoformat(record["resolution_resolved_at"])
-            available_at = datetime.fromisoformat(record["resolution_available_at"])
-            payout = Decimal(record["resolution_payout_per_token"])
-        except (TypeError, ValueError, InvalidOperation):
-            raise BacktestError("unfilled_orders resolution evidence is invalid") from None
-        if (
-            resolved_at.tzinfo is None or resolved_at.utcoffset() is None
-            or available_at.tzinfo is None or available_at.utcoffset() is None
-            or resolved_at.isoformat() != record["resolution_resolved_at"]
-            or available_at.isoformat() != record["resolution_available_at"]
-            or resolved_at > available_at or available_at > timestamp
-            or not is_supported_decimal(payout) or payout not in {_ZERO, _ONE}
-            or str(payout) != record["resolution_payout_per_token"]
-        ):
-            raise BacktestError("unfilled_orders resolution timestamps or payout are inconsistent")
     elif reason == "execution_unavailable":
         if keys != required:
             raise BacktestError("unfilled_orders execution-unavailable reason cannot contain evidence")
@@ -1258,17 +1227,6 @@ class BacktestResult:
             ) not in quote_provenance:
                 raise BacktestError("fill executable quote is missing or differs from result provenance")
         for record in unfilled_snapshots:
-            if record["reason"] == "market_resolved":
-                resolution_identity = (
-                    record["resolution_source"], record["resolution_source_hash"],
-                    record["resolution_market_id"], record["token_id"],
-                    record["resolution_id"], record["resolution_resolved_at"],
-                    record["resolution_available_at"], record["resolution_payout_per_token"],
-                )
-                if resolution_identity not in resolution_provenance:
-                    raise BacktestError(
-                        "unfilled-order resolution is missing or differs from result provenance"
-                    )
             if record["reason"] in {"zero_visible_depth", "insufficient_visible_depth", "partially_filled"}:
                 quote_identity = (
                     record["quote_source"], record["quote_source_hash"],
@@ -1659,26 +1617,15 @@ def run_backtest(
             # A terminal event may be known to the simulator before its public
             # resolution record is available. Do not expose that future status
             # through the result artifact.
-            resolution = resolution_by_token[token_id]
-            if resolution.available_at <= timestamp:
-                unfilled.append({
-                    "timestamp": timestamp.isoformat(), "token_id": token_id,
-                    "side": "buy" if delta > _ZERO else "sell",
-                    "reason": "market_resolved",
-                    "resolution_market_id": resolution.market_id,
-                    "resolution_source": resolution.source,
-                    "resolution_source_hash": resolution.source_hash,
-                    "resolution_id": resolution.resolution_id,
-                    "resolution_resolved_at": resolution.resolved_at.isoformat(),
-                    "resolution_available_at": resolution.available_at.isoformat(),
-                    "resolution_payout_per_token": str(resolution.payout_per_token),
-                })
-            else:
-                unfilled.append({
-                    "timestamp": timestamp.isoformat(), "token_id": token_id,
-                    "side": "buy" if delta > _ZERO else "sell",
-                    "reason": "execution_unavailable",
-                })
+            # Publicly resolved tokens are removed from visible_latest before
+            # strategy callbacks, so they cannot reach execute() after their
+            # resolution is available. A still-locked, not-yet-public outcome
+            # is deliberately classified without leaking its future status.
+            unfilled.append({
+                "timestamp": timestamp.isoformat(), "token_id": token_id,
+                "side": "buy" if delta > _ZERO else "sell",
+                "reason": "execution_unavailable",
+            })
             return
         side = "buy" if delta > _ZERO else "sell"
         requested = abs(delta)
