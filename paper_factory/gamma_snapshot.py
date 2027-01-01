@@ -388,15 +388,10 @@ def create_verified_snapshot(
         if telemetry_path is not None:
             _record_phase_event_best_effort(
                 telemetry_path, "snapshot_preflight", "complete",
-                started_at_ns=preflight_started_ns, outcome="success",
+                started_at_ns=preflight_started_ns,
+                outcome="in_place_low_space" if use_in_place_fallback else "success",
             )
     if use_in_place_fallback:
-        if telemetry_path is not None:
-            _record_phase_event_best_effort(
-                telemetry_path, "snapshot_preflight", "complete",
-                started_at_ns=preflight_started_ns,
-                outcome="in_place_low_space",
-            )
         return _create_in_place_snapshot_after_disk_full(
             source_path, snapshot, manifest, telemetry_path
         )
