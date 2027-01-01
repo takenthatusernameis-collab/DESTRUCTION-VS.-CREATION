@@ -17,7 +17,7 @@ import sqlite3
 import uuid
 from threading import Lock
 from typing import Any, Mapping
-from .identity_registry import IdentityIdentityWeakKeyDictionary, IdentityIdentityWeakSet
+from .identity_registry import IdentityWeakKeyDictionary, IdentityWeakSet
 
 from .project_registry import validate_registry
 from .project_registry_store import ProjectRegistryStore, registry_version

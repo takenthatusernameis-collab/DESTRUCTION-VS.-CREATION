@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
-from .identity_registry import IdentityIdentityWeakKeyDictionary, IdentityIdentityWeakSet
+from .identity_registry import IdentityWeakKeyDictionary, IdentityWeakSet
 
 _GENESIS = "0" * 64
 
