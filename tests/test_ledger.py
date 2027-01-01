@@ -1461,17 +1461,25 @@ class LedgerTests(unittest.TestCase):
             event_id="evt-stream-2", account_id="paper-2",
             event_type="observation", payload={"value": "two"},
         )
-        original = self.ledger._to_event
-        with patch.object(self.ledger, "_to_event", wraps=original) as decode:
+        original = AppendOnlyLedger._to_event
+        decoded_rows = []
+
+        def tracked_decode(row):
+            decoded_rows.append(row)
+            return original(row)
+
+        # The authenticated stream deliberately calls the canonical static
+        # decoder on the class, so instrument that exact dispatch point.
+        with patch.object(AppendOnlyLedger, "_to_event", new=tracked_decode):
             with self.ledger.verified_event_stream("paper-1") as (events, sequence, digest):
                 self.assertEqual((sequence, digest), (second.sequence, second.event_hash))
-                decode.assert_not_called()
+                self.assertEqual(decoded_rows, [])
                 streamed = next(events)
                 self.assertEqual(streamed, first)
-                self.assertEqual(decode.call_count, 1)
+                self.assertEqual(len(decoded_rows), 1)
                 with self.assertRaises(StopIteration):
                     next(events)
-                self.assertEqual(decode.call_count, 1)
+                self.assertEqual(len(decoded_rows), 1)
 
 if __name__ == "__main__":
     unittest.main()
