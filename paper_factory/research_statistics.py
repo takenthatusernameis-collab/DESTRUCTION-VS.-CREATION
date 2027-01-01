@@ -207,7 +207,7 @@ class MultipleTestingResult:
         return expected
 
     def as_dict(self) -> dict:
-        result = self._validated_copy()
+        result = MultipleTestingResult._validated_copy(self)
         return {
             "method": result.method,
             "family_size": result.family_size,
@@ -456,7 +456,7 @@ class OOSRobustnessSummary:
         return expected
 
     def as_dict(self) -> dict:
-        result = self._validated_copy()
+        result = OOSRobustnessSummary._validated_copy(self)
         return {
             "fold_count": result.fold_count,
             "positive_fold_count": result.positive_fold_count,

@@ -436,6 +436,34 @@ class MultipleTestingTests(unittest.TestCase):
                 recalculate.assert_not_called()
 
 
+    def test_serialization_pins_validation_against_runtime_class_reassignment(self):
+        from paper_factory.research_statistics import MultipleTestingResult
+
+        result = adjust_p_values({"a": D("0.01")}, method="holm")
+        calls = []
+
+        class HostileResult:
+            __slots__ = (
+                "method", "family_size", "alpha", "tested_count",
+                "unreported_count", "results",
+            )
+
+            def _validated_copy(self):
+                calls.append("hostile validation")
+                raise AssertionError("hostile validation must not execute")
+
+        original_class = type(result)
+        result.__class__ = HostileResult
+        try:
+            with self.assertRaisesRegex(
+                ResearchStatisticsError, "exact MultipleTestingResult"
+            ):
+                MultipleTestingResult.as_dict(result)
+        finally:
+            result.__class__ = original_class
+
+        self.assertEqual(calls, [])
+
     def test_serialization_recomputes_multiple_testing_adjustments(self):
         result = adjust_p_values(
             {"a": D("0.01"), "b": D("0.04")},
@@ -582,6 +610,37 @@ class OOSRobustnessTests(unittest.TestCase):
         self.assertEqual(result.compounded_return, expected_compounded)
         self.assertEqual(result.leave_one_fold_out_min_compounded_return, expected_leave_one_out)
         self.assertEqual(result.leave_one_fold_out_max_compounded_return, expected_leave_one_out)
+
+    def test_oos_serialization_pins_validation_against_runtime_class_reassignment(self):
+        from paper_factory.research_statistics import OOSRobustnessSummary
+
+        result = summarize_oos_robustness([D("0.1"), D("-0.05")])
+        calls = []
+
+        class HostileSummary:
+            __slots__ = (
+                "fold_count", "positive_fold_count", "positive_fold_fraction",
+                "mean_fold_return", "median_fold_return", "worst_fold_return",
+                "best_fold_return", "compounded_return",
+                "leave_one_fold_out_min_compounded_return",
+                "leave_one_fold_out_max_compounded_return", "_fold_returns",
+            )
+
+            def _validated_copy(self):
+                calls.append("hostile validation")
+                raise AssertionError("hostile validation must not execute")
+
+        original_class = type(result)
+        result.__class__ = HostileSummary
+        try:
+            with self.assertRaisesRegex(
+                ResearchStatisticsError, "exact OOSRobustnessSummary"
+            ):
+                OOSRobustnessSummary.as_dict(result)
+        finally:
+            result.__class__ = original_class
+
+        self.assertEqual(calls, [])
 
     def test_oos_serialization_recomputes_diagnostics_from_retained_fold_returns(self):
         corruptions = (
