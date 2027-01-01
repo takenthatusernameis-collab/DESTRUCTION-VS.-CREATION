@@ -61,7 +61,6 @@ def _validate_unfilled_order_evidence(
     reason = record["reason"]
     depth_reasons = {"insufficient_visible_depth", "partially_filled"}
     quote_reasons = depth_reasons | {"zero_visible_depth"}
-    simple_reasons = {"market_resolved", "execution_unavailable"}
     if reason in quote_reasons:
         expected = required | quote_fields
         if reason in depth_reasons:
@@ -109,9 +108,9 @@ def _validate_unfilled_order_evidence(
                     or requested <= _ZERO or available <= _ZERO or available >= requested
                     or available != visible_depth):
                 raise BacktestError("unfilled_orders depth quantities are inconsistent")
-    elif reason in simple_reasons:
+    elif reason == "execution_unavailable":
         if keys != required:
-            raise BacktestError("unfilled_orders simple reason cannot contain quote/depth quantities")
+            raise BacktestError("unfilled_orders execution-unavailable reason cannot contain evidence")
     else:
         raise BacktestError("unfilled_orders reason is unsupported")
 
@@ -1618,13 +1617,15 @@ def run_backtest(
             # A terminal event may be known to the simulator before its public
             # resolution record is available. Do not expose that future status
             # through the result artifact.
-            unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
-                             "side": "buy" if delta > _ZERO else "sell",
-                             "reason": (
-                                 "market_resolved"
-                                 if resolution_by_token[token_id].available_at <= timestamp
-                                 else "execution_unavailable"
-                             )})
+            # Publicly resolved tokens are removed from visible_latest before
+            # strategy callbacks, so they cannot reach execute() after their
+            # resolution is available. A still-locked, not-yet-public outcome
+            # is deliberately classified without leaking its future status.
+            unfilled.append({
+                "timestamp": timestamp.isoformat(), "token_id": token_id,
+                "side": "buy" if delta > _ZERO else "sell",
+                "reason": "execution_unavailable",
+            })
             return
         side = "buy" if delta > _ZERO else "sell"
         requested = abs(delta)

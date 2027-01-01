@@ -801,6 +801,28 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(result.settled_inventory, {"yes": D("1")})
         self.assertTrue(result.accounting_reconciled)
 
+    def test_market_resolved_unfilled_reason_is_rejected_as_unreachable(self):
+        quote_backed = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        fabricated = {
+            "timestamp": dt(1).isoformat(),
+            "token_id": "yes",
+            "side": "sell",
+            "reason": "market_resolved",
+        }
+        with self.assertRaisesRegex(BacktestError, "unfilled_orders reason is unsupported"):
+            replace(
+                quote_backed,
+                unfilled_orders=(fabricated,),
+                execution_classification="executable_quote_backed_with_unfilled_orders",
+            )
+
+
     def test_resolution_payout_after_oos_end_is_excluded_from_oos_result(self):
         strategy = FixedTarget(
             lambda c: {"yes": D("1")} if c.decision_at == dt(1) else {}
