@@ -2071,7 +2071,7 @@ class LedgerTests(unittest.TestCase):
                     next(events)
                 self.assertEqual(len(decoded_rows), 1)
 
-    def test_append_pins_helpers_when_runtime_class_changes_after_entry(self):
+    def test_append_rejects_class_reassignment_during_payload_validation_before_connect(self):
         ledger = self.ledger
         hostile_calls = []
         original_canonical_payload = AppendOnlyLedger._canonical_payload
@@ -2100,40 +2100,36 @@ class LedgerTests(unittest.TestCase):
                 raise AssertionError("hostile row decoder must not run")
 
         def reassign_during_payload_validation(payload):
-            # Simulate a compatible concurrent __class__ reassignment after
-            # append() has passed its entry guard but before its next helper.
+            # The entry guard has passed, but the storage identity boundary
+            # must reject a class change before opening the SQLite database.
             ledger.__class__ = HostileLayout
             return original_canonical_payload(payload)
 
-        def append_with_reassignment(event_id):
+        try:
             with mock.patch.object(
                 AppendOnlyLedger,
                 "_canonical_payload",
                 staticmethod(reassign_during_payload_validation),
             ):
-                try:
-                    return AppendOnlyLedger.append(
-                        ledger,
-                        event_id=event_id,
-                        account_id="paper-1",
-                        event_type="observation",
-                        payload={"source": "class-reassignment-race"},
-                        occurred_at=datetime(2027, 1, 2, tzinfo=timezone.utc),
-                    )
-                finally:
-                    ledger.__class__ = AppendOnlyLedger
+                with mock.patch("paper_factory.ledger.sqlite3.connect") as connect:
+                    with self.assertRaisesRegex(
+                        TypeError, "AppendOnlyLedger does not support subclassing"
+                    ):
+                        AppendOnlyLedger.append(
+                            ledger,
+                            event_id="reassignment-race",
+                            account_id="paper-1",
+                            event_type="observation",
+                            payload={"source": "class-reassignment-race"},
+                            occurred_at=datetime(2027, 1, 2, tzinfo=timezone.utc),
+                        )
+                    connect.assert_not_called()
+        finally:
+            ledger.__class__ = AppendOnlyLedger
 
-        first = append_with_reassignment("reassignment-race")
-        self.assertEqual(first.sequence, 1)
         self.assertEqual(hostile_calls, [])
-
-        # Exercise the idempotent retry branch too: its integrity verification
-        # and row decoder must also remain bound to trusted base methods.
-        second = append_with_reassignment("reassignment-race")
-        self.assertEqual(second, first)
-        self.assertEqual(hostile_calls, [])
+        self.assertEqual(ledger.events(), [])
         self.assertTrue(ledger.verify_integrity())
-        self.assertEqual(ledger.events(), [first])
 
 if __name__ == "__main__":
     unittest.main()
