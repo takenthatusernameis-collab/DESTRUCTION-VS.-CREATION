@@ -356,6 +356,12 @@ class GammaDiscoveryStore:
                     result["bytes_scanned"] += batch_size
                     table_complete = exhausted
             result["tables_completed"] += 1
+        # A previous process may have committed its final cursor and been
+        # interrupted before the WAL checkpoint. Retry it before allowing scans.
+        with closing(self._connect()) as db:
+            checkpoint = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if checkpoint is None or checkpoint[0] != 0:
+                raise GammaStoreError("legacy payload compaction final WAL checkpoint is busy")
         result["complete"] = result["tables_completed"] == len(tables)
         result["elapsed_seconds"] = round(time.monotonic() - started, 3)
         return result
