@@ -11,7 +11,9 @@ from unittest.mock import patch
 
 from paper_factory.polymarket import GammaCheckpoint, GammaDiscoveryAdapter, GammaDiscoveryError
 from paper_factory.gamma_store import GammaDiscoveryStore, GammaStoreError
-from paper_factory.gamma_payload import decode_payload, encode_payload
+from paper_factory.gamma_payload import (
+    _exceeds_utf8_byte_limit, decode_payload, encode_payload,
+)
 from paper_factory.public_http import PublicResponseSizeLimitError
 
 
@@ -1422,7 +1424,7 @@ class GammaLegacyPayloadCompactionTests(unittest.TestCase):
             path = Path(tmp) / "oversized-legacy.sqlite"
             store = GammaDiscoveryStore(path)
             scan_id = "events:v1:closed=0:limit=2"
-            raw_json = json.dumps({"payload": "€" * 100},
+            raw_json = json.dumps({"payload": "€" * 100}, ensure_ascii=False,
                                   sort_keys=True, separators=(",", ":"))
             digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
             with closing(sqlite3.connect(path)) as db:
@@ -1441,16 +1443,19 @@ class GammaLegacyPayloadCompactionTests(unittest.TestCase):
                 )
                 db.commit()
 
-            with patch("paper_factory.gamma_store.MAX_RAW_JSON_BYTES", 8):
+            with patch("paper_factory.gamma_store.MAX_RAW_JSON_BYTES", 256):
                 with patch(
                     "paper_factory.gamma_store._exceeds_utf8_byte_limit",
-                    return_value=True,
+                    wraps=_exceeds_utf8_byte_limit,
                 ) as preflight:
                     with self.assertRaisesRegex(
                         GammaStoreError, "legacy payload exceeds the 50 MB safety ceiling"
                     ):
                         store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
-                    preflight.assert_called_once_with(raw_json, 8)
+                    preflight.assert_called_once_with(raw_json, 256)
+                    self.assertGreater(len(raw_json), 0)
+                    self.assertLess(len(raw_json), 256)
+                    self.assertGreater(len(raw_json.encode("utf-8")), 256)
 
             with closing(sqlite3.connect(path)) as db:
                 progress = db.execute(
