@@ -2670,5 +2670,33 @@ class DeterministicBacktestTests(unittest.TestCase):
         ):
             replace(result)
 
+    def test_backtest_result_binds_unfilled_depth_evidence_to_exact_quote_provenance(self):
+        strategy = FixedTarget({"yes": D("150")})
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=strategy,
+            config=config(insufficient_liquidity_policy="partial"),
+            quotes=[quote(1, ask_size="100")],
+        )
+        self.assertEqual(len(result.unfilled_orders), 1)
+        record = dict(result.unfilled_orders[0])
+        self.assertEqual(record["reason"], "partially_filled")
+        self.assertEqual(record["available"], "100")
+        self.assertEqual(record["quote_source_hash"], "quote-1-0-yes")
+
+        # A self-consistent-looking unfilled record must not be detached from
+        # the exact public quote that supplied its visible depth.
+        record["quote_source_hash"] = "fabricated-quote-hash"
+        with self.assertRaisesRegex(
+            BacktestError,
+            "unfilled-order executable quote is missing or differs from result provenance",
+        ):
+            replace(
+                result,
+                unfilled_orders=(record,),
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
