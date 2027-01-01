@@ -640,10 +640,10 @@ class AppendOnlyLedger:
                     f"({MAX_LEDGER_IDENTIFIER_BYTES})"
                 )
 
-        payload_json = self._canonical_payload(payload)
+        payload_json = AppendOnlyLedger._canonical_payload(payload)
         # An explicitly supplied event time is part of the idempotency identity.
         # An omitted time on retry means "replay the original event", not "now".
-        requested_timestamp = self._timestamp(occurred_at) if occurred_at is not None else None
+        requested_timestamp = AppendOnlyLedger._timestamp(occurred_at) if occurred_at is not None else None
         with closing(AppendOnlyLedger._connect(self)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
@@ -659,24 +659,24 @@ class AppendOnlyLedger:
                         or existing["occurred_at"] == requested_timestamp
                     )
                 )
-                self._verify_integrity_connection(connection)
+                AppendOnlyLedger._verify_integrity_connection(self, connection)
                 connection.execute("COMMIT")
                 if not same_content:
                     raise LedgerIntegrityError(
                         "event_id was already used with different account, type, payload or timestamp"
                     )
-                return self._to_event(existing)
+                return AppendOnlyLedger._to_event(existing)
 
             # A new append must not extend a history that was modified offline
             # or by a privileged writer after the SQL append-only guards ran.
-            self._verify_integrity_connection(connection)
+            AppendOnlyLedger._verify_integrity_connection(self, connection)
             last = connection.execute(
                 "SELECT sequence, event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
             sequence = int(last["sequence"]) + 1 if last is not None else 1
             previous_hash = last["event_hash"] if last is not None else _GENESIS
-            timestamp = requested_timestamp or self._timestamp(None)
-            event_hash = self._hash_event(
+            timestamp = requested_timestamp or AppendOnlyLedger._timestamp(None)
+            event_hash = AppendOnlyLedger._hash_event(
                 sequence, event_id, account_id, event_type, timestamp, payload_json, previous_hash
             )
             connection.execute(
@@ -713,7 +713,7 @@ class AppendOnlyLedger:
             ))
             if persisted_row != expected_row:
                 raise LedgerIntegrityError("ledger event changed during append")
-            calculated_hash = self._hash_event(
+            calculated_hash = AppendOnlyLedger._hash_event(
                 persisted["sequence"], persisted["event_id"], persisted["account_id"],
                 persisted["event_type"], persisted["occurred_at"], persisted["payload_json"],
                 persisted["previous_hash"],
@@ -729,7 +729,7 @@ class AppendOnlyLedger:
             if persisted_count != sequence:
                 raise LedgerIntegrityError("ledger append produced unexpected additional rows")
             # Also authenticate the complete post-trigger chain before commit.
-            self._verify_integrity_connection(connection)
+            AppendOnlyLedger._verify_integrity_connection(self, connection)
             connection.execute("COMMIT")
 
         return LedgerEvent(
@@ -750,7 +750,7 @@ class AppendOnlyLedger:
         """
         with closing(AppendOnlyLedger._connect(self)) as connection:
             connection.execute("BEGIN")
-            self._verify_integrity_connection(connection)
+            AppendOnlyLedger._verify_integrity_connection(self, connection)
             anchor = connection.execute(
                 "SELECT sequence, event_hash FROM ledger_events "
                 "ORDER BY sequence DESC LIMIT 1"
@@ -769,7 +769,7 @@ class AppendOnlyLedger:
 
             def stream() -> Iterator[LedgerEvent]:
                 for row in cursor:
-                    yield self._to_event(row)
+                    yield AppendOnlyLedger._to_event(row)
 
             yield stream(), final_sequence, final_hash
 
@@ -779,7 +779,7 @@ class AppendOnlyLedger:
             # same read snapshot as the returned rows. A filtered read must not
             # hide corruption elsewhere in the global hash chain.
             connection.execute("BEGIN")
-            self._verify_integrity_connection(connection)
+            AppendOnlyLedger._verify_integrity_connection(self, connection)
             if account_id is None:
                 rows = connection.execute(
                     "SELECT * FROM ledger_events ORDER BY sequence"
@@ -789,7 +789,7 @@ class AppendOnlyLedger:
                     "SELECT * FROM ledger_events WHERE account_id = ? ORDER BY sequence",
                     (account_id,),
                 ).fetchall()
-            return [self._to_event(row) for row in rows]
+            return [AppendOnlyLedger._to_event(row) for row in rows]
 
     @classmethod
     def _verify_integrity_connection(cls, connection: sqlite3.Connection) -> bool:
@@ -892,4 +892,4 @@ class AppendOnlyLedger:
             # a different database state if an offline writer replaces the schema
             # between the preflight and the hash-chain query.
             connection.execute("BEGIN")
-            return self._verify_integrity_connection(connection)
+            return AppendOnlyLedger._verify_integrity_connection(self, connection)

@@ -55,7 +55,7 @@ Verify the final branch/head, changed paths, complete diff, resulting file conte
 
 ## Prompt-maintenance quality gate
 
-When the current request asks to improve or revise this prompt without also asking to execute the workflow, use prompt-maintenance mode: improve the governing prompt and only supporting documentation needed for consistency; do not start unrelated repository, ingestion, strategy, ledger, or paper-account work. When the same request explicitly asks both to improve this prompt and execute it, use combined mode as defined in `prompt.md`: first make and verify the smallest material prompt correction, then execute one bounded, highest-value repository task under the revised prompt. Keep the two outcomes separately auditable, preserve all safety and single-flight gates, and do not treat the combined request as permission to alter workflow controls or enable paper exposure.
+When the current request explicitly asks to improve or revise this prompt, treat it as prompt-maintenance mode: improve the governing prompt and only the supporting documentation needed to keep its instructions consistent. Do not execute unrelated repository, ingestion, strategy, ledger, or paper-account work during that invocation.
 
 Before editing, locate the existing canonical clause that governs the observed ambiguity or defect. Prefer correcting or consolidating that clause over appending another overlapping section. Do not add a rule merely because a new example exists; identify the concrete failure mode, explain why current instructions do not already prevent it, and make the smallest durable change. Preserve stricter existing constraints and avoid creating contradictory duplicate requirements.
 

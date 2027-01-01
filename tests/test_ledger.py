@@ -156,6 +156,120 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(ledger.verify_integrity())
         self.assertEqual(ledger.events(), [])
 
+    def test_append_pins_helpers_before_connection_identity_validation(self):
+        helper_calls = []
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+
+            def _canonical_payload(self, payload):
+                helper_calls.append("canonical_payload")
+                raise AssertionError("hostile canonicalizer must not execute")
+
+            def _timestamp(self, value):
+                helper_calls.append("timestamp")
+                raise AssertionError("hostile timestamp helper must not execute")
+
+        self.ledger.__class__ = HostileLayout
+        try:
+            with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                AppendOnlyLedger.append(
+                    self.ledger,
+                    event_id="hostile-preconnect",
+                    account_id="paper-1",
+                    event_type="observation",
+                    payload={"value": "safe"},
+                )
+        finally:
+            self.ledger.__class__ = AppendOnlyLedger
+
+        self.assertEqual(helper_calls, [])
+        self.assertEqual(self.ledger.events(), [])
+        self.assertTrue(self.ledger.verify_integrity())
+
+    def test_public_operations_pin_helpers_after_sqlite_connect_class_reassignment(self):
+        helper_calls = []
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+
+            def _canonical_payload(self, payload):
+                helper_calls.append("canonical_payload")
+                raise AssertionError("hostile canonicalizer must not execute")
+
+            def _timestamp(self, value):
+                helper_calls.append("timestamp")
+                raise AssertionError("hostile timestamp helper must not execute")
+
+            def _verify_integrity_connection(self, connection):
+                helper_calls.append("verify_integrity_connection")
+                raise AssertionError("hostile integrity verifier must not execute")
+
+            def _hash_event(self, *args):
+                helper_calls.append("hash_event")
+                raise AssertionError("hostile event hasher must not execute")
+
+            def _to_event(self, row):
+                helper_calls.append("to_event")
+                raise AssertionError("hostile event decoder must not execute")
+
+        original_connect = ledger_module.sqlite3.connect
+
+        def run_with_class_reassignment(operation):
+            def connect_then_reassign(*args, **kwargs):
+                connection = original_connect(*args, **kwargs)
+                self.ledger.__class__ = HostileLayout
+                return connection
+
+            with mock.patch(
+                "paper_factory.ledger.sqlite3.connect",
+                side_effect=connect_then_reassign,
+            ):
+                try:
+                    return operation()
+                finally:
+                    self.ledger.__class__ = AppendOnlyLedger
+
+        first = run_with_class_reassignment(
+            lambda: AppendOnlyLedger.append(
+                self.ledger,
+                event_id="connect-seam-event",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"value": "persisted"},
+            )
+        )
+        replay = run_with_class_reassignment(
+            lambda: AppendOnlyLedger.append(
+                self.ledger,
+                event_id="connect-seam-event",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"value": "persisted"},
+            )
+        )
+        listed = run_with_class_reassignment(
+            lambda: AppendOnlyLedger.events(self.ledger)
+        )
+        verified = run_with_class_reassignment(
+            lambda: AppendOnlyLedger.verify_integrity(self.ledger)
+        )
+
+        def stream_first_event():
+            with AppendOnlyLedger.verified_event_stream(self.ledger) as (stream, _, _):
+                return next(stream)
+
+        streamed = run_with_class_reassignment(stream_first_event)
+
+        self.assertEqual(helper_calls, [])
+        self.assertEqual(first.event_id, "connect-seam-event")
+        self.assertEqual(replay, first)
+        self.assertEqual(listed, [first])
+        self.assertTrue(verified)
+        self.assertEqual(streamed, first)
+        self.assertTrue(self.ledger.verify_integrity())
+
+
     def test_database_path_uses_identity_registry_across_class_reassignment_race(self):
         alternate_path = Path(self.temp_dir.name) / "identity-race-peer.sqlite3"
         alternate = AppendOnlyLedger(alternate_path)

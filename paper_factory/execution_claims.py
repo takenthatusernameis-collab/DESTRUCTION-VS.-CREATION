@@ -198,10 +198,6 @@ class ExecutionLedger:
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
-            # Recheck after lock acquisition so a waiting lookup cannot expose
-            # identity/configuration through a reassigned runtime class.
-            if type(self) is not ExecutionLedger:
-                raise TypeError("ExecutionLedger does not support subclassing")
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][0]
             except KeyError as exc:
@@ -214,10 +210,6 @@ class ExecutionLedger:
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
-            # Recheck after lock acquisition so a waiting lookup cannot expose
-            # identity/configuration through a reassigned runtime class.
-            if type(self) is not ExecutionLedger:
-                raise TypeError("ExecutionLedger does not support subclassing")
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][1]
             except KeyError as exc:
@@ -230,10 +222,6 @@ class ExecutionLedger:
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
-            # Recheck after lock acquisition so a waiting lookup cannot expose
-            # identity/configuration through a reassigned runtime class.
-            if type(self) is not ExecutionLedger:
-                raise TypeError("ExecutionLedger does not support subclassing")
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][2]
             except KeyError as exc:
@@ -264,10 +252,6 @@ class ExecutionLedger:
         if type(max_active_tasks) is not int or max_active_tasks < 1:
             raise ValueError("max_active_tasks must be a positive integer")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
-            # Recheck after lock acquisition: __class__ may have changed while
-            # this constructor waited, and identity registration is a trust boundary.
-            if type(self) is not ExecutionLedger:
-                raise TypeError("ExecutionLedger does not support subclassing")
             if self in _EXECUTION_LEDGER_CONFIGS or self in _EXECUTION_LEDGER_INITIALIZING:
                 raise ExecutionClaimError(
                     "execution-ledger storage identity is already initialized"
@@ -285,7 +269,7 @@ class ExecutionLedger:
                     path, float(timeout_seconds), max_active_tasks
                 )
             path.parent.mkdir(parents=True, exist_ok=True)
-            ExecutionLedger._initialize(self)
+            self._initialize()
         except BaseException:
             with _EXECUTION_LEDGER_IDENTITY_LOCK:
                 _EXECUTION_LEDGER_CONFIGS.pop(self, None)
@@ -295,16 +279,12 @@ class ExecutionLedger:
                 _EXECUTION_LEDGER_INITIALIZING.discard(self)
 
     def _connect(self) -> sqlite3.Connection:
-        database_path = ExecutionLedger.database_path.fget(self)
-        timeout_seconds = ExecutionLedger.timeout_seconds.fget(self)
         connection = sqlite3.connect(
-            database_path,
-            timeout=timeout_seconds,
-            isolation_level=None,
+            self.database_path, timeout=self.timeout_seconds, isolation_level=None
         )
         try:
             connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA busy_timeout = %d" % int(timeout_seconds * 1000))
+            connection.execute("PRAGMA busy_timeout = %d" % int(self.timeout_seconds * 1000))
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA synchronous = FULL")
             return connection
@@ -628,11 +608,7 @@ class ExecutionLedger:
             )
 
     def _initialize(self) -> None:
-        # Read all identity-backed configuration before opening the native handle.
-        # If a concurrent class reassignment occurs, the exact-class property
-        # rejects it without leaving a connection outside the cleanup block.
-        max_active_tasks = ExecutionLedger.max_active_tasks.fget(self)
-        connection = ExecutionLedger._connect(self)
+        connection = self._connect()
         try:
             # Reserve the writer before reading schema. This serializes
             # concurrent initializers without shared-lock upgrade deadlocks.
@@ -646,12 +622,12 @@ class ExecutionLedger:
                 )
             # Validate every owned object and foreign-key invariant while the
             # writer reservation excludes competing schema writers.
-            ExecutionLedger._preflight_execution_metadata(connection)
-            ExecutionLedger._preflight_ledger_tables(connection)
-            ExecutionLedger._preflight_protection_triggers(connection)
-            ExecutionLedger._preflight_active_execution_index(connection)
-            ExecutionLedger._preflight_event_lookup_indexes(connection)
-            ExecutionLedger._preflight_execution_origin_index(connection)
+            self._preflight_execution_metadata(connection)
+            self._preflight_ledger_tables(connection)
+            self._preflight_protection_triggers(connection)
+            self._preflight_active_execution_index(connection)
+            self._preflight_event_lookup_indexes(connection)
+            self._preflight_execution_origin_index(connection)
             if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise ExecutionClaimError(
                     "execution ledger SQLite foreign-key check failed"
@@ -667,7 +643,7 @@ class ExecutionLedger:
                 # In WAL mode BEGIN IMMEDIATE already serializes writers.
                 # Keep this same transaction open through bootstrap; journal
                 # mode is already correct and no commit-to-WAL gap exists.
-                ExecutionLedger._enable_wal(connection)
+                self._enable_wal(connection)
             else:
                 # In rollback-journal mode BEGIN IMMEDIATE holds only RESERVED.
                 # Rewriting the existing user_version value (owned by
@@ -680,7 +656,7 @@ class ExecutionLedger:
                     f"PRAGMA user_version = {shared_user_version}"
                 )
                 connection.commit()
-                ExecutionLedger._enable_wal(connection)
+                self._enable_wal(connection)
                 connection.execute("BEGIN IMMEDIATE")
             # Keep this ledger's schema version separate from PRAGMA user_version,
             # which is owned by ProjectRegistryStore in the shared database.
@@ -696,14 +672,14 @@ class ExecutionLedger:
             if meta is None:
                 connection.execute(
                     "INSERT OR IGNORE INTO execution_meta(singleton, schema_version) VALUES (1, ?)",
-                    (ExecutionLedger.SCHEMA_VERSION,),
+                    (self.SCHEMA_VERSION,),
                 )
                 meta = connection.execute(
                     "SELECT schema_version FROM execution_meta WHERE singleton = 1"
                 ).fetchone()
             if meta is None:
                 raise ExecutionClaimError("execution-ledger metadata initialization failed")
-            if meta["schema_version"] != ExecutionLedger.SCHEMA_VERSION:
+            if meta["schema_version"] != self.SCHEMA_VERSION:
                 raise ExecutionClaimError(
                     f"unsupported execution-ledger schema version: {meta['schema_version']}"
                 )
@@ -793,12 +769,12 @@ class ExecutionLedger:
             """)
             connection.execute(
                 "INSERT OR IGNORE INTO execution_config(singleton, max_active_tasks) VALUES (1, ?)",
-                (max_active_tasks,),
+                (self.max_active_tasks,),
             )
             configured_limit = connection.execute(
                 "SELECT max_active_tasks FROM execution_config WHERE singleton = 1"
             ).fetchone()[0]
-            if configured_limit != max_active_tasks:
+            if configured_limit != self.max_active_tasks:
                 raise ExecutionClaimError(
                     f"ledger active-task limit is already configured as {configured_limit}"
                 )
@@ -988,7 +964,7 @@ class ExecutionLedger:
         request_hash = hashlib.sha256(_json(request).encode("utf-8")).hexdigest()
         execution_id = uuid.uuid4().hex
         expires = _format(now + timedelta(seconds=lease_seconds))
-        connection = ExecutionLedger._connect(self)
+        connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
             replay = self._replay_or_conflict(connection, operation_id, request_hash)
@@ -1109,7 +1085,7 @@ class ExecutionLedger:
         now_utc: str, event_type: str, values: Any, *, require_unexpired: bool = False,
     ) -> ExecutionRecord:
         request_hash = hashlib.sha256(_json(dict(request)).encode("utf-8")).hexdigest()
-        connection = ExecutionLedger._connect(self)
+        connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
             replay = self._replay_or_conflict(connection, operation_id, request_hash)
@@ -1170,7 +1146,7 @@ class ExecutionLedger:
                    "now_utc": now_utc, "lease_seconds": lease_seconds, "reason": reason}
         request_hash = hashlib.sha256(_json(request).encode("utf-8")).hexdigest()
         new_id = uuid.uuid4().hex
-        connection = ExecutionLedger._connect(self)
+        connection = self._connect()
         try:
             connection.execute("BEGIN IMMEDIATE")
             replay = self._replay_or_conflict(connection, operation_id, request_hash)
@@ -1505,7 +1481,7 @@ class ExecutionLedger:
 
     def get(self, execution_id: str) -> ExecutionRecord:
         _require_text(execution_id, "execution_id", non_empty=True)
-        connection = ExecutionLedger._connect(self)
+        connection = self._connect()
         try:
             connection.execute("BEGIN")
             row = connection.execute(
@@ -1950,7 +1926,7 @@ class ExecutionLedger:
 
     def events(self, execution_id: str) -> list[dict[str, Any]]:
         _require_text(execution_id, "execution_id", non_empty=True)
-        connection = ExecutionLedger._connect(self)
+        connection = self._connect()
         try:
             # Keep the event list, current projection and receipt-tail check on
             # one SQLite read snapshot while concurrent writers may commit.

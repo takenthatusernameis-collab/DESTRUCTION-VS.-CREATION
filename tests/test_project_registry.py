@@ -5,8 +5,6 @@ import re
 import unittest
 from copy import deepcopy
 
-from _project_registry_fixtures import registry_with_active_project
-
 from paper_factory.project_registry import (
     InvalidTransitionError,
     RegistryValidationError,
@@ -381,20 +379,15 @@ class ProjectRegistryContractTests(unittest.TestCase):
             with self.assertRaises(RegistryValidationError):
                 validate_registry(candidate)
 
-    def active_registry_fixture(self):
-        registry = registry_with_active_project(self.registry)
-        active = next(
-            project for project in registry["projects"] if project["status"] == "ACTIVE"
-        )
-        return registry, active
-
     def test_lifecycle_transition_requires_strictly_advancing_update_timestamp(self):
-        registry, active = self.active_registry_fixture()
+        active = next(
+            project for project in self.projects if project["status"] == "ACTIVE"
+        )
         with self.assertRaisesRegex(
             InvalidTransitionError, "must advance beyond project creation/update"
         ):
             transition_project(
-                registry,
+                self.registry,
                 active["project_id"],
                 "BLOCKED",
                 at_utc=active["updated_at_utc"],
@@ -403,17 +396,19 @@ class ProjectRegistryContractTests(unittest.TestCase):
             )
 
     def test_lifecycle_transition_accepts_a_later_timestamp(self):
-        registry, active = self.active_registry_fixture()
+        active = next(
+            project for project in self.projects if project["status"] == "ACTIVE"
+        )
         previous = datetime.fromisoformat(
             active["updated_at_utc"][:-1] + "+00:00"
         )
         generated = datetime.fromisoformat(
-            registry["generated_at_utc"][:-1] + "+00:00"
+            self.registry["generated_at_utc"][:-1] + "+00:00"
         )
         later = (max(previous, generated) + timedelta(seconds=1)).isoformat().replace(
             "+00:00", "Z"
         )
-        candidate = deepcopy(registry)
+        candidate = deepcopy(self.registry)
         transitioned = transition_project(
             candidate,
             active["project_id"],
@@ -430,28 +425,28 @@ class ProjectRegistryContractTests(unittest.TestCase):
         validate_registry(transitioned)
 
     def test_public_lifecycle_inputs_reject_hostile_subclasses(self):
-        registry, active = self.active_registry_fixture()
+        active = next(project for project in self.projects if project["status"] == "ACTIVE")
         with self.assertRaises(InvalidTransitionError):
             transition_project(
-                registry, HostileString(active["project_id"]), "BLOCKED",
-                at_utc=registry["generated_at_utc"],
+                self.registry, HostileString(active["project_id"]), "BLOCKED",
+                at_utc=self.registry["generated_at_utc"],
                 blocker="A verified blocker.", independent_work="Continue independent work.",
             )
         with self.assertRaises(InvalidTransitionError):
             transition_project(
-                registry, active["project_id"], HostileString("BLOCKED"),
-                at_utc=registry["generated_at_utc"],
+                self.registry, active["project_id"], HostileString("BLOCKED"),
+                at_utc=self.registry["generated_at_utc"],
                 blocker="A verified blocker.", independent_work="Continue independent work.",
             )
         with self.assertRaises(InvalidTransitionError):
             transition_project(
-                registry, active["project_id"], "BLOCKED",
-                at_utc=registry["generated_at_utc"],
+                self.registry, active["project_id"], "BLOCKED",
+                at_utc=self.registry["generated_at_utc"],
                 blocker=HostileString("A verified blocker."),
                 independent_work="Continue independent work.",
             )
         with self.assertRaises(ValueError):
-            select_next_project(registry, max_active_projects=HostileInt(1))
+            select_next_project(self.registry, max_active_projects=HostileInt(1))
 
     def test_archived_projects_require_a_reason(self):
         for project in self.projects:
