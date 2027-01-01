@@ -7470,3 +7470,15 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Duplicate disposition:** PR [#544](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/544) was closed with an explanatory comment; none of its commits were merged. No duplicate implementation was added to main.
 - **Remaining priority:** Gamma issue #11 remains open and catalogue acceptance remains NOT_ESTABLISHED. PR #514 remains draft, diverged from current main by 22 commits and ahead by 62; its current head has no check runs. Do not merge scanner-watched paths until the branch is reconciled, exact-head CI passes, and the Gamma single-flight gate is rechecked. Keep CLOB integration and paper exposure disabled.
 - **Safety:** no Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions, venue access or external accounts were changed. No ingestion was dispatched, rerun or cancelled; no wallet/signing, order submission, trading or external account mutation occurred.
+
+
+## 2027-01-01 01:22 UTC — destruction: bound mutated BacktestFill identity revalidation
+
+- **Starting main:** `cabf1b766828fe85636fbae010ea2021d2dbcdefb084ccdbbc9ebb900c7a3e69`.
+- **Verified defect:** `BacktestResult.__post_init__` rechecked caller-owned `BacktestFill` identifiers with `.strip()` before reconstructing the fill. A frozen fill mutated through `object.__setattr__` could therefore force a proportional temporary allocation from a multi-megabyte identifier before the existing 4,096-byte UTF-8 validator rejected it.
+- **Repair:** remove the redundant pre-reconstruction string scan. Reconstructing the exact `BacktestFill` now applies the canonical bounded UTF-8 and classification checks before any whitespace scan or copy.
+- **Regression:** exercise both mutated `market_id` and `token_id` with 4 MiB leading-whitespace inputs; assert byte-budget rejection and peak traced temporary allocation below 1 MiB.
+- **Verification:** PR #546 exact head `7d0186affbc46b52438e78168af0633085b8034f93355b2368c375c2cd79e1d6`; Foundation run [#53068447145](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53068447145) passed source/test compilation and all **937 unit tests**. The first run exposed a missing test-local `tracemalloc` import; that test-only issue was corrected before the successful exact-head run. No local repository test run is claimed.
+- **Changed paths:** `paper_factory/backtest.py`, `tests/test_backtest.py`; this append-only handoff records the result. No README status change was warranted.
+- **Remaining priority:** Gamma issue #11 remains open; catalogue acceptance remains NOT_ESTABLISHED, only 2/8 partition checkpoints are evidenced (both incomplete), and six partitions remain unevidenced. PR #514 remains draft/unmerged; keep CLOB integration and paper exposure disabled.
+- **Safety:** no Gamma scanner paths, workflow controls, source data, checkpoints, ledgers, paper positions, Polymarket endpoints, wallet/signing, order submission, trading, ingestion dispatch/rerun/cancellation, or external accounts were changed or used.
