@@ -1,4 +1,5 @@
 import unittest
+import json
 import itertools
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -2484,10 +2485,13 @@ class DeterministicBacktestTests(unittest.TestCase):
             manifest=manifest(), observations=[observation(1)],
             strategy=FixedTarget({}), config=config(),
         )
-        curve_text_chars = 2 + sum(
-            28 + len(timestamp.isoformat()) + len(str(equity))
-            for timestamp, equity in result.equity_curve
-        ) + len(result.equity_curve) - 1
+        curve_text_chars = len(json.dumps(
+            [
+                {"timestamp": timestamp.isoformat(), "equity": str(equity)}
+                for timestamp, equity in result.equity_curve
+            ],
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ))
 
         # Reject one character beyond the serialized curve budget, while
         # retaining the inclusive boundary for otherwise identical evidence.
