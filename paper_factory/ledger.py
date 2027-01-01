@@ -44,11 +44,25 @@ class AppendOnlyLedger:
     and tested before this foundation can represent an operational account.
     """
 
-    # Prevent per-instance overrides of authenticated storage methods.
-    __slots__ = ("database_path",)
+    # Prevent per-instance overrides of authenticated storage methods and
+    # prevent an initialized ledger from being redirected to another database.
+    __slots__ = ("_database_path",)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name != "_database_path" or hasattr(self, "_database_path"):
+            raise AttributeError("AppendOnlyLedger storage identity is immutable")
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("AppendOnlyLedger storage identity is immutable")
+
+    @property
+    def database_path(self) -> Path:
+        """Return the immutable SQLite file identity authenticated by this ledger."""
+        return self._database_path
 
     def __init__(self, database_path: str | Path):
-        self.database_path = Path(database_path)
+        self._database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
