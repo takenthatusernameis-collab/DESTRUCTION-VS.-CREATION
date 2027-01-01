@@ -6,17 +6,31 @@ aware order-intent model. Unknown/invalid inputs always block the proposal.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
 from .configuration import RiskPolicy
 from .decimal_safety import is_supported_decimal
 
 
-@dataclass(frozen=True, slots=True)
+_RISK_DECISION_SEAL = object()
+
+@dataclass(frozen=True, slots=True, init=False)
 class RiskDecision:
+    """An evaluation-issued decision; callers cannot construct approvals directly."""
+
     allowed: bool
     violations: tuple[str, ...]
+    _seal: object = field(repr=False, compare=False)
+
+
+def _issue_decision(allowed: bool, violations: tuple[str, ...]) -> RiskDecision:
+    """Create a decision that passed through the evaluator's issuance path."""
+    decision = object.__new__(RiskDecision)
+    object.__setattr__(decision, "allowed", allowed)
+    object.__setattr__(decision, "violations", violations)
+    object.__setattr__(decision, "_seal", _RISK_DECISION_SEAL)
+    return decision
 
 
 def _valid_nonnegative(value: Decimal, name: str, violations: list[str]) -> bool:
@@ -48,7 +62,7 @@ def evaluate_additive_exposure(
     """
     violations: list[str] = []
     if type(policy) is not RiskPolicy:
-        return RiskDecision(False, ("risk policy must be an exact RiskPolicy instance",))
+        return _issue_decision(False, ("risk policy must be an exact RiskPolicy instance",))
     policy_values = (
         policy.max_gross_leverage,
         policy.max_gross_notional,
@@ -57,7 +71,7 @@ def evaluate_additive_exposure(
         policy.max_drawdown_fraction,
     )
     if any(not is_supported_decimal(value) for value in policy_values):
-        return RiskDecision(
+        return _issue_decision(
             False,
             ("risk policy contains unsupported or out-of-budget Decimal limits",),
         )
@@ -67,7 +81,7 @@ def evaluate_additive_exposure(
             or type(policy.max_positions) is not int or policy.max_positions < 1
             or not (Decimal("0") < policy.max_daily_loss_fraction <= Decimal("1"))
             or not (Decimal("0") < policy.max_drawdown_fraction <= Decimal("1"))):
-        return RiskDecision(False, ("risk policy is internally invalid",))
+        return _issue_decision(False, ("risk policy is internally invalid",))
     values = (
         (account_equity, "account_equity"),
         (current_gross_notional, "current_gross_notional"),
@@ -86,7 +100,7 @@ def evaluate_additive_exposure(
         violations.append("is_new_position must be boolean")
         valid = False
     if not valid:
-        return RiskDecision(False, tuple(violations))
+        return _issue_decision(False, tuple(violations))
 
     if current_instrument_notional > current_gross_notional:
         violations.append("current instrument notional cannot exceed account gross notional")
@@ -122,7 +136,7 @@ def evaluate_additive_exposure(
     ):
         violations.append("proposed exposure exceeds maximum gross leverage")
 
-    return RiskDecision(not violations, tuple(violations))
+    return _issue_decision(not violations, tuple(violations))
 
 
 def require_allowed(decision: RiskDecision) -> None:
@@ -134,6 +148,8 @@ def require_allowed(decision: RiskDecision) -> None:
     """
     if type(decision) is not RiskDecision:
         raise PermissionError("risk decision must be an exact RiskDecision instance")
+    if getattr(decision, "_seal", None) is not _RISK_DECISION_SEAL:
+        raise PermissionError("risk decision was not issued by the risk evaluator")
     if (type(decision.allowed) is not bool
             or type(decision.violations) is not tuple
             or any(type(reason) is not str or not reason for reason in decision.violations)):
