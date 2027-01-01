@@ -1263,8 +1263,17 @@ class DeterministicBacktestTests(unittest.TestCase):
             "token_id": "yes",
             "side": "buy",
             "reason": "partially_filled",
-            "requested": "10",
-            "available": "2",
+            "requested": "150",
+            "available": "100",
+            "quote_market_id": "m1",
+            "quote_source": "fixture-l2",
+            "quote_source_hash": "quote-1-0-yes",
+            "quote_observed_at": dt(1).isoformat(),
+            "quote_available_at": dt(1).isoformat(),
+            "quote_bid": "0.48",
+            "quote_ask": "0.52",
+            "quote_bid_size": "100",
+            "quote_ask_size": "100",
         }
         accepted = replace(
             quote_backed,
@@ -1289,7 +1298,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             ),
             (
                 {key: value for key, value in valid_partial.items() if key != "available"},
-                "fields are invalid",
+                "quote/depth evidence is incomplete",
             ),
             (
                 {**valid_partial, "requested": "NaN"},
