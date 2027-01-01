@@ -62,6 +62,59 @@ class PaperAccountProjectionTests(unittest.TestCase):
             Decimal("100.3"),
         )
 
+    def test_account_rejects_decimals_outside_shared_resource_bounds(self):
+        cases = (
+            ("initial_capital", "paper_account_initialized", {"initial_capital": "1e1001", "account_currency": "USDT"}, False),
+            ("amount", "paper_capital_movement", {"amount": "1e1001"}, False),
+            ("quantity", "paper_fill", {"quantity": "1e1001", "price": "10", "fee": "0", "multiplier": "1", "instrument": "X", "side": "buy", "quote_currency": "USDT"}, False),
+            ("price", "paper_fill", {"quantity": "1", "price": "1e1001", "fee": "0", "multiplier": "1", "instrument": "X", "side": "buy", "quote_currency": "USDT"}, False),
+            ("fee", "paper_fill", {"quantity": "1", "price": "10", "fee": "1e1001", "multiplier": "1", "instrument": "X", "side": "buy", "quote_currency": "USDT"}, False),
+            ("multiplier", "paper_fill", {"quantity": "1", "price": "10", "fee": "0", "multiplier": "1e1001", "instrument": "X", "side": "buy", "quote_currency": "USDT"}, False),
+            ("amount", "funding_payment", {"amount": "1e1001", "instrument": "X"}, True),
+            ("price", "mark_price", {"price": "1e1001", "multiplier": "1", "instrument": "X", "quote_currency": "USDT"}, True),
+            ("multiplier", "mark_price", {"price": "10", "multiplier": "1e1001", "instrument": "X", "quote_currency": "USDT"}, True),
+        )
+        for field_name, event_type, payload, needs_position in cases:
+            with self.subTest(field=field_name, event_type=event_type):
+                with tempfile.TemporaryDirectory() as directory:
+                    ledger = AppendOnlyLedger(Path(directory) / "account.sqlite3")
+                    sequence = 0
+
+                    def append(kind, body):
+                        nonlocal sequence
+                        sequence += 1
+                        return ledger.append(
+                            event_id=f"event-{sequence}",
+                            account_id="paper-1",
+                            event_type=kind,
+                            payload=body,
+                        )
+
+                    if event_type != "paper_account_initialized":
+                        append(
+                            "paper_account_initialized",
+                            {"initial_capital": "1000", "account_currency": "USDT"},
+                        )
+                    if needs_position:
+                        append(
+                            "paper_fill",
+                            {
+                                "instrument": "X",
+                                "side": "buy",
+                                "quantity": "1",
+                                "price": "10",
+                                "fee": "0",
+                                "multiplier": "1",
+                                "quote_currency": "USDT",
+                            },
+                        )
+                    append(event_type, payload)
+
+                    with self.assertRaisesRegex(
+                        AccountIntegrityError, "exceeds supported Decimal resource bounds"
+                    ):
+                        PaperAccountProjection.from_ledger("paper-1", "USDT", ledger)
+
     def test_long_fill_mark_fee_and_unrealized_pnl(self):
         self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
         self.add("paper_fill", {
