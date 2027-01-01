@@ -1464,11 +1464,11 @@ class LedgerTests(unittest.TestCase):
         original = AppendOnlyLedger._to_event
         decoded_rows = []
 
-        def tracked_decode(ledger, row):
+        def tracked_decode(row):
             decoded_rows.append(row)
-            return original(ledger, row)
+            return original(row)
 
-        with patch.object(AppendOnlyLedger, "_to_event", new=tracked_decode):
+        with patch.object(AppendOnlyLedger, "_to_event", new=staticmethod(tracked_decode)):
             with self.ledger.verified_event_stream("paper-1") as (events, sequence, digest):
                 self.assertEqual((sequence, digest), (second.sequence, second.event_hash))
                 self.assertEqual(decoded_rows, [])
