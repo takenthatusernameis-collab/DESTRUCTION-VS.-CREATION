@@ -11,8 +11,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
+from weakref import WeakKeyDictionary
 
 _GENESIS = "0" * 64
+
+# Keep the constructor-selected path outside the instance so even object-level
+# attribute primitives cannot redirect an authenticated ledger to another file.
+_LEDGER_DATABASE_PATHS: WeakKeyDictionary[object, Path] = WeakKeyDictionary()
 
 # Bound untrusted event payloads before expensive JSON serialization.
 MAX_LEDGER_PAYLOAD_BYTES = 1024 * 1024
@@ -45,27 +50,24 @@ class AppendOnlyLedger:
     and tested before this foundation can represent an operational account.
     """
 
-    # Prevent per-instance method overrides and keep the SQLite trust anchor fixed.
-    __slots__ = ("_database_path",)
-
-    def __setattr__(self, name: str, value: Any) -> None:
-        if name in {"database_path", "_database_path"} and hasattr(self, "_database_path"):
-            raise AttributeError("ledger database path is immutable")
-        object.__setattr__(self, name, value)
-
-    def __delattr__(self, name: str) -> None:
-        if name in {"database_path", "_database_path"}:
-            raise AttributeError("ledger database path is immutable")
-        object.__delattr__(self, name)
+    # No instance dictionary or writable storage-path slot: the identity lives
+    # in a private weak-key registry and cannot be changed through object APIs.
+    __slots__ = ("__weakref__",)
 
     @property
     def database_path(self) -> Path:
-        """Return the immutable SQLite path selected at construction."""
-        return self._database_path
+        """Return the constructor-selected SQLite path for this ledger."""
+        try:
+            return _LEDGER_DATABASE_PATHS[self]
+        except KeyError as exc:
+            raise LedgerIntegrityError(
+                "ledger storage identity is not initialized"
+            ) from exc
 
     def __init__(self, database_path: str | Path):
-        self._database_path = Path(database_path)
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        path = Path(database_path)
+        _LEDGER_DATABASE_PATHS[self] = path
+        path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
     def _connect(self) -> sqlite3.Connection:
