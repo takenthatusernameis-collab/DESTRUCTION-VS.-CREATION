@@ -1328,6 +1328,49 @@ class DeterministicBacktestTests(unittest.TestCase):
             with self.assertRaisesRegex(BacktestError, "fills exceeds"):
                 replace(result, fills=itertools.repeat(object()))
 
+    def test_backtest_result_bounds_untrusted_mapping_iteration(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class UnboundedMapping(Mapping):
+            def __iter__(self):
+                for index in itertools.count():
+                    yield f"key-{index}"
+
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __getitem__(self, key):
+                return "value"
+
+        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(BacktestError, "assumptions exceeds supported input budget"):
+                replace(result, assumptions=UnboundedMapping())
+            with self.assertRaisesRegex(BacktestError, "unresolved_inventory exceeds supported input budget"):
+                replace(result, unresolved_inventory=UnboundedMapping())
+
+    def test_backtest_result_normalizes_untrusted_mapping_lookup_failures(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class BrokenMapping(Mapping):
+            def __iter__(self):
+                yield "fee_rate"
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, key):
+                raise RuntimeError("private mapping failure")
+
+        with self.assertRaisesRegex(BacktestError, "assumptions lookup failed"):
+            replace(result, assumptions=BrokenMapping())
+
+
     def test_equity_curve_ordering_uses_utc_instants_across_dst_fold(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
