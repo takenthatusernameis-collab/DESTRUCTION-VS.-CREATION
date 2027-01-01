@@ -10,6 +10,7 @@ from pathlib import Path
 from paper_factory.gamma_audit import (
     MAX_REJECTION_REASON_BUCKETS,
     MAX_REJECTION_REASON_BYTES,
+    MAX_REJECTION_REASON_PREFIX_CHARS,
     MAX_REJECTION_SAMPLES,
     _audit_partition,
     audit_gamma_database,
@@ -400,6 +401,45 @@ class GammaAuditTests(unittest.TestCase):
             len(item["reason"].encode("utf-8")) <= MAX_REJECTION_REASON_BYTES
             for item in partition["rejection_samples"]
         ))
+
+    def test_rejection_bucket_truncation_is_order_independent(self):
+        prefix = "r" * MAX_REJECTION_REASON_PREFIX_CHARS
+        scan_id = "events:v2:closed=1:limit=100"
+        cases = (
+            (prefix, prefix + "tail"),
+            (prefix + "tail", prefix),
+        )
+        for first_reason, second_reason in cases:
+            with self.subTest(first_reason_is_truncated=first_reason != prefix):
+                def inject(db):
+                    db.executemany(
+                        """INSERT INTO gamma_rejected_records
+                           (scan_id, page_number, item_index, raw_json, reason)
+                           VALUES (?, 1, ?, '{}', ?)""",
+                        (
+                            (scan_id, 0, first_reason),
+                            (scan_id, 1, second_reason),
+                        ),
+                    )
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    snapshot, manifest = make_snapshot(Path(tmp), mutation=inject)
+                    result = audit_gamma_database(snapshot, manifest_path=manifest)
+                    partition = next(
+                        item for item in result["partitions"]
+                        if item["scan_id"] == scan_id
+                    )
+
+                self.assertFalse(result["accepted"])
+                self.assertEqual(len(partition["rejection_reason_counts"]), 1)
+                bucket = partition["rejection_reason_counts"][0]
+                self.assertEqual(bucket["count"], 2)
+                self.assertTrue(bucket["truncated"])
+                self.assertEqual(bucket["reason"], prefix + "...")
+                self.assertEqual(
+                    [sample["reason_truncated"] for sample in partition["rejection_samples"]],
+                    [first_reason != prefix, second_reason != prefix],
+                )
 
     def test_non_boolean_closed_partition_value_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
