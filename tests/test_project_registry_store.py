@@ -94,6 +94,52 @@ class ProjectRegistryStoreTests(unittest.TestCase):
             ],
         )
 
+    def test_connect_uses_pinned_configuration_after_runtime_class_reassignment(self):
+        class FakeConnection:
+            def __init__(self):
+                self.row_factory = None
+                self.closed = False
+                self.statements = []
+
+            def execute(self, statement):
+                self.statements.append(statement)
+                return self
+
+            def close(self):
+                self.closed = True
+
+        hostile_dispatches = []
+        connection = FakeConnection()
+
+        class HostileLayout:
+            def __getattribute__(self, name):
+                hostile_dispatches.append(name)
+                raise AssertionError("hostile store attribute dispatch executed")
+
+        def reassign_store_class(*args, **kwargs):
+            object.__setattr__(self.store, "__class__", HostileLayout)
+            return connection
+
+        try:
+            with patch(
+                "paper_factory.project_registry_store.sqlite3.connect",
+                side_effect=reassign_store_class,
+            ):
+                opened = self.store._connect()
+            self.assertIs(opened, connection)
+            self.assertIs(connection.row_factory, sqlite3.Row)
+            self.assertEqual(
+                connection.statements,
+                [
+                    "PRAGMA busy_timeout = %d" % self.store._busy_timeout_milliseconds,
+                    "PRAGMA foreign_keys = ON",
+                    "PRAGMA synchronous = FULL",
+                ],
+            )
+            self.assertEqual(hostile_dispatches, [])
+        finally:
+            object.__setattr__(self.store, "__class__", ProjectRegistryStore)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
