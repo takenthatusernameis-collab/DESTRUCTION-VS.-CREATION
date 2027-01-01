@@ -54,7 +54,7 @@ class AppendOnlyLedger:
     """
 
     # No instance dictionary or writable storage-path slot: the identity lives
-    # in a private weak-key registry and cannot be changed through object APIs.
+    # in a private identity-keyed weak registry and cannot be changed through object APIs.
     __slots__ = ("__weakref__",)
 
     @property
