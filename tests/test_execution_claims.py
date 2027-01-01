@@ -93,6 +93,35 @@ class ExecutionLedgerTests(unittest.TestCase):
             lease_seconds=lease_seconds,
         )
 
+    def test_execution_ledger_identity_registry_rejects_subclasses_with_custom_equality(self):
+        alternate_path = Path(self.temp.name) / "subclass-executions.sqlite3"
+
+        class EqualLedger(ExecutionLedger):
+            def __eq__(self, other):
+                return True
+
+            def __hash__(self):
+                return hash(self.ledger)
+
+        class UnhashableLedger(ExecutionLedger):
+            __hash__ = None
+
+        equality_probe = EqualLedger.__new__(EqualLedger)
+        self.assertEqual(hash(equality_probe), hash(self.ledger))
+        self.assertTrue(equality_probe == self.ledger)
+
+        for ledger_type in (EqualLedger, UnhashableLedger):
+            with self.subTest(ledger_type=ledger_type.__name__):
+                with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                    ledger_type(alternate_path)
+
+        self.assertFalse(alternate_path.exists())
+        self.assertEqual(self.ledger.database_path, self.database)
+        with closing(self.ledger._connect()) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
+            )
+
     def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
         original_path = self.ledger.database_path
         alternate_path = Path(self.temp.name) / "alternate-executions.sqlite3"
