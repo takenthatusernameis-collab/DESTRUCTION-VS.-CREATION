@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2027-01-01T21:20:32Z",
+  "generated_at_utc": "2027-01-01T21:24:06Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
       "title": "Persistent project orchestration foundation",
       "objective": "Establish a validated, durable index and safe lifecycle controls for distinct factory workstreams without changing the existing scheduler or financial operating boundaries.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2027-01-01T21:20:32Z",
+      "updated_at_utc": "2027-01-01T21:24:06Z",
       "status": "COMPLETED",
       "priority": "P1",
       "project_type": "infrastructure-reliability",
@@ -21,8 +21,8 @@
         "A read-only dispatcher selects only eligible work and never changes the external Windows automation or bypasses repository safety boundaries.",
         "Independent validation confirms registry state matches repository evidence and all reported resource usage distinguishes measured values from unknowns."
       ],
-      "last_progress_at_utc": "2027-01-01T21:20:32Z",
-      "last_execution_id": "repository-work-order-20270101T212032Z",
+      "last_progress_at_utc": "2027-01-01T21:24:06Z",
+      "last_execution_id": "repository-work-order-20270101T212406Z",
       "owner_role": "orchestration-maintainer",
       "branch": null,
       "evidence_paths": [
@@ -60,7 +60,11 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53200943628",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53201037187",
         "tests/_project_registry_fixtures.py",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/e749ecf4c466f28923759b4b6cc28327671088601a7dca1901f37557720a4ddf"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/e749ecf4c466f28923759b4b6cc28327671088601a7dca1901f37557720a4ddf",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/654",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/1e84f721fc8a0da54df36f15f231385cb285531bc5ca7a1410f953f2906b85f5",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53201571871",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53201790384"
       ],
       "risk_level": "medium",
       "resource_budget": {
