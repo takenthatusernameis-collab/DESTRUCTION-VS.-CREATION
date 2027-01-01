@@ -254,14 +254,6 @@ def _audit_partition(
     # Create disk-backed staging once per audit connection. Reuse the same
     # TEMP tables for all eight partitions; reconfiguring temp_store or dropping
     # a TEMP schema while the connection has active statements can lock SQLite.
-    temp_table_names = {
-        row["name"] for row in db.execute(
-            "SELECT name FROM temp.sqlite_schema WHERE type='table'"
-        )
-    }
-    if "gamma_audit_seen" not in temp_table_names and "gamma_audit_expected_tokens" not in temp_table_names:
-        db.execute("PRAGMA temp_store=FILE")
-        db.execute("PRAGMA temp.cache_size=-8192")
     db.execute("""CREATE TEMP TABLE IF NOT EXISTS gamma_audit_seen (
         record_id TEXT PRIMARY KEY,
         raw_sha256 TEXT NOT NULL,
@@ -816,6 +808,11 @@ def audit_gamma_database(
         uri = path.as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
             db.row_factory = sqlite3.Row
+            # SQLite only permits temp_store changes before a transaction or
+            # TEMP objects exist. Configure disk-backed audit staging once,
+            # before any reads can open cursors or partition staging begins.
+            db.execute("PRAGMA temp_store=FILE")
+            db.execute("PRAGMA temp.cache_size=-8192")
             journal_mode = str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower()
             integrity = [str(row[0]) for row in db.execute("PRAGMA integrity_check")]
             foreign_keys = [list(row) for row in db.execute("PRAGMA foreign_key_check")]
