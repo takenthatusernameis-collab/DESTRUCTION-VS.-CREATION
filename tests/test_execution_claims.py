@@ -107,6 +107,19 @@ class ExecutionLedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger.timeout_seconds, 30.0)
         self.assertEqual(self.ledger.max_active_tasks, 1)
         self.assertFalse(alternate_path.exists())
+        for attribute, value in (
+            ("database_path", alternate_path),
+            ("timeout_seconds", 1.0),
+            ("max_active_tasks", 4),
+        ):
+            with self.subTest(attribute=attribute):
+                with self.assertRaises(AttributeError):
+                    setattr(self.ledger, attribute, value)
+                with self.assertRaises(AttributeError):
+                    object.__setattr__(self.ledger, attribute, value)
+        # Even direct dictionary injection cannot shadow data-descriptor identity.
+        self.ledger.__dict__["database_path"] = alternate_path
+        self.assertEqual(self.ledger.database_path, original_path)
         with closing(self.ledger._connect()) as connection:
             self.assertEqual(
                 connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
