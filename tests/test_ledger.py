@@ -24,28 +24,25 @@ class LedgerTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_database_identity_registry_rejects_subclasses_with_custom_equality(self):
+    def test_ledger_subclass_creation_is_rejected_before_weak_key_registry_access(self):
         alternate_path = Path(self.temp_dir.name) / "subclass-ledger.sqlite3"
         existing_hash = hash(self.ledger)
 
-        class EqualLedger(AppendOnlyLedger):
-            def __eq__(self, other):
-                return True
+        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+            class EqualLedger(AppendOnlyLedger):
+                def __init__(self, database_path):
+                    # A custom initializer must not bypass the base constructor.
+                    pass
 
-            def __hash__(self):
-                return existing_hash
+                def __eq__(self, other):
+                    return True
 
-        class UnhashableLedger(AppendOnlyLedger):
-            __hash__ = None
+                def __hash__(self):
+                    return existing_hash
 
-        equality_probe = EqualLedger.__new__(EqualLedger)
-        self.assertEqual(hash(equality_probe), hash(self.ledger))
-        self.assertTrue(equality_probe == self.ledger)
-
-        for ledger_type in (EqualLedger, UnhashableLedger):
-            with self.subTest(ledger_type=ledger_type.__name__):
-                with self.assertRaisesRegex(TypeError, "does not support subclassing"):
-                    ledger_type(alternate_path)
+        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+            class UnhashableLedger(AppendOnlyLedger):
+                __hash__ = None
 
         self.assertFalse(alternate_path.exists())
         self.assertEqual(self.ledger.database_path, self.db)
