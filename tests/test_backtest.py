@@ -1394,6 +1394,16 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertIsNone(caught.exception.__cause__)
         self.assertTrue(caught.exception.__suppress_context__)
 
+        def broken_pair_domain_error():
+            yield result.equity_curve[0][0]
+            raise BacktestError("private pair domain detail")
+
+        with self.assertRaisesRegex(BacktestError, "timestamp/equity pairs") as caught:
+            replace(result, equity_curve=[broken_pair_domain_error()])
+        self.assertNotIn("private pair domain detail", str(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.assertTrue(caught.exception.__suppress_context__)
+
     def test_equity_curve_snapshot_stops_unbounded_nested_pairs(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
