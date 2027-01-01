@@ -143,10 +143,12 @@ class PaperAccountProjection:
         cls, account_id: str, account_currency: str, ledger
     ) -> "PaperAccountProjection":
         """Verify the complete ledger chain before replaying one account."""
-        with ledger.verified_event_stream(account_id) as (events, _, _):
+        with ledger.verified_event_stream(account_id) as (events, final_sequence, final_hash):
             projection = cls(account_id=account_id, account_currency=account_currency)
             for event in events:
                 projection._apply_verified_event(event)
+            projection._last_sequence = final_sequence
+            projection._last_event_hash = final_hash
             return projection
 
     def _currency(self, payload: dict) -> str:
