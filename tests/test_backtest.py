@@ -1344,12 +1344,18 @@ class DeterministicBacktestTests(unittest.TestCase):
 
     def test_unfilled_order_token_identity_obeys_per_field_utf8_budget(self):
         token_id = "é" * 2048
+        observed = replace(
+            observation(1), token_id=token_id, source_hash="observation-hash"
+        )
+        executable_quote = replace(
+            quote(1, ask_size="1"), token_id=token_id, source_hash="quote-hash"
+        )
         result = run_backtest(
             manifest=manifest(),
-            observations=[observation(1, token=token_id)],
+            observations=[observed],
             strategy=FixedTarget({token_id: D("2")}),
             config=config(),
-            quotes=[quote(1, token=token_id, ask_size="1")],
+            quotes=[executable_quote],
         )
         self.assertEqual(result.unfilled_orders[0]["token_id"], token_id)
         self.assertEqual(replace(result).unfilled_orders[0]["token_id"], token_id)
