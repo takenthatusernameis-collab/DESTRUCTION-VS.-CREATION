@@ -84,9 +84,8 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(alternate.verify_integrity())
 
     def test_database_path_uses_identity_registry_across_class_reassignment_race(self):
-        alternate = AppendOnlyLedger(
-            Path(self.temp_dir.name) / "identity-race-peer.sqlite3"
-        )
+        alternate_path = Path(self.temp_dir.name) / "identity-race-peer.sqlite3"
+        alternate = AppendOnlyLedger(alternate_path)
         entered = threading.Event()
         release = threading.Event()
         outcomes = []
@@ -127,6 +126,8 @@ class LedgerTests(unittest.TestCase):
                 # immediately before the registry lookup.
                 self.assertTrue(entered.wait(timeout=2))
                 self.ledger.__class__ = HostileLayout
+                self.assertEqual(hash(self.ledger), hash(alternate))
+                self.assertTrue(self.ledger == alternate)
             finally:
                 release.set()
                 worker.join(timeout=2)
@@ -134,7 +135,7 @@ class LedgerTests(unittest.TestCase):
 
         self.assertFalse(worker.is_alive())
         self.assertEqual(outcomes, [self.db])
-        self.assertEqual(alternate.database_path, alternate.database_path)
+        self.assertEqual(alternate.database_path, alternate_path)
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
 
