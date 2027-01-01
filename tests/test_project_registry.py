@@ -404,9 +404,13 @@ class ProjectRegistryContractTests(unittest.TestCase):
         previous = datetime.fromisoformat(
             active["updated_at_utc"][:-1] + "+00:00"
         )
-        later = (previous + timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+        generated = datetime.fromisoformat(
+            self.registry["generated_at_utc"][:-1] + "+00:00"
+        )
+        later = (max(previous, generated) + timedelta(seconds=1)).isoformat().replace(
+            "+00:00", "Z"
+        )
         candidate = deepcopy(self.registry)
-        candidate["generated_at_utc"] = later
         transitioned = transition_project(
             candidate,
             active["project_id"],
