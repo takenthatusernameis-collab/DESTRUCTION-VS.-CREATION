@@ -27,6 +27,14 @@ from paper_factory.project_registry_store import ProjectRegistryStore, registry_
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8"))
+# Keep execution-claim mechanics tests independent of operational registry
+# refreshes. Their deliberately fixed event timestamps are relative to this
+# immutable fixture generation time, not the current project-index timestamp.
+TEST_GENERATION_TIME = "2026-12-27T01:43:30Z"
+REGISTRY["generated_at_utc"] = TEST_GENERATION_TIME
+for _project in REGISTRY["projects"]:
+    _project["updated_at_utc"] = TEST_GENERATION_TIME
+    _project["last_progress_at_utc"] = TEST_GENERATION_TIME
 PROJECT_ID = next(p["project_id"] for p in REGISTRY["projects"] if p["status"] == "ACTIVE")
 T0 = "2026-12-27T02:00:00Z"
 
