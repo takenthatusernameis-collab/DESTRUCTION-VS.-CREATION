@@ -2278,7 +2278,7 @@ class DeterministicBacktestTests(unittest.TestCase):
                 "paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 2
             ):
                 with self.assertRaisesRegex(
-                    BacktestError, rf"{field} exceeds supported input budget \\(2\\)"
+                    BacktestError, rf"{field} exceeds supported input budget \(2\)"
                 ):
                     replace(result, **{field: rows()})
             # The snapshot probes exactly one item beyond the accepted limit.
