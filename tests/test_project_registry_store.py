@@ -56,7 +56,9 @@ SEED["generated_at_utc"] = _format_utc(PROJECT_TIME + timedelta(minutes=1))
 BASE_TIME = _utc(SEED["generated_at_utc"])
 CANDIDATE_TIME = _format_utc(BASE_TIME + timedelta(minutes=1))
 LATER_TIME = _format_utc(BASE_TIME + timedelta(minutes=2))
-STALE_TIME = _format_utc(PROJECT_TIME - timedelta(seconds=1))
+STALE_TIME = _format_utc(
+    _utc(SEED["projects"][0]["updated_at_utc"]) - timedelta(seconds=1)
+)
 
 
 class ProjectRegistryStoreTests(unittest.TestCase):
