@@ -247,7 +247,7 @@ class ProjectRegistryStore:
             if (
                 not math.isfinite(timeout_milliseconds)
                 or timeout_milliseconds < 1
-                or timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS
+                or timeout_milliseconds > ProjectRegistryStore.MAX_BUSY_TIMEOUT_MILLISECONDS
             ):
                 raise ValueError(
                     "timeout_seconds must be at least 0.001 seconds and fit SQLite's busy_timeout range"
@@ -265,7 +265,7 @@ class ProjectRegistryStore:
             if same_file:
                 raise ValueError("database_path and snapshot_path must refer to different files")
             busy_timeout_milliseconds = int(round(timeout_milliseconds))
-            if busy_timeout_milliseconds > self.MAX_BUSY_TIMEOUT_MILLISECONDS:
+            if busy_timeout_milliseconds > ProjectRegistryStore.MAX_BUSY_TIMEOUT_MILLISECONDS:
                 raise ValueError("timeout_seconds exceeds SQLite's busy_timeout range")
             normalized_timeout_seconds = busy_timeout_milliseconds / 1000.0
 

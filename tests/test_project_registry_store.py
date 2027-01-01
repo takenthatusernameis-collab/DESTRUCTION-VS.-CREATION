@@ -141,6 +141,31 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         finally:
             object.__setattr__(self.store, "__class__", ProjectRegistryStore)
 
+    def test_pathlike_callback_runtime_class_reassignment_is_rejected_before_dispatch(self):
+        store = ProjectRegistryStore.__new__(ProjectRegistryStore)
+        hostile_dispatches = []
+        database = self.database.parent / "pathlike-class-guard" / "registry.sqlite3"
+
+        class HostileLayout:
+            def __getattribute__(self, name):
+                hostile_dispatches.append(name)
+                raise AssertionError("hostile store attribute dispatch executed")
+
+        class ReassigningPath:
+            def __fspath__(inner_self):
+                object.__setattr__(store, "__class__", HostileLayout)
+                return str(database)
+
+        try:
+            with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                store.__init__(
+                    ReassigningPath(),
+                    self.snapshot.parent / "pathlike-class-guard" / "PROJECT_REGISTRY.json",
+                )
+            self.assertEqual(hostile_dispatches, [])
+        finally:
+            object.__setattr__(store, "__class__", ProjectRegistryStore)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
