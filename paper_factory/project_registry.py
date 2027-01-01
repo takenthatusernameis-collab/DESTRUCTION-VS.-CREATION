@@ -310,7 +310,7 @@ def select_next_project(
     candidates.sort(key=lambda project: (
         0 if project["status"] == "ACTIVE" else 1,
         PRIORITIES[project["priority"]],
-        project["last_progress_at_utc"],
+        _utc(project["last_progress_at_utc"], "last_progress_at_utc"),
         project["project_id"],
     ))
     selected = candidates[0]
