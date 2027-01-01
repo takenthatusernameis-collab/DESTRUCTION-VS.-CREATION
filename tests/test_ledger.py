@@ -50,7 +50,7 @@ class LedgerTests(unittest.TestCase):
             for attribute in ("database_path", "_database_path"):
                 with self.subTest(operation=operation, attribute=attribute):
                     with self.assertRaises(AttributeError):
-                        if operation.startswith("del"):
+                        if operation in ("delattr", "object.__delattr__"):
                             mutate(self.ledger, attribute)
                         else:
                             mutate(self.ledger, attribute, alternate_path)
