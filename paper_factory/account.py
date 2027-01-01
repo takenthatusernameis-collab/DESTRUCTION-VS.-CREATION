@@ -143,8 +143,11 @@ class PaperAccountProjection:
         cls, account_id: str, account_currency: str, ledger
     ) -> "PaperAccountProjection":
         """Verify the complete ledger chain before replaying one account."""
-        with ledger.verified_event_stream() as (events, _, _):
-            return cls.from_events(account_id, account_currency, events)
+        with ledger.verified_event_stream(account_id) as (events, _, _):
+            projection = cls(account_id=account_id, account_currency=account_currency)
+            for event in events:
+                projection._apply_verified_event(event)
+            return projection
 
     def _currency(self, payload: dict) -> str:
         currency = _required_text(payload, "quote_currency").upper()
@@ -185,19 +188,32 @@ class PaperAccountProjection:
         if expected_hash != event.event_hash:
             raise AccountIntegrityError("ledger event digest mismatch")
 
-    @financial_precision
     def apply(self, event: LedgerEvent) -> None:
-        self._verify_event_digest(event)
-        if event.sequence != self._last_sequence + 1:
+        """Apply one event while enforcing global sequence and hash continuity."""
+        self._apply(event, chain_verified=False)
+
+    def _apply_verified_event(self, event: LedgerEvent) -> None:
+        """Apply a row from the ledger's already-verified account-filtered stream."""
+        if type(event) is not LedgerEvent or event.account_id != self.account_id:
             raise AccountIntegrityError(
-                "ledger events must form a contiguous global sequence"
+                "verified account stream returned an invalid account event"
             )
-        if event.previous_hash != self._last_event_hash:
-            raise AccountIntegrityError("ledger event hash chain mismatch")
-        if event.account_id != self.account_id:
-            self._last_sequence = event.sequence
-            self._last_event_hash = event.event_hash
-            return
+        self._apply(event, chain_verified=True)
+
+    @financial_precision
+    def _apply(self, event: LedgerEvent, *, chain_verified: bool) -> None:
+        self._verify_event_digest(event)
+        if not chain_verified:
+            if event.sequence != self._last_sequence + 1:
+                raise AccountIntegrityError(
+                    "ledger events must form a contiguous global sequence"
+                )
+            if event.previous_hash != self._last_event_hash:
+                raise AccountIntegrityError("ledger event hash chain mismatch")
+            if event.account_id != self.account_id:
+                self._last_sequence = event.sequence
+                self._last_event_hash = event.event_hash
+                return
         payload = event.payload
         if not isinstance(payload, dict):
             raise AccountIntegrityError("ledger event payload must be an object")
@@ -311,8 +327,9 @@ class PaperAccountProjection:
             raise AccountIntegrityError(f"unsupported account event type: {event.event_type}")
 
         self.processed_sequences.append(event.sequence)
-        self._last_sequence = event.sequence
-        self._last_event_hash = event.event_hash
+        if not chain_verified:
+            self._last_sequence = event.sequence
+            self._last_event_hash = event.event_hash
 
     def _require_initialized(self) -> None:
         if not self.account_initialized:
