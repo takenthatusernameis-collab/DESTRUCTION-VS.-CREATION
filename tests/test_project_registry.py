@@ -396,8 +396,6 @@ class ProjectRegistryContractTests(unittest.TestCase):
             )
 
     def test_lifecycle_transition_accepts_a_later_timestamp(self):
-        from datetime import timezone
-
         active = next(
             project for project in self.projects if project["status"] == "ACTIVE"
         )
