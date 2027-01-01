@@ -23,7 +23,9 @@ class RiskDecision:
     violations: tuple[str, ...]
 
 
-_ISSUED_DECISIONS: dict[int, weakref.ReferenceType[RiskDecision]] = {}
+_ISSUED_DECISIONS: dict[
+    int, tuple[weakref.ReferenceType[RiskDecision], bool, tuple[str, ...]]
+] = {}
 _ISSUED_DECISIONS_LOCK = Lock()
 
 
@@ -33,19 +35,24 @@ def _register_decision(decision: RiskDecision) -> None:
 
     def discard(reference: weakref.ReferenceType[RiskDecision]) -> None:
         with _ISSUED_DECISIONS_LOCK:
-            if _ISSUED_DECISIONS.get(identity) is reference:
+            current = _ISSUED_DECISIONS.get(identity)
+            if current is not None and current[0] is reference:
                 _ISSUED_DECISIONS.pop(identity, None)
 
     reference = weakref.ref(decision, discard)
     with _ISSUED_DECISIONS_LOCK:
-        _ISSUED_DECISIONS[identity] = reference
+        _ISSUED_DECISIONS[identity] = (reference, decision.allowed, decision.violations)
 
 
-def _was_issued_by_evaluator(decision: RiskDecision) -> bool:
-    """Validate object identity, not caller-copyable decision fields."""
+def _issued_decision_snapshot(
+    decision: RiskDecision,
+) -> tuple[bool, tuple[str, ...]] | None:
+    """Return evaluator-owned immutable values for this exact issued object."""
     with _ISSUED_DECISIONS_LOCK:
-        reference = _ISSUED_DECISIONS.get(id(decision))
-        return reference is not None and reference() is decision
+        entry = _ISSUED_DECISIONS.get(id(decision))
+        if entry is None or entry[0]() is not decision:
+            return None
+        return entry[1], entry[2]
 
 
 def _issue_decision(allowed: bool, violations: tuple[str, ...]) -> RiskDecision:
@@ -172,12 +179,17 @@ def require_allowed(decision: RiskDecision) -> None:
     """
     if type(decision) is not RiskDecision:
         raise PermissionError("risk decision must be an exact RiskDecision instance")
-    if not _was_issued_by_evaluator(decision):
+    snapshot = _issued_decision_snapshot(decision)
+    if snapshot is None:
         raise PermissionError("risk decision was not issued by the risk evaluator")
     if (type(decision.allowed) is not bool
             or type(decision.violations) is not tuple
             or any(type(reason) is not str or not reason for reason in decision.violations)):
         raise PermissionError("risk decision is malformed; proposal blocked")
+    if decision.allowed is not snapshot[0] or decision.violations != snapshot[1]:
+        raise PermissionError(
+            "risk decision is inconsistent because it was modified after evaluation; proposal blocked"
+        )
     if decision.allowed:
         if decision.violations:
             raise PermissionError("risk decision is inconsistent; proposal blocked")

@@ -251,6 +251,15 @@ class RiskGateTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "inconsistent"):
             require_allowed(contradictory_block)
 
+        # A caller must not turn a genuine evaluator-issued block into a
+        # structurally consistent approval by mutating both public fields.
+        forged_approval = evaluate(daily_loss_fraction=Decimal("0.05"))
+        self.assertFalse(forged_approval.allowed)
+        object.__setattr__(forged_approval, "allowed", True)
+        object.__setattr__(forged_approval, "violations", ())
+        with self.assertRaisesRegex(PermissionError, "modified after evaluation"):
+            require_allowed(forged_approval)
+
     def test_extreme_decimal_exponents_fail_closed_before_arithmetic(self):
         self.assertFalse(
             evaluate(proposed_additional_notional=Decimal("1e999999999")).allowed
