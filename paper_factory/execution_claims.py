@@ -189,6 +189,9 @@ class ExecutionLedger:
 
     @property
     def database_path(self) -> Path:
+        # __new__ can bypass __init__; guard before weak-key registry access.
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][0]
@@ -199,6 +202,8 @@ class ExecutionLedger:
 
     @property
     def timeout_seconds(self) -> float:
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][1]
@@ -209,6 +214,8 @@ class ExecutionLedger:
 
     @property
     def max_active_tasks(self) -> int:
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][2]
