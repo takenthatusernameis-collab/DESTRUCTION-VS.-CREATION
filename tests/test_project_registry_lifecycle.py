@@ -37,10 +37,6 @@ BASE_TIME = max(
 )
 NEXT_TIME = _format_utc(BASE_TIME + timedelta(minutes=1))
 AFTER_TIME = _format_utc(BASE_TIME + timedelta(minutes=2))
-ACTIVE_PROJECT = next(project for project in REGISTRY["projects"] if project["status"] == "ACTIVE")
-EARLIER_TIME = _format_utc(
-    _utc(ACTIVE_PROJECT["updated_at_utc"]) - timedelta(seconds=1)
-)
 
 
 class ProjectRegistryLifecycleTests(unittest.TestCase):
@@ -115,10 +111,18 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
             )
 
     def test_transition_cannot_move_time_backwards(self):
+        active = next(
+            project for project in self.registry["projects"]
+            if project["project_id"] == self.active_id
+        )
+        earlier_time = _format_utc(
+            _utc(active["updated_at_utc"]) - timedelta(seconds=1)
+        )
+        self.assertLess(_utc(earlier_time), _utc(active["updated_at_utc"]))
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 self.registry, self.active_id, "VALIDATING",
-                at_utc=EARLIER_TIME,
+                at_utc=earlier_time,
             )
 
     def test_unknown_project_is_rejected(self):
