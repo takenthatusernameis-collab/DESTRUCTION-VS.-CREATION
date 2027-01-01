@@ -344,6 +344,24 @@ class PaperAccountProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(AccountIntegrityError, "hash chain mismatch"):
             PaperAccountProjection.from_events("paper-1", "USDT", [first, forged])
 
+    def test_from_events_rejects_missing_global_sequence(self):
+        first = self.add(
+            "paper_account_initialized",
+            {"initial_capital": "100", "account_currency": "USDT"},
+        )
+        self.ledger.append(
+            event_id="omitted-interleaved-event",
+            account_id="paper-2",
+            event_type="observation",
+            payload={"note": "must remain in the global chain"},
+        )
+        third = self.add("paper_capital_movement", {"amount": "25"})
+
+        with self.assertRaisesRegex(
+            AccountIntegrityError, "contiguous global sequence"
+        ):
+            PaperAccountProjection.from_events("paper-1", "USDT", [first, third])
+
     def test_from_events_preserves_global_chain_across_account_filtering(self):
         self.add(
             "paper_account_initialized",
