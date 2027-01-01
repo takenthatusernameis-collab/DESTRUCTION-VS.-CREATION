@@ -35,8 +35,7 @@ def _validate_unfilled_order_evidence(record: Mapping[str, str], curve_timestamp
     keys = set(record)
     if keys not in (required, required | depth_fields):
         raise BacktestError("unfilled_orders record fields are invalid")
-    if not record["token_id"].strip():
-        raise BacktestError("unfilled_orders token_id must be non-empty")
+    _validate_evidence_text(record["token_id"], "unfilled_orders token_id")
     if record["side"] not in {"buy", "sell"}:
         raise BacktestError("unfilled_orders side is invalid")
     try:
