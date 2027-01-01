@@ -94,7 +94,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         with self.assertRaisesRegex(BacktestError, "source_hash exceeds supported UTF-8 byte budget"):
             replace(quote(1), source_hash="é" * (limit // 2 + 1))
         with self.assertRaisesRegex(BacktestError, "source must be valid UTF-8 text"):
-            replace(quote(1), source="\\ud800")
+            replace(quote(1), source="\ud800")
 
         valid_resolution = resolution(4)
         with self.assertRaisesRegex(BacktestError, "resolution_id exceeds supported UTF-8 byte budget"):
