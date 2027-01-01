@@ -113,8 +113,9 @@ class PaperAccountProjection:
     initial_capital: Decimal = _ZERO
     account_initialized: bool = False
     positions: dict[str, Position] = field(default_factory=dict)
-    _last_sequence: int = 0
-    _processed_events: int = 0
+    _last_sequence: int = field(default=0, init=False, repr=False)
+    _last_event_hash: str = field(default="0" * 64, init=False, repr=False)
+    _processed_events: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if type(self.account_id) is not str or not self.account_id.strip():
@@ -127,6 +128,11 @@ class PaperAccountProjection:
     def from_events(
         cls, account_id: str, account_currency: str, events: Iterable[LedgerEvent]
     ) -> "PaperAccountProjection":
+        """Replay a complete, globally ordered ledger history from its genesis event.
+
+        The iterable must include events for every account. Filtering before this
+        boundary would hide global sequence/hash links and is therefore rejected.
+        """
         projection = cls(account_id=account_id, account_currency=account_currency)
         for event in events:
             projection.apply(event)
@@ -137,8 +143,13 @@ class PaperAccountProjection:
         cls, account_id: str, account_currency: str, ledger
     ) -> "PaperAccountProjection":
         """Verify the complete ledger chain before replaying one account."""
-        with ledger.verified_event_stream(account_id) as (events, _, _):
-            return cls.from_events(account_id, account_currency, events)
+        with ledger.verified_event_stream(account_id) as (events, final_sequence, final_hash):
+            projection = cls(account_id=account_id, account_currency=account_currency)
+            for event in events:
+                projection._apply_verified_event(event)
+            projection._last_sequence = final_sequence
+            projection._last_event_hash = final_hash
+            return projection
 
     def _currency(self, payload: dict) -> str:
         currency = _required_text(payload, "quote_currency").upper()
@@ -179,13 +190,32 @@ class PaperAccountProjection:
         if expected_hash != event.event_hash:
             raise AccountIntegrityError("ledger event digest mismatch")
 
-    @financial_precision
     def apply(self, event: LedgerEvent) -> None:
+        """Apply one event while enforcing global sequence and hash continuity."""
+        self._apply(event, chain_verified=False)
+
+    def _apply_verified_event(self, event: LedgerEvent) -> None:
+        """Apply a row from the ledger's already-verified account-filtered stream."""
+        if type(event) is not LedgerEvent or event.account_id != self.account_id:
+            raise AccountIntegrityError(
+                "verified account stream returned an invalid account event"
+            )
+        self._apply(event, chain_verified=True)
+
+    @financial_precision
+    def _apply(self, event: LedgerEvent, *, chain_verified: bool) -> None:
         self._verify_event_digest(event)
-        if event.account_id != self.account_id:
-            return
-        if self._last_sequence and event.sequence <= self._last_sequence:
-            raise AccountIntegrityError("ledger events must be replayed once in strictly increasing sequence order")
+        if not chain_verified:
+            if event.sequence != self._last_sequence + 1:
+                raise AccountIntegrityError(
+                    "ledger events must form a contiguous global sequence"
+                )
+            if event.previous_hash != self._last_event_hash:
+                raise AccountIntegrityError("ledger event hash chain mismatch")
+            if event.account_id != self.account_id:
+                self._last_sequence = event.sequence
+                self._last_event_hash = event.event_hash
+                return
         payload = event.payload
         if not isinstance(payload, dict):
             raise AccountIntegrityError("ledger event payload must be an object")
@@ -298,7 +328,9 @@ class PaperAccountProjection:
         else:
             raise AccountIntegrityError(f"unsupported account event type: {event.event_type}")
 
-        self._last_sequence = event.sequence
+        if not chain_verified:
+            self._last_sequence = event.sequence
+            self._last_event_hash = event.event_hash
         self._processed_events += 1
 
     def _require_initialized(self) -> None:
