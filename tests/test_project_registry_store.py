@@ -1308,6 +1308,65 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                 removed, expected_version=self.initial.version, operation_id="operation-5"
             )
 
+    def test_concurrent_retries_with_same_operation_id_commit_once_and_replay(self):
+        barrier = threading.Barrier(2)
+        outcomes = []
+        errors = []
+        lock = threading.Lock()
+
+        def retry():
+            store = ProjectRegistryStore(self.database, self.snapshot)
+            try:
+                barrier.wait(timeout=5)
+                result = store.apply(
+                    copy.deepcopy(self.candidate),
+                    expected_version=self.initial.version,
+                    operation_id="concurrent-idempotent-retry",
+                )
+                outcome = (result.replayed, result.version, result.registry)
+            except Exception as exc:
+                outcome = None
+                with lock:
+                    errors.append(exc)
+            if outcome is not None:
+                with lock:
+                    outcomes.append(outcome)
+
+        threads = [threading.Thread(target=retry) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+        self.assertEqual(len(outcomes), 2)
+        self.assertEqual(sorted(outcome[0] for outcome in outcomes), [False, True])
+        self.assertEqual(
+            {outcome[1] for outcome in outcomes},
+            {registry_version(self.candidate)},
+        )
+        self.assertEqual(
+            [outcome[2] for outcome in outcomes],
+            [self.candidate, self.candidate],
+        )
+
+        with closing(sqlite3.connect(self.database)) as connection:
+            self.assertEqual(
+                connection.execute(
+                    "SELECT COUNT(*) FROM registry_operations WHERE operation_id = ?",
+                    ("concurrent-idempotent-retry",),
+                ).fetchone()[0],
+                1,
+            )
+            ProjectRegistryStore._operation_ledger_digest(connection)
+
+        self.assertEqual(self.store.load().registry, self.candidate)
+        self.assertEqual(
+            json.loads(self.snapshot.read_text(encoding="utf-8")),
+            self.candidate,
+        )
+
     def test_concurrent_writers_have_one_winner_and_one_stale_rejection(self):
         barrier = threading.Barrier(2)
         outcomes = []
