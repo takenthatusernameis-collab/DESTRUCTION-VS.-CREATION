@@ -1297,7 +1297,7 @@ class ExecutionLedger:
         recovery_payload = ExecutionLedger._validated_event_payload(
             recovery, record.execution_id
         )
-        ExecutionLedger._validate_event_receipt_binding(self, 
+        ExecutionLedger._validate_event_receipt_binding(
             connection, recovery, record.execution_id, recovery_payload
         )
 
@@ -1332,7 +1332,7 @@ class ExecutionLedger:
             previous_payload = ExecutionLedger._validated_event_payload(
                 previous, record.execution_id
             )
-            ExecutionLedger._validate_event_receipt_binding(self, 
+            ExecutionLedger._validate_event_receipt_binding(
                 connection, previous, record.execution_id, previous_payload
             )
             prior_receipt = connection.execute(
@@ -1487,7 +1487,7 @@ class ExecutionLedger:
                 )
             # Preserve the local projection diagnostics above, then validate the
             # paired expiry event and predecessor's immutable operation receipt.
-            ExecutionLedger._validate_event_receipt_binding(self, 
+            ExecutionLedger._validate_event_receipt_binding(
                 connection, latest, record.execution_id, payload
             )
         elif (
@@ -1508,7 +1508,7 @@ class ExecutionLedger:
         if event_type not in {"RECOVERED", "EXPIRED_FOR_RECOVERY"}:
             # Preserve event-specific projection diagnostics before checking
             # the latest event's immutable request and predecessor transition.
-            ExecutionLedger._validate_event_receipt_binding(self, 
+            ExecutionLedger._validate_event_receipt_binding(
                 connection, latest, record.execution_id, payload
             )
         return record
@@ -2000,7 +2000,7 @@ class ExecutionLedger:
             # Complete structural and chronology validation before receipt
             # reconciliation so established diagnostics remain deterministic.
             for row, payload in receipt_rows:
-                ExecutionLedger._validate_event_receipt_binding(self, connection, row, execution_id, payload)
+                ExecutionLedger._validate_event_receipt_binding(connection, row, execution_id, payload)
             orphaned_receipt = connection.execute(
                 "SELECT operation_id FROM execution_operations AS receipt "
                 "WHERE receipt.execution_id = ? AND NOT EXISTS ("
