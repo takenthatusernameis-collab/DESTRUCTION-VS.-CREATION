@@ -429,6 +429,22 @@ class ExecutionLedgerTests(unittest.TestCase):
             )
         self.assertEqual(hostile_property_calls, [])
 
+    def test_public_read_pins_connection_factory_after_runtime_class_reassignment(self):
+        record = self.claim()
+        ledger = self.ledger
+
+        class HostileLayout:
+            def _connect(self):
+                raise AssertionError("hostile connection factory must not be dispatched")
+
+        ledger.__class__ = HostileLayout
+        try:
+            observed = ExecutionLedger.get(ledger, record.execution_id)
+        finally:
+            ledger.__class__ = ExecutionLedger
+
+        self.assertEqual(observed, record)
+
     def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
         original_path = self.ledger.database_path
         alternate_path = Path(self.temp.name) / "alternate-executions.sqlite3"
