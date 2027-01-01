@@ -1,19 +1,19 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2027-01-01T21:18:00Z",
+  "generated_at_utc": "2027-01-01T21:20:32Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
       "title": "Persistent project orchestration foundation",
       "objective": "Establish a validated, durable index and safe lifecycle controls for distinct factory workstreams without changing the existing scheduler or financial operating boundaries.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2027-01-01T21:18:00Z",
-      "status": "ACTIVE",
+      "updated_at_utc": "2027-01-01T21:20:32Z",
+      "status": "COMPLETED",
       "priority": "P1",
       "project_type": "infrastructure-reliability",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "The SQLite-backed store, deterministic selector and serialized version-bound read-only coordinator are implemented and covered by Foundation tests. Preserve this ACTIVE registry entry because downstream selector and execution-claim contract tests require an active project; do not close or archive it merely to reflect completion of one implementation milestone. Continue only with a concrete, evidence-backed registry reliability gap, while keeping external automation and paper execution outside this coordinator.",
+      "next_action": "No further implementation is required for this bounded orchestration foundation. Preserve the read-only, version-bound selection contract; reopen only if a concrete acceptance regression or a separately authorized execution integration is evidenced.",
       "acceptance_criteria": [
         "The canonical registry conforms to the versioned schema and contains unique immutable project IDs.",
         "Registry writes reject malformed records, duplicate IDs, unresolved dependencies, cycles and invalid lifecycle transitions.",
@@ -21,8 +21,8 @@
         "A read-only dispatcher selects only eligible work and never changes the external Windows automation or bypasses repository safety boundaries.",
         "Independent validation confirms registry state matches repository evidence and all reported resource usage distinguishes measured values from unknowns."
       ],
-      "last_progress_at_utc": "2027-01-01T21:18:00Z",
-      "last_execution_id": "repository-work-order-20270101T211800Z",
+      "last_progress_at_utc": "2027-01-01T21:20:32Z",
+      "last_execution_id": "repository-work-order-20270101T212032Z",
       "owner_role": "orchestration-maintainer",
       "branch": null,
       "evidence_paths": [
@@ -58,7 +58,9 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/35686dadcc8ceb037fdd151b367f0e52fe05c842d56b24550e5d1e42ddbcdb92",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53200622960",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53200943628",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53201037187"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53201037187",
+        "tests/_project_registry_fixtures.py",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/e749ecf4c466f28923759b4b6cc28327671088601a7dca1901f37557720a4ddf"
       ],
       "risk_level": "medium",
       "resource_budget": {
