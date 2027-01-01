@@ -682,7 +682,8 @@ class BacktestResult:
             raise BacktestError("equity_curve must not be empty")
         normalized_curve = []
         previous_timestamp = None
-        curve_text_chars = 0
+        # Include the JSON array brackets, object keys/quotes and row separators.
+        curve_text_chars = 2
         peak = self.initial_cash
         expected_drawdown = _ZERO
         for point in curve:
@@ -699,7 +700,9 @@ class BacktestResult:
                 raise BacktestError("equity_curve timestamps must be strictly increasing")
             previous_timestamp = timestamp
             normalized_curve.append((timestamp, equity))
-            curve_text_chars += len(timestamp.isoformat()) + len(str(equity))
+            if normalized_curve:
+                curve_text_chars += 1  # comma between JSON array elements
+            curve_text_chars += 28 + len(timestamp.isoformat()) + len(str(equity))
             if curve_text_chars > MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS:
                 raise BacktestError(
                     "equity_curve exceeds supported serialized text budget "
