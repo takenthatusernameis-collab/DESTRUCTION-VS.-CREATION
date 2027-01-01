@@ -357,9 +357,7 @@ class ExecutionLedgerTests(unittest.TestCase):
                     raise AssertionError("constructor bootstrap was not released")
             return original_mkdir(path, *args, **kwargs)
 
-        class HostileLayout(ExecutionLedger):
-            __slots__ = ()
-
+        class HostileLayout:
             def _initialize(self):
                 hostile_initializers.append(True)
 
@@ -406,9 +404,7 @@ class ExecutionLedgerTests(unittest.TestCase):
         hostile_property_calls = []
         original_connect = execution_claims_module.sqlite3.connect
 
-        class HostileLayout(ExecutionLedger):
-            __slots__ = ()
-
+        class HostileLayout:
             @property
             def timeout_seconds(self):
                 hostile_property_calls.append(True)
