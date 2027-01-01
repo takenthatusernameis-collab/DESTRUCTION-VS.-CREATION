@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 from paper_factory.backtest import (
     BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, BacktestSettlement, ExecutionQuote,
-    Resolution, run_backtest,
+    Resolution, run_backtest, MAX_BACKTEST_EVIDENCE_TEXT_BYTES,
 )
 from paper_factory.research import ExperimentManifest, HistoricalObservation
 
@@ -81,6 +81,42 @@ def resolution(day, payout="1", token="yes", available_day=None):
 
 
 class DeterministicBacktestTests(unittest.TestCase):
+    def test_persisted_evidence_text_is_utf8_valid_and_byte_bounded(self):
+        limit = MAX_BACKTEST_EVIDENCE_TEXT_BYTES
+
+        self.assertEqual(replace(quote(1), source="x" * limit).source, "x" * limit)
+        with self.assertRaisesRegex(BacktestError, "source exceeds supported UTF-8 byte budget"):
+            replace(quote(1), source="x" * (limit + 1))
+
+        # UTF-8 byte length, not code-point count, defines the limit. Reject
+        # malformed Unicode before canonical ensure_ascii=False serialization.
+        with self.assertRaisesRegex(BacktestError, "source_hash exceeds supported UTF-8 byte budget"):
+            replace(quote(1), source_hash="é" * (limit // 2 + 1))
+        with self.assertRaisesRegex(BacktestError, "source must be valid UTF-8 text"):
+            replace(quote(1), source="\ud800")
+
+        with self.assertRaisesRegex(BacktestError, "resolution_id exceeds supported UTF-8 byte budget"):
+            replace(resolution(4), resolution_id="r" * (limit + 1))
+
+        settlement = BacktestSettlement(
+            market_id="m1", token_id="yes", resolved_at=dt(4),
+            available_at=dt(4), settled_at=dt(4), payout_per_token=D("1"),
+            quantity=D("1"), cost_basis=D("0.5"), resolution_id="res-4",
+            source="fixture-resolution", source_hash="settlement-hash",
+        )
+        with self.assertRaisesRegex(BacktestError, "source_hash exceeds supported UTF-8 byte budget"):
+            replace(settlement, source_hash="h" * (limit + 1))
+
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        with self.assertRaisesRegex(BacktestError, "dataset_id exceeds supported UTF-8 byte budget"):
+            replace(result, dataset_id="d" * (limit + 1))
+        with self.assertRaisesRegex(BacktestError, "token_id exceeds supported UTF-8 byte budget"):
+            replace(result.fills[0], token_id="t" * (limit + 1))
+
+
     def test_all_backtest_timestamp_boundaries_reject_untrusted_timezone_callbacks(self):
         calls = []
 

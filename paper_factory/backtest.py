@@ -155,6 +155,26 @@ MAX_BACKTEST_CALLBACK_OBSERVATIONS = 1_000_000
 # Bound the total text retained from untrusted result-map keys and string values.
 MAX_BACKTEST_MAPPING_TEXT_CHARS = 8 * 1024 * 1024
 
+# Bound each untrusted scalar identifier/source field retained in backtest evidence.
+MAX_BACKTEST_EVIDENCE_TEXT_BYTES = 4096
+
+
+def _validate_evidence_text(value: object, field_name: str) -> str:
+    """Require bounded, UTF-8-serializable text for persisted evidence fields."""
+    if type(value) is not str or not value.strip():
+        raise BacktestError(f"{field_name} must be a non-empty string")
+    try:
+        encoded_size = len(value.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise BacktestError(f"{field_name} must be valid UTF-8 text") from None
+    if encoded_size > MAX_BACKTEST_EVIDENCE_TEXT_BYTES:
+        raise BacktestError(
+            f"{field_name} exceeds supported UTF-8 byte budget "
+            f"({MAX_BACKTEST_EVIDENCE_TEXT_BYTES})"
+        )
+    return value
+
+
 
 _FINANCIAL_CONTEXT = Context(
     prec=_FINANCIAL_PRECISION,
@@ -289,9 +309,7 @@ class ExecutionQuote:
 
     def __post_init__(self) -> None:
         for name in ("market_id", "token_id", "source", "source_hash"):
-            value = getattr(self, name)
-            if type(value) is not str or not value.strip():
-                raise BacktestError(f"{name} must be a non-empty string")
+            _validate_evidence_text(getattr(self, name), name)
         _aware(self.observed_at, "quote observed_at")
         _aware(self.available_at, "quote available_at")
         object.__setattr__(self, "observed_at", _utc_instant(self.observed_at))
@@ -346,9 +364,7 @@ class Resolution:
 
     def __post_init__(self) -> None:
         for name in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
-            value = getattr(self, name)
-            if type(value) is not str or not value.strip():
-                raise BacktestError(f"{name} must be a non-empty string")
+            _validate_evidence_text(getattr(self, name), name)
         _aware(self.resolved_at, "resolved_at")
         _aware(self.available_at, "resolution available_at")
         object.__setattr__(self, "resolved_at", _utc_instant(self.resolved_at))
@@ -378,9 +394,7 @@ class BacktestSettlement:
 
     def __post_init__(self) -> None:
         for name in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
-            value = getattr(self, name)
-            if type(value) is not str or not value.strip():
-                raise BacktestError(f"{name} must be a non-empty string")
+            _validate_evidence_text(getattr(self, name), name)
         for name in ("resolved_at", "available_at", "settled_at"):
             value = getattr(self, name)
             _aware(value, name)
@@ -509,9 +523,7 @@ class BacktestFill:
         _aware(self.timestamp, "fill timestamp")
         object.__setattr__(self, "timestamp", _utc_instant(self.timestamp))
         for name in ("market_id", "token_id"):
-            value = getattr(self, name)
-            if type(value) is not str or not value.strip():
-                raise BacktestError(f"{name} must be a non-empty string")
+            _validate_evidence_text(getattr(self, name), name)
         if type(self.side) is not str or self.side not in {"buy", "sell"}:
             raise BacktestError("fill side must be buy or sell")
         _decimal(self.quantity, "fill quantity", minimum=_ZERO)
@@ -608,9 +620,7 @@ class BacktestResult:
     def __post_init__(self) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
         for name in ("experiment_id", "strategy_version", "dataset_id"):
-            value = getattr(self, name)
-            if type(value) is not str or not value.strip():
-                raise BacktestError(f"{name} must be a non-empty string")
+            _validate_evidence_text(getattr(self, name), name)
 
         decimal_fields = (
             "initial_cash", "ending_cash", "ending_equity", "net_return",
