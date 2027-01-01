@@ -116,6 +116,46 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
 
+    def test_public_operations_pin_connection_factory_after_runtime_class_reassignment(self):
+        ledger = self.ledger
+        hostile_connect_calls = []
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+            _canonical_payload = staticmethod(AppendOnlyLedger._canonical_payload)
+            _timestamp = staticmethod(AppendOnlyLedger._timestamp)
+
+            def _connect(self):
+                hostile_connect_calls.append(True)
+                raise AssertionError("hostile connection factory must not be dispatched")
+
+        ledger.__class__ = HostileLayout
+        try:
+            operations = (
+                lambda: AppendOnlyLedger.events(ledger),
+                lambda: AppendOnlyLedger.verify_integrity(ledger),
+                lambda: AppendOnlyLedger.append(
+                    ledger,
+                    event_id="hostile-dispatch-attempt",
+                    account_id="paper-1",
+                    event_type="observation",
+                    payload={"source": "class-reassignment"},
+                ),
+                lambda: AppendOnlyLedger.verified_event_stream(ledger).__enter__(),
+            )
+            for operation in operations:
+                with self.subTest(operation=operation):
+                    with self.assertRaisesRegex(
+                        TypeError, "does not support subclassing"
+                    ):
+                        operation()
+        finally:
+            ledger.__class__ = AppendOnlyLedger
+
+        self.assertEqual(hostile_connect_calls, [])
+        self.assertTrue(ledger.verify_integrity())
+        self.assertEqual(ledger.events(), [])
+
     def test_database_path_uses_identity_registry_across_class_reassignment_race(self):
         alternate_path = Path(self.temp_dir.name) / "identity-race-peer.sqlite3"
         alternate = AppendOnlyLedger(alternate_path)
@@ -174,6 +214,117 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(alternate.database_path, alternate_path)
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
+
+    def test_constructor_rechecks_exact_class_after_identity_lock_wait(self):
+        ledger = AppendOnlyLedger.__new__(AppendOnlyLedger)
+        database = Path(self.temp_dir.name) / "constructor-race.sqlite3"
+        entered = threading.Event()
+        release = threading.Event()
+        outcomes = []
+        hostile_initializers = []
+
+        class PausingLock:
+            def __enter__(self):
+                entered.set()
+                if not release.wait(timeout=2):
+                    raise AssertionError("constructor identity lock was not released")
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+
+            def _initialize(self):
+                hostile_initializers.append(True)
+
+        def initialize():
+            try:
+                ledger.__init__(database)
+                outcomes.append("initialized")
+            except BaseException as exc:
+                outcomes.append(exc)
+
+        with mock.patch.object(
+            ledger_module, "_LEDGER_IDENTITY_LOCK", PausingLock()
+        ):
+            worker = threading.Thread(target=initialize)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(timeout=2))
+                ledger.__class__ = HostileLayout
+            finally:
+                release.set()
+                worker.join(timeout=2)
+
+        self.assertFalse(worker.is_alive())
+        ledger.__class__ = AppendOnlyLedger
+        self.assertEqual(len(outcomes), 1)
+        self.assertIsInstance(outcomes[0], TypeError)
+        self.assertIn("does not support subclassing", str(outcomes[0]))
+        self.assertEqual(hostile_initializers, [])
+        self.assertFalse(database.exists())
+        with self.assertRaisesRegex(LedgerIntegrityError, "identity is not initialized"):
+            _ = ledger.database_path
+
+        # A rejected race must not poison the one-time initialization reservation.
+        ledger.__init__(database)
+        self.assertEqual(ledger.database_path, database)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_constructor_uses_base_bootstrap_after_post_reservation_class_reassignment(self):
+        ledger = AppendOnlyLedger.__new__(AppendOnlyLedger)
+        database = Path(self.temp_dir.name) / "bootstrap-race.sqlite3"
+        entered = threading.Event()
+        release = threading.Event()
+        outcomes = []
+        hostile_initializers = []
+        original_mkdir = ledger_module.Path.mkdir
+
+        def pausing_mkdir(path, *args, **kwargs):
+            if path == database.parent:
+                entered.set()
+                if not release.wait(timeout=2):
+                    raise AssertionError("constructor bootstrap was not released")
+            return original_mkdir(path, *args, **kwargs)
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+
+            def _initialize(self):
+                hostile_initializers.append(True)
+
+        def initialize():
+            try:
+                ledger.__init__(database)
+                outcomes.append("initialized")
+            except BaseException as exc:
+                outcomes.append(exc)
+
+        with mock.patch.object(ledger_module.Path, "mkdir", new=pausing_mkdir):
+            worker = threading.Thread(target=initialize)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(timeout=2))
+                ledger.__class__ = HostileLayout
+            finally:
+                release.set()
+                worker.join(timeout=2)
+
+        self.assertFalse(worker.is_alive())
+        ledger.__class__ = AppendOnlyLedger
+        self.assertEqual(len(outcomes), 1)
+        self.assertIsInstance(outcomes[0], TypeError)
+        self.assertIn("does not support subclassing", str(outcomes[0]))
+        self.assertEqual(hostile_initializers, [])
+        self.assertFalse(database.exists())
+        with self.assertRaisesRegex(LedgerIntegrityError, "identity is not initialized"):
+            _ = ledger.database_path
+
+        ledger.__init__(database)
+        self.assertEqual(ledger.database_path, database)
+        self.assertTrue(ledger.verify_integrity())
 
     def test_database_path_is_immutable_after_ledger_initialization(self):
         self.ledger.append(

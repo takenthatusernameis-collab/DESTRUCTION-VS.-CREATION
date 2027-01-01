@@ -211,7 +211,9 @@ class RiskGateTests(unittest.TestCase):
                     raise AssertionError("hostile decision attribute access must not execute")
                 return object.__getattribute__(self, name)
 
-        hostile = HostileDecision(True, ())
+        hostile = object.__new__(HostileDecision)
+        object.__setattr__(hostile, "allowed", True)
+        object.__setattr__(hostile, "violations", ())
         HostileDecision.armed = True
         with self.assertRaisesRegex(PermissionError, "exact RiskDecision"):
             require_allowed(hostile)
@@ -220,21 +222,43 @@ class RiskGateTests(unittest.TestCase):
     def test_require_allowed_rejects_forged_and_mutated_decisions(self):
         from types import SimpleNamespace
 
+        decision_type = type(evaluate())
+        with self.assertRaisesRegex(TypeError, "takes no arguments"):
+            decision_type(True, ())
+
+        approved = evaluate()
+        forged = decision_type()
+        object.__setattr__(forged, "allowed", approved.allowed)
+        object.__setattr__(forged, "violations", approved.violations)
+        with self.assertRaisesRegex(PermissionError, "not issued by the risk evaluator"):
+            require_allowed(forged)
+
         with self.assertRaisesRegex(PermissionError, "exact RiskDecision"):
             require_allowed(SimpleNamespace(allowed=True, violations=()))
 
-        malformed = type(evaluate())(True, ())
+        malformed = evaluate()
         object.__setattr__(malformed, "allowed", 1)
         with self.assertRaisesRegex(PermissionError, "malformed"):
             require_allowed(malformed)
 
-        contradictory = type(evaluate())(True, ("daily loss limit reached",))
+        contradictory = evaluate()
+        object.__setattr__(contradictory, "violations", ("daily loss limit reached",))
         with self.assertRaisesRegex(PermissionError, "inconsistent"):
             require_allowed(contradictory)
 
-        contradictory_block = type(evaluate())(False, ())
+        contradictory_block = evaluate(daily_loss_fraction=Decimal("0.05"))
+        object.__setattr__(contradictory_block, "violations", ())
         with self.assertRaisesRegex(PermissionError, "inconsistent"):
             require_allowed(contradictory_block)
+
+        # A caller must not turn a genuine evaluator-issued block into a
+        # structurally consistent approval by mutating both public fields.
+        forged_approval = evaluate(daily_loss_fraction=Decimal("0.05"))
+        self.assertFalse(forged_approval.allowed)
+        object.__setattr__(forged_approval, "allowed", True)
+        object.__setattr__(forged_approval, "violations", ())
+        with self.assertRaisesRegex(PermissionError, "modified after evaluation"):
+            require_allowed(forged_approval)
 
     def test_extreme_decimal_exponents_fail_closed_before_arithmetic(self):
         self.assertFalse(
