@@ -263,8 +263,12 @@ class GammaStoreTests(unittest.TestCase):
             page_size=2,
             clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
         )
+        # Compact mode requires an explicit page-persistence callback;
+        # this fixture persists the page immediately below to emulate the
+        # previous parser's durable state.
         page = next(adapter.iter_keyset(
-            "events", "v1", closed=False, compact_checkpoint_storage=True
+            "events", "v1", closed=False, compact_checkpoint_storage=True,
+            on_page=lambda _: None,
         ))
 
         with tempfile.TemporaryDirectory() as tmp:
