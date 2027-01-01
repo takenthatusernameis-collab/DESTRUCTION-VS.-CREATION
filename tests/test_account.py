@@ -383,6 +383,12 @@ class PaperAccountProjectionTests(unittest.TestCase):
         self.assertEqual(projected.processed_sequences, [1, 3])
         self.assertEqual(streamed.processed_sequences, [1, 3])
 
+        next_event = self.add("paper_capital_movement", {"amount": "1"})
+        projected.apply(next_event)
+        streamed.apply(next_event)
+        self.assertEqual(projected.cash, Decimal("126"))
+        self.assertEqual(streamed.cash, Decimal("126"))
+
     def test_apply_checks_event_identity_before_account_filtering(self):
         event = self.add(
             "paper_account_initialized",
