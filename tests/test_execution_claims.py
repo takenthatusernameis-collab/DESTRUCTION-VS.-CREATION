@@ -93,48 +93,38 @@ class ExecutionLedgerTests(unittest.TestCase):
             lease_seconds=lease_seconds,
         )
 
-    def test_execution_ledger_identity_registry_rejects_subclasses_with_custom_equality(self):
+    def test_execution_ledger_subclass_creation_is_rejected_before_weak_key_registry_access(self):
         alternate_path = Path(self.temp.name) / "subclass-executions.sqlite3"
         existing_hash = hash(self.ledger)
 
-        class EqualLedger(ExecutionLedger):
-            def __eq__(self, other):
-                return True
+        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+            class EqualLedger(ExecutionLedger):
+                def __init__(self, database_path):
+                    pass
 
-            def __hash__(self):
-                return existing_hash
+                def __eq__(self, other):
+                    return True
 
-        class UnhashableLedger(ExecutionLedger):
-            __hash__ = None
+                def __hash__(self):
+                    return existing_hash
 
-        equality_probe = EqualLedger.__new__(EqualLedger)
-        self.assertEqual(hash(equality_probe), hash(self.ledger))
-        self.assertTrue(equality_probe == self.ledger)
+        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+            class UnhashableLedger(ExecutionLedger):
+                __hash__ = None
 
-        for ledger_type in (EqualLedger, UnhashableLedger):
-            probe = ledger_type.__new__(ledger_type)
-            for property_name in ("database_path", "timeout_seconds", "max_active_tasks"):
-                with self.subTest(ledger_type=ledger_type.__name__, property=property_name):
-                    with self.assertRaisesRegex(TypeError, "does not support subclassing"):
-                        getattr(probe, property_name)
-
-        class HashTrapLedger(ExecutionLedger):
+        class HashTrap:
             def __hash__(self):
                 raise AssertionError("weak-key hashing must not execute")
 
             def __eq__(self, other):
                 raise AssertionError("weak-key equality must not execute")
 
-        hash_trap_probe = HashTrapLedger.__new__(HashTrapLedger)
-        for property_name in ("database_path", "timeout_seconds", "max_active_tasks"):
-            with self.subTest(property="hash-trap-" + property_name):
-                with self.assertRaisesRegex(TypeError, "does not support subclassing"):
-                    getattr(hash_trap_probe, property_name)
-
-        for ledger_type in (EqualLedger, UnhashableLedger):
-            with self.subTest(ledger_type=ledger_type.__name__):
-                with self.assertRaisesRegex(TypeError, "does not support subclassing"):
-                    ledger_type(alternate_path)
+        for probe in (HashTrap(), []):
+            for property_name in ("database_path", "timeout_seconds", "max_active_tasks"):
+                with self.subTest(property=property_name, probe_type=type(probe).__name__):
+                    descriptor = getattr(ExecutionLedger, property_name)
+                    with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                        descriptor.fget(probe)
 
         self.assertFalse(alternate_path.exists())
         self.assertEqual(self.ledger.database_path, self.database)
