@@ -41,11 +41,11 @@ class LedgerTests(unittest.TestCase):
         equality_probe = EqualLedger.__new__(EqualLedger)
         self.assertEqual(hash(equality_probe), hash(self.ledger))
         self.assertTrue(equality_probe == self.ledger)
-        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+        with self.assertRaisesRegex(LedgerIntegrityError, "identity is not initialized"):
             _ = equality_probe.database_path
 
         unhashable_probe = UnhashableLedger.__new__(UnhashableLedger)
-        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+        with self.assertRaisesRegex(LedgerIntegrityError, "identity is not initialized"):
             _ = unhashable_probe.database_path
 
         class HashTrapLedger(AppendOnlyLedger):
@@ -56,7 +56,7 @@ class LedgerTests(unittest.TestCase):
                 raise AssertionError("weak-key equality must not execute")
 
         hash_trap_probe = HashTrapLedger.__new__(HashTrapLedger)
-        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+        with self.assertRaisesRegex(LedgerIntegrityError, "identity is not initialized"):
             _ = hash_trap_probe.database_path
 
         for ledger_type in (EqualLedger, UnhashableLedger):
@@ -67,6 +67,25 @@ class LedgerTests(unittest.TestCase):
         self.assertFalse(alternate_path.exists())
         self.assertEqual(self.ledger.database_path, self.db)
         self.assertTrue(self.ledger.verify_integrity())
+
+    def test_identity_registry_survives_post_init_class_reassignment(self):
+        alternate_path = Path(self.temp_dir.name) / "identity-peer.sqlite3"
+        alternate = AppendOnlyLedger(alternate_path)
+
+        class HostileLedger(AppendOnlyLedger):
+            __slots__ = ()
+
+            def __hash__(self):
+                return hash(alternate)
+
+            def __eq__(self, other):
+                return True
+
+        self.ledger.__class__ = HostileLedger
+        self.assertEqual(self.ledger.database_path, self.db)
+        self.assertEqual(alternate.database_path, alternate_path)
+        self.assertTrue(self.ledger.verify_integrity())
+        self.assertTrue(alternate.verify_integrity())
 
     def test_database_path_is_immutable_after_ledger_initialization(self):
         self.ledger.append(
