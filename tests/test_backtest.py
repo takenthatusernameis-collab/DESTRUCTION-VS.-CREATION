@@ -1519,7 +1519,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result, equity_curve=[endless_pair()])
         self.assertEqual(consumed, [result.equity_curve[0][0], result.equity_curve[0][1], "extra"])
 
-    def test_equity_curve_ordering_uses_utc_instants_across_dst_fold(self):
+    def test_equity_curve_serialization_revalidates_utc_instants_across_dst_fold(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
             strategy=FixedTarget({"yes": D("10")}), config=config(),
@@ -1530,20 +1530,28 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertLess(fold_zero.astimezone(UTC), fold_one.astimezone(UTC))
         equity = result.ending_equity
 
-        # Local wall time moves backwards, but these are increasing instants.
-        valid = replace(
-            result,
-            equity_curve=result.equity_curve + ((fold_zero, equity), (fold_one, equity)),
+        # Frozen results can be mutated through object.__setattr__. Serialization
+        # must reconstruct and normalize the snapshot before chronology checks.
+        object.__setattr__(
+            result, "equity_curve",
+            result.equity_curve + ((fold_zero, equity), (fold_one, equity)),
         )
-        self.assertEqual(valid.equity_curve[-2][0], fold_zero.astimezone(UTC))
-        self.assertEqual(valid.equity_curve[-1][0], fold_one.astimezone(UTC))
+        serialized = result.as_dict()["equity_curve"]
+        self.assertEqual(serialized[-2]["timestamp"], fold_zero.astimezone(UTC).isoformat())
+        self.assertEqual(serialized[-1]["timestamp"], fold_one.astimezone(UTC).isoformat())
 
-        # Local wall time moves forwards, but the actual UTC instant regresses.
-        with self.assertRaisesRegex(BacktestError, "equity_curve timestamps must be strictly increasing"):
-            replace(
-                result,
-                equity_curve=result.equity_curve + ((fold_one, equity), (fold_zero, equity)),
-            )
+        regressing = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+        )
+        object.__setattr__(
+            regressing, "equity_curve",
+            regressing.equity_curve + ((fold_one, equity), (fold_zero, equity)),
+        )
+        with self.assertRaisesRegex(
+            BacktestError, "equity_curve timestamps must be strictly increasing"
+        ):
+            regressing.as_dict()
 
     def test_backtest_result_replays_multi_lot_fifo_and_resolution_lock(self):
         strategy = FixedTarget(
