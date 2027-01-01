@@ -7908,3 +7908,15 @@ The preceding 18:29 UTC handoff was appended before the final merge and exact-ma
 - **Remaining blocker:** issue #11 remains open; Gamma catalogue acceptance remains **NOT_ESTABLISHED**. Keep CLOB integration and paper exposure disabled until the independently inspectable eight-partition database passes provenance, reconciliation, conflict/orphan, SQLite integrity and foreign-key gates.
 - **Next action:** continue following the same Gamma run to terminal without dispatch, rerun, cancellation or scanner-path edits; then inspect its immutable artifact and independent audit. Do not infer completion from telemetry alone.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action.
+
+
+## 2027-01-01 — destruction: authenticate derivative account replay source
+
+- **Starting main:** `dafa4db643bee0f2add7ef87a9dcb707aa601ca6f3c3fb3e64c4541a4e3c3111`.
+- **Selected defect:** unlike the Polymarket projection, `PaperAccountProjection.from_ledger()` accepted any object exposing `verified_event_stream()`, including an `AppendOnlyLedger` subclass that could override the integrity boundary and return a fabricated event stream with a matching terminal anchor. The projection therefore trusted a caller-controlled method while describing the result as authenticated ledger replay.
+- **Change:** require the exact `AppendOnlyLedger` type before invoking its verified stream. Added an adversarial subclass regression whose override self-certifies an empty stream; replay must reject it before the override executes.
+- **Acceptance:** subclass/duck-typed stream providers are rejected; exact production ledger replay remains unchanged; existing derivative and Polymarket accounting semantics are untouched.
+- **Changed paths:** `paper_factory/account.py`, `tests/test_account.py`, and this append-only handoff. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledger history or paper positions changed.
+- **Verification:** GitHub Foundation CI on the exact PR head is required; no local test execution is claimed through the connected GitHub interface. Exact-head and resulting-main CI must be checked before claiming verified delivery.
+- **Concurrent Gamma:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains API-reported `in_progress` on scanner head `1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6`. No scanner-watched path or workflow control is changed; no dispatch, rerun or cancellation is authorized or performed.
+- **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action.
