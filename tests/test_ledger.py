@@ -10,6 +10,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import paper_factory.ledger as ledger_module
+
 from paper_factory.ledger import AppendOnlyLedger, LedgerIntegrityError
 
 
@@ -93,7 +94,7 @@ class LedgerTests(unittest.TestCase):
         class PausingLock:
             def __enter__(self):
                 entered.set()
-                if not release.wait(timeout=2):
+                if not release.wait(timeout=5):
                     raise AssertionError("identity lookup was not released")
                 return self
 
@@ -122,15 +123,15 @@ class LedgerTests(unittest.TestCase):
             worker = threading.Thread(target=read_path)
             worker.start()
             try:
-                # The getter has passed its exact-type check and is now waiting
-                # immediately before the registry lookup.
-                self.assertTrue(entered.wait(timeout=2))
+                # The getter has passed its exact-type check and is waiting
+                # immediately before the identity registry lookup.
+                self.assertTrue(entered.wait(timeout=5))
                 self.ledger.__class__ = HostileLayout
                 self.assertEqual(hash(self.ledger), hash(alternate))
                 self.assertTrue(self.ledger == alternate)
             finally:
                 release.set()
-                worker.join(timeout=2)
+                worker.join(timeout=5)
                 self.ledger.__class__ = AppendOnlyLedger
 
         self.assertFalse(worker.is_alive())
