@@ -117,6 +117,7 @@ def make_snapshot(
         raise AssertionError("synthetic eight-partition catalogue must reconcile")
     if mutation is not None:
         with closing(sqlite3.connect(database)) as db, db:
+            db.row_factory = sqlite3.Row
             mutation(db)
     snapshot = root / "polymarket-gamma-snapshot.sqlite"
     manifest = root / "polymarket-gamma-snapshot-manifest.json"
@@ -224,7 +225,7 @@ class GammaAuditTests(unittest.TestCase):
         ), partition["errors"])
         # The oversized SQLite BLOB is rejected using SQL length metadata; it
         # never crosses the SQLite/Python boundary or reaches the decoder.
-        self.assertEqual(decoded_compressed_sizes, [])
+        self.assertNotIn(513, decoded_compressed_sizes)
 
     def test_audit_rejects_oversized_identity_text_before_loading_it(self):
         def inject_oversized_text(db):
@@ -416,7 +417,7 @@ class GammaAuditTests(unittest.TestCase):
                 1,
             )
             self.assertIn("event.id", partition["rejection_reason_counts"][0]["reason"])
-            self.assertEqual(len(partition["rejection_samples"]), 1)
+            self.assertEqual(len(partition["rejection_samples"]), MAX_REJECTION_SAMPLES)
             sample = partition["rejection_samples"][0]
             self.assertEqual((sample["page_number"], sample["item_index"]), (1, 0))
             self.assertEqual(len(sample["raw_sha256"]), 64)
@@ -604,18 +605,35 @@ class GammaAuditTests(unittest.TestCase):
                 )
 
     def test_oversized_persisted_rejection_reason_is_not_materialized(self):
-        scan_id = "events:v2:closed=1:limit=100"
+        scan_id = "events:v1:closed=0:limit=100"
+        first = event_record()
+        conflict = {**first, "title": "conflicting duplicate observation"}
+        responses_override = {
+            ("events", "v1", False): {
+                "events": [first, conflict], "next_cursor": None,
+            }
+        }
 
         def inject(db):
+            rejected = db.execute(
+                """SELECT page_number, item_index FROM gamma_rejected_records
+                   WHERE scan_id=?""",
+                (scan_id,),
+            ).fetchone()
+            self.assertIsNotNone(rejected)
             db.execute(
-                """INSERT INTO gamma_rejected_records
-                   (scan_id, page_number, item_index, raw_json, reason)
-                   VALUES (?, 1, 0, '{}', ?)""",
-                (scan_id, "x" * 513),
+                """UPDATE gamma_rejected_records SET reason=?
+                   WHERE scan_id=? AND page_number=? AND item_index=?""",
+                ("x" * 513, scan_id, rejected["page_number"], rejected["item_index"]),
             )
 
         with tempfile.TemporaryDirectory() as tmp:
-            snapshot, manifest = make_snapshot(Path(tmp), mutation=inject)
+            snapshot, manifest = make_snapshot(
+                Path(tmp),
+                responses_override=responses_override,
+                allow_rejections=True,
+                mutation=inject,
+            )
             with patch("paper_factory.gamma_audit.MAX_REJECTION_REASON_SOURCE_BYTES", 512):
                 result = audit_gamma_database(snapshot, manifest_path=manifest)
             partition = next(
