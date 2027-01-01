@@ -1375,6 +1375,86 @@ class GammaTypedIdentityMigrationTests(unittest.TestCase):
 
 
 class GammaLegacyPayloadCompactionTests(unittest.TestCase):
+    def test_compaction_marks_nonbeneficial_rows_complete_without_reprocessing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.sqlite"
+            store = GammaDiscoveryStore(path)
+            scan_id = "events:v1:closed=0:limit=2"
+            raw_json = json.dumps({"payload": "x" * 4096},
+                                  sort_keys=True, separators=(",", ":"))
+            digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(
+                    """INSERT INTO gamma_scans
+                       (scan_id, collection, protocol_version, closed, page_size,
+                        parser_revision, checkpoint_json, updated_at)
+                       VALUES (?, 'events', 'v1', 0, 2, 1, '{}', '2027-01-01T00:00:00Z')""",
+                    (scan_id,),
+                )
+                db.execute(
+                    """INSERT INTO gamma_events
+                       (scan_id, event_id, raw_json, raw_sha256)
+                       VALUES (?, 'event-1', ?, ?)""",
+                    (scan_id, raw_json, digest),
+                )
+                db.commit()
+
+            with patch("paper_factory.gamma_store.encode_payload",
+                       return_value=(raw_json, None)) as encoder:
+                first = store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
+                self.assertTrue(first["complete"], first)
+                self.assertEqual(first["rows_compressed"], 0)
+                self.assertEqual(encoder.call_count, 1)
+                second = store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
+                self.assertTrue(second["complete"], second)
+                self.assertEqual(second["rows_scanned"], 0)
+                self.assertEqual(encoder.call_count, 1)
+
+            with closing(sqlite3.connect(path)) as db:
+                row = db.execute(
+                    "SELECT raw_json, raw_json_zlib FROM gamma_events WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                self.assertEqual(row, (raw_json, None))
+
+    def test_compaction_rejects_legacy_hash_mismatch_before_mutating_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.sqlite"
+            store = GammaDiscoveryStore(path)
+            scan_id = "events:v1:closed=0:limit=2"
+            raw_json = json.dumps({"payload": "x" * 4096},
+                                  sort_keys=True, separators=(",", ":"))
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(
+                    """INSERT INTO gamma_scans
+                       (scan_id, collection, protocol_version, closed, page_size,
+                        parser_revision, checkpoint_json, updated_at)
+                       VALUES (?, 'events', 'v1', 0, 2, 1, '{}', '2027-01-01T00:00:00Z')""",
+                    (scan_id,),
+                )
+                db.execute(
+                    """INSERT INTO gamma_events
+                       (scan_id, event_id, raw_json, raw_sha256)
+                       VALUES (?, 'event-1', ?, ?)""",
+                    (scan_id, raw_json, "0" * 64),
+                )
+                db.commit()
+
+            with self.assertRaisesRegex(GammaStoreError, "SHA-256 mismatch"):
+                store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
+
+            with closing(sqlite3.connect(path)) as db:
+                progress = db.execute(
+                    """SELECT last_rowid, complete FROM gamma_payload_compaction
+                       WHERE table_name='gamma_events'"""
+                ).fetchone()
+                row = db.execute(
+                    "SELECT raw_json, raw_json_zlib FROM gamma_events WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                self.assertEqual(progress, (0, 0))
+                self.assertEqual(row, (raw_json, None))
+
     def test_compaction_is_bounded_restart_safe_and_preserves_all_payload_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "legacy.sqlite"
