@@ -1329,8 +1329,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             with self.assertRaisesRegex(BacktestError, "equity_curve entry"):
                 replace(
                     result,
-                    equity_curve=((itertools.repeat(result.equity_curve[0][0]),
-                                   result.ending_equity),),
+                    equity_curve=(itertools.repeat(result.equity_curve[0][0]),),
                 )
             with self.assertRaisesRegex(BacktestError, "settlements exceeds"):
                 replace(result, settlements=itertools.repeat(object()))
