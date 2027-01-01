@@ -725,23 +725,31 @@ class GammaAuditTests(unittest.TestCase):
         scan_id = "events:v1:closed=0:limit=100"
         for field in ("raw_json", "reason"):
             with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
-                snapshot, manifest = make_snapshot(
-                    Path(tmp),
-                    responses_override=responses_override,
-                    allow_rejections=True,
-                )
-                with closing(sqlite3.connect(snapshot)) as db, db:
+                ceiling_holder = []
+
+                def inject_oversized_rejection(db):
                     page_ceiling = db.execute(
                         "SELECT MAX(length(CAST(raw_json AS BLOB))) FROM gamma_pages"
                     ).fetchone()[0]
                     ceiling = max(1024, int(page_ceiling or 0)) + 1
+                    ceiling_holder.append(ceiling)
                     cursor = db.execute(
                         f"UPDATE gamma_rejected_records SET {field}=? WHERE scan_id=?",
                         ("x" * (ceiling + 1), scan_id),
                     )
                     self.assertEqual(cursor.rowcount, 1)
 
-                with patch("paper_factory.gamma_audit.MAX_RAW_JSON_BYTES", ceiling):
+                snapshot, manifest = make_snapshot(
+                    Path(tmp),
+                    mutation=inject_oversized_rejection,
+                    responses_override=responses_override,
+                    allow_rejections=True,
+                )
+
+                with patch(
+                    "paper_factory.gamma_audit.MAX_RAW_JSON_BYTES",
+                    ceiling_holder[0],
+                ):
                     result = audit_gamma_database(snapshot, manifest_path=manifest)
 
                 self.assertFalse(result["accepted"])
