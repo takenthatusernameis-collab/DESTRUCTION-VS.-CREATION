@@ -28,13 +28,22 @@ from .decimal_safety import (
 )
 
 
-def _validate_unfilled_order_evidence(record: Mapping[str, str], curve_timestamps: set[str]) -> None:
+def _validate_unfilled_order_evidence(
+    record: Mapping[str, str], curve_timestamps: set[str], max_quote_age_seconds: Decimal,
+) -> None:
     """Validate the bounded, serialized shape of one unfilled-order evidence row."""
     required = {"timestamp", "token_id", "side", "reason"}
     depth_fields = {"requested", "available"}
+    quote_fields = {
+        "quote_market_id", "quote_source", "quote_source_hash", "quote_observed_at",
+        "quote_available_at", "quote_bid", "quote_ask",
+        "quote_bid_size", "quote_ask_size",
+    }
     keys = set(record)
-    if keys not in (required, required | depth_fields):
+    if not required.issubset(keys) or not keys.issubset(required | depth_fields | quote_fields):
         raise BacktestError("unfilled_orders record fields are invalid")
+    if keys.intersection(quote_fields) and not quote_fields.issubset(keys):
+        raise BacktestError("unfilled_orders quote evidence is incomplete")
     _validate_evidence_text(record["token_id"], "unfilled_orders token_id")
     if record["side"] not in {"buy", "sell"}:
         raise BacktestError("unfilled_orders side is invalid")
@@ -51,21 +60,58 @@ def _validate_unfilled_order_evidence(record: Mapping[str, str], curve_timestamp
 
     reason = record["reason"]
     depth_reasons = {"insufficient_visible_depth", "partially_filled"}
-    simple_reasons = {"market_resolved", "execution_unavailable", "zero_visible_depth"}
-    if reason in depth_reasons:
-        if keys != required | depth_fields:
-            raise BacktestError("unfilled_orders depth evidence is incomplete")
+    quote_reasons = depth_reasons | {"zero_visible_depth"}
+    simple_reasons = {"market_resolved", "execution_unavailable"}
+    if reason in quote_reasons:
+        expected = required | quote_fields
+        if reason in depth_reasons:
+            expected |= depth_fields
+        if keys != expected:
+            raise BacktestError("unfilled_orders quote/depth evidence is incomplete")
+        _validate_evidence_text(record["quote_market_id"], "unfilled_orders quote_market_id")
+        _validate_evidence_text(record["quote_source"], "unfilled_orders quote_source")
+        _validate_evidence_text(record["quote_source_hash"], "unfilled_orders quote_source_hash")
         try:
-            requested = Decimal(record["requested"])
-            available = Decimal(record["available"])
-        except (InvalidOperation, TypeError, ValueError):
-            raise BacktestError("unfilled_orders depth quantities are invalid") from None
-        if (not is_supported_decimal(requested) or not is_supported_decimal(available)
-                or requested <= _ZERO or available <= _ZERO or available >= requested):
-            raise BacktestError("unfilled_orders depth quantities are inconsistent")
+            observed_at = datetime.fromisoformat(record["quote_observed_at"])
+            available_at = datetime.fromisoformat(record["quote_available_at"])
+            bid = Decimal(record["quote_bid"])
+            ask = Decimal(record["quote_ask"])
+            bid_size = Decimal(record["quote_bid_size"])
+            ask_size = Decimal(record["quote_ask_size"])
+        except (TypeError, ValueError, InvalidOperation):
+            raise BacktestError("unfilled_orders executable quote evidence is invalid") from None
+        if (observed_at.tzinfo is None or observed_at.utcoffset() is None
+                or available_at.tzinfo is None or available_at.utcoffset() is None
+                or observed_at.isoformat() != record["quote_observed_at"]
+                or available_at.isoformat() != record["quote_available_at"]
+                or observed_at > available_at or available_at > timestamp
+                or Decimal(
+                    (timestamp - observed_at).days * 86_400_000_000
+                    + (timestamp - observed_at).seconds * 1_000_000
+                    + (timestamp - observed_at).microseconds
+                ) > max_quote_age_seconds * Decimal(1_000_000)):
+            raise BacktestError("unfilled_orders quote timestamps are inconsistent")
+        if (any(not is_supported_decimal(value) for value in (bid, ask, bid_size, ask_size))
+                or not _ZERO <= bid <= ask <= _ONE
+                or bid_size < _ZERO or ask_size < _ZERO):
+            raise BacktestError("unfilled_orders quote prices or sizes are inconsistent")
+        visible_depth = ask_size if record["side"] == "buy" else bid_size
+        if reason == "zero_visible_depth":
+            if visible_depth != _ZERO or "requested" in keys:
+                raise BacktestError("unfilled_orders zero-depth evidence is inconsistent")
+        else:
+            try:
+                requested = Decimal(record["requested"])
+                available = Decimal(record["available"])
+            except (TypeError, ValueError, InvalidOperation):
+                raise BacktestError("unfilled_orders depth quantities are invalid") from None
+            if (not is_supported_decimal(requested) or not is_supported_decimal(available)
+                    or requested <= _ZERO or available <= _ZERO or available >= requested
+                    or available != visible_depth):
+                raise BacktestError("unfilled_orders depth quantities are inconsistent")
     elif reason in simple_reasons:
         if keys != required:
-            raise BacktestError("unfilled_orders simple reason cannot contain depth quantities")
+            raise BacktestError("unfilled_orders simple reason cannot contain quote/depth quantities")
     else:
         raise BacktestError("unfilled_orders reason is unsupported")
 
@@ -1112,7 +1158,7 @@ class BacktestResult:
         )
         curve_timestamps = {timestamp.isoformat() for timestamp, _ in curve}
         for record in unfilled_snapshots:
-            _validate_unfilled_order_evidence(record, curve_timestamps)
+            _validate_unfilled_order_evidence(record, curve_timestamps, max_quote_age_seconds)
         object.__setattr__(self, "unfilled_orders", unfilled_snapshots)
         all_fills_quote_backed = bool(fill_snapshots) and all(
             fill.execution_quote is not None for fill in fill_snapshots
@@ -1181,6 +1227,19 @@ class BacktestResult:
                 str(quote.bid), str(quote.ask), str(quote.bid_size), str(quote.ask_size),
             ) not in quote_provenance:
                 raise BacktestError("fill executable quote is missing or differs from result provenance")
+        for record in unfilled_snapshots:
+            if record["reason"] in {"zero_visible_depth", "insufficient_visible_depth", "partially_filled"}:
+                quote_identity = (
+                    record["quote_source"], record["quote_source_hash"],
+                    record["quote_market_id"], record["token_id"],
+                    record["quote_observed_at"], record["quote_available_at"],
+                    record["quote_bid"], record["quote_ask"],
+                    record["quote_bid_size"], record["quote_ask_size"],
+                )
+                if quote_identity not in quote_provenance:
+                    raise BacktestError(
+                        "unfilled-order executable quote is missing or differs from result provenance"
+                    )
         object.__setattr__(self, "provenance", provenance_snapshots)
         object.__setattr__(self, "assumptions", assumptions_snapshot)
         object.__setattr__(self, "settlements", tuple(settlement_snapshots))
@@ -1574,19 +1633,38 @@ def run_backtest(
             price = quote.ask if side == "buy" else quote.bid
             depth = quote.ask_size if side == "buy" else quote.bid_size
             basis = "ask_depth" if side == "buy" else "bid_depth"
+            quote_evidence = {
+                "quote_market_id": quote.market_id,
+                "quote_source": quote.source,
+                "quote_source_hash": quote.source_hash,
+                "quote_observed_at": quote.observed_at.isoformat(),
+                "quote_available_at": quote.available_at.isoformat(),
+                "quote_bid": str(quote.bid),
+                "quote_ask": str(quote.ask),
+                "quote_bid_size": str(quote.bid_size),
+                "quote_ask_size": str(quote.ask_size),
+            }
             if depth <= _ZERO:
-                unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
-                                 "side": side, "reason": "zero_visible_depth"})
+                unfilled.append({
+                    "timestamp": timestamp.isoformat(), "token_id": token_id,
+                    "side": side, "reason": "zero_visible_depth", **quote_evidence,
+                })
                 return
             if requested > depth:
                 if config.insufficient_liquidity_policy == "reject":
-                    unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
-                                     "side": side, "reason": "insufficient_visible_depth",
-                                     "requested": str(requested), "available": str(depth)})
+                    unfilled.append({
+                        "timestamp": timestamp.isoformat(), "token_id": token_id,
+                        "side": side, "reason": "insufficient_visible_depth",
+                        "requested": str(requested), "available": str(depth),
+                        **quote_evidence,
+                    })
                     return
-                unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
-                                 "side": side, "reason": "partially_filled",
-                                 "requested": str(requested), "available": str(depth)})
+                unfilled.append({
+                    "timestamp": timestamp.isoformat(), "token_id": token_id,
+                    "side": side, "reason": "partially_filled",
+                    "requested": str(requested), "available": str(depth),
+                    **quote_evidence,
+                })
                 requested = depth
             fill_price = price
             slip_cost = _ZERO

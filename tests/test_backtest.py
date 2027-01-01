@@ -1263,8 +1263,17 @@ class DeterministicBacktestTests(unittest.TestCase):
             "token_id": "yes",
             "side": "buy",
             "reason": "partially_filled",
-            "requested": "10",
-            "available": "2",
+            "requested": "150",
+            "available": "100",
+            "quote_market_id": "m1",
+            "quote_source": "fixture-l2",
+            "quote_source_hash": "quote-1-0-yes",
+            "quote_observed_at": dt(1).isoformat(),
+            "quote_available_at": dt(1).isoformat(),
+            "quote_bid": "0.48",
+            "quote_ask": "0.52",
+            "quote_bid_size": "100",
+            "quote_ask_size": "100",
         }
         accepted = replace(
             quote_backed,
@@ -1289,7 +1298,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             ),
             (
                 {key: value for key, value in valid_partial.items() if key != "available"},
-                "fields are invalid",
+                "quote/depth evidence is incomplete",
             ),
             (
                 {**valid_partial, "requested": "NaN"},
@@ -2669,6 +2678,34 @@ class DeterministicBacktestTests(unittest.TestCase):
             curve_text_chars,
         ):
             replace(result)
+
+    def test_backtest_result_binds_unfilled_depth_evidence_to_exact_quote_provenance(self):
+        strategy = FixedTarget({"yes": D("150")})
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=strategy,
+            config=config(insufficient_liquidity_policy="partial"),
+            quotes=[quote(1, ask_size="100")],
+        )
+        self.assertEqual(len(result.unfilled_orders), 1)
+        record = dict(result.unfilled_orders[0])
+        self.assertEqual(record["reason"], "partially_filled")
+        self.assertEqual(record["available"], "100")
+        self.assertEqual(record["quote_source_hash"], "quote-1-0-yes")
+
+        # A self-consistent-looking unfilled record must not be detached from
+        # the exact public quote that supplied its visible depth.
+        record["quote_source_hash"] = "fabricated-quote-hash"
+        with self.assertRaisesRegex(
+            BacktestError,
+            "unfilled-order executable quote is missing or differs from result provenance",
+        ):
+            replace(
+                result,
+                unfilled_orders=(record,),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
