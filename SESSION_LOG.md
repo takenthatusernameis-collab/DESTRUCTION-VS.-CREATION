@@ -8411,3 +8411,12 @@ PR [#633](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION
 - **Validation boundary:** changes are prepared on a dedicated branch; exact branch Foundation CI and resulting main CI remain required. No local checkout/test runner is available through the connected GitHub route.
 - **Next action:** review the complete two-file diff, pass exact-head Foundation CI, and merge only through normal repository policy. Continue following Gamma run #53198828584 non-invasively; retain issue #11 and the full eight-partition acceptance gate.
 - **Safety:** Polymarket remains public/read-only and paper-only. No ingestion dispatch/rerun/cancellation, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action occurred.
+
+
+## 2027-01-01 21:12 UTC — correction: preserve ACTIVE registry lifecycle contract
+
+- **PR-head red-team result:** Foundation run [#53200250631](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53200250631) compiled successfully but failed five tests after the proposed registry reconciliation changed the only ACTIVE project to COMPLETED. The failures were `test_execution_claims` module import, three lifecycle tests, and `test_project_registry_lifecycle` module import; each attempted to select the canonical ACTIVE project and raised `StopIteration`. The suite ran 899 tests and reported five errors.
+- **Disposition:** reject the premature lifecycle completion. Preserve project `20261227-011421-001` as `ACTIVE`; do not weaken or rewrite those dependent tests. Correct only its stale `next_action` to record that the SQLite store/selector/coordinator integration is already implemented, and explicitly preserve the ACTIVE fixture/control-plane role until a separately evidenced lifecycle decision is justified.
+- **Changed paths:** `PROJECT_REGISTRY.json` and this append-only correction. The preceding 21:10 entry is retained as historical evidence of the attempted transition and is superseded by this correction for current state.
+- **Next action:** rerun exact-head Foundation CI after this correction. If it passes, merge the metadata correction normally; if another failure appears, diagnose it rather than relaxing the contract. Gamma run #53198828584 remains active and untouched.
+- **Safety:** no scanner-watched paths, workflow controls, source data, checkpoints, ledger history, external automation or paper positions changed. Public-read-only Polymarket and paper-only boundaries remain intact.
