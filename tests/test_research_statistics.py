@@ -464,6 +464,58 @@ class MultipleTestingTests(unittest.TestCase):
 
         self.assertEqual(calls, [])
 
+    def test_serialization_pins_fields_after_runtime_class_reassignment(self):
+        from paper_factory import research_statistics as statistics
+        from paper_factory.research_statistics import AdjustedPValue, MultipleTestingResult
+
+        result = adjust_p_values({"a": D("0.01")}, method="holm")
+        row = result.results[0]
+        hostile_reads = []
+
+        class HostileResult:
+            __slots__ = (
+                "method", "family_size", "alpha", "tested_count",
+                "unreported_count", "results",
+            )
+
+            def __getattribute__(self, name):
+                hostile_reads.append(("result", name))
+                raise AssertionError("hostile result attribute dispatch must not execute")
+
+        class HostileRow:
+            __slots__ = (
+                "hypothesis_id", "raw_p_value", "adjusted_p_value", "reject_null",
+            )
+
+            def __getattribute__(self, name):
+                hostile_reads.append(("row", name))
+                raise AssertionError("hostile row attribute dispatch must not execute")
+
+        original_decimal = statistics._decimal
+
+        def reassign_during_validation(value, name):
+            # Result fields have already been snapshotted before alpha validation.
+            if name == "multiple-testing result alpha":
+                object.__setattr__(result, "__class__", HostileResult)
+            # Row fields have already been snapshotted before raw-p validation.
+            if name == "multiple-testing result raw p-value":
+                object.__setattr__(row, "__class__", HostileRow)
+            return original_decimal(value, name)
+
+        try:
+            with patch(
+                "paper_factory.research_statistics._decimal",
+                side_effect=reassign_during_validation,
+            ):
+                serialized = MultipleTestingResult.as_dict(result)
+            self.assertEqual(serialized["tested_count"], 1)
+            self.assertEqual(serialized["results"][0]["hypothesis_id"], "a")
+            self.assertEqual(hostile_reads, [])
+        finally:
+            object.__setattr__(result, "__class__", MultipleTestingResult)
+            object.__setattr__(row, "__class__", AdjustedPValue)
+
+
     def test_serialization_recomputes_multiple_testing_adjustments(self):
         result = adjust_p_values(
             {"a": D("0.01"), "b": D("0.04")},
@@ -641,6 +693,48 @@ class OOSRobustnessTests(unittest.TestCase):
             object.__setattr__(result, "__class__", original_class)
 
         self.assertEqual(calls, [])
+
+    def test_oos_serialization_pins_fields_after_runtime_class_reassignment(self):
+        from paper_factory import research_statistics as statistics
+        from paper_factory.research_statistics import OOSRobustnessSummary
+
+        result = summarize_oos_robustness([D("0.1"), D("-0.05")])
+        hostile_reads = []
+
+        class HostileSummary:
+            __slots__ = (
+                "fold_count", "positive_fold_count", "positive_fold_fraction",
+                "mean_fold_return", "median_fold_return", "worst_fold_return",
+                "best_fold_return", "compounded_return",
+                "leave_one_fold_out_min_compounded_return",
+                "leave_one_fold_out_max_compounded_return", "_fold_returns",
+            )
+
+            def __getattribute__(self, name):
+                hostile_reads.append(name)
+                raise AssertionError("hostile summary attribute dispatch must not execute")
+
+        original_decimal = statistics._decimal
+        reassigned = False
+
+        def reassign_during_validation(value, name):
+            nonlocal reassigned
+            if not reassigned:
+                reassigned = True
+                object.__setattr__(result, "__class__", HostileSummary)
+            return original_decimal(value, name)
+
+        try:
+            with patch(
+                "paper_factory.research_statistics._decimal",
+                side_effect=reassign_during_validation,
+            ):
+                serialized = OOSRobustnessSummary.as_dict(result)
+            self.assertEqual(serialized["fold_count"], 2)
+            self.assertEqual(hostile_reads, [])
+        finally:
+            object.__setattr__(result, "__class__", OOSRobustnessSummary)
+
 
     def test_oos_serialization_recomputes_diagnostics_from_retained_fold_returns(self):
         corruptions = (
