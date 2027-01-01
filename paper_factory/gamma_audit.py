@@ -348,6 +348,26 @@ def _audit_partition(
                 f"page {page_number} request cursor does not continue the prior page"
             )
 
+        compressed_size = page["raw_json_zlib_bytes"]
+        if compressed_size is not None and (
+            type(compressed_size) is not int
+            or compressed_size > MAX_COMPRESSED_PAYLOAD_BYTES
+        ):
+            errors.append(
+                f"page {page_number} compressed raw JSON exceeds the "
+                f"{MAX_COMPRESSED_PAYLOAD_BYTES}-byte encoded-input ceiling"
+            )
+            continue
+        raw_text_size = page["raw_json_bytes"]
+        if raw_text_size is not None and (
+            type(raw_text_size) is not int or raw_text_size > MAX_RAW_JSON_BYTES
+        ):
+            errors.append(
+                f"page {page_number} legacy raw JSON exceeds the "
+                f"{MAX_RAW_JSON_BYTES}-byte storage ceiling"
+            )
+            continue
+
         try:
             raw_page_text = decode_payload(
                 page["raw_json"], page["raw_json_zlib"]
