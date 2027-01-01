@@ -61,7 +61,7 @@ class AppendOnlyLedger:
     """
 
     def __init__(self, database_path: str | Path):
-        self.database_path = Path(database_path)
+        self._database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
