@@ -9,14 +9,59 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from threading import Lock
+import weakref
 from .configuration import RiskPolicy
 from .decimal_safety import is_supported_decimal
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, init=False, weakref_slot=True)
 class RiskDecision:
+    """An evaluation-issued decision; callers cannot construct approvals directly."""
+
     allowed: bool
     violations: tuple[str, ...]
+
+
+_ISSUED_DECISIONS: dict[
+    int, tuple[weakref.ReferenceType[RiskDecision], bool, tuple[str, ...]]
+] = {}
+_ISSUED_DECISIONS_LOCK = Lock()
+
+
+def _register_decision(decision: RiskDecision) -> None:
+    """Track the exact evaluator-issued object without retaining it strongly."""
+    identity = id(decision)
+
+    def discard(reference: weakref.ReferenceType[RiskDecision]) -> None:
+        with _ISSUED_DECISIONS_LOCK:
+            current = _ISSUED_DECISIONS.get(identity)
+            if current is not None and current[0] is reference:
+                _ISSUED_DECISIONS.pop(identity, None)
+
+    reference = weakref.ref(decision, discard)
+    with _ISSUED_DECISIONS_LOCK:
+        _ISSUED_DECISIONS[identity] = (reference, decision.allowed, decision.violations)
+
+
+def _issued_decision_snapshot(
+    decision: RiskDecision,
+) -> tuple[bool, tuple[str, ...]] | None:
+    """Return evaluator-owned immutable values for this exact issued object."""
+    with _ISSUED_DECISIONS_LOCK:
+        entry = _ISSUED_DECISIONS.get(id(decision))
+        if entry is None or entry[0]() is not decision:
+            return None
+        return entry[1], entry[2]
+
+
+def _issue_decision(allowed: bool, violations: tuple[str, ...]) -> RiskDecision:
+    """Create and register a decision that passed through the evaluator."""
+    decision = object.__new__(RiskDecision)
+    object.__setattr__(decision, "allowed", allowed)
+    object.__setattr__(decision, "violations", violations)
+    _register_decision(decision)
+    return decision
 
 
 def _valid_nonnegative(value: Decimal, name: str, violations: list[str]) -> bool:
@@ -48,7 +93,7 @@ def evaluate_additive_exposure(
     """
     violations: list[str] = []
     if type(policy) is not RiskPolicy:
-        return RiskDecision(False, ("risk policy must be an exact RiskPolicy instance",))
+        return _issue_decision(False, ("risk policy must be an exact RiskPolicy instance",))
     policy_values = (
         policy.max_gross_leverage,
         policy.max_gross_notional,
@@ -57,7 +102,7 @@ def evaluate_additive_exposure(
         policy.max_drawdown_fraction,
     )
     if any(not is_supported_decimal(value) for value in policy_values):
-        return RiskDecision(
+        return _issue_decision(
             False,
             ("risk policy contains unsupported or out-of-budget Decimal limits",),
         )
@@ -67,7 +112,7 @@ def evaluate_additive_exposure(
             or type(policy.max_positions) is not int or policy.max_positions < 1
             or not (Decimal("0") < policy.max_daily_loss_fraction <= Decimal("1"))
             or not (Decimal("0") < policy.max_drawdown_fraction <= Decimal("1"))):
-        return RiskDecision(False, ("risk policy is internally invalid",))
+        return _issue_decision(False, ("risk policy is internally invalid",))
     values = (
         (account_equity, "account_equity"),
         (current_gross_notional, "current_gross_notional"),
@@ -86,7 +131,7 @@ def evaluate_additive_exposure(
         violations.append("is_new_position must be boolean")
         valid = False
     if not valid:
-        return RiskDecision(False, tuple(violations))
+        return _issue_decision(False, tuple(violations))
 
     if current_instrument_notional > current_gross_notional:
         violations.append("current instrument notional cannot exceed account gross notional")
@@ -122,7 +167,7 @@ def evaluate_additive_exposure(
     ):
         violations.append("proposed exposure exceeds maximum gross leverage")
 
-    return RiskDecision(not violations, tuple(violations))
+    return _issue_decision(not violations, tuple(violations))
 
 
 def require_allowed(decision: RiskDecision) -> None:
@@ -134,10 +179,17 @@ def require_allowed(decision: RiskDecision) -> None:
     """
     if type(decision) is not RiskDecision:
         raise PermissionError("risk decision must be an exact RiskDecision instance")
+    snapshot = _issued_decision_snapshot(decision)
+    if snapshot is None:
+        raise PermissionError("risk decision was not issued by the risk evaluator")
     if (type(decision.allowed) is not bool
             or type(decision.violations) is not tuple
             or any(type(reason) is not str or not reason for reason in decision.violations)):
         raise PermissionError("risk decision is malformed; proposal blocked")
+    if decision.allowed is not snapshot[0] or decision.violations != snapshot[1]:
+        raise PermissionError(
+            "risk decision is inconsistent because it was modified after evaluation; proposal blocked"
+        )
     if decision.allowed:
         if decision.violations:
             raise PermissionError("risk decision is inconsistent; proposal blocked")

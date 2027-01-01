@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import unittest
 
+from _project_registry_fixtures import registry_with_active_project
+
 from paper_factory.project_registry import (
     InvalidTransitionError,
     RegistryValidationError,
@@ -16,7 +18,10 @@ from paper_factory.project_registry import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8"))
+CANONICAL_REGISTRY = json.loads(
+    (ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8")
+)
+REGISTRY = registry_with_active_project(CANONICAL_REGISTRY)
 
 
 def _utc(value):
@@ -37,7 +42,6 @@ BASE_TIME = max(
 )
 NEXT_TIME = _format_utc(BASE_TIME + timedelta(minutes=1))
 AFTER_TIME = _format_utc(BASE_TIME + timedelta(minutes=2))
-EARLIER_TIME = _format_utc(BASE_TIME - timedelta(seconds=1))
 
 
 class ProjectRegistryLifecycleTests(unittest.TestCase):
@@ -47,6 +51,7 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         self.blocked_id = self.registry["projects"][1]["project_id"]
 
     def test_current_registry_is_valid(self):
+        validate_registry(CANONICAL_REGISTRY)
         validate_registry(self.registry)
 
     def test_allowed_transition_returns_copy_and_preserves_identity(self):
@@ -112,10 +117,18 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
             )
 
     def test_transition_cannot_move_time_backwards(self):
+        active = next(
+            project for project in self.registry["projects"]
+            if project["project_id"] == self.active_id
+        )
+        earlier_time = _format_utc(
+            _utc(active["updated_at_utc"]) - timedelta(seconds=1)
+        )
+        self.assertLess(_utc(earlier_time), _utc(active["updated_at_utc"]))
         with self.assertRaises(InvalidTransitionError):
             transition_project(
                 self.registry, self.active_id, "VALIDATING",
-                at_utc=EARLIER_TIME,
+                at_utc=earlier_time,
             )
 
     def test_unknown_project_is_rejected(self):
