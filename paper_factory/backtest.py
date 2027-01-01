@@ -164,6 +164,7 @@ MAX_BACKTEST_CALLBACK_OBSERVATIONS = 1_000_000
 MAX_BACKTEST_MAPPING_TEXT_CHARS = 8 * 1024 * 1024
 # Bound text emitted by the equity-curve JSON array before materialization.
 MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS = 8 * 1024 * 1024
+_BACKTEST_EQUITY_CURVE_JSON_ROW_OVERHEAD = len('{"equity":"","timestamp":""}')
 
 # Bound each untrusted scalar identifier/source field retained in backtest evidence.
 MAX_BACKTEST_EVIDENCE_TEXT_BYTES = 4096
@@ -702,7 +703,10 @@ class BacktestResult:
             normalized_curve.append((timestamp, equity))
             if len(normalized_curve) > 1:
                 curve_text_chars += 1  # comma between JSON array elements
-            curve_text_chars += 28 + len(timestamp.isoformat()) + len(str(equity))
+            curve_text_chars += (
+                _BACKTEST_EQUITY_CURVE_JSON_ROW_OVERHEAD
+                + len(timestamp.isoformat()) + len(str(equity))
+            )
             if curve_text_chars > MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS:
                 raise BacktestError(
                     "equity_curve exceeds supported serialized text budget "
