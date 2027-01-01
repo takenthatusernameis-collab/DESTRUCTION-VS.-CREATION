@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import paper_factory.ledger as ledger_module
 from paper_factory.ledger import AppendOnlyLedger, LedgerIntegrityError
 
 
@@ -79,6 +80,62 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(alternate.database_path, alternate_path)
         self.ledger.__class__ = AppendOnlyLedger
         self.assertEqual(self.ledger.database_path, self.db)
+        self.assertTrue(self.ledger.verify_integrity())
+        self.assertTrue(alternate.verify_integrity())
+
+    def test_database_path_uses_identity_registry_across_class_reassignment_race(self):
+        alternate_path = Path(self.temp_dir.name) / "identity-race-peer.sqlite3"
+        alternate = AppendOnlyLedger(alternate_path)
+        entered = threading.Event()
+        release = threading.Event()
+        outcomes = []
+
+        class PausingLock:
+            def __enter__(self):
+                entered.set()
+                if not release.wait(timeout=2):
+                    raise AssertionError("identity lookup was not released")
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+
+            def __hash__(self):
+                return hash(alternate)
+
+            def __eq__(self, other):
+                return True
+
+        def read_path():
+            try:
+                outcomes.append(self.ledger.database_path)
+            except BaseException as exc:
+                outcomes.append(exc)
+
+        pausing_lock = PausingLock()
+        with mock.patch.object(
+            ledger_module, "_LEDGER_IDENTITY_LOCK", pausing_lock
+        ):
+            worker = threading.Thread(target=read_path)
+            worker.start()
+            try:
+                # The getter has passed its exact-type check and is now waiting
+                # immediately before the registry lookup.
+                self.assertTrue(entered.wait(timeout=2))
+                self.ledger.__class__ = HostileLayout
+                self.assertEqual(hash(self.ledger), hash(alternate))
+                self.assertTrue(self.ledger == alternate)
+            finally:
+                release.set()
+                worker.join(timeout=2)
+                self.ledger.__class__ = AppendOnlyLedger
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(outcomes, [self.db])
+        self.assertEqual(alternate.database_path, alternate_path)
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
 
