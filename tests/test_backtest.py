@@ -2849,5 +2849,62 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(serialized["ask"], "0.62")
 
 
+    def test_settlement_and_fill_copies_pin_slot_reads_after_runtime_class_reassignment(self):
+        settlement = BacktestSettlement(
+            market_id="m1", token_id="yes", resolved_at=dt(4),
+            available_at=dt(4), settled_at=dt(4), payout_per_token=D("1"),
+            quantity=D("1"), cost_basis=D("0.5"), resolution_id="res-4",
+            source="fixture-resolution", source_hash="settlement-hash",
+        )
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(), quotes=[quote(1)],
+        )
+        fill = result.fills[0]
+
+        def assert_pinned(cls, instance, field, forged_value, expected_value):
+            hostile_reads = []
+
+            class HostileEvidence(cls):
+                __slots__ = ()
+
+                def __getattribute__(self, name):
+                    if name == field:
+                        hostile_reads.append(name)
+                        return forged_value
+                    return object.__getattribute__(self, name)
+
+            source_lines, first_line = inspect.getsourcelines(cls._validated_copy)
+            guard_line = first_line + next(
+                index for index, line in enumerate(source_lines)
+                if "if type(self) is not" in line
+            )
+            reassigned = {"value": False}
+            validator_code = cls._validated_copy.__code__
+
+            def reassign_after_exact_type_guard(frame, event, _arg):
+                if frame.f_code is validator_code and event == "line":
+                    if frame.f_lineno > guard_line and not reassigned["value"]:
+                        reassigned["value"] = True
+                        sys.settrace(None)
+                        object.__setattr__(instance, "__class__", HostileEvidence)
+                        return None
+                return reassign_after_exact_type_guard
+
+            sys.settrace(reassign_after_exact_type_guard)
+            try:
+                serialized = cls.as_dict(instance)
+            finally:
+                sys.settrace(None)
+                object.__setattr__(instance, "__class__", cls)
+
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+            self.assertEqual(serialized[field], expected_value)
+
+        assert_pinned(BacktestSettlement, settlement, "quantity", D("2"), "1")
+        assert_pinned(BacktestFill, fill, "price", D("0.40"), "0.52")
+
+
 if __name__ == "__main__":
     unittest.main()
