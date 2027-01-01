@@ -567,6 +567,7 @@ class BacktestResult:
             raise BacktestError("equity_curve must contain timestamp/equity pairs") from exc
         if not curve:
             raise BacktestError("equity_curve must not be empty")
+        normalized_curve = []
         previous_timestamp = None
         peak = self.initial_cash
         expected_drawdown = _ZERO
@@ -575,13 +576,19 @@ class BacktestResult:
                 raise BacktestError("equity_curve entries must be timestamp/equity pairs")
             timestamp, equity = point
             _aware(timestamp, "equity_curve timestamp")
+            # ZoneInfo datetimes sharing one timezone object compare by wall
+            # time and ignore fold during a DST rollback. Canonicalize every
+            # validated instant before chronology checks and persistence.
+            timestamp = _utc_instant(timestamp)
             _derived_decimal(equity, "equity_curve equity", minimum=_ZERO)
             if previous_timestamp is not None and timestamp <= previous_timestamp:
                 raise BacktestError("equity_curve timestamps must be strictly increasing")
             previous_timestamp = timestamp
+            normalized_curve.append((timestamp, equity))
             peak = max(peak, equity)
             if peak > _ZERO:
                 expected_drawdown = max(expected_drawdown, (peak - equity) / peak)
+        curve = tuple(normalized_curve)
         if curve[-1][1] != self.ending_equity:
             raise BacktestError("equity_curve final value must equal ending_equity")
         if self.max_drawdown != expected_drawdown:
