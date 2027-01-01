@@ -417,7 +417,7 @@ class GammaAuditTests(unittest.TestCase):
                 1,
             )
             self.assertIn("event.id", partition["rejection_reason_counts"][0]["reason"])
-            self.assertEqual(len(partition["rejection_samples"]), MAX_REJECTION_SAMPLES)
+            self.assertEqual(len(partition["rejection_samples"]), 1)
             sample = partition["rejection_samples"][0]
             self.assertEqual((sample["page_number"], sample["item_index"]), (1, 0))
             self.assertEqual(len(sample["raw_sha256"]), 64)
@@ -499,7 +499,7 @@ class GammaAuditTests(unittest.TestCase):
         self.assertLessEqual(
             len(partition["rejection_samples"]), MAX_REJECTION_SAMPLES
         )
-        self.assertEqual(len(partition["rejection_samples"]), 1)
+        self.assertEqual(len(partition["rejection_samples"]), MAX_REJECTION_SAMPLES)
         self.assertTrue(all(
             len(sample["reason"].encode("utf-8")) <= MAX_REJECTION_REASON_BYTES
             for sample in partition["rejection_samples"]
