@@ -659,7 +659,7 @@ class AppendOnlyLedger:
                         or existing["occurred_at"] == requested_timestamp
                     )
                 )
-                AppendOnlyLedger._verify_integrity_connection(self, connection)
+                AppendOnlyLedger._verify_integrity_connection(connection)
                 connection.execute("COMMIT")
                 if not same_content:
                     raise LedgerIntegrityError(
@@ -669,7 +669,7 @@ class AppendOnlyLedger:
 
             # A new append must not extend a history that was modified offline
             # or by a privileged writer after the SQL append-only guards ran.
-            AppendOnlyLedger._verify_integrity_connection(self, connection)
+            AppendOnlyLedger._verify_integrity_connection(connection)
             last = connection.execute(
                 "SELECT sequence, event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
@@ -729,7 +729,7 @@ class AppendOnlyLedger:
             if persisted_count != sequence:
                 raise LedgerIntegrityError("ledger append produced unexpected additional rows")
             # Also authenticate the complete post-trigger chain before commit.
-            AppendOnlyLedger._verify_integrity_connection(self, connection)
+            AppendOnlyLedger._verify_integrity_connection(connection)
             connection.execute("COMMIT")
 
         return LedgerEvent(
@@ -750,7 +750,7 @@ class AppendOnlyLedger:
         """
         with closing(AppendOnlyLedger._connect(self)) as connection:
             connection.execute("BEGIN")
-            AppendOnlyLedger._verify_integrity_connection(self, connection)
+            AppendOnlyLedger._verify_integrity_connection(connection)
             anchor = connection.execute(
                 "SELECT sequence, event_hash FROM ledger_events "
                 "ORDER BY sequence DESC LIMIT 1"
@@ -779,7 +779,7 @@ class AppendOnlyLedger:
             # same read snapshot as the returned rows. A filtered read must not
             # hide corruption elsewhere in the global hash chain.
             connection.execute("BEGIN")
-            AppendOnlyLedger._verify_integrity_connection(self, connection)
+            AppendOnlyLedger._verify_integrity_connection(connection)
             if account_id is None:
                 rows = connection.execute(
                     "SELECT * FROM ledger_events ORDER BY sequence"
@@ -892,4 +892,4 @@ class AppendOnlyLedger:
             # a different database state if an offline writer replaces the schema
             # between the preflight and the hash-chain query.
             connection.execute("BEGIN")
-            return AppendOnlyLedger._verify_integrity_connection(self, connection)
+            return AppendOnlyLedger._verify_integrity_connection(connection)
