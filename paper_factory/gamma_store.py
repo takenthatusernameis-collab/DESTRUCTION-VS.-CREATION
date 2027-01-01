@@ -20,7 +20,12 @@ from .polymarket import (
     EVENT_PARSER_REVISION, EventIdentity, GammaDiscoveryError, GammaScanPage,
     MarketIdentity,
 )
-from .gamma_payload import decode_payload, encode_payload
+from .gamma_payload import MAX_RAW_JSON_BYTES, decode_payload, encode_payload
+
+
+LEGACY_PAYLOAD_COMPACTION_MAX_SECONDS = 45 * 60
+LEGACY_PAYLOAD_COMPACTION_MAX_BATCH_BYTES = 4 * 1024 * 1024
+LEGACY_PAYLOAD_COMPACTION_MAX_BATCH_ROWS = 32
 
 
 class GammaStoreError(RuntimeError):
@@ -187,6 +192,19 @@ class GammaDiscoveryStore:
                 }
                 if "raw_json_zlib" not in columns:
                     db.execute(f"ALTER TABLE {table} ADD COLUMN raw_json_zlib BLOB")
+            # Durable per-table cursors make legacy compaction restart-safe.
+            db.execute("""CREATE TABLE IF NOT EXISTS gamma_payload_compaction (
+                table_name TEXT PRIMARY KEY
+                    CHECK(table_name IN ('gamma_pages','gamma_events','gamma_markets')),
+                last_rowid INTEGER NOT NULL DEFAULT 0 CHECK(last_rowid >= 0),
+                complete INTEGER NOT NULL DEFAULT 0 CHECK(complete IN (0,1))
+            )""")
+            for table in ("gamma_pages", "gamma_events", "gamma_markets"):
+                db.execute(
+                    """INSERT OR IGNORE INTO gamma_payload_compaction
+                       (table_name, last_rowid, complete) VALUES (?, 0, 0)""",
+                    (table,),
+                )
             # Additive, transactional migration for pre-typed catalogue databases.
             columns = {row["name"] for row in db.execute("PRAGMA table_info(gamma_tokens)")}
             if "identifier_kind" not in columns:
@@ -211,6 +229,136 @@ class GammaDiscoveryStore:
                     if db.in_transaction:
                         db.execute("ROLLBACK")
                     raise
+
+    def compact_legacy_payloads(
+        self,
+        *,
+        max_seconds: int | float = LEGACY_PAYLOAD_COMPACTION_MAX_SECONDS,
+        batch_bytes: int = LEGACY_PAYLOAD_COMPACTION_MAX_BATCH_BYTES,
+        batch_rows: int = LEGACY_PAYLOAD_COMPACTION_MAX_BATCH_ROWS,
+    ) -> dict[str, Any]:
+        """Compress legacy TEXT payloads in bounded, restart-safe SQLite batches."""
+        if self.read_only:
+            raise GammaStoreError("legacy payload compaction requires a writable database")
+        if (isinstance(max_seconds, bool) or not isinstance(max_seconds, (int, float))
+                or not (0 < max_seconds <= LEGACY_PAYLOAD_COMPACTION_MAX_SECONDS)):
+            raise GammaStoreError("legacy payload compaction time budget is outside its safe bound")
+        if type(batch_bytes) is not int or not 0 < batch_bytes <= LEGACY_PAYLOAD_COMPACTION_MAX_BATCH_BYTES:
+            raise GammaStoreError("legacy payload compaction byte budget is outside its safe bound")
+        if type(batch_rows) is not int or not 0 < batch_rows <= LEGACY_PAYLOAD_COMPACTION_MAX_BATCH_ROWS:
+            raise GammaStoreError("legacy payload compaction row budget is outside its safe bound")
+
+        started = time.monotonic()
+        result: dict[str, Any] = {
+            "complete": False, "tables_completed": 0, "rows_scanned": 0,
+            "rows_compressed": 0, "bytes_scanned": 0, "bytes_saved": 0,
+        }
+        tables = ("gamma_pages", "gamma_events", "gamma_markets")
+        for table in tables:
+            table_complete = False
+            while not table_complete:
+                if time.monotonic() - started >= max_seconds:
+                    result["elapsed_seconds"] = round(time.monotonic() - started, 3)
+                    return result
+                with closing(self._connect()) as db:
+                    db.execute("BEGIN IMMEDIATE")
+                    state = db.execute(
+                        "SELECT last_rowid, complete FROM gamma_payload_compaction WHERE table_name=?",
+                        (table,),
+                    ).fetchone()
+                    if state is None:
+                        raise GammaStoreError("legacy payload compaction state is missing")
+                    if state["complete"] == 1:
+                        db.execute("COMMIT")
+                        table_complete = True
+                        break
+                    cursor = db.execute(
+                        "SELECT rowid AS payload_rowid, raw_json, raw_json_zlib, raw_sha256 "
+                        "FROM " + table + " WHERE rowid > ? ORDER BY rowid LIMIT ?",
+                        (state["last_rowid"], batch_rows),
+                    )
+                    batch: list[tuple[int, str, Any, int]] = []
+                    batch_size = 0
+                    exhausted = True
+                    for row in cursor:
+                        rowid, raw_json, compressed = (
+                            row["payload_rowid"], row["raw_json"], row["raw_json_zlib"]
+                        )
+                        if compressed is None:
+                            if type(raw_json) is not str:
+                                raise GammaStoreError("legacy payload must be exact TEXT")
+                            try:
+                                raw_bytes = raw_json.encode("utf-8")
+                            except UnicodeEncodeError as exc:
+                                raise GammaStoreError("legacy payload is not valid UTF-8") from exc
+                            if len(raw_bytes) > MAX_RAW_JSON_BYTES:
+                                raise GammaStoreError("legacy payload exceeds the 50 MB safety ceiling")
+                            if (type(row["raw_sha256"]) is not str
+                                    or hashlib.sha256(raw_bytes).hexdigest() != row["raw_sha256"]):
+                                raise GammaStoreError("legacy payload SHA-256 mismatch")
+                            row_size = len(raw_bytes)
+                        else:
+                            if raw_json != "" or not isinstance(compressed, (bytes, bytearray, memoryview)):
+                                raise GammaStoreError("compressed payload representation is invalid")
+                            row_size = 0
+                        if batch and batch_size + row_size > batch_bytes:
+                            exhausted = False
+                            break
+                        batch.append((rowid, raw_json, compressed, row_size))
+                        batch_size += row_size
+                        if len(batch) >= batch_rows or batch_size >= batch_bytes:
+                            exhausted = False
+                            break
+                    cursor.close()
+                    if not batch:
+                        db.execute(
+                            "UPDATE gamma_payload_compaction SET complete=1 WHERE table_name=?",
+                            (table,),
+                        )
+                        db.execute("COMMIT")
+                        checkpoint = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                        if checkpoint is None or checkpoint[0] != 0:
+                            raise GammaStoreError("legacy payload compaction WAL checkpoint is busy")
+                        table_complete = True
+                        break
+                    for rowid, raw_json, compressed, row_size in batch:
+                        if compressed is not None or not raw_json:
+                            continue
+                        try:
+                            stored_json, encoded = encode_payload(raw_json)
+                        except (TypeError, ValueError) as exc:
+                            raise GammaStoreError("legacy payload compression failed") from exc
+                        if encoded is None:
+                            if stored_json != raw_json:
+                                raise GammaStoreError("legacy payload encoder changed TEXT")
+                            continue
+                        if stored_json != "" or decode_payload(stored_json, encoded) != raw_json:
+                            raise GammaStoreError("legacy payload compression changed canonical text")
+                        updated = db.execute(
+                            "UPDATE " + table +
+                            " SET raw_json=?, raw_json_zlib=? "
+                            "WHERE rowid=? AND raw_json_zlib IS NULL AND raw_json=?",
+                            (stored_json, encoded, rowid, raw_json),
+                        )
+                        if updated.rowcount != 1:
+                            raise GammaStoreError("legacy payload changed during compaction")
+                        result["rows_compressed"] += 1
+                        result["bytes_saved"] += max(0, row_size - len(encoded))
+                    db.execute(
+                        "UPDATE gamma_payload_compaction SET last_rowid=?, complete=? WHERE table_name=?",
+                        (batch[-1][0], int(exhausted), table),
+                    )
+                    db.execute("COMMIT")
+                    checkpoint = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                    if checkpoint is None or checkpoint[0] != 0:
+                        raise GammaStoreError("legacy payload compaction WAL checkpoint is busy")
+                    result["rows_scanned"] += len(batch)
+                    result["bytes_scanned"] += batch_size
+                    table_complete = exhausted
+            result["tables_completed"] += 1
+        result["complete"] = result["tables_completed"] == len(tables)
+        result["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        return result
 
     @staticmethod
     def scan_id(collection: str, protocol_version: str, closed: bool,
