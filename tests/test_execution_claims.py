@@ -215,6 +215,8 @@ class ExecutionLedgerTests(unittest.TestCase):
                 # immediately before the registry lookup.
                 self.assertTrue(entered.wait(timeout=2))
                 self.ledger.__class__ = HostileLayout
+                self.assertEqual(hash(self.ledger), hash(alternate))
+                self.assertTrue(self.ledger == alternate)
             finally:
                 release.set()
                 worker.join(timeout=2)
