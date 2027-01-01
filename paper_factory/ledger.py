@@ -756,9 +756,22 @@ class AppendOnlyLedger:
                         f"invalid {field_name} storage type at row {expected_sequence}"
                     )
             for field_name in ("event_id", "account_id", "event_type"):
-                if not row[field_name].strip():
+                value = row[field_name]
+                if not value.strip():
                     raise LedgerIntegrityError(
                         f"invalid {field_name} value at sequence {expected_sequence}"
+                    )
+                try:
+                    identifier_size = len(value.encode("utf-8"))
+                except UnicodeEncodeError as exc:
+                    raise LedgerIntegrityError(
+                        f"invalid {field_name} UTF-8 at sequence {expected_sequence}"
+                    ) from exc
+                if identifier_size > MAX_LEDGER_IDENTIFIER_BYTES:
+                    raise LedgerIntegrityError(
+                        f"invalid {field_name} value at sequence {expected_sequence}: "
+                        "exceeds supported UTF-8 byte budget "
+                        f"({MAX_LEDGER_IDENTIFIER_BYTES})"
                     )
             try:
                 cls._validate_persisted_timestamp(row["occurred_at"])

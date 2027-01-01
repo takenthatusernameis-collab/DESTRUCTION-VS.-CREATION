@@ -761,6 +761,18 @@ class LedgerTests(unittest.TestCase):
             ("event_id", "", "invalid event_id value at sequence 1"),
             ("account_id", "  ", "invalid account_id value at sequence 1"),
             ("event_type", "\t", "invalid event_type value at sequence 1"),
+            (
+                "event_id", "x" * 257,
+                "invalid event_id value at sequence 1: exceeds supported UTF-8 byte budget (256)",
+            ),
+            (
+                "account_id", "é" * 129,
+                "invalid account_id value at sequence 1: exceeds supported UTF-8 byte budget (256)",
+            ),
+            (
+                "event_type", "x" * 257,
+                "invalid event_type value at sequence 1: exceeds supported UTF-8 byte budget (256)",
+            ),
             ("occurred_at", "not-a-timestamp", "invalid occurred_at at sequence 1"),
             ("occurred_at", "2026-01-02T03:04:05+01:00", "invalid occurred_at at sequence 1"),
         ):
