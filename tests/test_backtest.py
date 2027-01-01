@@ -2042,6 +2042,21 @@ class DeterministicBacktestTests(unittest.TestCase):
             ):
                 replace(result, assumptions=oversized_value)
 
+            # Exercise the aggregate key+value budget, not only either side alone.
+            with self.assertRaisesRegex(
+                BacktestError, "assumptions exceeds supported text budget"
+            ):
+                replace(result, assumptions={"k" * 65: "v" * 64})
+            replace(result, assumptions={"k" * 64: "v" * 64})
+
+        assumptions_chars = sum(
+            len(key) + (len(value) if type(value) is str else 0)
+            for key, value in result.assumptions.items()
+        )
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
+            assumptions_chars + 128,
+        ):
             oversized_key = {"x" * 129: D("1")}
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory exceeds supported text budget"
