@@ -482,7 +482,7 @@ class ExecutionQuote:
             raise BacktestError("execution quote fields violate the evidence contract") from None
 
     def as_dict(self) -> dict[str, str]:
-        quote = self._validated_copy()
+        quote = ExecutionQuote._validated_copy(self)
         return {
             "market_id": quote.market_id, "token_id": quote.token_id,
             "observed_at": quote.observed_at.isoformat(),
@@ -587,7 +587,8 @@ class BacktestSettlement:
             ) from None
 
     def as_dict(self) -> dict:
-        return self._validated_copy()._as_dict_validated()
+        snapshot = BacktestSettlement._validated_copy(self)
+        return BacktestSettlement._as_dict_validated(snapshot)
 
     def _as_dict_validated(self) -> dict:
         return {
@@ -736,7 +737,8 @@ class BacktestFill:
             ) from None
 
     def as_dict(self) -> dict[str, object]:
-        return self._validated_copy()._as_dict_validated()
+        snapshot = BacktestFill._validated_copy(self)
+        return BacktestFill._as_dict_validated(snapshot)
 
     def _as_dict_validated(self) -> dict[str, object]:
         return {
@@ -1358,7 +1360,8 @@ class BacktestResult:
 
     def as_dict(self) -> dict:
         """Serialize only a freshly reconstructed, fully validated snapshot."""
-        return self._validated_snapshot()._as_dict_validated()
+        snapshot = BacktestResult._validated_snapshot(self)
+        return BacktestResult._as_dict_validated(snapshot)
 
     def _as_dict_validated(self) -> dict:
         return {
@@ -1397,7 +1400,12 @@ class BacktestResult:
 
     def to_json(self) -> str:
         """Canonical deterministic JSON; contains no wall-clock/run-generated fields."""
-        return json.dumps(self.as_dict(), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return json.dumps(
+            BacktestResult.as_dict(self),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+        )
 
 
 @_financial_precision
