@@ -623,6 +623,11 @@ class AppendOnlyLedger:
         occurred_at: datetime | None = None,
     ) -> LedgerEvent:
         """Append an event; same-id/same-content retries return the original."""
+        # Reject a compatible runtime-class replacement before invoking any
+        # instance-dispatched validator. The connection factory repeats this
+        # check at the SQLite boundary to close reassignment races after entry.
+        if type(self) is not AppendOnlyLedger:
+            raise TypeError("AppendOnlyLedger does not support subclassing")
         for field_name, value in (
             ("event_id", event_id),
             ("account_id", account_id),
