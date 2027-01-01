@@ -249,8 +249,8 @@ class LedgerTests(unittest.TestCase):
                     raise AssertionError("constructor bootstrap was not released")
             return original_mkdir(path, *args, **kwargs)
 
-        class HostileLayout(AppendOnlyLedger):
-            __slots__ = ()
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
 
             def _initialize(self):
                 hostile_initializers.append(True)
