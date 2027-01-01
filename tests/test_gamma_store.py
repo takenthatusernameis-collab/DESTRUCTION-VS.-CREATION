@@ -223,6 +223,54 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(integrity, "ok")
             self.assertEqual(foreign_keys, [])
 
+    def test_legacy_payload_compaction_checkpoint_failure_resumes_committed_batch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "checkpoint-failure-resume.sqlite")
+            self._make_legacy_payload_scan(store)
+            original_checkpoint = store._checkpoint_payload_wal
+            calls = 0
+
+            def fail_after_batch_commit(db):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise GammaStoreError("injected WAL checkpoint failure")
+                return original_checkpoint(db)
+
+            store._checkpoint_payload_wal = fail_after_batch_commit
+            with self.assertRaisesRegex(GammaStoreError, "injected WAL checkpoint failure"):
+                store.compact_legacy_payloads(max_batch_raw_bytes=4096)
+
+            with closing(sqlite3.connect(store.database_path)) as db:
+                marker = db.execute(
+                    """SELECT last_rowid, rows_examined, rows_compressed, complete
+                       FROM gamma_payload_migrations WHERE table_name='gamma_events'"""
+                ).fetchone()
+                events = db.execute(
+                    """SELECT raw_json, raw_json_zlib, raw_sha256
+                       FROM gamma_events ORDER BY rowid"""
+                ).fetchall()
+            # The batch transaction and progress marker committed together before
+            # the injected checkpoint failure; the next invocation resumes after it.
+            self.assertEqual(marker[:3], (1, 1, 1))
+            self.assertFalse(marker[3])
+            self.assertEqual(len(events), 1)
+            decoded = decode_payload(events[0][0], events[0][1])
+            self.assertEqual(
+                hashlib.sha256(decoded.encode("utf-8")).hexdigest(), events[0][2]
+            )
+
+            store._checkpoint_payload_wal = original_checkpoint
+            resumed = store.compact_legacy_payloads(max_batch_raw_bytes=4096)
+            self.assertTrue(all(item["complete"] for item in resumed.values()))
+            self.assertEqual(
+                resumed["gamma_events"]["rows_examined"], 1,
+                "resuming after a committed batch must not examine it twice",
+            )
+            with closing(sqlite3.connect(store.database_path)) as db:
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_compact_encoder_does_not_traverse_normalized_history_arrays(self):
         class ExplodingHistory:
             def __iter__(self):
