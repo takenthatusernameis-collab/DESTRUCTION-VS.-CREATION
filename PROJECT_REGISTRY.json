@@ -1,19 +1,19 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2026-12-27T01:43:30Z",
+  "generated_at_utc": "2027-01-01T20:55:00Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
       "title": "Persistent project orchestration foundation",
       "objective": "Establish a validated, durable index and safe lifecycle controls for distinct factory workstreams without changing the existing scheduler or financial operating boundaries.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2026-12-27T01:43:30Z",
+      "updated_at_utc": "2027-01-01T20:55:00Z",
       "status": "ACTIVE",
       "priority": "P1",
       "project_type": "infrastructure-reliability",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "Continue independent red-team validation of ProjectRegistryStore beyond the newly fixed root-generation and persisted-row schema-version invariants: inspect CAS conflict behavior, idempotent operation replay, transaction/receipt atomicity, crash windows around JSON snapshot replacement, stale snapshot repair, and competing writers. Add focused failure-injection tests for any uncovered gap before integrating persistence with the read-only selector. Do not claim coordinator or task-launch operation.",
+      "next_action": "Integrate the verified SQLite-backed ProjectRegistryStore with the deterministic read-only selector through an explicit serialized coordinator. The coordinator must return the selected project together with the exact registry version, must not mutate lifecycle state, create execution claims, launch work or touch external automation, and must fail closed on invalid persisted state. Preserve the paper-only and repository-only boundaries; do not claim orchestration is operational.",
       "acceptance_criteria": [
         "The canonical registry conforms to the versioned schema and contains unique immutable project IDs.",
         "Registry writes reject malformed records, duplicate IDs, unresolved dependencies, cycles and invalid lifecycle transitions.",
@@ -21,8 +21,8 @@
         "A read-only dispatcher selects only eligible work and never changes the external Windows automation or bypasses repository safety boundaries.",
         "Independent validation confirms registry state matches repository evidence and all reported resource usage distinguishes measured values from unknowns."
       ],
-      "last_progress_at_utc": "2026-12-27T01:43:30Z",
-      "last_execution_id": "link-invocation-20261227T014330Z",
+      "last_progress_at_utc": "2027-01-01T20:55:00Z",
+      "last_execution_id": "repository-work-order-20270101T205500Z",
       "owner_role": "orchestration-maintainer",
       "branch": null,
       "evidence_paths": [
@@ -41,7 +41,11 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/b96a5ad2eaf7b8073e5ca09a14fe2f302337b23f037950d84fecb44e9941cddb",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039357667",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/32",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039298552"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/52039298552",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/647",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/6da574a43d7d956370be833aa85ffff0710de1493f26c630f80677c0a8d1b3fd",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53197970773",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198289224"
       ],
       "risk_level": "medium",
       "resource_budget": {
@@ -65,13 +69,13 @@
       "title": "Polymarket Gamma catalogue recovery",
       "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2026-12-27T01:16:42Z",
+      "updated_at_utc": "2027-01-01T20:55:00Z",
       "status": "BLOCKED",
       "priority": "P0",
       "project_type": "data-acquisition",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "After the next natural 03:17 UTC scheduled opportunity (2026-12-27), inspect the exact Gamma run, terminal state, steps and artifact inventory; if an artifact exists, verify all eight partitions, cursor/page provenance, typed identities, rejected records, relationships, SQLite integrity/foreign keys and conflict-free completion. Do not dispatch, rerun, cancel or change workflow controls.",
+      "next_action": "Follow only the next naturally triggered Gamma ingestion opportunity; do not dispatch, rerun or cancel a scan. For each terminal run, inspect the ingest job's actual terminal cause, durable checkpoint, immutable primary artifact and independent audit input before assessing the eight required partitions, cursor/page provenance, typed identities, rejection/conflict/orphan counts, SQLite integrity and foreign keys. Reconcile PR #514 with current main only through a Git-capable safe rebase/merge route and exact-head tests; do not manually overlay its diverged scanner changes.",
       "acceptance_criteria": [
         "Reconcile the latest scheduled Gamma run and all equivalent active or queued runs using repository-wide Actions evidence.",
         "Obtain an independently inspectable SQLite database/report from a terminal run, or document the precise external/technical blocker and durable progress.",
@@ -79,8 +83,8 @@
         "Require ingestion_complete=true and conflict-free complete=true before calling the catalogue complete.",
         "Keep CLOB integration and paper exposure disabled until the catalogue acceptance gate passes."
       ],
-      "last_progress_at_utc": "2026-12-27T01:14:21Z",
-      "last_execution_id": "link-invocation-20261227T011421Z",
+      "last_progress_at_utc": "2027-01-01T20:55:00Z",
+      "last_execution_id": "repository-work-order-20270101T205500Z",
       "owner_role": "data-acquisition",
       "branch": null,
       "evidence_paths": [
@@ -89,7 +93,10 @@
         "README.md",
         "SESSION_LOG.md",
         ".github/workflows/gamma-ingestion.yml",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185/artifacts/18425515008",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/514"
       ],
       "risk_level": "high",
       "resource_budget": {
@@ -102,7 +109,7 @@
         "notes": "The issue-level hard boundary prohibits dispatch, rerun, cancellation and workflow-control changes. Follow only the natural scheduled run."
       },
       "archive_reason": null,
-      "blocker": "The latest scheduled Gamma run (51930479734) and later push run (51957227821) both ended cancelled and have no inspectable artifact. Issue #11 prohibits manual dispatch, reruns, cancellation and workflow-control changes; the next natural scheduled run is the permitted recovery opportunity.",
+      "blocker": "Run #53175461185 is terminal failure. Ingest job 164666931619 reports failure while scan step 7 remains stale in_progress and later steps remain pending; the final retrievable log window ends at 2027-01-01T20:17:16.6998872Z with events/v1/closed page 17,395, 1,368,104 cumulative unique records, 321 rejects, zero duplicates and checkpoint_complete=false. No terminal cause is present in available logs. Audit job 164737354706 found neither a standalone snapshot/manifest nor source SQLite fallback; its report says database is missing or empty. Only audit artifact 18425515008 (285 bytes, SHA-256 a2210f80b81d7404348390cd76f64fbfce816bcf1c667a1da2ba1972cd5b2b5c) is listed. This is unavailable audit input, not a substantive integrity finding. Prior durable evidence covers only two of eight required partitions; six remain unevidenced. Catalogue acceptance is NOT_ESTABLISHED.",
       "independent_work": "Continue independent orchestration-registry and lifecycle validation work. Preserve the Polymarket public-read-only and paper-only boundaries; do not start CLOB integration or paper exposure before catalogue acceptance."
     }
   ]
