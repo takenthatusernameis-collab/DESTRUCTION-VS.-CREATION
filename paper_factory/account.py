@@ -113,7 +113,8 @@ class PaperAccountProjection:
     initial_capital: Decimal = _ZERO
     account_initialized: bool = False
     positions: dict[str, Position] = field(default_factory=dict)
-    processed_sequences: list[int] = field(default_factory=list)
+    _last_sequence: int = 0
+    _processed_events: int = 0
 
     def __post_init__(self) -> None:
         if type(self.account_id) is not str or not self.account_id.strip():
@@ -183,7 +184,7 @@ class PaperAccountProjection:
         self._verify_event_digest(event)
         if event.account_id != self.account_id:
             return
-        if self.processed_sequences and event.sequence <= self.processed_sequences[-1]:
+        if self._last_sequence and event.sequence <= self._last_sequence:
             raise AccountIntegrityError("ledger events must be replayed once in strictly increasing sequence order")
         payload = event.payload
         if not isinstance(payload, dict):
@@ -297,7 +298,8 @@ class PaperAccountProjection:
         else:
             raise AccountIntegrityError(f"unsupported account event type: {event.event_type}")
 
-        self.processed_sequences.append(event.sequence)
+        self._last_sequence = event.sequence
+        self._processed_events += 1
 
     def _require_initialized(self) -> None:
         if not self.account_initialized:
@@ -383,7 +385,7 @@ class PaperAccountProjection:
             "net_notional": str(self.net_notional) if marks_complete else None,
             "mark_coverage_complete": marks_complete,
             "unpriced_positions": list(self.unpriced_positions),
-            "processed_events": len(self.processed_sequences),
+            "processed_events": self._processed_events,
             "positions": {
                 instrument: {
                     "signed_quantity": str(position.signed_quantity),

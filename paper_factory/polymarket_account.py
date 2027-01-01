@@ -165,7 +165,7 @@ class PolymarketPaperAccountProjection:
     initial_capital: Decimal = _ZERO
     account_initialized: bool = False
     positions: dict[str, OutcomeTokenPosition] = field(default_factory=dict)
-    processed_sequences: list[int] = field(default_factory=list)
+    _processed_events: int = 0
     _last_sequence: int = field(default=0, init=False, repr=False)
     _last_event_hash: str = field(default="0" * 64, init=False, repr=False)
     _token_identity: dict[str, tuple[str, str]] = field(default_factory=dict)
@@ -514,7 +514,7 @@ class PolymarketPaperAccountProjection:
                 f"unsupported Polymarket account event type: {event.event_type}"
             )
 
-        self.processed_sequences.append(event.sequence)
+        self._processed_events += 1
         self._last_sequence = event.sequence
         self._last_event_hash = event.event_hash
 
@@ -600,7 +600,7 @@ class PolymarketPaperAccountProjection:
             "net_pnl": str(self.net_pnl) if marks_complete else None,
             "mark_coverage_complete": marks_complete,
             "unmarked_tokens": list(self.unmarked_tokens),
-            "processed_events": len(self.processed_sequences),
+            "processed_events": self._processed_events,
             "positions": {
                 token_id: {
                     "market_id": position.market_id,

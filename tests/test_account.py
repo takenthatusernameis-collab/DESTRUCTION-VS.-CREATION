@@ -381,6 +381,27 @@ class PaperAccountProjectionTests(unittest.TestCase):
         ):
             PaperAccountProjection._verify_event_digest(object.__new__(HostileLedgerEvent))
 
+    def test_streaming_replay_does_not_retain_event_sequence_history(self):
+        self.add(
+            "paper_account_initialized",
+            {"initial_capital": "100", "account_currency": "USDT"},
+        )
+        last_event = self.add(
+            "paper_fill",
+            {
+                "instrument": "X", "side": "buy", "quantity": "1",
+                "price": "10", "fee": "0", "multiplier": "1",
+                "quote_currency": "USDT",
+            },
+        )
+
+        account = PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
+
+        self.assertEqual(account.snapshot()["processed_events"], 2)
+        self.assertFalse(hasattr(account, "processed_sequences"))
+        with self.assertRaisesRegex(AccountIntegrityError, "strictly increasing"):
+            account.apply(last_event)
+
     def test_unknown_event_type_fails_closed(self):
         self.add("mystery", {})
         with self.assertRaises(AccountIntegrityError):
