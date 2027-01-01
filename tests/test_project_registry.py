@@ -462,5 +462,20 @@ class ProjectRegistryContractTests(unittest.TestCase):
                 self.assertIsNone(project["archive_reason"])
 
 
+    def test_existing_active_work_precedes_higher_priority_ready_admission(self):
+        candidate = registry_with_active_project(self.registry)
+        active, ready = candidate["projects"][:2]
+        active["priority"] = "P3"
+        ready["status"] = "READY"
+        ready["priority"] = "P0"
+        ready["blocker"] = None
+        ready["independent_work"] = None
+        ready["archive_reason"] = None
+
+        selected = select_next_project(candidate, max_active_projects=4)
+
+        self.assertEqual(selected["project_id"], active["project_id"])
+        self.assertEqual(selected["status"], "ACTIVE")
+
 if __name__ == "__main__":
     unittest.main()
