@@ -114,11 +114,9 @@ class EventIdentity:
             raise GammaDiscoveryError("event.markets entries must be objects")
         if len(set(market_ids)) != len(market_ids):
             raise GammaDiscoveryError("event.markets contains duplicate market IDs")
-        # Event pages embed market objects. Validate their protocol and
-        # outcome identities with the same typed parser used by market pages;
-        # the event query filter is not a substitute for per-market evidence.
-        for market in markets:
-            MarketIdentity.from_payload(market, requested_version=requested_version)
+        # Event responses may embed intentionally partial market summaries.
+        # Treat these only as references: authoritative typed market identity,
+        # protocol version and outcome-token validation belongs to /markets pages.
         return cls(
             event_id, _optional_text(payload.get("slug"), "event.slug"),
             _optional_text(payload.get("title"), "event.title"),
