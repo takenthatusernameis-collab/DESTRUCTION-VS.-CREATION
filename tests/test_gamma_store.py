@@ -249,6 +249,134 @@ class GammaStoreTests(unittest.TestCase):
                 2,
             )
 
+    def test_compact_restore_reclassifies_legacy_event_parser_rows_atomically(self):
+        raw_event = {
+            "id": "event-with-partial-market-summary",
+            "markets": [{"id": "embedded-market-without-version"}],
+        }
+        adapter = GammaDiscoveryAdapter(
+            FakeGammaClient({
+                ("events", "v1", False, None): {
+                    "events": [raw_event], "next_cursor": None,
+                },
+            }),
+            page_size=2,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        page = next(adapter.iter_keyset(
+            "events", "v1", closed=False, compact_checkpoint_storage=True
+        ))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            scan_id = store.scan_id("events", "v1", False, 2)
+            original_page_hash = page.receipt.page_sha256
+            rejected_raw = json.dumps(
+                raw_event, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            )
+            with closing(sqlite3.connect(database)) as db, db:
+                row = db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                legacy_head = json.loads(row["checkpoint_json"])
+                legacy_head["records_seen"] = 0
+                legacy_head["rejected_records"] = 1
+                db.execute(
+                    """UPDATE gamma_scans SET parser_revision=1, checkpoint_json=?
+                       WHERE scan_id=?""",
+                    (json.dumps(legacy_head, sort_keys=True, separators=(",", ":")), scan_id),
+                )
+                receipt_row = db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE scan_id=? AND page_number=1",
+                    (scan_id,),
+                ).fetchone()
+                legacy_receipt = json.loads(receipt_row["receipt_json"])
+                legacy_receipt.update({
+                    "parser_revision": 1, "unique_count": 0,
+                    "duplicate_count": 0, "rejected_count": 1,
+                })
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=? AND page_number=1",
+                    (json.dumps(legacy_receipt, sort_keys=True, separators=(",", ":")), scan_id),
+                )
+                db.execute("DELETE FROM gamma_events WHERE scan_id=?", (scan_id,))
+                db.execute(
+                    """INSERT INTO gamma_rejected_records
+                       (scan_id,page_number,item_index,raw_json,reason)
+                       VALUES(?,1,0,?,?)""",
+                    (
+                        scan_id, rejected_raw,
+                        "GammaDiscoveryError: old parser required nested market version",
+                    ),
+                )
+
+            restored = store.load_checkpoint(
+                "events", "v1", closed=False, page_size=2
+            )
+            self.assertTrue(restored.complete)
+            self.assertEqual(
+                (restored.records_seen, restored.duplicate_records, restored.rejected_records),
+                (1, 0, 0),
+            )
+            self.assertEqual(restored.page_hashes, (original_page_hash,))
+            with closing(sqlite3.connect(database)) as db:
+                scan = db.execute(
+                    "SELECT parser_revision, checkpoint_json FROM gamma_scans WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE scan_id=? AND page_number=1",
+                    (scan_id,),
+                ).fetchone()[0])
+                history = db.execute(
+                    """SELECT from_revision, to_revision, page_count,
+                              previous_records_seen, previous_rejected_records,
+                              current_records_seen, current_rejected_records,
+                              raw_page_hash_chain_sha256
+                       FROM gamma_parser_revision_history WHERE scan_id=?""",
+                    (scan_id,),
+                ).fetchone()
+                prior_receipt = json.loads(db.execute(
+                    """SELECT receipt_json FROM gamma_parser_receipt_history
+                       WHERE scan_id=? AND from_revision=1 AND page_number=1""",
+                    (scan_id,),
+                ).fetchone()[0])
+                prior_rejection = db.execute(
+                    """SELECT raw_json, reason FROM gamma_parser_rejection_history
+                       WHERE scan_id=? AND from_revision=1 AND page_number=1 AND item_index=0""",
+                    (scan_id,),
+                ).fetchone()
+                raw_page_hash = db.execute(
+                    "SELECT raw_sha256 FROM gamma_pages WHERE scan_id=? AND page_number=1",
+                    (scan_id,),
+                ).fetchone()[0]
+            self.assertEqual(scan[0], 2)
+            self.assertEqual(json.loads(scan[1])["records_seen"], 1)
+            self.assertEqual(receipt["parser_revision"], 2)
+            self.assertEqual((receipt["unique_count"], receipt["rejected_count"]), (1, 0))
+            self.assertEqual(prior_receipt["rejected_count"], 1)
+            self.assertEqual(prior_rejection[0], rejected_raw)
+            self.assertIn("old parser", prior_rejection[1])
+            self.assertEqual(tuple(history[:7]), (1, 2, 1, 0, 1, 1, 0))
+            self.assertEqual(len(history[7]), 64)
+            self.assertEqual(raw_page_hash, original_page_hash)
+
+            # A second restore is idempotent and does not add another migration.
+            again = store.load_checkpoint("events", "v1", closed=False, page_size=2)
+            self.assertEqual(again.records_seen, 1)
+            with closing(sqlite3.connect(database)) as db:
+                self.assertEqual(
+                    db.execute(
+                        "SELECT COUNT(*) FROM gamma_parser_revision_history WHERE scan_id=?",
+                        (scan_id,),
+                    ).fetchone()[0],
+                    1,
+                )
+
     def test_persists_rejected_raw_items_and_validation_reasons(self):
         client = FakeGammaClient({
             ("markets", "v1", False, None): {
