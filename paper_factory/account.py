@@ -125,9 +125,13 @@ class PaperAccountProjection:
 
     @classmethod
     def from_ledger(
-        cls, account_id: str, account_currency: str, ledger
+        cls, account_id: str, account_currency: str, ledger: AppendOnlyLedger
     ) -> "PaperAccountProjection":
         """Verify the complete ledger chain before replaying one account."""
+        if type(ledger) is not AppendOnlyLedger:
+            raise AccountIntegrityError(
+                "account replay requires an exact AppendOnlyLedger"
+            )
         with ledger.verified_event_stream(account_id) as (events, final_sequence, final_hash):
             projection = cls(account_id=account_id, account_currency=account_currency)
             for event in events:

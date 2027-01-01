@@ -29,6 +29,18 @@ class PaperAccountProjectionTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
         return PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
 
+    def test_from_ledger_rejects_untrusted_ledger_substitutes(self):
+        class UntrustedLedger:
+            def verified_event_stream(self, account_id):
+                raise AssertionError("untrusted stream must never be opened")
+
+        with self.assertRaisesRegex(
+            AccountIntegrityError, "exact AppendOnlyLedger"
+        ):
+            PaperAccountProjection.from_ledger(
+                "paper-1", "USDT", UntrustedLedger()
+            )
+
     def test_account_replay_and_snapshot_ignore_ambient_decimal_context(self):
         self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
         self.add("paper_fill", {
