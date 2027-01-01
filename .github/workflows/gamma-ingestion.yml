@@ -25,6 +25,8 @@ jobs:
     # Hard cap requested for this workflow. Leave a five-minute shutdown
     # reserve after the bounded scan step for checkpoint cache/artifact export.
     timeout-minutes: 355
+    outputs:
+      primary_artifact_id: ${{ steps.artifact_upload.outputs.artifact-id }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -201,7 +203,10 @@ jobs:
         if: always()
         uses: actions/download-artifact@v6
         with:
-          name: polymarket-gamma-catalogue-${{ github.run_id }}-${{ github.run_attempt }}
+          # Reuse the exact artifact uploaded by the ingest job. The audit job
+          # may be rerun alone, in which case github.run_attempt has advanced
+          # while the original primary artifact remains from the prior attempt.
+          artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}
           path: runtime/audit-input
 
       - name: Recover standalone snapshot from preserved source database when needed
