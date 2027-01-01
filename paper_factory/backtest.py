@@ -85,7 +85,11 @@ def _validate_unfilled_order_evidence(
                 or observed_at.isoformat() != record["quote_observed_at"]
                 or available_at.isoformat() != record["quote_available_at"]
                 or observed_at > available_at or available_at > timestamp
-                or Decimal(str((timestamp - observed_at).total_seconds())) > max_quote_age_seconds):
+                or Decimal(
+                    (timestamp - observed_at).days * 86_400_000_000
+                    + (timestamp - observed_at).seconds * 1_000_000
+                    + (timestamp - observed_at).microseconds
+                ) > max_quote_age_seconds * Decimal(1_000_000)):
             raise BacktestError("unfilled_orders quote timestamps are inconsistent")
         if (any(not is_supported_decimal(value) for value in (bid, ask, bid_size, ask_size))
                 or not _ZERO <= bid <= ask <= _ONE
@@ -1645,7 +1649,8 @@ def run_backtest(
                     unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
                                      "side": side, "reason": "insufficient_visible_depth",
                                      "requested": str(requested), "available": str(depth),
-                                     "quote_source": quote.source, "quote_source_hash": quote.source_hash,
+                                     "quote_market_id": quote.market_id, "quote_source": quote.source,
+                                     "quote_source_hash": quote.source_hash,
                                  "quote_observed_at": quote.observed_at.isoformat(),
                                  "quote_available_at": quote.available_at.isoformat(),
                                  "quote_bid": str(quote.bid), "quote_ask": str(quote.ask),
@@ -1655,7 +1660,8 @@ def run_backtest(
                 unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
                                  "side": side, "reason": "partially_filled",
                                  "requested": str(requested), "available": str(depth),
-                                 "quote_source": quote.source, "quote_source_hash": quote.source_hash,
+                                 "quote_market_id": quote.market_id, "quote_source": quote.source,
+                                     "quote_source_hash": quote.source_hash,
                                  "quote_observed_at": quote.observed_at.isoformat(),
                                  "quote_available_at": quote.available_at.isoformat(),
                                  "quote_bid": str(quote.bid), "quote_ask": str(quote.ask),
