@@ -94,6 +94,38 @@ class GammaReconciliationTests(unittest.TestCase):
         self.assertEqual(result.events, 1)
         self.assertEqual(result.markets, 1)
 
+    def test_reconciliation_preflights_oversized_payloads_before_decode(self):
+        oversized_blob = b"GPZ1" + (b"x" * 20)
+        for table in ("gamma_events", "gamma_markets"):
+            with self.subTest(table=table):
+                self.db.execute("DELETE FROM gamma_events")
+                self.db.execute("DELETE FROM gamma_markets")
+                if table == "gamma_events":
+                    self.db.execute(
+                        """INSERT INTO gamma_events
+                           (scan_id, event_id, raw_json, raw_json_zlib, raw_sha256)
+                           VALUES ('events:v1:closed=0:limit=2','oversized','',?,?)""",
+                        (oversized_blob, "a" * 64),
+                    )
+                else:
+                    self.db.execute(
+                        """INSERT INTO gamma_markets
+                           (scan_id, market_id, protocol_version, condition_id,
+                            raw_json, raw_json_zlib, raw_sha256)
+                           VALUES ('markets:v1:closed=0:limit=2','oversized','v1','c1','',?,?)""",
+                        (oversized_blob, "b" * 64),
+                    )
+                self.db.commit()
+                with (
+                    mock.patch("paper_factory.gamma_reconcile.MAX_RAW_JSON_BYTES", 16),
+                    mock.patch(
+                        "paper_factory.gamma_payload.decode_payload",
+                        side_effect=AssertionError("oversized BLOB reached the Python decoder"),
+                    ),
+                ):
+                    with self.assertRaisesRegex(ValueError, f"{table} contains"):
+                        reconcile_gamma_catalogue(self.path)
+
     def test_reconciles_cross_partition_links_and_duplicate_observations(self):
         self.add_event(0, markets=["m1"])
         self.add_event(1, markets=["m1"])
