@@ -14,7 +14,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from .gamma_payload import register_sqlite_raw_json_function
+from .gamma_payload import (
+    MAX_RAW_JSON_BYTES, PAYLOAD_MAGIC, register_sqlite_raw_json_function,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +66,42 @@ class CatalogueReconciliation:
         }
 
 
+def _assert_bounded_payload_table(
+    db: sqlite3.Connection, table: str, columns: set[str]
+) -> None:
+    """Reject invalid/oversized payload representations using SQLite metadata only."""
+    if "raw_json_zlib" in columns:
+        invalid_count = int(db.execute(
+            f"""SELECT COUNT(*) FROM {table}
+                WHERE NOT (
+                    (raw_json_zlib IS NULL
+                     AND raw_json IS NOT NULL
+                     AND typeof(raw_json)='text'
+                     AND length(CAST(raw_json AS BLOB)) BETWEEN 1 AND ?)
+                    OR
+                    (raw_json_zlib IS NOT NULL
+                     AND raw_json=''
+                     AND typeof(raw_json_zlib)='blob'
+                     AND length(raw_json_zlib) > ?
+                     AND length(raw_json_zlib) < ?)
+                )""",
+            (MAX_RAW_JSON_BYTES, len(PAYLOAD_MAGIC), MAX_RAW_JSON_BYTES),
+        ).fetchone()[0])
+    else:
+        invalid_count = int(db.execute(
+            f"""SELECT COUNT(*) FROM {table}
+                WHERE raw_json IS NULL
+                   OR typeof(raw_json)!='text'
+                   OR length(CAST(raw_json AS BLOB)) < 1
+                   OR length(CAST(raw_json AS BLOB)) > ?""",
+            (MAX_RAW_JSON_BYTES,),
+        ).fetchone()[0])
+    if invalid_count:
+        raise ValueError(
+            f"{table} contains {invalid_count} invalid or oversized raw payload representation(s)"
+        )
+
+
 def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliation:
     """Reconcile the eight catalogue partitions with SQL-backed bounded aggregation.
 
@@ -86,6 +124,11 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         market_columns = {
             row["name"] for row in db.execute("PRAGMA table_info(gamma_markets)")
         }
+        # The SQL scalar receives BLOBs only after these metadata-only checks.
+        # Without preflight, sqlite3 would materialize an oversized BLOB before
+        # decode_payload() could reject it, bypassing the memory safety ceiling.
+        _assert_bounded_payload_table(db, "gamma_events", event_columns)
+        _assert_bounded_payload_table(db, "gamma_markets", market_columns)
         event_raw_json_sql = (
             "gamma_raw_json(raw_json, raw_json_zlib)"
             if "raw_json_zlib" in event_columns else "raw_json"
