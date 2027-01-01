@@ -6,30 +6,54 @@ aware order-intent model. Unknown/invalid inputs always block the proposal.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from threading import Lock
+import weakref
 from .configuration import RiskPolicy
 from .decimal_safety import is_supported_decimal
 
 
-_RISK_DECISION_SEAL = object()
-
-@dataclass(frozen=True, slots=True, init=False)
+@dataclass(frozen=True, slots=True, init=False, weakref_slot=True)
 class RiskDecision:
     """An evaluation-issued decision; callers cannot construct approvals directly."""
 
     allowed: bool
     violations: tuple[str, ...]
-    _seal: object = field(repr=False, compare=False)
+
+
+_ISSUED_DECISIONS: dict[int, weakref.ReferenceType[RiskDecision]] = {}
+_ISSUED_DECISIONS_LOCK = Lock()
+
+
+def _register_decision(decision: RiskDecision) -> None:
+    """Track the exact evaluator-issued object without retaining it strongly."""
+    identity = id(decision)
+
+    def discard(reference: weakref.ReferenceType[RiskDecision]) -> None:
+        with _ISSUED_DECISIONS_LOCK:
+            if _ISSUED_DECISIONS.get(identity) is reference:
+                _ISSUED_DECISIONS.pop(identity, None)
+
+    reference = weakref.ref(decision, discard)
+    with _ISSUED_DECISIONS_LOCK:
+        _ISSUED_DECISIONS[identity] = reference
+
+
+def _was_issued_by_evaluator(decision: RiskDecision) -> bool:
+    """Validate object identity, not caller-copyable decision fields."""
+    with _ISSUED_DECISIONS_LOCK:
+        reference = _ISSUED_DECISIONS.get(id(decision))
+        return reference is not None and reference() is decision
 
 
 def _issue_decision(allowed: bool, violations: tuple[str, ...]) -> RiskDecision:
-    """Create a decision that passed through the evaluator's issuance path."""
+    """Create and register a decision that passed through the evaluator."""
     decision = object.__new__(RiskDecision)
     object.__setattr__(decision, "allowed", allowed)
     object.__setattr__(decision, "violations", violations)
-    object.__setattr__(decision, "_seal", _RISK_DECISION_SEAL)
+    _register_decision(decision)
     return decision
 
 
@@ -148,7 +172,7 @@ def require_allowed(decision: RiskDecision) -> None:
     """
     if type(decision) is not RiskDecision:
         raise PermissionError("risk decision must be an exact RiskDecision instance")
-    if getattr(decision, "_seal", None) is not _RISK_DECISION_SEAL:
+    if not _was_issued_by_evaluator(decision):
         raise PermissionError("risk decision was not issued by the risk evaluator")
     if (type(decision.allowed) is not bool
             or type(decision.violations) is not tuple
