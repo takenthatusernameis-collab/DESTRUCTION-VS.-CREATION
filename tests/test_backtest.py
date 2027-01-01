@@ -1371,6 +1371,63 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result, assumptions=BrokenMapping())
 
 
+
+    def test_backtest_result_rejects_invalid_duplicate_and_broken_mapping_keys(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class InvalidKeyMapping(Mapping):
+            def __iter__(self):
+                yield 1
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, key):
+                raise AssertionError("invalid keys must be rejected before lookup")
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions must contain only string keys"
+        ):
+            replace(result, assumptions=InvalidKeyMapping())
+
+        class DuplicateKeyMapping(Mapping):
+            def __iter__(self):
+                yield "fee_rate"
+                yield "fee_rate"
+
+            def __len__(self):
+                return 2
+
+            def __getitem__(self, key):
+                raise AssertionError("duplicate keys must be rejected before lookup")
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions contains duplicate mapping keys"
+        ):
+            replace(result, assumptions=DuplicateKeyMapping())
+
+        class BrokenKeyIterator(Mapping):
+            def __iter__(self):
+                yield "fee_rate"
+                raise RuntimeError("private mapping iterator failure")
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, key):
+                return "0.01"
+
+        with self.assertRaisesRegex(
+            BacktestError, "assumptions iteration failed"
+        ) as raised:
+            replace(result, assumptions=BrokenKeyIterator())
+        self.assertNotIn("private mapping iterator failure", str(raised.exception))
+        self.assertIsNone(raised.exception.__cause__)
+        self.assertTrue(raised.exception.__suppress_context__)
+
     def test_equity_curve_ordering_uses_utc_instants_across_dst_fold(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
