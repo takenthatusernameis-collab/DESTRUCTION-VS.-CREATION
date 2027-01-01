@@ -6,6 +6,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import unittest
 
+from _project_registry_fixtures import registry_with_active_project
+
 from paper_factory.project_registry import (
     InvalidTransitionError,
     RegistryValidationError,
@@ -16,7 +18,10 @@ from paper_factory.project_registry import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8"))
+CANONICAL_REGISTRY = json.loads(
+    (ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8")
+)
+REGISTRY = registry_with_active_project(CANONICAL_REGISTRY)
 
 
 def _utc(value):
@@ -46,6 +51,7 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         self.blocked_id = self.registry["projects"][1]["project_id"]
 
     def test_current_registry_is_valid(self):
+        validate_registry(CANONICAL_REGISTRY)
         validate_registry(self.registry)
 
     def test_allowed_transition_returns_copy_and_preserves_identity(self):
