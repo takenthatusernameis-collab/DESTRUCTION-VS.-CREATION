@@ -112,6 +112,38 @@ class GammaPayloadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be a SQLite BLOB"):
             decode_payload("", "not-a-blob")
 
+    def test_multibyte_utf8_limit_is_byte_accurate_for_write_and_legacy_read(self):
+        raw_at_limit = "€" * 21  # 63 UTF-8 bytes, below the patched 64-byte limit.
+        raw_over_limit = "€" * 22  # 66 UTF-8 bytes despite only 22 code points.
+        with patch("paper_factory.gamma_payload.MAX_RAW_JSON_BYTES", 64):
+            stored_text, stored_blob = encode_payload(raw_at_limit)
+            self.assertEqual((stored_text, stored_blob), (raw_at_limit, None))
+            self.assertEqual(decode_payload(raw_at_limit, None), raw_at_limit)
+            with self.assertRaisesRegex(ValueError, "safety ceiling"):
+                encode_payload(raw_over_limit)
+            with self.assertRaisesRegex(ValueError, "safety ceiling"):
+                decode_payload(raw_over_limit, None)
+
+    def test_multibyte_text_preflight_bounds_temporary_utf8_allocations(self):
+        import tracemalloc
+
+        # The input exists before tracing. Its code-point count is below the
+        # patched limit, but its UTF-8 representation is three times larger.
+        raw = "€" * 1_000_000
+        with patch("paper_factory.gamma_payload.MAX_RAW_JSON_BYTES", 2_000_000):
+            tracemalloc.start()
+            try:
+                with self.assertRaisesRegex(ValueError, "safety ceiling"):
+                    encode_payload(raw)
+                with self.assertRaisesRegex(ValueError, "safety ceiling"):
+                    decode_payload(raw, None)
+                _current, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+        # The helper may allocate one bounded 64K-character slice and its
+        # UTF-8 encoding, not a 3 MB full-string duplicate.
+        self.assertLess(peak, 1024 * 1024)
+
     def test_store_adds_compression_column_without_changing_legacy_text_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             database = Path(tmp) / "legacy.sqlite"
