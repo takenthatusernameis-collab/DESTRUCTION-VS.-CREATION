@@ -20,7 +20,9 @@ from pathlib import Path
 from typing import Any
 
 from .gamma_reconcile import reconcile_gamma_catalogue
+from .gamma_payload import MAX_RAW_JSON_BYTES, decode_payload
 from .polymarket import (
+    EVENT_PARSER_REVISION,
     EventIdentity,
     GammaCheckpoint,
     GammaDiscoveryError,
@@ -34,6 +36,22 @@ EXPECTED_PARTITIONS = {
     for version in ("v1", "v2")
     for closed in (False, True)
 }
+
+# The compressed writer emits only BLOBs strictly smaller than MAX_RAW_JSON_BYTES.
+MAX_COMPRESSED_PAYLOAD_BYTES = MAX_RAW_JSON_BYTES - 1
+
+# Diagnostics are untrusted-input surfaces. Bound both the number of emitted
+# buckets and the byte length of each reason string in the report.
+MAX_REJECTION_REASON_BUCKETS = 50
+MAX_REJECTION_REASON_BYTES = 192
+# Bound diagnostic aggregation separately from the 50 MB raw-payload ceiling.
+# Larger untrusted reasons remain counted as rejections but are omitted from
+# diagnostic buckets/samples before SQLite returns their TEXT to Python.
+MAX_REJECTION_REASON_SOURCE_BYTES = 4_096
+# 43 Unicode code points are at most 172 UTF-8 bytes; the 20-byte
+# suffix (ellipsis, separator and 16-hex digest) keeps labels within 192 bytes.
+MAX_REJECTION_REASON_PREFIX_CHARS = (MAX_REJECTION_REASON_BYTES - 20) // 4
+MAX_REJECTION_SAMPLES = 5
 
 
 class GammaAuditError(RuntimeError):
@@ -72,6 +90,7 @@ def _audit_partition(
     raw_closed = scan["closed"]
     raw_page_size = scan["page_size"]
     raw_scan_id = scan["scan_id"]
+    raw_parser_revision = scan["parser_revision"] if "parser_revision" in scan.keys() else 1
 
     if type(raw_collection) is not str or raw_collection not in {"events", "markets"}:
         errors.append("gamma_scans collection must be an exact supported string")
@@ -83,12 +102,22 @@ def _audit_partition(
         errors.append("gamma_scans page_size must be a positive exact integer")
     if type(raw_scan_id) is not str:
         errors.append("gamma_scans scan_id must be an exact string")
+    if type(raw_parser_revision) is not int or raw_parser_revision < 1:
+        errors.append("gamma_scans parser_revision must be a positive exact integer")
 
     collection = raw_collection if type(raw_collection) is str else ""
     version = raw_version if type(raw_version) is str else ""
     closed = raw_closed == 1 if type(raw_closed) is int and raw_closed in (0, 1) else False
     page_size = raw_page_size if type(raw_page_size) is int and raw_page_size > 0 else 0
     scan_id = raw_scan_id if type(raw_scan_id) is str else ""
+    parser_revision = raw_parser_revision if type(raw_parser_revision) is int and raw_parser_revision > 0 else 0
+    expected_parser_revision = EVENT_PARSER_REVISION if collection == "events" else 1
+    if parser_revision and parser_revision < expected_parser_revision:
+        errors.append(
+            f"event parser revision is obsolete: stored={parser_revision}, current={expected_parser_revision}"
+            if collection == "events" else
+            f"parser revision is obsolete: stored={parser_revision}, current={expected_parser_revision}"
+        )
     expected_scan_id = f"{collection}:{version}:closed={int(closed)}:limit={page_size}"
     endpoint = f"/{collection}/keyset"
     result: dict[str, Any] = {
@@ -97,11 +126,15 @@ def _audit_partition(
         "protocol_version": version,
         "closed": closed,
         "page_size": page_size,
+        "parser_revision": parser_revision,
         "complete": False,
         "pages": 0,
         "records_seen": 0,
         "duplicate_records": 0,
         "rejected_records": 0,
+        "rejection_reason_counts": [],
+        "rejection_samples": [],
+        "rejection_samples_omitted": 0,
         "unique_events": 0,
         "unique_markets": 0,
         "unique_tokens": 0,
@@ -124,45 +157,195 @@ def _audit_partition(
     ):
         errors.append("checkpoint identity does not match gamma_scans row")
 
+    page_count = int(db.execute(
+        "SELECT COUNT(*) FROM gamma_pages WHERE scan_id=?", (scan_id,)
+    ).fetchone()[0])
+    page_columns = {
+        row["name"] for row in db.execute("PRAGMA table_info(gamma_pages)")
+    }
+    page_payload_column = (
+        "raw_json_zlib" if "raw_json_zlib" in page_columns else "NULL"
+    )
+    # Inspect payload lengths in SQLite and return payload bytes only when they
+    # are within the codec's writer-enforced ceiling. Selecting an oversized
+    # BLOB and rejecting it later in decode_payload() would already have
+    # materialized the hostile allocation in the Python process.
     pages = db.execute(
-        """SELECT page_number, request_cursor, next_cursor, raw_json,
+        f"""SELECT page_number, request_cursor, next_cursor,
+                  CASE WHEN raw_json IS NULL
+                            OR length(CAST(raw_json AS BLOB)) <= ?
+                       THEN raw_json ELSE NULL END AS raw_json,
+                  CASE WHEN {page_payload_column} IS NULL
+                            OR (typeof({page_payload_column})='blob'
+                                AND length({page_payload_column}) <= ?)
+                       THEN {page_payload_column} ELSE NULL END AS raw_json_zlib,
+                  length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
+                  length({page_payload_column}) AS raw_json_zlib_bytes,
+                  typeof({page_payload_column}) AS raw_json_zlib_type,
                   raw_sha256, receipt_json, retrieved_at
            FROM gamma_pages WHERE scan_id=? ORDER BY page_number""",
-        (scan_id,),
-    ).fetchall()
-    result["pages"] = len(pages)
-    if not pages:
+        (MAX_RAW_JSON_BYTES, MAX_COMPRESSED_PAYLOAD_BYTES, scan_id),
+    )
+    result["pages"] = page_count
+    if page_count == 0:
         errors.append("partition has no persisted source pages")
 
+    reason_totals = db.execute(
+        """SELECT COUNT(*) AS records
+           FROM gamma_rejected_records
+           WHERE scan_id=? AND typeof(reason)='text'""",
+        (scan_id,),
+    ).fetchone()
+    # Do not GROUP BY untrusted reasons or materialize source-sized diagnostic
+    # values. Stream rows in stable source order, returning the full reason only
+    # when its UTF-8 byte length is within the much smaller diagnostic ceiling.
+    # Larger reasons remain included in rejection accounting, but are omitted
+    # from diagnostic buckets before SQLite returns their TEXT to Python.
+    reason_rows = db.execute(
+        """SELECT CASE
+                     WHEN length(CAST(reason AS BLOB)) <= ? THEN reason
+                     ELSE NULL
+                   END AS reason_full,
+                  length(CAST(reason AS BLOB)) AS reason_bytes
+           FROM gamma_rejected_records
+           WHERE scan_id=? AND typeof(reason)='text'
+           ORDER BY page_number, item_index""",
+        (MAX_REJECTION_REASON_SOURCE_BYTES, scan_id),
+    )
+    reason_buckets: dict[str, dict[str, Any]] = {}
+    reason_records_omitted = 0
+    oversized_reason_records = 0
+    for row in reason_rows:
+        full_reason = row["reason_full"]
+        if type(full_reason) is not str:
+            reason_records_omitted += 1
+            oversized_reason_records += 1
+            continue
+        reason_digest = hashlib.sha256(full_reason.encode("utf-8")).hexdigest()
+        prefix = full_reason[:MAX_REJECTION_REASON_PREFIX_CHARS]
+        truncated = len(full_reason) > len(prefix)
+        current = reason_buckets.get(reason_digest)
+        if current is not None:
+            current["count"] += 1
+            continue
+        if len(reason_buckets) >= MAX_REJECTION_REASON_BUCKETS:
+            reason_records_omitted += 1
+            continue
+        bucket = len(reason_buckets)
+        display_reason = (
+            prefix + "...#" + reason_digest[:16] if truncated else full_reason
+        )
+        reason_buckets[reason_digest] = {
+            "bucket": bucket,
+            "reason": display_reason,
+            "reason_hash": reason_digest,
+            "count": 1,
+            "truncated": truncated,
+        }
+
+    reason_counts = sorted(
+        reason_buckets.values(),
+        key=lambda item: (-item["count"], item["bucket"]),
+    )
+    result["rejection_reason_aggregation"] = "sha256-bounded-reason-first-50"
+    result["rejection_reason_source_byte_limit"] = MAX_REJECTION_REASON_SOURCE_BYTES
+    result["rejection_reason_counts"] = reason_counts
+    result["rejection_reason_buckets_omitted"] = reason_records_omitted
+    result["rejection_reason_buckets_omitted_is_upper_bound"] = True
+    result["rejection_reason_records_omitted"] = reason_records_omitted
+    result["rejection_reason_oversized_records"] = oversized_reason_records
+    result["rejection_reason_records_total"] = int(reason_totals["records"])
+
+    sample_rows = db.execute(
+        """SELECT page_number, item_index,
+                  CASE WHEN typeof(raw_json)='text'
+                             AND length(CAST(raw_json AS BLOB)) <= ?
+                       THEN raw_json ELSE NULL END AS raw_json,
+                  typeof(raw_json) AS raw_json_type,
+                  length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
+                  CASE WHEN length(CAST(reason AS BLOB)) <= ?
+                       THEN reason ELSE NULL END AS reason_full,
+                  length(CAST(reason AS BLOB)) AS reason_bytes
+           FROM gamma_rejected_records
+           WHERE scan_id=? AND typeof(reason)='text'
+           ORDER BY page_number, item_index LIMIT ?""",
+        (
+            MAX_RAW_JSON_BYTES,
+            MAX_REJECTION_REASON_SOURCE_BYTES,
+            scan_id,
+            MAX_REJECTION_SAMPLES,
+        ),
+    )
+    rejection_samples = []
+    for row in sample_rows:
+        full_reason = row["reason_full"]
+        if type(full_reason) is str:
+            reason_digest = hashlib.sha256(full_reason.encode("utf-8")).hexdigest()
+            prefix = full_reason[:MAX_REJECTION_REASON_PREFIX_CHARS]
+            truncated = len(full_reason) > len(prefix)
+            reason = (
+                prefix + "...#" + reason_digest[:16] if truncated else full_reason
+            )
+        else:
+            reason_digest = None
+            truncated = True
+            reason = "oversized reason omitted"
+        raw_json = row["raw_json"]
+        rejection_samples.append({
+            "page_number": row["page_number"] if type(row["page_number"]) is int else None,
+            "item_index": row["item_index"] if type(row["item_index"]) is int else None,
+            "reason": reason,
+            "reason_hash": reason_digest,
+            "reason_truncated": truncated,
+            "raw_sha256": _sha256_text(raw_json) if type(raw_json) is str else None,
+        })
+
+    result["rejection_samples"] = rejection_samples
+    result["rejection_samples_omitted"] = max(
+        0, int(reason_totals["records"]) - len(rejection_samples)
+    )
+
+    # Keep one ordered rejection row pending; only one page's rejected items
+    # are materialized while that page is checked against its raw JSON.
+    # Stage entity and token indexes before opening the page/rejection cursors.
+    # Create disk-backed staging once per audit connection. Reuse the same
+    # TEMP tables for all eight partitions; reconfiguring temp_store or dropping
+    # a TEMP schema while the connection has active statements can lock SQLite.
+    db.execute("""CREATE TEMP TABLE IF NOT EXISTS gamma_audit_seen (
+        record_id TEXT PRIMARY KEY,
+        raw_sha256 TEXT NOT NULL,
+        first_seen_order INTEGER NOT NULL UNIQUE
+    ) WITHOUT ROWID""")
+    db.execute("""CREATE TEMP TABLE IF NOT EXISTS gamma_audit_expected_tokens (
+        market_id TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        identifier_kind TEXT NOT NULL,
+        identifier_value TEXT NOT NULL,
+        token_id TEXT
+    )""")
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS temp.gamma_audit_expected_tokens_uq
+        ON gamma_audit_expected_tokens (
+            market_id, outcome, identifier_kind, identifier_value,
+            token_id IS NULL, COALESCE(token_id, '')
+        )""")
+    db.execute("DELETE FROM temp.gamma_audit_seen")
+    db.execute("DELETE FROM temp.gamma_audit_expected_tokens")
+
+    # Read only scalar metadata for persisted rejected rows. Returning their
+    # raw JSON/reason TEXT directly would materialize attacker-sized values
+    # before the audit could reject them. Equality is checked inside SQLite.
     rejected_rows = db.execute(
-        """SELECT page_number, item_index, raw_json, reason
+        """SELECT page_number, item_index,
+                  typeof(raw_json) AS raw_json_type,
+                  length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
+                  typeof(reason) AS reason_type,
+                  length(CAST(reason AS BLOB)) AS reason_bytes
            FROM gamma_rejected_records WHERE scan_id=?
            ORDER BY page_number, item_index""",
         (scan_id,),
-    ).fetchall()
-    rejected_by_page: dict[int, list[sqlite3.Row]] = defaultdict(list)
-    for rejected in rejected_rows:
-        rejected_page = rejected["page_number"]
-        if type(rejected_page) is not int or rejected_page < 1:
-            errors.append(
-                "gamma_rejected_records page_number must be a positive exact integer"
-            )
-            continue
-        rejected_index = rejected["item_index"]
-        if type(rejected_index) is not int or rejected_index < 0:
-            errors.append(
-                "gamma_rejected_records item_index must be a nonnegative exact integer"
-            )
-            continue
-        if type(rejected["raw_json"]) is not str:
-            errors.append("gamma_rejected_records raw_json must be exact text")
-            continue
-        if type(rejected["reason"]) is not str:
-            errors.append("gamma_rejected_records reason must be exact text")
-            continue
-        rejected_by_page[rejected_page].append(rejected)
+    )
+    pending_rejected = next(iter(rejected_rows), None)
 
-    seen: dict[str, str] = {}
     page_hashes: list[str] = []
     cursor_history: set[str] = set()
     request_cursor: str | None = None
@@ -173,10 +356,6 @@ def _audit_partition(
     request_limits: list[int] = []
     attempt_history_seen = False
     previous_request_limit: int | None = None
-
-    expected_event_rows: dict[str, tuple[str, str]] = {}
-    expected_market_rows: dict[str, tuple[str, str, str | None, str]] = {}
-    expected_tokens: set[tuple[str, str, str, str, str | None]] = set()
 
     for expected_page_number, page in enumerate(pages, start=1):
         raw_page_number = page["page_number"]
@@ -195,12 +374,36 @@ def _audit_partition(
                 f"page {page_number} request cursor does not continue the prior page"
             )
 
+        compressed_size = page["raw_json_zlib_bytes"]
+        if compressed_size is not None and (
+            page["raw_json_zlib_type"] != "blob"
+            or type(compressed_size) is not int
+            or compressed_size > MAX_COMPRESSED_PAYLOAD_BYTES
+        ):
+            errors.append(
+                f"page {page_number} compressed raw JSON is not a bounded "
+                f"SQLite BLOB (maximum {MAX_COMPRESSED_PAYLOAD_BYTES} bytes)"
+            )
+            continue
+        raw_text_size = page["raw_json_bytes"]
+        if raw_text_size is not None and (
+            type(raw_text_size) is not int or raw_text_size > MAX_RAW_JSON_BYTES
+        ):
+            errors.append(
+                f"page {page_number} legacy raw JSON exceeds the "
+                f"{MAX_RAW_JSON_BYTES}-byte storage ceiling"
+            )
+            continue
+
         try:
-            raw_page = json.loads(str(page["raw_json"]))
+            raw_page_text = decode_payload(
+                page["raw_json"], page["raw_json_zlib"]
+            )
+            raw_page = json.loads(raw_page_text)
             canonical = _canonical_json(raw_page)
-            if canonical != page["raw_json"]:
+            if canonical != raw_page_text:
                 errors.append(f"page {page_number} raw JSON is not canonical")
-            digest = _sha256_text(str(page["raw_json"]))
+            digest = _sha256_text(raw_page_text)
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
             errors.append(f"page {page_number} raw JSON invalid: {exc}")
             continue
@@ -252,42 +455,106 @@ def _audit_partition(
                 )
                 continue
 
-            previous_hash = seen.get(record_id)
-            if previous_hash is not None:
-                if previous_hash == record_hash:
-                    page_duplicates += 1
-                else:
-                    expected_rejected[item_index] = (
-                        record.raw_json,
-                        f"GammaDiscoveryError: duplicate {collection[:-1]} ID has conflicting raw payload: {record_id}",
-                    )
+            inserted = db.execute(
+                """INSERT OR IGNORE INTO temp.gamma_audit_seen
+                   (record_id, raw_sha256, first_seen_order)
+                   VALUES (?, ?, ?)""",
+                (record_id, record_hash, sum_unique + page_unique),
+            )
+            if inserted.rowcount == 1:
+                page_unique += 1
+                if isinstance(record, MarketIdentity):
+                    for token in record.outcome_tokens:
+                        db.execute(
+                            """INSERT OR IGNORE INTO temp.gamma_audit_expected_tokens
+                               (market_id, outcome, identifier_kind, identifier_value, token_id)
+                               VALUES (?, ?, ?, ?, ?)""",
+                            (
+                                record_id, token.outcome, token.identifier_kind,
+                                token.identifier_value, token.token_id,
+                            ),
+                        )
                 continue
 
-            seen[record_id] = record_hash
-            page_unique += 1
-            if isinstance(record, EventIdentity):
-                expected_event_rows[record_id] = (record.raw_json, record_hash)
+            prior = db.execute(
+                "SELECT raw_sha256 FROM temp.gamma_audit_seen WHERE record_id=?",
+                (record_id,),
+            ).fetchone()
+            if prior is None:
+                errors.append(f"identity staging lost record {record_id}")
+                continue
+            if prior["raw_sha256"] == record_hash:
+                page_duplicates += 1
             else:
-                expected_market_rows[record_id] = (
-                    record.protocol_version, record.raw_json,
-                    record.condition_id, record_hash,
+                expected_rejected[item_index] = (
+                    record.raw_json,
+                    f"GammaDiscoveryError: duplicate {collection[:-1]} ID has conflicting raw payload: {record_id}",
                 )
-                for token in record.outcome_tokens:
-                    expected_tokens.add((
-                        record_id, token.outcome, token.identifier_kind,
-                        token.identifier_value, token.token_id,
-                    ))
 
-        persisted_rejected = rejected_by_page.pop(page_number, [])
-        persisted_by_index: dict[int, tuple[str, str]] = {}
-        for item in persisted_rejected:
-            # Scalar types were checked before rows entered rejected_by_page.
-            # Preserve those exact SQLite values; do not normalize evidence here.
-            item_index = item["item_index"]
-            if item_index in persisted_by_index:
+        persisted_indexes: set[int] = set()
+        while pending_rejected is not None:
+            rejected_page = pending_rejected["page_number"]
+            if type(rejected_page) is not int or rejected_page < 1:
+                errors.append(
+                    "gamma_rejected_records page_number must be a positive exact integer"
+                )
+                pending_rejected = next(iter(rejected_rows), None)
+                continue
+            if rejected_page < page_number:
+                errors.append("rejected records reference pages absent from gamma_pages")
+                pending_rejected = next(iter(rejected_rows), None)
+                continue
+            if rejected_page > page_number:
+                break
+
+            item_index = pending_rejected["item_index"]
+            if type(item_index) is not int or item_index < 0:
+                errors.append(
+                    "gamma_rejected_records item_index must be a nonnegative exact integer"
+                )
+            elif item_index in persisted_indexes:
                 errors.append(f"page {page_number} has duplicate rejected item index {item_index}")
-            persisted_by_index[item_index] = (item["raw_json"], item["reason"])
-        if persisted_by_index != expected_rejected:
+            else:
+                persisted_indexes.add(item_index)
+                if pending_rejected["raw_json_type"] != "text":
+                    errors.append("gamma_rejected_records raw_json must be exact text")
+                elif (
+                    type(pending_rejected["raw_json_bytes"]) is not int
+                    or pending_rejected["raw_json_bytes"] > MAX_RAW_JSON_BYTES
+                ):
+                    errors.append(
+                        f"gamma_rejected_records raw_json exceeds the {MAX_RAW_JSON_BYTES}-byte safety ceiling"
+                    )
+                elif pending_rejected["reason_type"] != "text":
+                    errors.append("gamma_rejected_records reason must be exact text")
+                elif (
+                    type(pending_rejected["reason_bytes"]) is not int
+                    or pending_rejected["reason_bytes"] > MAX_RAW_JSON_BYTES
+                ):
+                    errors.append(
+                        f"gamma_rejected_records reason exceeds the {MAX_RAW_JSON_BYTES}-byte safety ceiling"
+                    )
+                else:
+                    expected = expected_rejected.get(item_index)
+                    if expected is None:
+                        errors.append(
+                            f"page {page_number} rejected-record rows do not match raw response validation"
+                        )
+                    else:
+                        matches = db.execute(
+                            """SELECT raw_json = ? AS raw_matches,
+                                      reason = ? AS reason_matches
+                               FROM gamma_rejected_records
+                               WHERE scan_id=? AND page_number=? AND item_index=?""",
+                            (expected[0], expected[1], scan_id, rejected_page, item_index),
+                        ).fetchone()
+                        if matches is None or not matches["raw_matches"] or not matches["reason_matches"]:
+                            errors.append(
+                                f"page {page_number} rejected-record row {item_index} does not match raw response validation"
+                            )
+            pending_rejected = next(iter(rejected_rows), None)
+
+        if persisted_indexes != set(expected_rejected):
             errors.append(f"page {page_number} rejected-record rows do not match raw response validation")
 
         page_rejected = len(expected_rejected)
@@ -335,6 +602,8 @@ def _audit_partition(
                 "rejected_count": page_rejected,
                 "scan_complete": next_cursor is None,
             }
+            if "parser_revision" in receipt or parser_revision > 1:
+                expected_receipt["parser_revision"] = parser_revision
             for key, value in expected_receipt.items():
                 if receipt.get(key) != value:
                     errors.append(f"page {page_number} receipt field {key} mismatch")
@@ -398,43 +667,49 @@ def _audit_partition(
 
         request_cursor = next_cursor
 
-    if rejected_by_page:
-        errors.append("rejected records reference pages absent from gamma_pages")
-    if checkpoint.compact_storage:
-        # Independent audit reconstruction: schema-v4 stores only scalar heads;
-        # raw pages and typed identity rows above are re-parsed independently.
-        checkpoint = GammaCheckpoint(
-            collection=checkpoint.collection,
-            protocol_version=checkpoint.protocol_version,
-            closed=checkpoint.closed,
-            page_size=checkpoint.page_size,
-            after_cursor=checkpoint.after_cursor,
-            pages_completed=checkpoint.pages_completed,
-            records_seen=checkpoint.records_seen,
-            duplicate_records=checkpoint.duplicate_records,
-            seen_fingerprints=tuple(seen.items()),
-            page_hashes=tuple(page_hashes),
-            cursor_history=tuple(sorted(cursor_history)),
-            complete=checkpoint.complete,
-            rejected_records=checkpoint.rejected_records,
-            effective_page_size=checkpoint.effective_page_size,
-        )
-    if len(pages) != checkpoint.pages_completed:
+    while pending_rejected is not None:
+        rejected_page = pending_rejected["page_number"]
+        if type(rejected_page) is not int or rejected_page < 1:
+            errors.append(
+                "gamma_rejected_records page_number must be a positive exact integer"
+            )
+        else:
+            errors.append("rejected records reference pages absent from gamma_pages")
+        pending_rejected = next(iter(rejected_rows), None)
+    if page_count != checkpoint.pages_completed:
         errors.append("gamma_pages count differs from checkpoint pages_completed")
-    if tuple(page_hashes) != checkpoint.page_hashes:
-        errors.append("ordered raw page hashes differ from checkpoint")
+    seen_count = int(db.execute(
+        "SELECT COUNT(*) FROM temp.gamma_audit_seen"
+    ).fetchone()[0])
+    if checkpoint.compact_storage:
+        # Compact schema-v4 heads intentionally externalize page hashes, cursor
+        # history and identity fingerprints into normalized SQLite ledgers.
+        if checkpoint.seen_fingerprints or checkpoint.page_hashes or checkpoint.cursor_history:
+            errors.append("compact checkpoint unexpectedly contains inline history arrays")
+    else:
+        if tuple(page_hashes) != checkpoint.page_hashes:
+            errors.append("ordered raw page hashes differ from checkpoint")
+        if tuple(sorted(cursor_history)) != checkpoint.cursor_history:
+            errors.append("page cursor chain differs from checkpoint cursor_history")
+        if len(checkpoint.seen_fingerprints) != seen_count:
+            errors.append("recomputed record ID/SHA-256 fingerprint count differs from checkpoint")
+        else:
+            reconstructed = db.execute(
+                "SELECT record_id, raw_sha256 FROM temp.gamma_audit_seen ORDER BY first_seen_order"
+            )
+            if any(
+                (row["record_id"], row["raw_sha256"]) != pair
+                for row, pair in zip(reconstructed, checkpoint.seen_fingerprints)
+            ):
+                errors.append("recomputed record ID/SHA-256 fingerprints differ from checkpoint")
     if request_cursor != checkpoint.after_cursor:
         errors.append("final page cursor differs from checkpoint after_cursor")
-    if tuple(sorted(cursor_history)) != checkpoint.cursor_history:
-        errors.append("page cursor chain differs from checkpoint cursor_history")
-    if tuple(seen.items()) != checkpoint.seen_fingerprints:
-        errors.append("recomputed record ID/SHA-256 fingerprints differ from checkpoint")
     if request_limits:
         if request_limits[-1] != checkpoint.effective_page_size:
             errors.append("final page request_limit differs from checkpoint effective_page_size")
         if any(later > earlier for earlier, later in zip(request_limits, request_limits[1:])):
             errors.append("page request_limit increased after an adaptive reduction")
-    if sum_unique != checkpoint.records_seen or len(seen) != checkpoint.records_seen:
+    if sum_unique != checkpoint.records_seen or seen_count != checkpoint.records_seen:
         errors.append("unique page record count differs from checkpoint records_seen")
     if sum_duplicates != checkpoint.duplicate_records:
         errors.append("duplicate page count differs from checkpoint duplicate_records")
@@ -448,70 +723,213 @@ def _audit_partition(
         errors.append("partition contains rejected records and is not acceptable")
 
     if collection == "events":
-        rows = db.execute(
-            "SELECT event_id, raw_json, raw_sha256 FROM gamma_events WHERE scan_id=?",
+        observed_count = int(db.execute(
+            "SELECT COUNT(*) FROM gamma_events WHERE scan_id=?", (scan_id,)
+        ).fetchone()[0])
+        mismatch_count = int(db.execute(
+            """SELECT COUNT(*) FROM gamma_events AS actual
+               LEFT JOIN temp.gamma_audit_seen AS expected
+                 ON expected.record_id=actual.event_id
+               WHERE actual.scan_id=?
+                 AND (expected.record_id IS NULL OR expected.raw_sha256 != actual.raw_sha256)""",
             (scan_id,),
-        ).fetchall()
-        observed: dict[str, tuple[str, str]] = {}
+        ).fetchone()[0]) + int(db.execute(
+            """SELECT COUNT(*) FROM temp.gamma_audit_seen AS expected
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM gamma_events AS actual
+                   WHERE actual.scan_id=? AND actual.event_id=expected.record_id
+               )""",
+            (scan_id,),
+        ).fetchone()[0])
+        identity_rows_match = mismatch_count == 0 and observed_count == seen_count
+        event_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(gamma_events)")
+        }
+        event_payload_column = (
+            "raw_json_zlib" if "raw_json_zlib" in event_columns else "NULL"
+        )
+        rows = db.execute(
+            f"""SELECT event_id,
+                       CASE WHEN raw_json IS NULL
+                                 OR length(CAST(raw_json AS BLOB)) <= ?
+                            THEN raw_json ELSE NULL END AS raw_json,
+                       CASE WHEN {event_payload_column} IS NULL
+                                 OR (typeof({event_payload_column})='blob'
+                                     AND length({event_payload_column}) <= ?)
+                            THEN {event_payload_column} ELSE NULL END AS raw_json_zlib,
+                       length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
+                       length({event_payload_column}) AS raw_json_zlib_bytes,
+                       typeof({event_payload_column}) AS raw_json_zlib_type,
+                       raw_sha256
+                FROM gamma_events WHERE scan_id=? ORDER BY event_id""",
+            (MAX_RAW_JSON_BYTES, MAX_COMPRESSED_PAYLOAD_BYTES, scan_id),
+        )
         for row in rows:
             event_id = str(row["event_id"])
-            raw_json = str(row["raw_json"])
+            raw_text_size = row["raw_json_bytes"]
+            if type(raw_text_size) is not int or raw_text_size > MAX_RAW_JSON_BYTES:
+                errors.append(
+                    f"event {event_id} raw JSON exceeds the {MAX_RAW_JSON_BYTES}-byte storage ceiling"
+                )
+                identity_rows_match = False
+                continue
+            compressed_size = row["raw_json_zlib_bytes"]
+            if compressed_size is not None and (
+                row["raw_json_zlib_type"] != "blob"
+                or type(compressed_size) is not int
+                or compressed_size > MAX_COMPRESSED_PAYLOAD_BYTES
+            ):
+                errors.append(
+                    f"event {event_id} compressed raw JSON is not a bounded SQLite BLOB "
+                    f"(maximum {MAX_COMPRESSED_PAYLOAD_BYTES} bytes)"
+                )
+                identity_rows_match = False
+                continue
+            try:
+                raw_json = decode_payload(row["raw_json"], row["raw_json_zlib"])
+            except (TypeError, ValueError) as exc:
+                errors.append(f"event {event_id} stored raw payload is invalid: {exc}")
+                identity_rows_match = False
+                continue
             digest = _sha256_text(raw_json)
             if digest != row["raw_sha256"]:
                 errors.append(f"event {event_id} stored raw SHA-256 mismatch")
+                identity_rows_match = False
             try:
                 payload = json.loads(raw_json)
                 if _canonical_json(payload) != raw_json or payload.get("id") != event_id:
                     errors.append(f"event {event_id} stored raw record identity/canonical form mismatch")
+                    identity_rows_match = False
             except (TypeError, ValueError, json.JSONDecodeError):
                 errors.append(f"event {event_id} stored raw JSON is invalid")
-            observed[event_id] = (raw_json, digest)
-        if observed != expected_event_rows:
+                identity_rows_match = False
+        if not identity_rows_match:
             errors.append("persisted event identity rows differ from accepted raw page records")
-        result["unique_events"] = len(observed)
+        result["unique_events"] = observed_count
     else:
-        rows = db.execute(
-            """SELECT market_id, protocol_version, condition_id, raw_json, raw_sha256
-               FROM gamma_markets WHERE scan_id=?""",
+        observed_market_count = int(db.execute(
+            "SELECT COUNT(*) FROM gamma_markets WHERE scan_id=?", (scan_id,)
+        ).fetchone()[0])
+        mismatch_count = int(db.execute(
+            """SELECT COUNT(*) FROM gamma_markets AS actual
+               LEFT JOIN temp.gamma_audit_seen AS expected
+                 ON expected.record_id=actual.market_id
+               WHERE actual.scan_id=?
+                 AND (expected.record_id IS NULL OR expected.raw_sha256 != actual.raw_sha256)""",
             (scan_id,),
-        ).fetchall()
-        observed_markets: dict[str, tuple[str, str, str | None, str]] = {}
+        ).fetchone()[0]) + int(db.execute(
+            """SELECT COUNT(*) FROM temp.gamma_audit_seen AS expected
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM gamma_markets AS actual
+                   WHERE actual.scan_id=? AND actual.market_id=expected.record_id
+               )""",
+            (scan_id,),
+        ).fetchone()[0])
+        identity_rows_match = mismatch_count == 0 and observed_market_count == seen_count
+        market_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(gamma_markets)")
+        }
+        market_payload_column = (
+            "raw_json_zlib" if "raw_json_zlib" in market_columns else "NULL"
+        )
+        rows = db.execute(
+            f"""SELECT market_id, protocol_version, condition_id,
+                       CASE WHEN raw_json IS NULL
+                                 OR length(CAST(raw_json AS BLOB)) <= ?
+                            THEN raw_json ELSE NULL END AS raw_json,
+                       CASE WHEN {market_payload_column} IS NULL
+                                 OR (typeof({market_payload_column})='blob'
+                                     AND length({market_payload_column}) <= ?)
+                            THEN {market_payload_column} ELSE NULL END AS raw_json_zlib,
+                       length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
+                       length({market_payload_column}) AS raw_json_zlib_bytes,
+                       typeof({market_payload_column}) AS raw_json_zlib_type,
+                       raw_sha256
+                FROM gamma_markets WHERE scan_id=? ORDER BY market_id""",
+            (MAX_RAW_JSON_BYTES, MAX_COMPRESSED_PAYLOAD_BYTES, scan_id),
+        )
         for row in rows:
             market_id = str(row["market_id"])
-            raw_json = str(row["raw_json"])
+            raw_text_size = row["raw_json_bytes"]
+            if type(raw_text_size) is not int or raw_text_size > MAX_RAW_JSON_BYTES:
+                errors.append(
+                    f"market {market_id} raw JSON exceeds the {MAX_RAW_JSON_BYTES}-byte storage ceiling"
+                )
+                identity_rows_match = False
+                continue
+            compressed_size = row["raw_json_zlib_bytes"]
+            if compressed_size is not None and (
+                row["raw_json_zlib_type"] != "blob"
+                or type(compressed_size) is not int
+                or compressed_size > MAX_COMPRESSED_PAYLOAD_BYTES
+            ):
+                errors.append(
+                    f"market {market_id} compressed raw JSON is not a bounded SQLite BLOB "
+                    f"(maximum {MAX_COMPRESSED_PAYLOAD_BYTES} bytes)"
+                )
+                identity_rows_match = False
+                continue
+            try:
+                raw_json = decode_payload(row["raw_json"], row["raw_json_zlib"])
+            except (TypeError, ValueError) as exc:
+                errors.append(f"market {market_id} stored raw payload is invalid: {exc}")
+                identity_rows_match = False
+                continue
             digest = _sha256_text(raw_json)
             if digest != row["raw_sha256"]:
                 errors.append(f"market {market_id} stored raw SHA-256 mismatch")
+                identity_rows_match = False
             try:
-                parsed = MarketIdentity.from_payload(json.loads(raw_json), requested_version=version)
-                if parsed.raw_json != raw_json or parsed.market_id != market_id:
-                    errors.append(f"market {market_id} stored raw identity/canonical form mismatch")
-                observed_markets[market_id] = (
-                    str(row["protocol_version"]), raw_json,
-                    row["condition_id"], digest,
+                parsed = MarketIdentity.from_payload(
+                    json.loads(raw_json), requested_version=version
                 )
+                if (
+                    parsed.raw_json != raw_json
+                    or parsed.market_id != market_id
+                    or row["protocol_version"] != parsed.protocol_version
+                    or row["condition_id"] != parsed.condition_id
+                ):
+                    errors.append(f"market {market_id} stored raw identity/canonical form mismatch")
+                    identity_rows_match = False
             except (GammaDiscoveryError, TypeError, ValueError, json.JSONDecodeError) as exc:
                 errors.append(f"market {market_id} stored record invalid: {exc}")
-        if observed_markets != expected_market_rows:
+                identity_rows_match = False
+        if not identity_rows_match:
             errors.append("persisted market identity rows differ from accepted raw page records")
 
-        token_rows = db.execute(
-            """SELECT market_id, outcome, identifier_kind, identifier_value, token_id
-               FROM gamma_tokens WHERE scan_id=?""",
+        observed_token_count = int(db.execute(
+            "SELECT COUNT(*) FROM gamma_tokens WHERE scan_id=?", (scan_id,)
+        ).fetchone()[0])
+        expected_token_count = int(db.execute(
+            "SELECT COUNT(*) FROM temp.gamma_audit_expected_tokens"
+        ).fetchone()[0])
+        token_mismatch_count = int(db.execute(
+            """SELECT COUNT(*) FROM gamma_tokens AS actual
+               WHERE actual.scan_id=? AND NOT EXISTS (
+                   SELECT 1 FROM temp.gamma_audit_expected_tokens AS expected
+                   WHERE expected.market_id=actual.market_id
+                     AND expected.outcome=actual.outcome
+                     AND expected.identifier_kind=actual.identifier_kind
+                     AND expected.identifier_value=actual.identifier_value
+                     AND expected.token_id IS actual.token_id
+               )""",
             (scan_id,),
-        ).fetchall()
-        observed_tokens = {
-            (
-                str(row["market_id"]), str(row["outcome"]),
-                str(row["identifier_kind"]), str(row["identifier_value"]),
-                row["token_id"],
-            )
-            for row in token_rows
-        }
-        if observed_tokens != expected_tokens:
+        ).fetchone()[0]) + int(db.execute(
+            """SELECT COUNT(*) FROM temp.gamma_audit_expected_tokens AS expected
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM gamma_tokens AS actual
+                   WHERE actual.scan_id=? AND actual.market_id=expected.market_id
+                     AND actual.outcome=expected.outcome
+                     AND actual.identifier_kind=expected.identifier_kind
+                     AND actual.identifier_value=expected.identifier_value
+                     AND actual.token_id IS expected.token_id
+               )""",
+            (scan_id,),
+        ).fetchone()[0])
+        if token_mismatch_count != 0 or observed_token_count != expected_token_count:
             errors.append("persisted typed outcome-token rows differ from market records")
-        result["unique_markets"] = len(observed_markets)
-        result["unique_tokens"] = len(observed_tokens)
+        result["unique_markets"] = observed_market_count
+        result["unique_tokens"] = observed_token_count
 
     result["records_seen"] = checkpoint.records_seen
     result["duplicate_records"] = checkpoint.duplicate_records
@@ -563,6 +981,11 @@ def audit_gamma_database(
         uri = path.as_uri() + "?mode=ro"
         with closing(sqlite3.connect(uri, uri=True, timeout=30)) as db:
             db.row_factory = sqlite3.Row
+            # SQLite only permits temp_store changes before a transaction or
+            # TEMP objects exist. Configure disk-backed audit staging once,
+            # before any reads can open cursors or partition staging begins.
+            db.execute("PRAGMA temp_store=FILE")
+            db.execute("PRAGMA temp.cache_size=-8192")
             journal_mode = str(db.execute("PRAGMA journal_mode").fetchone()[0]).lower()
             integrity = [str(row[0]) for row in db.execute("PRAGMA integrity_check")]
             foreign_keys = [list(row) for row in db.execute("PRAGMA foreign_key_check")]
@@ -574,10 +997,17 @@ def audit_gamma_database(
             if missing_tables:
                 errors.append("missing required tables: " + ", ".join(sorted(missing_tables)))
             else:
+                scan_columns = {
+                    row["name"] for row in db.execute("PRAGMA table_info(gamma_scans)")
+                }
+                parser_revision_expression = (
+                    "parser_revision" if "parser_revision" in scan_columns
+                    else "1 AS parser_revision"
+                )
                 scans = db.execute(
-                    """SELECT scan_id, collection, protocol_version, closed,
-                              page_size, checkpoint_json
-                       FROM gamma_scans ORDER BY collection, protocol_version, closed, page_size"""
+                    f"""SELECT scan_id, collection, protocol_version, closed,
+                               page_size, {parser_revision_expression}, checkpoint_json
+                        FROM gamma_scans ORDER BY collection, protocol_version, closed, page_size"""
                 ).fetchall()
                 scan_groups: dict[tuple[str, str, bool], list[sqlite3.Row]] = defaultdict(list)
                 unexpected: list[str] = []

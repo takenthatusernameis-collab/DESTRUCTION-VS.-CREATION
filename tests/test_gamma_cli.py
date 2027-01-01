@@ -5,11 +5,13 @@ from contextlib import closing
 from pathlib import Path
 
 from paper_factory.gamma_cli import (
+    GAMMA_LEGACY_PAYLOAD_COMPACTION_SECONDS,
     GAMMA_MAX_RESPONSE_BYTES,
     build_gamma_adapter,
     run_and_write_report,
     write_report_atomic,
 )
+from paper_factory.gamma_store import GammaStoreError
 
 
 class FakeCatalogue:
@@ -24,6 +26,12 @@ class FakeCatalogue:
 class FakeStore:
     def __init__(self, path):
         self.database_path = Path(path)
+
+    def compact_legacy_payloads(self, *, max_seconds):
+        self.max_seconds = max_seconds
+        return {"complete": True, "tables_completed": 3, "rows_scanned": 0,
+                "rows_compressed": 0, "bytes_scanned": 0, "bytes_saved": 0,
+                "elapsed_seconds": 0.0}
 
 
 class GammaCliTests(unittest.TestCase):
@@ -89,8 +97,40 @@ class GammaCliTests(unittest.TestCase):
                 cli.run_gamma_catalogue = original_runner
 
             self.assertTrue(payload["report"]["complete"])
+            self.assertEqual(GAMMA_LEGACY_PAYLOAD_COMPACTION_SECONDS, 45 * 60)
             self.assertTrue(report.exists())
             self.assertEqual(json.loads(report.read_text())["access"], "public-read-only")
+
+    def test_run_withholds_network_scan_when_legacy_compaction_budget_is_incomplete(self):
+        import paper_factory.gamma_cli as cli
+
+        class IncompleteStore(FakeStore):
+            def compact_legacy_payloads(self, *, max_seconds):
+                self.max_seconds = max_seconds
+                return {
+                    "complete": False, "tables_completed": 1, "rows_scanned": 100,
+                    "rows_compressed": 90, "bytes_scanned": 4096,
+                    "bytes_saved": 2048, "elapsed_seconds": float(max_seconds),
+                }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "catalogue.sqlite"
+            report = Path(tmp) / "report.json"
+            original_store = cli.GammaDiscoveryStore
+            original_runner = cli.run_gamma_catalogue
+            try:
+                cli.GammaDiscoveryStore = lambda path: IncompleteStore(path)
+                cli.run_gamma_catalogue = lambda *args: self.fail(
+                    "network scan must not start before legacy payload compaction completes"
+                )
+                with self.assertRaisesRegex(
+                    GammaStoreError, "compaction did not complete"
+                ):
+                    run_and_write_report(lambda: object(), database, report)
+            finally:
+                cli.GammaDiscoveryStore = original_store
+                cli.run_gamma_catalogue = original_runner
+            self.assertFalse(report.exists())
 
     def test_summary_only_mode_writes_eight_partition_checkpoint_report(self):
         from paper_factory.gamma_cli import main
