@@ -41,6 +41,12 @@ class LedgerTests(unittest.TestCase):
         equality_probe = EqualLedger.__new__(EqualLedger)
         self.assertEqual(hash(equality_probe), hash(self.ledger))
         self.assertTrue(equality_probe == self.ledger)
+        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+            _ = equality_probe.database_path
+
+        unhashable_probe = UnhashableLedger.__new__(UnhashableLedger)
+        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+            _ = unhashable_probe.database_path
 
         for ledger_type in (EqualLedger, UnhashableLedger):
             with self.subTest(ledger_type=ledger_type.__name__):
