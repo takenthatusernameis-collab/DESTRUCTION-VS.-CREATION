@@ -29,9 +29,11 @@ from .decimal_safety import (
 
 
 def _bounded_input_snapshot(
-    values, name: str, maximum: int = MAX_RESEARCH_OBSERVATIONS
+    values, name: str, maximum: int | None = None
 ):
     """Snapshot an untrusted iterable with one-row overflow detection."""
+    if maximum is None:
+        maximum = MAX_RESEARCH_OBSERVATIONS
     try:
         iterator = iter(values)
     except Exception:
