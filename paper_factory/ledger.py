@@ -37,8 +37,19 @@ class LedgerEvent:
 
 
 class AppendOnlyLedger:
-    # Prevent per-instance overrides of authenticated storage methods.
-    __slots__ = ("database_path",)
+    # Prevent per-instance overrides of authenticated storage methods and
+    # keep the SQLite trust anchor fixed after initialization.
+    __slots__ = ("_database_path",)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "_database_path" and hasattr(self, "_database_path"):
+            raise AttributeError("ledger database path is immutable")
+        object.__setattr__(self, name, value)
+
+    @property
+    def database_path(self) -> Path:
+        """Return the immutable SQLite path selected at construction."""
+        return self._database_path
 
     """SQLite event store with idempotent appends and hash-chain checks.
 
@@ -48,7 +59,7 @@ class AppendOnlyLedger:
     """
 
     def __init__(self, database_path: str | Path):
-        self.database_path = Path(database_path)
+        self._database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
