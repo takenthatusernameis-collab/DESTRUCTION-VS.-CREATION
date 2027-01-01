@@ -221,6 +221,7 @@ class ExecutionLedger:
         self,
         database_path: str | os.PathLike[str],
         *,
+        *,
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
     ) -> None:
