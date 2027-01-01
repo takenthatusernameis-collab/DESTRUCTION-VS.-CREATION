@@ -21,7 +21,7 @@ from typing import Mapping, Protocol, Sequence
 
 from .research import (
     MAX_RESEARCH_OBSERVATIONS, HistoricalObservation, ResearchValidationError,
-    validate_manifest, validate_observations,
+    _utc_instant, validate_manifest, validate_observations,
 )
 from .decimal_safety import (
     MAX_DECIMAL_COEFFICIENT_DIGITS, MAX_DECIMAL_EXPONENT, is_supported_decimal,
@@ -207,6 +207,8 @@ class ExecutionQuote:
                 raise BacktestError(f"{name} must be a non-empty string")
         _aware(self.observed_at, "quote observed_at")
         _aware(self.available_at, "quote available_at")
+        object.__setattr__(self, "observed_at", _utc_instant(self.observed_at))
+        object.__setattr__(self, "available_at", _utc_instant(self.available_at))
         if self.available_at < self.observed_at:
             raise BacktestError("quote available_at cannot precede observed_at")
         _decimal(self.bid, "bid", minimum=_ZERO, maximum=_ONE)
@@ -262,6 +264,8 @@ class Resolution:
                 raise BacktestError(f"{name} must be a non-empty string")
         _aware(self.resolved_at, "resolved_at")
         _aware(self.available_at, "resolution available_at")
+        object.__setattr__(self, "resolved_at", _utc_instant(self.resolved_at))
+        object.__setattr__(self, "available_at", _utc_instant(self.available_at))
         if self.available_at < self.resolved_at:
             raise BacktestError("resolution available_at cannot precede resolved_at")
         _decimal(self.payout_per_token, "payout_per_token", minimum=_ZERO, maximum=_ONE)
@@ -291,7 +295,9 @@ class BacktestSettlement:
             if type(value) is not str or not value.strip():
                 raise BacktestError(f"{name} must be a non-empty string")
         for name in ("resolved_at", "available_at", "settled_at"):
-            _aware(getattr(self, name), name)
+            value = getattr(self, name)
+            _aware(value, name)
+            object.__setattr__(self, name, _utc_instant(value))
         if self.available_at < self.resolved_at:
             raise BacktestError("settlement available_at cannot precede resolved_at")
         if self.settled_at != self.available_at:
@@ -414,6 +420,7 @@ class BacktestFill:
     @_financial_precision
     def __post_init__(self) -> None:
         _aware(self.timestamp, "fill timestamp")
+        object.__setattr__(self, "timestamp", _utc_instant(self.timestamp))
         for name in ("market_id", "token_id"):
             value = getattr(self, name)
             if type(value) is not str or not value.strip():

@@ -23,6 +23,15 @@ class ResearchValidationError(ValueError):
 MAX_RESEARCH_OBSERVATIONS = 100_000
 
 
+def _utc_instant(value: datetime) -> datetime:
+    """Canonicalize validated timestamps before equality or ordering checks.
+
+    Python compares datetimes sharing one ZoneInfo object by wall time and
+    ignores ``fold`` during a DST rollback, collapsing distinct instants.
+    """
+    return value.astimezone(timezone.utc)
+
+
 def _trusted_aware_datetime(value: object) -> bool:
     """Accept only exact datetimes backed by standard, non-overridable timezones.
 
@@ -78,6 +87,7 @@ class HistoricalObservation:
         for field_name, value in (("observed_at", self.observed_at), ("available_at", self.available_at)):
             if not _trusted_aware_datetime(value):
                 raise ResearchValidationError(f"{field_name} must be a timezone-aware datetime")
+            object.__setattr__(self, field_name, _utc_instant(value))
         if self.available_at < self.observed_at:
             raise ResearchValidationError("observation availability precedes observation")
         if type(self.resolved) is not bool:
@@ -111,6 +121,7 @@ class ExperimentManifest:
         for name, value in (("decision_cutoff", self.decision_cutoff), ("oos_start", self.oos_start), ("oos_end", self.oos_end)):
             if not _trusted_aware_datetime(value):
                 raise ResearchValidationError(f"{name} must be a timezone-aware datetime")
+            object.__setattr__(self, name, _utc_instant(value))
         if self.oos_start <= self.decision_cutoff:
             raise ResearchValidationError("OOS must begin strictly after the training cutoff")
         if self.oos_end <= self.oos_start:
@@ -247,6 +258,7 @@ def validate_observations(
     """Reconstruct and validate chronology, identity and point-in-time availability."""
     if not _trusted_aware_datetime(dataset_as_of):
         raise ResearchValidationError("dataset_as_of must be a timezone-aware datetime")
+    dataset_as_of = _utc_instant(dataset_as_of)
     try:
         supplied = _bounded_observation_snapshot(observations, "observations")
     except TypeError as exc:
