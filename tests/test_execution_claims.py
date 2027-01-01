@@ -214,71 +214,132 @@ class ExecutionLedgerTests(unittest.TestCase):
         with closing(alternate._connect()) as connection:
             self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
 
-    def test_execution_database_path_uses_identity_registry_across_class_reassignment_race(self):
-        alternate_path = Path(self.temp.name) / "identity-race-peer.sqlite3"
-        snapshot = Path(self.temp.name) / "identity-race-peer-registry.json"
+    def test_execution_identity_properties_reject_class_reassignment_during_lock_wait(self):
+        alternate_path = Path(self.temp.name) / "identity-peer.sqlite3"
+        snapshot = Path(self.temp.name) / "identity-peer-registry.json"
         ProjectRegistryStore(alternate_path, snapshot).load(REGISTRY)
         alternate = ExecutionLedger(
             alternate_path, timeout_seconds=7.0, max_active_tasks=2
         )
+
+        class HostileLayout:
+            pass
+
+        for property_name in ("database_path", "timeout_seconds", "max_active_tasks"):
+            with self.subTest(property=property_name):
+                entered = threading.Event()
+                release = threading.Event()
+                outcomes = []
+
+                class PausingLock:
+                    def __enter__(self):
+                        entered.set()
+                        if not release.wait(timeout=2):
+                            raise AssertionError("identity lookup was not released")
+                        return self
+
+                    def __exit__(self, exc_type, exc_value, traceback):
+                        return False
+
+                def read_property():
+                    try:
+                        outcomes.append(getattr(self.ledger, property_name))
+                    except BaseException as exc:
+                        outcomes.append(exc)
+
+                with patch.object(
+                    execution_claims_module,
+                    "_EXECUTION_LEDGER_IDENTITY_LOCK",
+                    PausingLock(),
+                ):
+                    worker = threading.Thread(target=read_property)
+                    worker.start()
+                    try:
+                        self.assertTrue(entered.wait(timeout=2))
+                        self.ledger.__class__ = HostileLayout
+                    finally:
+                        release.set()
+                        worker.join(timeout=2)
+                        self.ledger.__class__ = ExecutionLedger
+
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(len(outcomes), 1)
+                self.assertIsInstance(outcomes[0], TypeError)
+                self.assertIn("does not support subclassing", str(outcomes[0]))
+
+        self.assertEqual(self.ledger.database_path, self.database)
+        self.assertEqual(self.ledger.timeout_seconds, 30.0)
+        self.assertEqual(self.ledger.max_active_tasks, 1)
+        self.assertEqual(alternate.database_path, alternate_path)
+        self.assertEqual(alternate.timeout_seconds, 7.0)
+        self.assertEqual(alternate.max_active_tasks, 2)
+        with closing(self.ledger._connect()) as connection:
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        with closing(alternate._connect()) as connection:
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
+    def test_constructor_rechecks_exact_class_after_identity_lock_wait(self):
+        ledger = ExecutionLedger.__new__(ExecutionLedger)
+        database = Path(self.temp.name) / "constructor-race-executions.sqlite3"
         entered = threading.Event()
         release = threading.Event()
         outcomes = []
+        hostile_initializers = []
 
         class PausingLock:
             def __enter__(self):
                 entered.set()
                 if not release.wait(timeout=2):
-                    raise AssertionError("identity lookup was not released")
+                    raise AssertionError("constructor identity lock was not released")
                 return self
 
             def __exit__(self, exc_type, exc_value, traceback):
                 return False
 
         class HostileLayout:
-            def __hash__(self):
-                return hash(alternate)
+            def _initialize(self):
+                hostile_initializers.append(True)
 
-            def __eq__(self, other):
-                return True
-
-        def read_path():
+        def initialize():
             try:
-                outcomes.append(self.ledger.database_path)
+                ledger.__init__(database)
+                outcomes.append("initialized")
             except BaseException as exc:
                 outcomes.append(exc)
 
-        pausing_lock = PausingLock()
         with patch.object(
             execution_claims_module,
             "_EXECUTION_LEDGER_IDENTITY_LOCK",
-            pausing_lock,
+            PausingLock(),
         ):
-            worker = threading.Thread(target=read_path)
+            worker = threading.Thread(target=initialize)
             worker.start()
             try:
-                # The getter has passed its exact-type check and is now waiting
-                # immediately before the registry lookup.
                 self.assertTrue(entered.wait(timeout=2))
-                self.ledger.__class__ = HostileLayout
-                self.assertEqual(hash(self.ledger), hash(alternate))
-                self.assertTrue(self.ledger == alternate)
+                ledger.__class__ = HostileLayout
             finally:
                 release.set()
                 worker.join(timeout=2)
-                self.ledger.__class__ = ExecutionLedger
 
         self.assertFalse(worker.is_alive())
-        self.assertEqual(outcomes, [self.database])
-        self.assertEqual(alternate.database_path, alternate_path)
-        self.assertEqual(alternate.timeout_seconds, 7.0)
-        self.assertEqual(alternate.max_active_tasks, 2)
-        self.assertEqual(self.ledger.timeout_seconds, 30.0)
-        self.assertEqual(self.ledger.max_active_tasks, 1)
-        with closing(self.ledger._connect()) as connection:
-            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
-        with closing(alternate._connect()) as connection:
-            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        ledger.__class__ = ExecutionLedger
+        self.assertEqual(len(outcomes), 1)
+        self.assertIsInstance(outcomes[0], TypeError)
+        self.assertIn("does not support subclassing", str(outcomes[0]))
+        self.assertEqual(hostile_initializers, [])
+        self.assertFalse(database.exists())
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "identity is not initialized"
+        ):
+            _ = ledger.database_path
+
+        # A rejected race must not poison the one-time initialization reservation.
+        ledger.__init__(database)
+        self.assertEqual(ledger.database_path, database)
+        with closing(ledger._connect()) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
+            )
 
     def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
         original_path = self.ledger.database_path
