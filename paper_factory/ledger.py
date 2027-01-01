@@ -625,9 +625,11 @@ class AppendOnlyLedger:
         avoiding a second in-memory copy of every event and payload during account
         projection. The terminal anchor is read from that same snapshot.
         """
-        with closing(self._connect()) as connection:
+        # Invoke the canonical implementation directly: an exact ledger
+        # instance can still have methods shadowed through its __dict__.
+        with closing(AppendOnlyLedger._connect(self)) as connection:
             connection.execute("BEGIN")
-            self._verify_integrity_connection(connection)
+            AppendOnlyLedger._verify_integrity_connection(connection)
             anchor = connection.execute(
                 "SELECT sequence, event_hash FROM ledger_events "
                 "ORDER BY sequence DESC LIMIT 1"
@@ -646,7 +648,7 @@ class AppendOnlyLedger:
 
             def stream() -> Iterator[LedgerEvent]:
                 for row in cursor:
-                    yield self._to_event(row)
+                    yield AppendOnlyLedger._to_event(row)
 
             yield stream(), final_sequence, final_hash
 
