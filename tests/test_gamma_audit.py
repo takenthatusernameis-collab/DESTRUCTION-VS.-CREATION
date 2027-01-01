@@ -321,13 +321,22 @@ class GammaAuditTests(unittest.TestCase):
             for item in partition["rejection_reason_counts"]
         ))
         self.assertEqual(
-            partition["rejection_reason_buckets_omitted"],
-            unique_reasons - MAX_REJECTION_REASON_BUCKETS,
+            sum(item["count"] for item in partition["rejection_reason_counts"]),
+            unique_reasons,
+        )
+        self.assertTrue(all(
+            0 <= item["bucket"] < MAX_REJECTION_REASON_BUCKETS
+            for item in partition["rejection_reason_counts"]
+        ))
+        self.assertEqual(
+            len({item["bucket"] for item in partition["rejection_reason_counts"]}),
+            len(partition["rejection_reason_counts"]),
         )
         self.assertEqual(
-            partition["rejection_reason_records_omitted"],
-            unique_reasons - MAX_REJECTION_REASON_BUCKETS,
+            partition["rejection_reason_aggregation"], "sha256-prefix-mod-50"
         )
+        self.assertEqual(partition["rejection_reason_buckets_omitted"], 0)
+        self.assertEqual(partition["rejection_reason_records_omitted"], 0)
         self.assertEqual(
             partition["rejection_reason_records_total"], unique_reasons
         )
