@@ -65,7 +65,7 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
 
-    def test_database_path_rejects_reentrant_pathlike_before_identity_reservation(self):
+    def test_database_path_rejects_reentrant_pathlike_without_invoking_callback(self):
         ledger = AppendOnlyLedger.__new__(AppendOnlyLedger)
         original_path = Path(self.temp_dir.name) / "reentrant-original.sqlite3"
         alternate_path = Path(self.temp_dir.name) / "reentrant" / "alternate.sqlite3"
