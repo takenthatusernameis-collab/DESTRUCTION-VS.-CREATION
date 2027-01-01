@@ -285,7 +285,7 @@ class ExecutionLedger:
                     path, float(timeout_seconds), max_active_tasks
                 )
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._initialize()
+            ExecutionLedger._initialize(self)
         except BaseException:
             with _EXECUTION_LEDGER_IDENTITY_LOCK:
                 _EXECUTION_LEDGER_CONFIGS.pop(self, None)
@@ -296,7 +296,9 @@ class ExecutionLedger:
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
-            self.database_path, timeout=self.timeout_seconds, isolation_level=None
+            ExecutionLedger.database_path.fget(self),
+            timeout=ExecutionLedger.timeout_seconds.fget(self),
+            isolation_level=None,
         )
         try:
             connection.row_factory = sqlite3.Row
@@ -624,7 +626,8 @@ class ExecutionLedger:
             )
 
     def _initialize(self) -> None:
-        connection = self._connect()
+        connection = ExecutionLedger._connect(self)
+        max_active_tasks = ExecutionLedger.max_active_tasks.fget(self)
         try:
             # Reserve the writer before reading schema. This serializes
             # concurrent initializers without shared-lock upgrade deadlocks.
@@ -638,12 +641,12 @@ class ExecutionLedger:
                 )
             # Validate every owned object and foreign-key invariant while the
             # writer reservation excludes competing schema writers.
-            self._preflight_execution_metadata(connection)
-            self._preflight_ledger_tables(connection)
-            self._preflight_protection_triggers(connection)
-            self._preflight_active_execution_index(connection)
-            self._preflight_event_lookup_indexes(connection)
-            self._preflight_execution_origin_index(connection)
+            ExecutionLedger._preflight_execution_metadata(connection)
+            ExecutionLedger._preflight_ledger_tables(connection)
+            ExecutionLedger._preflight_protection_triggers(connection)
+            ExecutionLedger._preflight_active_execution_index(connection)
+            ExecutionLedger._preflight_event_lookup_indexes(connection)
+            ExecutionLedger._preflight_execution_origin_index(connection)
             if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
                 raise ExecutionClaimError(
                     "execution ledger SQLite foreign-key check failed"
@@ -659,7 +662,7 @@ class ExecutionLedger:
                 # In WAL mode BEGIN IMMEDIATE already serializes writers.
                 # Keep this same transaction open through bootstrap; journal
                 # mode is already correct and no commit-to-WAL gap exists.
-                self._enable_wal(connection)
+                ExecutionLedger._enable_wal(connection)
             else:
                 # In rollback-journal mode BEGIN IMMEDIATE holds only RESERVED.
                 # Rewriting the existing user_version value (owned by
@@ -672,7 +675,7 @@ class ExecutionLedger:
                     f"PRAGMA user_version = {shared_user_version}"
                 )
                 connection.commit()
-                self._enable_wal(connection)
+                ExecutionLedger._enable_wal(connection)
                 connection.execute("BEGIN IMMEDIATE")
             # Keep this ledger's schema version separate from PRAGMA user_version,
             # which is owned by ProjectRegistryStore in the shared database.
@@ -688,14 +691,14 @@ class ExecutionLedger:
             if meta is None:
                 connection.execute(
                     "INSERT OR IGNORE INTO execution_meta(singleton, schema_version) VALUES (1, ?)",
-                    (self.SCHEMA_VERSION,),
+                    (ExecutionLedger.SCHEMA_VERSION,),
                 )
                 meta = connection.execute(
                     "SELECT schema_version FROM execution_meta WHERE singleton = 1"
                 ).fetchone()
             if meta is None:
                 raise ExecutionClaimError("execution-ledger metadata initialization failed")
-            if meta["schema_version"] != self.SCHEMA_VERSION:
+            if meta["schema_version"] != ExecutionLedger.SCHEMA_VERSION:
                 raise ExecutionClaimError(
                     f"unsupported execution-ledger schema version: {meta['schema_version']}"
                 )
@@ -785,12 +788,12 @@ class ExecutionLedger:
             """)
             connection.execute(
                 "INSERT OR IGNORE INTO execution_config(singleton, max_active_tasks) VALUES (1, ?)",
-                (self.max_active_tasks,),
+                (max_active_tasks,),
             )
             configured_limit = connection.execute(
                 "SELECT max_active_tasks FROM execution_config WHERE singleton = 1"
             ).fetchone()[0]
-            if configured_limit != self.max_active_tasks:
+            if configured_limit != max_active_tasks:
                 raise ExecutionClaimError(
                     f"ledger active-task limit is already configured as {configured_limit}"
                 )
