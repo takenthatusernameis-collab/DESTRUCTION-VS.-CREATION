@@ -7397,3 +7397,10 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **PR disposition:** PR #514 remains draft and unmerged, 52 commits ahead and 19 behind main at comparison time. Three review threads remain unresolved; the oversized-BLOB review concern is addressed in code but awaits exact-head CI and reviewer resolution. Do not merge while the branch is divergent or CI is unverified.
 - **Safety:** no workflow, schedule, concurrency, timeout, scanner state, source database, checkpoint, ledger, paper position or external account was changed. No ingestion was dispatched, rerun or cancelled. Public-read-only Polymarket and paper-only boundaries remain intact; Gamma catalogue acceptance remains NOT_ESTABLISHED.
 - **Next action:** reconcile PR #514 with current main without losing its existing tests or later main changes, then obtain Foundation CI for the exact reconciled PR head and resolve the remaining review threads. Preserve the eight-partition, provenance, rejection/conflict/orphan, SQLite integrity and foreign-key acceptance gates.
+
+
+### Follow-up — reject invalid SQLite storage classes at the compressed-payload boundary
+
+- Red-team refinement: SQLite `length(TEXT)` counts characters, not UTF-8 bytes, so a non-BLOB value in the compressed-payload column could otherwise pass a numeric length test while violating the codec's storage contract. The page query now returns compressed payload bytes only when `typeof(column)='blob'` and the BLOB length is within the writer-derived ceiling; the audit rejects every non-BLOB storage class before decoder invocation.
+- Source commit: `48148c153c899a57c66a122f6879b751e4831e0881390dc0148c813c3bed5f41`. Regression assertion update: `f35886297e7ec680839a7b33a42132c1437cd480609b1baca3378e04874f868e`.
+- Focused SQLite smoke check passed for both a 513-byte BLOB (size metadata retained, payload returned as NULL) and a 300-character TEXT value (storage class identified as TEXT, payload returned as NULL). Repository tests and exact-head CI remain unverified; PR #514 stays draft/unmerged.
