@@ -296,12 +296,18 @@ class ProjectRegistryStore:
                 _PROJECT_REGISTRY_STORE_INITIALIZING.discard(self)
 
     def _connect(self) -> sqlite3.Connection:
+        # Resolve the constructor-pinned configuration before entering the
+        # SQLite factory. A concurrent runtime-class reassignment during that
+        # call must not redirect later attribute reads on this store.
+        database_path, _, busy_timeout_milliseconds, timeout_seconds = (
+            _project_registry_store_config(self)
+        )
         connection = sqlite3.connect(
-            self.database_path, timeout=self.timeout_seconds, isolation_level=None
+            database_path, timeout=timeout_seconds, isolation_level=None
         )
         try:
             connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA busy_timeout = %d" % self._busy_timeout_milliseconds)
+            connection.execute("PRAGMA busy_timeout = %d" % busy_timeout_milliseconds)
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA synchronous = FULL")
             return connection
