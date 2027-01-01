@@ -167,6 +167,70 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(ledger.verify_integrity())
         self.assertEqual(ledger.events(), [])
 
+    def test_append_pins_helpers_when_runtime_class_changes_after_entry(self):
+        ledger = self.ledger
+        hostile_calls = []
+        original_canonical_payload = AppendOnlyLedger._canonical_payload
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+
+            @staticmethod
+            def _timestamp(value):
+                hostile_calls.append("timestamp")
+                raise AssertionError("hostile timestamp helper must not run")
+
+            @staticmethod
+            def _verify_integrity_connection(connection):
+                hostile_calls.append("verify")
+                raise AssertionError("hostile integrity helper must not run")
+
+            @staticmethod
+            def _hash_event(*args):
+                hostile_calls.append("hash")
+                raise AssertionError("hostile hash helper must not run")
+
+            @staticmethod
+            def _to_event(row):
+                hostile_calls.append("to_event")
+                raise AssertionError("hostile row decoder must not run")
+
+        def reassign_during_payload_validation(payload):
+            # Simulate a compatible concurrent __class__ reassignment after
+            # append() has passed its entry guard but before its next helper.
+            ledger.__class__ = HostileLayout
+            return original_canonical_payload(payload)
+
+        def append_with_reassignment(event_id):
+            with mock.patch.object(
+                AppendOnlyLedger,
+                "_canonical_payload",
+                staticmethod(reassign_during_payload_validation),
+            ):
+                try:
+                    return AppendOnlyLedger.append(
+                        ledger,
+                        event_id=event_id,
+                        account_id="paper-1",
+                        event_type="observation",
+                        payload={"source": "class-reassignment-race"},
+                        occurred_at=datetime(2027, 1, 2, tzinfo=timezone.utc),
+                    )
+                finally:
+                    ledger.__class__ = AppendOnlyLedger
+
+        first = append_with_reassignment("reassignment-race")
+        self.assertEqual(first.sequence, 1)
+        self.assertEqual(hostile_calls, [])
+
+        # Exercise the idempotent retry branch too: its integrity verification
+        # and row decoder must also remain bound to trusted base methods.
+        second = append_with_reassignment("reassignment-race")
+        self.assertEqual(second, first)
+        self.assertEqual(hostile_calls, [])
+        self.assertTrue(ledger.verify_integrity())
+        self.assertEqual(ledger.events(), [first])
+
     def test_database_path_uses_identity_registry_across_class_reassignment_race(self):
         alternate_path = Path(self.temp_dir.name) / "identity-race-peer.sqlite3"
         alternate = AppendOnlyLedger(alternate_path)
