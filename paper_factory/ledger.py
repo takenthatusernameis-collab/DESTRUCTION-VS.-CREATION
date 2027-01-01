@@ -418,7 +418,7 @@ class AppendOnlyLedger:
             if in_string:
                 if escaped:
                     escaped = False
-                elif character == "\\\\":
+                elif ord(character) == 92:
                     escaped = True
                 elif character == '"':
                     in_string = False
