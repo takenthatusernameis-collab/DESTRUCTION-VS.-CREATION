@@ -52,6 +52,18 @@ class PaperAccountProjectionTests(unittest.TestCase):
         ):
             PaperAccountProjection.from_ledger("paper-1", "USDT", hostile)
 
+    def test_ledger_instance_cannot_shadow_authenticated_stream_or_connection(self):
+        for method_name in ("verified_event_stream", "_connect"):
+            with self.subTest(method=method_name):
+                with self.assertRaises(AttributeError):
+                    setattr(self.ledger, method_name, lambda *args, **kwargs: None)
+
+        self.add(
+            "paper_account_initialized",
+            {"initial_capital": "1000", "account_currency": "USDT"},
+        )
+        self.assertTrue(self.projection().account_initialized)
+
     def test_account_replay_and_snapshot_ignore_ambient_decimal_context(self):
         self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
         self.add("paper_fill", {
