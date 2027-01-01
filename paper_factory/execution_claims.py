@@ -221,9 +221,15 @@ class ExecutionLedger:
         self,
         database_path: str | os.PathLike[str],
         *,
+        *,
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
     ) -> None:
+        # WeakKeyDictionary and WeakSet honor overridable subclass key semantics.
+        # Keep this ledger's identity registry strictly instance-based.
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
+
         # Validate inert scalar options, then reserve the exact instance before
         # path conversion or filesystem work can execute caller-controlled code.
         if (
