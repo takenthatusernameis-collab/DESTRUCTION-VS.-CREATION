@@ -250,6 +250,38 @@ def _audit_partition(
 
     # Keep one ordered rejection row pending; only one page's rejected items
     # are materialized while that page is checked against its raw JSON.
+    # Stage entity and token indexes before opening the page/rejection cursors.
+    # Create disk-backed staging once per audit connection. Reuse the same
+    # TEMP tables for all eight partitions; reconfiguring temp_store or dropping
+    # a TEMP schema while the connection has active statements can lock SQLite.
+    temp_table_names = {
+        row["name"] for row in db.execute(
+            "SELECT name FROM temp.sqlite_schema WHERE type='table'"
+        )
+    }
+    if "gamma_audit_seen" not in temp_table_names and "gamma_audit_expected_tokens" not in temp_table_names:
+        db.execute("PRAGMA temp_store=FILE")
+        db.execute("PRAGMA temp.cache_size=-8192")
+    db.execute("""CREATE TEMP TABLE IF NOT EXISTS gamma_audit_seen (
+        record_id TEXT PRIMARY KEY,
+        raw_sha256 TEXT NOT NULL,
+        first_seen_order INTEGER NOT NULL UNIQUE
+    ) WITHOUT ROWID""")
+    db.execute("""CREATE TEMP TABLE IF NOT EXISTS gamma_audit_expected_tokens (
+        market_id TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        identifier_kind TEXT NOT NULL,
+        identifier_value TEXT NOT NULL,
+        token_id TEXT
+    )""")
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS temp.gamma_audit_expected_tokens_uq
+        ON gamma_audit_expected_tokens (
+            market_id, outcome, identifier_kind, identifier_value,
+            token_id IS NULL, COALESCE(token_id, '')
+        )""")
+    db.execute("DELETE FROM temp.gamma_audit_seen")
+    db.execute("DELETE FROM temp.gamma_audit_expected_tokens")
+
     rejected_rows = db.execute(
         """SELECT page_number, item_index, raw_json, reason
            FROM gamma_rejected_records WHERE scan_id=?
@@ -258,29 +290,6 @@ def _audit_partition(
     )
     pending_rejected = next(iter(rejected_rows), None)
 
-    # Store potentially millions of entity IDs and typed tokens in SQLite's
-    # file-backed TEMP database rather than Python sets/dictionaries.
-    db.execute("PRAGMA temp_store=FILE")
-    db.execute("PRAGMA temp.cache_size=-8192")
-    db.execute("DROP TABLE IF EXISTS temp.gamma_audit_seen")
-    db.execute("""CREATE TEMP TABLE gamma_audit_seen (
-        record_id TEXT PRIMARY KEY,
-        raw_sha256 TEXT NOT NULL,
-        first_seen_order INTEGER NOT NULL UNIQUE
-    ) WITHOUT ROWID""")
-    db.execute("DROP TABLE IF EXISTS temp.gamma_audit_expected_tokens")
-    db.execute("""CREATE TEMP TABLE gamma_audit_expected_tokens (
-        market_id TEXT NOT NULL,
-        outcome TEXT NOT NULL,
-        identifier_kind TEXT NOT NULL,
-        identifier_value TEXT NOT NULL,
-        token_id TEXT
-    )""")
-    db.execute("""CREATE UNIQUE INDEX temp.gamma_audit_expected_tokens_uq
-        ON gamma_audit_expected_tokens (
-            market_id, outcome, identifier_kind, identifier_value,
-            token_id IS NULL, COALESCE(token_id, '')
-        )""")
     page_hashes: list[str] = []
     cursor_history: set[str] = set()
     request_cursor: str | None = None
