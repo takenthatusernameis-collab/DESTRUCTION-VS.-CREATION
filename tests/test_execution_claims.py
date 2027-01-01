@@ -118,6 +118,19 @@ class ExecutionLedgerTests(unittest.TestCase):
                     with self.assertRaisesRegex(TypeError, "does not support subclassing"):
                         getattr(probe, property_name)
 
+        class HashTrapLedger(ExecutionLedger):
+            def __hash__(self):
+                raise AssertionError("weak-key hashing must not execute")
+
+            def __eq__(self, other):
+                raise AssertionError("weak-key equality must not execute")
+
+        hash_trap_probe = HashTrapLedger.__new__(HashTrapLedger)
+        for property_name in ("database_path", "timeout_seconds", "max_active_tasks"):
+            with self.subTest(property="hash-trap-" + property_name):
+                with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                    getattr(hash_trap_probe, property_name)
+
         for ledger_type in (EqualLedger, UnhashableLedger):
             with self.subTest(ledger_type=ledger_type.__name__):
                 with self.assertRaisesRegex(TypeError, "does not support subclassing"):
