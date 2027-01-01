@@ -829,17 +829,20 @@ class LedgerTests(unittest.TestCase):
                         """
                     )
 
-                with self.assertRaisesRegex(LedgerIntegrityError, diagnostic):
+                with self.assertRaises(LedgerIntegrityError) as raised:
                     self.ledger.verify_integrity()
-                with self.assertRaisesRegex(LedgerIntegrityError, diagnostic):
+                self.assertEqual(str(raised.exception), diagnostic)
+                with self.assertRaises(LedgerIntegrityError) as raised:
                     self.ledger.events()
-                with self.assertRaisesRegex(LedgerIntegrityError, diagnostic):
+                self.assertEqual(str(raised.exception), diagnostic)
+                with self.assertRaises(LedgerIntegrityError) as raised:
                     self.ledger.append(
                         event_id="evt-after-invalid-persisted-value",
                         account_id="paper-1",
                         event_type="observation",
                         payload={"price": "21.00"},
                     )
+                self.assertEqual(str(raised.exception), diagnostic)
 
                 with closing(sqlite3.connect(self.db)) as connection, connection:
                     connection.execute("DROP TRIGGER ledger_events_reject_update")
