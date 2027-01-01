@@ -1457,6 +1457,30 @@ class DeterministicBacktestTests(unittest.TestCase):
                 replace(result, equity_curve=oversized())
         self.assertEqual(len(consumed), 4)
 
+    def test_equity_curve_serialized_budget_stops_before_full_materialization(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+        total = 20
+        consumed = 0
+
+        def oversized():
+            nonlocal consumed
+            start = dt(1) + timedelta(seconds=1)
+            for index in range(total):
+                consumed += 1
+                yield (start + timedelta(seconds=index), result.ending_equity)
+
+        with patch("paper_factory.backtest.MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS", 512):
+            with self.assertRaisesRegex(
+                BacktestError, "equity_curve exceeds supported serialized text budget"
+            ):
+                replace(result, equity_curve=oversized())
+
+        self.assertGreater(consumed, 0)
+        self.assertLess(consumed, total)
+
     def test_equity_curve_snapshot_normalizes_outer_and_pair_iterator_failures(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
