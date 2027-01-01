@@ -1120,7 +1120,7 @@ class LedgerTests(unittest.TestCase):
                     self.ledger.append(**args)
 
         invalid_utf8 = dict(valid)
-        invalid_utf8["event_id"] = "invalid-\\ud800"
+        invalid_utf8["event_id"] = "invalid-\ud800"
         with self.assertRaisesRegex(ValueError, "event_id must contain valid UTF-8 text"):
             self.ledger.append(**invalid_utf8)
 
