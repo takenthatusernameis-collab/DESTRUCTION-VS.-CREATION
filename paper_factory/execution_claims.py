@@ -183,6 +183,11 @@ class ExecutionLedger:
     registry snapshot/version when claiming a task.
     """
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        # The public contract is exact-class only; subclasses could replace
+        # properties or methods even when base identity reads are guarded.
+        raise TypeError("ExecutionLedger does not support subclassing")
+
     SCHEMA_VERSION = 1
     ACTIVE = "ACTIVE"
     TERMINAL = frozenset({"COMPLETED", "FAILED", "BLOCKED", "EXPIRED"})
