@@ -17,7 +17,7 @@ import sqlite3
 import uuid
 from threading import Lock
 from typing import Any, Mapping
-from weakref import WeakKeyDictionary, WeakSet
+from .identity_registry import IdentityIdentityWeakKeyDictionary, IdentityIdentityWeakSet
 
 from .project_registry import validate_registry
 from .project_registry_store import ProjectRegistryStore, registry_version
@@ -170,8 +170,8 @@ def _json(value: Any) -> str:
 
 # Keep constructor-selected identity/configuration outside the instance so
 # re-entrant or concurrent __init__ calls cannot redirect an active claim ledger.
-_EXECUTION_LEDGER_CONFIGS: WeakKeyDictionary[object, tuple[Path, float, int]] = WeakKeyDictionary()
-_EXECUTION_LEDGER_INITIALIZING: WeakSet[object] = WeakSet()
+_EXECUTION_LEDGER_CONFIGS: IdentityWeakKeyDictionary[object, tuple[Path, float, int]] = IdentityWeakKeyDictionary()
+_EXECUTION_LEDGER_INITIALIZING: IdentityWeakSet[object] = IdentityWeakSet()
 _EXECUTION_LEDGER_IDENTITY_LOCK = Lock()
 
 
@@ -224,7 +224,7 @@ class ExecutionLedger:
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
     ) -> None:
-        # WeakKeyDictionary and WeakSet honor overridable subclass key semantics.
+        # IdentityWeakKeyDictionary and IdentityWeakSet honor overridable subclass key semantics.
         # Keep this ledger's identity registry strictly instance-based.
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")

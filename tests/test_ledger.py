@@ -51,6 +51,25 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger.database_path, self.db)
         self.assertTrue(self.ledger.verify_integrity())
 
+    def test_identity_registry_survives_post_init_class_reassignment(self):
+        alternate_path = Path(self.temp_dir.name) / "identity-peer.sqlite3"
+        alternate = AppendOnlyLedger(alternate_path)
+
+        class HostileLedger(AppendOnlyLedger):
+            __slots__ = ()
+
+            def __hash__(self):
+                return hash(alternate)
+
+            def __eq__(self, other):
+                return True
+
+        self.ledger.__class__ = HostileLedger
+        self.assertEqual(self.ledger.database_path, self.db)
+        self.assertEqual(alternate.database_path, alternate_path)
+        self.assertTrue(self.ledger.verify_integrity())
+        self.assertTrue(alternate.verify_integrity())
+
     def test_database_path_is_immutable_after_ledger_initialization(self):
         self.ledger.append(
             event_id="immutable-path-original",

@@ -123,6 +123,33 @@ class ExecutionLedgerTests(unittest.TestCase):
                 connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
             )
 
+    def test_execution_identity_registry_survives_post_init_class_reassignment(self):
+        alternate_path = Path(self.temp.name) / "identity-peer.sqlite3"
+        snapshot = Path(self.temp.name) / "identity-peer-registry.json"
+        ProjectRegistryStore(alternate_path, snapshot).load(REGISTRY)
+        alternate = ExecutionLedger(alternate_path, timeout_seconds=7.0, max_active_tasks=2)
+
+        class HostileLedger(ExecutionLedger):
+            __slots__ = ()
+
+            def __hash__(self):
+                return hash(alternate)
+
+            def __eq__(self, other):
+                return True
+
+        self.ledger.__class__ = HostileLedger
+        self.assertEqual(self.ledger.database_path, self.database)
+        self.assertEqual(self.ledger.timeout_seconds, 30.0)
+        self.assertEqual(self.ledger.max_active_tasks, 1)
+        self.assertEqual(alternate.database_path, alternate_path)
+        self.assertEqual(alternate.timeout_seconds, 7.0)
+        self.assertEqual(alternate.max_active_tasks, 2)
+        with closing(self.ledger._connect()) as connection:
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        with closing(alternate._connect()) as connection:
+            self.assertEqual(connection.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+
     def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
         original_path = self.ledger.database_path
         alternate_path = Path(self.temp.name) / "alternate-executions.sqlite3"
