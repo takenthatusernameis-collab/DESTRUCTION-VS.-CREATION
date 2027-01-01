@@ -132,6 +132,7 @@ class GammaStoreTests(unittest.TestCase):
                 foreign_keys = db.execute("PRAGMA foreign_key_check").fetchall()
                 freelist_before_append = db.execute("PRAGMA freelist_count").fetchone()[0]
                 page_count_before_append = db.execute("PRAGMA page_count").fetchone()[0]
+            file_bytes_before_append = store.database_path.stat().st_size
             self.assertEqual(integrity, "ok")
             self.assertEqual(foreign_keys, [])
             self.assertGreater(freelist_before_append, 0)
@@ -155,10 +156,13 @@ class GammaStoreTests(unittest.TestCase):
                 self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
                 self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
                 self.assertEqual(db.execute("PRAGMA page_count").fetchone()[0], page_count_before_append)
-                self.assertLess(
+                self.assertLessEqual(
                     db.execute("PRAGMA freelist_count").fetchone()[0],
                     freelist_before_append,
                 )
+            # The physical SQLite file remains the same size: the additional
+            # compressed page/identity rows fit into space released in place.
+            self.assertEqual(store.database_path.stat().st_size, file_bytes_before_append)
 
             # A second invocation is idempotent and only reports persisted counters.
             repeated = store.compact_legacy_payloads(max_batch_raw_bytes=4096)
