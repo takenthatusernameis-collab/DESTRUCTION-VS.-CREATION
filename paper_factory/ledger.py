@@ -110,13 +110,23 @@ class AppendOnlyLedger:
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path, timeout=30, isolation_level=None)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = 30000")
-        connection.execute("PRAGMA foreign_keys = ON")
-        # REPLACE normally suppresses delete-trigger execution unless recursive
-        # triggers are enabled on this connection. Keep that escape hatch closed.
-        connection.execute("PRAGMA recursive_triggers = ON")
-        return connection
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA busy_timeout = 30000")
+            connection.execute("PRAGMA foreign_keys = ON")
+            # REPLACE normally suppresses delete-trigger execution unless recursive
+            # triggers are enabled on this connection. Keep that escape hatch closed.
+            connection.execute("PRAGMA recursive_triggers = ON")
+            return connection
+        except BaseException:
+            # The caller cannot enter its closing() context until this method
+            # returns. Release the native handle here if connection setup fails,
+            # while preserving the original setup exception.
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+            raise
 
     @staticmethod
     def _preflight_existing_schema(connection: sqlite3.Connection) -> None:

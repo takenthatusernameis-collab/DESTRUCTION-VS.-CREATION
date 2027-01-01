@@ -25,6 +25,39 @@ class LedgerTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_connect_closes_native_handle_when_pragma_setup_fails(self):
+        class FailingConnection:
+            def __init__(self):
+                self.row_factory = None
+                self.closed = False
+                self.statements = []
+
+            def execute(self, statement):
+                self.statements.append(statement)
+                if statement == "PRAGMA foreign_keys = ON":
+                    raise sqlite3.OperationalError("simulated connection setup failure")
+                return self
+
+            def close(self):
+                self.closed = True
+                raise sqlite3.OperationalError("simulated close failure")
+
+        connection = FailingConnection()
+        with mock.patch(
+            "paper_factory.ledger.sqlite3.connect",
+            return_value=connection,
+        ):
+            with self.assertRaisesRegex(
+                sqlite3.OperationalError, "simulated connection setup failure"
+            ):
+                self.ledger._connect()
+
+        self.assertTrue(connection.closed)
+        self.assertEqual(
+            connection.statements,
+            ["PRAGMA busy_timeout = 30000", "PRAGMA foreign_keys = ON"],
+        )
+
     def test_ledger_subclass_creation_is_rejected_before_weak_key_registry_access(self):
         alternate_path = Path(self.temp_dir.name) / "subclass-ledger.sqlite3"
         existing_hash = hash(self.ledger)
