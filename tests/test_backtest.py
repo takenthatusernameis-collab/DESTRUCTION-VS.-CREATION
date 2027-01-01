@@ -1345,7 +1345,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             def __getitem__(self, key):
                 return "value"
 
-        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 3):
+        with patch("paper_factory.backtest.MAX_BACKTEST_RESULT_MAPPING_ENTRIES", 3):
             with self.assertRaisesRegex(BacktestError, "assumptions exceeds supported input budget"):
                 replace(result, assumptions=UnboundedMapping())
             with self.assertRaisesRegex(BacktestError, "unresolved_inventory exceeds supported input budget"):
