@@ -15,6 +15,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import paper_factory.project_registry_store as project_registry_store_module
+
 from paper_factory.project_registry_store import (
     OperationIdentityConflictError,
     ProjectRegistryStore,
@@ -200,6 +202,56 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         self.assertEqual(self.store.snapshot_path, self.snapshot)
         self.assertEqual(alternate.database_path, alternate_database)
         self.assertEqual(alternate.snapshot_path, alternate_snapshot)
+        self.assertEqual(self.store.load().registry, SEED)
+
+    def test_store_identity_lookup_rechecks_exact_class_after_lock_acquisition(self):
+        entered = threading.Event()
+        release = threading.Event()
+        outcomes = []
+
+        class PausingLock:
+            def __enter__(self):
+                entered.set()
+                if not release.wait(timeout=2):
+                    raise AssertionError("identity lookup was not released")
+                return self
+
+            def __exit__(self, exc_type, exc_value, traceback):
+                return False
+
+        class HostileLayout:
+            pass
+
+        def read_database_path():
+            try:
+                outcomes.append(self.store.database_path)
+            except BaseException as exc:
+                outcomes.append(exc)
+
+        pausing_lock = PausingLock()
+        with patch.object(
+            project_registry_store_module,
+            "_PROJECT_REGISTRY_STORE_IDENTITY_LOCK",
+            pausing_lock,
+        ):
+            worker = threading.Thread(target=read_database_path)
+            worker.start()
+            try:
+                # The reader is paused at lock acquisition. Reassigning the
+                # instance class here used to bypass the pre-lock type check.
+                self.assertTrue(entered.wait(timeout=2))
+                self.store.__class__ = HostileLayout
+            finally:
+                release.set()
+                worker.join(timeout=2)
+                self.store.__class__ = ProjectRegistryStore
+
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(outcomes), 1)
+        self.assertIsInstance(outcomes[0], TypeError)
+        self.assertIn("does not support subclassing", str(outcomes[0]))
+        self.assertEqual(self.store.database_path, self.database)
+        self.assertEqual(self.store.snapshot_path, self.snapshot)
         self.assertEqual(self.store.load().registry, SEED)
 
     def test_database_and_snapshot_reject_identical_path_before_initialization(self):

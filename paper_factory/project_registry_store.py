@@ -66,9 +66,11 @@ _PROJECT_REGISTRY_STORE_IDENTITY_LOCK = Lock()
 def _project_registry_store_config(
     store: object,
 ) -> tuple[Path, Path, int, float]:
-    if type(store) is not ProjectRegistryStore:
-        raise TypeError("ProjectRegistryStore does not support subclassing")
     with _PROJECT_REGISTRY_STORE_IDENTITY_LOCK:
+        # Recheck after acquiring the lock: a concurrent __class__ reassignment
+        # while this lookup waited must not pass the exact-class guard.
+        if type(store) is not ProjectRegistryStore:
+            raise TypeError("ProjectRegistryStore does not support subclassing")
         try:
             return _PROJECT_REGISTRY_STORE_CONFIGS[store]
         except KeyError as exc:
