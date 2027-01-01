@@ -119,11 +119,20 @@ class LedgerTests(unittest.TestCase):
     def test_public_operations_pin_connection_factory_after_runtime_class_reassignment(self):
         ledger = self.ledger
         hostile_connect_calls = []
+        hostile_preflight_calls = []
 
         class HostileLayout:
             __slots__ = ("__weakref__",)
-            _canonical_payload = staticmethod(AppendOnlyLedger._canonical_payload)
-            _timestamp = staticmethod(AppendOnlyLedger._timestamp)
+
+            @staticmethod
+            def _canonical_payload(payload):
+                hostile_preflight_calls.append("canonical_payload")
+                raise AssertionError("hostile payload validator must not be dispatched")
+
+            @staticmethod
+            def _timestamp(value):
+                hostile_preflight_calls.append("timestamp")
+                raise AssertionError("hostile timestamp validator must not be dispatched")
 
             def _connect(self):
                 hostile_connect_calls.append(True)
@@ -153,6 +162,7 @@ class LedgerTests(unittest.TestCase):
             ledger.__class__ = AppendOnlyLedger
 
         self.assertEqual(hostile_connect_calls, [])
+        self.assertEqual(hostile_preflight_calls, [])
         self.assertTrue(ledger.verify_integrity())
         self.assertEqual(ledger.events(), [])
 
