@@ -28,23 +28,38 @@ from .decimal_safety import (
 )
 
 
-def _bounded_input_snapshot(values, name: str):
+def _bounded_input_snapshot(
+    values, name: str, maximum: int = MAX_RESEARCH_OBSERVATIONS
+):
     """Snapshot an untrusted iterable with one-row overflow detection."""
     try:
         iterator = iter(values)
     except Exception:
         raise BacktestError(f"{name} must be iterable") from None
     rows = []
-    while len(rows) <= MAX_RESEARCH_OBSERVATIONS:
+    while len(rows) <= maximum:
         try:
             rows.append(next(iterator))
         except StopIteration:
             return tuple(rows)
         except Exception:
             raise BacktestError(f"{name} iteration failed") from None
-    raise BacktestError(
-        f"{name} exceeds supported input budget ({MAX_RESEARCH_OBSERVATIONS})"
-    )
+    raise BacktestError(f"{name} exceeds supported input budget ({maximum})")
+
+
+def _bounded_pair_snapshot(value, name: str) -> tuple[object, object]:
+    """Read exactly two values from an untrusted result row."""
+    try:
+        iterator = iter(value)
+        first = next(iterator)
+        second = next(iterator)
+        try:
+            next(iterator)
+        except StopIteration:
+            return first, second
+    except Exception:
+        raise BacktestError(f"{name} must contain exactly two values") from None
+    raise BacktestError(f"{name} must contain exactly two values")
 
 
 _ZERO = Decimal("0")
@@ -561,10 +576,13 @@ class BacktestResult:
         if self.net_return != expected_return:
             raise BacktestError("result net_return does not match ending_equity and initial_cash")
 
-        try:
-            curve = tuple(tuple(point) for point in self.equity_curve)
-        except (TypeError, ValueError) as exc:
-            raise BacktestError("equity_curve must contain timestamp/equity pairs") from exc
+        curve_rows = _bounded_input_snapshot(
+            self.equity_curve, "equity_curve"
+        )
+        curve = tuple(
+            _bounded_pair_snapshot(point, "equity_curve entry")
+            for point in curve_rows
+        )
         if not curve:
             raise BacktestError("equity_curve must not be empty")
         normalized_curve = []
@@ -613,10 +631,9 @@ class BacktestResult:
                 raise BacktestError(f"{field} must contain string keys and nonnegative finite Decimal values")
             return MappingProxyType(snapshot)
 
-        try:
-            supplied_fills = tuple(self.fills)
-        except TypeError as exc:
-            raise BacktestError("fills must be an iterable of BacktestFill values") from exc
+        supplied_fills = _bounded_input_snapshot(
+            self.fills, "fills", MAX_BACKTEST_CALLBACK_OBSERVATIONS
+        )
         fill_snapshots = []
         for fill in supplied_fills:
             if type(fill) is not BacktestFill:
@@ -668,10 +685,9 @@ class BacktestResult:
                 quote_age_seconds = Decimal(str((fill.timestamp - quote.observed_at).total_seconds()))
                 if quote_age_seconds < _ZERO or quote_age_seconds > max_quote_age_seconds:
                     raise BacktestError("fill executable quote exceeds configured max age")
-        try:
-            supplied_settlements = tuple(self.settlements)
-        except TypeError as exc:
-            raise BacktestError("settlements must be an iterable of BacktestSettlement values") from exc
+        supplied_settlements = _bounded_input_snapshot(
+            self.settlements, "settlements", MAX_RESEARCH_OBSERVATIONS
+        )
         settlement_snapshots = []
         for settlement in supplied_settlements:
             if type(settlement) is not BacktestSettlement:
