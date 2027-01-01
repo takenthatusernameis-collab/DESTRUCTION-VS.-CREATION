@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .gamma_reconcile import reconcile_gamma_catalogue
-from .gamma_payload import decode_payload
+from .gamma_payload import MAX_RAW_JSON_BYTES, decode_payload
 from .polymarket import (
     EVENT_PARSER_REVISION,
     EventIdentity,
@@ -159,12 +159,23 @@ def _audit_partition(
     page_payload_column = (
         "raw_json_zlib" if "raw_json_zlib" in page_columns else "NULL"
     )
+    # Inspect payload lengths in SQLite and return payload bytes only when they
+    # are within the codec's writer-enforced ceiling. Selecting an oversized
+    # BLOB and rejecting it later in decode_payload() would already have
+    # materialized the hostile allocation in the Python process.
     pages = db.execute(
-        f"""SELECT page_number, request_cursor, next_cursor, raw_json,
-                  {page_payload_column} AS raw_json_zlib,
+        f"""SELECT page_number, request_cursor, next_cursor,
+                  CASE WHEN raw_json IS NULL
+                            OR length(CAST(raw_json AS BLOB)) <= ?
+                       THEN raw_json ELSE NULL END AS raw_json,
+                  CASE WHEN {page_payload_column} IS NULL
+                            OR length({page_payload_column}) < ?
+                       THEN {page_payload_column} ELSE NULL END AS raw_json_zlib,
+                  length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
+                  length({page_payload_column}) AS raw_json_zlib_bytes,
                   raw_sha256, receipt_json, retrieved_at
            FROM gamma_pages WHERE scan_id=? ORDER BY page_number""",
-        (scan_id,),
+        (MAX_RAW_JSON_BYTES, MAX_RAW_JSON_BYTES, scan_id),
     )
     result["pages"] = page_count
     if page_count == 0:
