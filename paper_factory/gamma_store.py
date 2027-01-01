@@ -20,7 +20,7 @@ from .polymarket import (
     EVENT_PARSER_REVISION, EventIdentity, GammaDiscoveryError, GammaScanPage,
     MarketIdentity,
 )
-from .gamma_payload import decode_payload, encode_payload
+from .gamma_payload import MAX_RAW_JSON_BYTES, decode_payload, encode_payload
 
 
 class GammaStoreError(RuntimeError):
@@ -168,6 +168,19 @@ class GammaDiscoveryStore:
                     page_number INTEGER NOT NULL, item_index INTEGER NOT NULL,
                     raw_json TEXT NOT NULL, reason TEXT NOT NULL,
                     PRIMARY KEY(scan_id, from_revision, page_number, item_index)
+                );
+                CREATE TABLE IF NOT EXISTS gamma_payload_migrations (
+                    table_name TEXT PRIMARY KEY CHECK(
+                        table_name IN ('gamma_pages','gamma_events','gamma_markets')
+                    ),
+                    cutoff_rowid INTEGER NOT NULL CHECK(cutoff_rowid >= 0),
+                    last_rowid INTEGER NOT NULL CHECK(last_rowid >= 0),
+                    rows_examined INTEGER NOT NULL DEFAULT 0 CHECK(rows_examined >= 0),
+                    rows_compressed INTEGER NOT NULL DEFAULT 0 CHECK(rows_compressed >= 0),
+                    raw_bytes INTEGER NOT NULL DEFAULT 0 CHECK(raw_bytes >= 0),
+                    stored_bytes INTEGER NOT NULL DEFAULT 0 CHECK(stored_bytes >= 0),
+                    complete INTEGER NOT NULL DEFAULT 0 CHECK(complete IN (0,1)),
+                    updated_at TEXT NOT NULL
                 );
             """)
             # Additive parser revision: existing rows are revision 1 and must be
@@ -1520,6 +1533,275 @@ class GammaDiscoveryStore:
             "catalogue_acceptance_verified": False,
             "partitions": partitions,
         }
+
+    def _checkpoint_payload_wal(self, db: sqlite3.Connection) -> int:
+        """Truncate the WAL after a committed payload batch; return its high-water bytes."""
+        wal_path = Path(f"{self.database_path}-wal")
+        try:
+            wal_bytes = wal_path.stat().st_size
+        except FileNotFoundError:
+            wal_bytes = 0
+        cursor = db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        result = cursor.fetchone()
+        cursor.close()
+        if (
+            result is None or len(result) != 3
+            or int(result[0]) != 0
+            or int(result[1]) != int(result[2])
+        ):
+            raise GammaStoreError(
+                f"legacy payload WAL checkpoint was busy or incomplete: {result!r}"
+            )
+        return int(wal_bytes)
+
+    def compact_legacy_payloads(
+        self, *, max_batch_raw_bytes: int = 8 * 1024 * 1024,
+    ) -> dict[str, dict[str, Any]]:
+        """Compress existing legacy TEXT payloads in place using resumable WAL-safe batches.
+
+        A fixed per-table rowid high-water mark makes the migration resumable and
+        ensures small/incompressible rows are examined once rather than revisited
+        forever. Each batch commits row updates and its progress marker atomically,
+        then truncates the WAL before another batch begins. No table copy, VACUUM,
+        or database-sized temporary file is created.
+        """
+        if self.read_only:
+            raise GammaStoreError("legacy payload compaction requires a writable catalogue")
+        if (
+            type(max_batch_raw_bytes) is not int
+            or not 1 <= max_batch_raw_bytes <= MAX_RAW_JSON_BYTES
+        ):
+            raise GammaStoreError(
+                f"max_batch_raw_bytes must be an exact integer from 1 to {MAX_RAW_JSON_BYTES}"
+            )
+
+        tables = ("gamma_pages", "gamma_events", "gamma_markets")
+        summaries: dict[str, dict[str, Any]] = {}
+        with closing(self._connect()) as db:
+            journal_cursor = db.execute("PRAGMA journal_mode")
+            journal_mode = str(journal_cursor.fetchone()[0]).lower()
+            journal_cursor.close()
+            if journal_mode != "wal":
+                raise GammaStoreError(
+                    f"legacy payload compaction requires WAL journal mode, found {journal_mode!r}"
+                )
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("PRAGMA wal_autocheckpoint=0")
+
+            for table in tables:
+                wal_high_water_bytes = 0
+                # The table names are a fixed internal allowlist, not caller input.
+                db.execute("BEGIN IMMEDIATE")
+                try:
+                    max_cursor = db.execute(f"SELECT COALESCE(MAX(rowid),0) FROM {table}")
+                    max_rowid = int(max_cursor.fetchone()[0])
+                    max_cursor.close()
+                    marker_cursor = db.execute(
+                        """SELECT cutoff_rowid, last_rowid, complete
+                           FROM gamma_payload_migrations WHERE table_name=?""",
+                        (table,),
+                    )
+                    marker = marker_cursor.fetchone()
+                    marker_cursor.close()
+                    if marker is None:
+                        db.execute(
+                            """INSERT INTO gamma_payload_migrations
+                               (table_name, cutoff_rowid, last_rowid, updated_at)
+                               VALUES (?, ?, 0, ?)""",
+                            (table, max_rowid, datetime.now(timezone.utc).isoformat()),
+                        )
+                    elif max_rowid > int(marker["cutoff_rowid"]):
+                        db.execute(
+                            """UPDATE gamma_payload_migrations
+                               SET cutoff_rowid=?, complete=0, updated_at=?
+                               WHERE table_name=?""",
+                            (max_rowid, datetime.now(timezone.utc).isoformat(), table),
+                        )
+                    db.execute("COMMIT")
+                except Exception:
+                    if db.in_transaction:
+                        db.execute("ROLLBACK")
+                    raise
+                wal_high_water_bytes = max(
+                    wal_high_water_bytes, self._checkpoint_payload_wal(db)
+                )
+
+                while True:
+                    marker_cursor = db.execute(
+                        """SELECT cutoff_rowid, last_rowid, rows_examined,
+                                  rows_compressed, raw_bytes, stored_bytes, complete
+                           FROM gamma_payload_migrations WHERE table_name=?""",
+                        (table,),
+                    )
+                    marker = marker_cursor.fetchone()
+                    marker_cursor.close()
+                    if marker is None:
+                        raise GammaStoreError(f"payload migration marker disappeared for {table}")
+                    if bool(marker["complete"]):
+                        break
+
+                    cutoff_rowid = int(marker["cutoff_rowid"])
+                    scan_rowid = int(marker["last_rowid"])
+                    batch: list[dict[str, Any]] = []
+                    batch_raw_bytes = 0
+                    batch_last_rowid = scan_rowid
+
+                    while True:
+                        row_cursor = db.execute(
+                            f"""SELECT rowid, raw_json, raw_sha256
+                                FROM {table}
+                                WHERE rowid>? AND rowid<=? AND raw_json_zlib IS NULL
+                                ORDER BY rowid LIMIT 1""",
+                            (batch_last_rowid, cutoff_rowid),
+                        )
+                        row = row_cursor.fetchone()
+                        row_cursor.close()
+                        if row is None:
+                            break
+
+                        raw_json = row["raw_json"]
+                        if type(raw_json) is not str:
+                            raise GammaStoreError(
+                                f"legacy {table} rowid={row['rowid']} raw_json is not exact TEXT"
+                            )
+                        raw_bytes = len(raw_json.encode("utf-8"))
+                        if raw_bytes > MAX_RAW_JSON_BYTES:
+                            raise GammaStoreError(
+                                f"legacy {table} rowid={row['rowid']} exceeds the 50 MB payload ceiling"
+                            )
+                        if batch and batch_raw_bytes + raw_bytes > max_batch_raw_bytes:
+                            break
+
+                        digest = self._canonical_hash(raw_json)
+                        if digest != row["raw_sha256"]:
+                            raise GammaStoreError(
+                                f"legacy {table} rowid={row['rowid']} SHA-256 mismatch"
+                            )
+                        try:
+                            stored_json, compressed_json = encode_payload(raw_json)
+                        except (TypeError, ValueError) as exc:
+                            raise GammaStoreError(
+                                f"legacy {table} rowid={row['rowid']} compression failed: {exc}"
+                            ) from exc
+                        stored_bytes = (
+                            len(compressed_json) if compressed_json is not None
+                            else raw_bytes
+                        )
+                        batch.append({
+                            "rowid": int(row["rowid"]),
+                            "raw_json": raw_json,
+                            "raw_sha256": digest,
+                            "stored_json": stored_json,
+                            "compressed_json": compressed_json,
+                            "raw_bytes": raw_bytes,
+                            "stored_bytes": stored_bytes,
+                        })
+                        batch_raw_bytes += raw_bytes
+                        batch_last_rowid = int(row["rowid"])
+                        if batch_raw_bytes >= max_batch_raw_bytes:
+                            break
+
+                    if not batch:
+                        db.execute("BEGIN IMMEDIATE")
+                        try:
+                            db.execute(
+                                """UPDATE gamma_payload_migrations
+                                   SET complete=1, updated_at=? WHERE table_name=?""",
+                                (datetime.now(timezone.utc).isoformat(), table),
+                            )
+                            db.execute("COMMIT")
+                        except Exception:
+                            if db.in_transaction:
+                                db.execute("ROLLBACK")
+                            raise
+                        wal_high_water_bytes = max(
+                            wal_high_water_bytes, self._checkpoint_payload_wal(db)
+                        )
+                        break
+
+                    compressed_count = sum(
+                        entry["compressed_json"] is not None for entry in batch
+                    )
+                    batch_stored_bytes = sum(entry["stored_bytes"] for entry in batch)
+                    db.execute("BEGIN IMMEDIATE")
+                    try:
+                        for entry in batch:
+                            if entry["compressed_json"] is None:
+                                verify_cursor = db.execute(
+                                    f"""SELECT 1 FROM {table}
+                                        WHERE rowid=? AND raw_json=? AND raw_sha256=?
+                                          AND raw_json_zlib IS NULL""",
+                                    (entry["rowid"], entry["raw_json"], entry["raw_sha256"]),
+                                )
+                                unchanged = verify_cursor.fetchone()
+                                verify_cursor.close()
+                                if unchanged is None:
+                                    raise GammaStoreError(
+                                        f"legacy {table} rowid={entry['rowid']} changed during compaction"
+                                    )
+                                continue
+
+                            update_cursor = db.execute(
+                                f"""UPDATE {table}
+                                    SET raw_json=?, raw_json_zlib=?
+                                    WHERE rowid=? AND raw_json=? AND raw_sha256=?
+                                      AND raw_json_zlib IS NULL""",
+                                (
+                                    entry["stored_json"], entry["compressed_json"],
+                                    entry["rowid"], entry["raw_json"], entry["raw_sha256"],
+                                ),
+                            )
+                            changed = update_cursor.rowcount
+                            update_cursor.close()
+                            if changed != 1:
+                                raise GammaStoreError(
+                                    f"legacy {table} rowid={entry['rowid']} changed during compaction"
+                                )
+
+                        db.execute(
+                            """UPDATE gamma_payload_migrations
+                               SET last_rowid=?,
+                                   rows_examined=rows_examined+?,
+                                   rows_compressed=rows_compressed+?,
+                                   raw_bytes=raw_bytes+?,
+                                   stored_bytes=stored_bytes+?,
+                                   complete=0, updated_at=?
+                               WHERE table_name=?""",
+                            (
+                                batch_last_rowid, len(batch), compressed_count,
+                                batch_raw_bytes, batch_stored_bytes,
+                                datetime.now(timezone.utc).isoformat(), table,
+                            ),
+                        )
+                        db.execute("COMMIT")
+                    except Exception:
+                        if db.in_transaction:
+                            db.execute("ROLLBACK")
+                        raise
+                    wal_high_water_bytes = max(
+                        wal_high_water_bytes, self._checkpoint_payload_wal(db)
+                    )
+
+                summary_cursor = db.execute(
+                    """SELECT cutoff_rowid, last_rowid, rows_examined,
+                              rows_compressed, raw_bytes, stored_bytes, complete
+                       FROM gamma_payload_migrations WHERE table_name=?""",
+                    (table,),
+                )
+                summary = summary_cursor.fetchone()
+                summary_cursor.close()
+                summaries[table] = {
+                    "cutoff_rowid": int(summary["cutoff_rowid"]),
+                    "last_rowid": int(summary["last_rowid"]),
+                    "rows_examined": int(summary["rows_examined"]),
+                    "rows_compressed": int(summary["rows_compressed"]),
+                    "raw_bytes": int(summary["raw_bytes"]),
+                    "stored_bytes": int(summary["stored_bytes"]),
+                    "wal_high_water_bytes": wal_high_water_bytes,
+                    "complete": bool(summary["complete"]),
+                }
+
+        return summaries
 
     def counts(self, collection: str, protocol_version: str, *,
                closed: bool, page_size: int) -> dict[str, int]:
