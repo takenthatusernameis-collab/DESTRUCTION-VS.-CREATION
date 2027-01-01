@@ -1,3 +1,4 @@
+import sys
 import unittest
 from collections.abc import Mapping
 from itertools import count
@@ -189,22 +190,49 @@ class MultipleTestingTests(unittest.TestCase):
                 {"a": D("0.1")}, method="holm", family_size=IntegerSubclass(2)
             )
 
-    def test_oversized_family_size_does_not_retain_integer_conversion_context(self):
-        # Build the integer arithmetically so the test itself does not hit
-        # Python's decimal-string conversion limit.
+    def test_family_size_limit_survives_disabled_integer_conversion_guard(self):
+        # Build a value beyond the explicit 4,300-digit resource budget without
+        # converting it to text, then disable Python's process-wide guard to prove
+        # this module rejects it before string or Fraction expansion.
         family_size = 0
         for _ in range(5_000):
             family_size = family_size * 10 + 9
 
-        with self.assertRaisesRegex(
-            ResearchStatisticsError,
-            "family_size exceeds supported exact-arithmetic scale",
-        ) as caught:
-            adjust_p_values(
-                {"candidate": D("0.1")}, method="holm", family_size=family_size
-            )
+        previous_limit = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(0)
+        try:
+            with patch(
+                "paper_factory.research_statistics.Fraction",
+                side_effect=AssertionError("oversized family_size reached exact arithmetic"),
+            ):
+                with self.assertRaisesRegex(
+                    ResearchStatisticsError,
+                    "family_size exceeds supported exact-arithmetic scale",
+                ) as caught:
+                    adjust_p_values(
+                        {"candidate": D("0.1")}, method="holm", family_size=family_size
+                    )
+        finally:
+            sys.set_int_max_str_digits(previous_limit)
+
         self.assertIsNone(caught.exception.__cause__)
         self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_family_size_digit_count_ignores_lower_interpreter_conversion_limit(self):
+        # A valid 700-digit family size remains supported even when unrelated
+        # code lowers Python's process-wide integer-to-string limit to 640.
+        family_size = 10 ** 700 - 1
+        previous_limit = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(640)
+        try:
+            result = adjust_p_values(
+                {"candidate": D("0.1")}, method="holm", family_size=family_size
+            )
+        finally:
+            sys.set_int_max_str_digits(previous_limit)
+
+        self.assertEqual(result.results[0].adjusted_p_value, D("1"))
+        self.assertEqual(result.unreported_count, family_size - 1)
 
     def test_mapping_items_override_cannot_bypass_observation_budget(self):
         consumed = []
@@ -387,6 +415,25 @@ class MultipleTestingTests(unittest.TestCase):
             with self.subTest(pair=pair):
                 with self.assertRaisesRegex(ResearchStatisticsError, "ID/value pair"):
                     adjust_p_values([pair], method="holm")
+
+
+    def test_serialization_enforces_aggregate_hypothesis_id_budget_before_recorrection(self):
+        result = adjust_p_values(
+            {"a": D("0.01"), "b": D("0.04")}, method="holm"
+        )
+
+        with patch(
+            "paper_factory.research_statistics.MAX_TOTAL_HYPOTHESIS_ID_CHARS", 1
+        ):
+            with patch(
+                "paper_factory.research_statistics.adjust_p_values",
+                side_effect=AssertionError("correction must not run"),
+            ) as recalculate:
+                with self.assertRaisesRegex(
+                    ResearchStatisticsError, "hypothesis ID character budget"
+                ):
+                    result.as_dict()
+                recalculate.assert_not_called()
 
 
     def test_serialization_recomputes_multiple_testing_adjustments(self):

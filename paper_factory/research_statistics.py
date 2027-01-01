@@ -29,6 +29,28 @@ MAX_HYPOTHESIS_ID_LENGTH = 4_096
 MAX_TOTAL_HYPOTHESIS_ID_CHARS = 1_000_000
 # Bound exact harmonic-factor construction for Benjamini-Yekutieli.
 MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE = 10_000
+# Match Python's default integer-to-decimal digit limit explicitly. Do not rely
+# on the process-wide sys.set_int_max_str_digits setting for this resource gate.
+MAX_FAMILY_SIZE_DECIMAL_DIGITS = 4_300
+MAX_FAMILY_SIZE = 10 ** MAX_FAMILY_SIZE_DECIMAL_DIGITS - 1
+
+
+def _integer_decimal_digits(value: int) -> int:
+    """Return an exact base-10 digit count without integer string conversion."""
+    if value == 0:
+        return 1
+    # 0.30103 is a close rational approximation to log10(2). Correct the
+    # estimate with exact powers-of-ten comparisons; the loop is bounded by
+    # the explicit family-size digit cap enforced by the caller.
+    digits = ((value.bit_length() - 1) * 30_103) // 100_000 + 1
+    power = 10 ** (digits - 1)
+    while value < power:
+        digits -= 1
+        power //= 10
+    while value >= power * 10:
+        power *= 10
+        digits += 1
+    return digits
 
 
 def _guarded_iter(values: Iterable[object], name: str):
@@ -122,6 +144,7 @@ class MultipleTestingResult:
 
         raw_rows: list[tuple[str, Decimal]] = []
         seen: set[str] = set()
+        total_hypothesis_id_chars = 0
         for row in self.results:
             if type(row) is not AdjustedPValue:
                 raise ResearchStatisticsError(
@@ -136,6 +159,11 @@ class MultipleTestingResult:
             ):
                 raise ResearchStatisticsError(
                     "multiple-testing result hypothesis IDs are invalid"
+                )
+            total_hypothesis_id_chars += len(hypothesis_id)
+            if total_hypothesis_id_chars > MAX_TOTAL_HYPOTHESIS_ID_CHARS:
+                raise ResearchStatisticsError(
+                    "multiple-testing result exceeds supported hypothesis ID character budget"
                 )
             if hypothesis_id in seen:
                 raise ResearchStatisticsError(
@@ -292,12 +320,15 @@ def adjust_p_values(
     m = n if family_size is None else family_size
     if type(m) is not int or m < n:
         raise ResearchStatisticsError("family_size must be an integer >= supplied p-value count")
-    try:
-        family_size_digits = len(str(m))
-    except ValueError:
+    # Bound the integer before decimal conversion. The interpreter's global
+    # conversion limit can be disabled by unrelated code; without this explicit
+    # cap, an attacker-controlled family_size can trigger a huge temporary string
+    # and exact-arithmetic expansion before the precision check below.
+    if m > MAX_FAMILY_SIZE:
         raise ResearchStatisticsError(
             "family_size exceeds supported exact-arithmetic scale"
         ) from None
+    family_size_digits = _integer_decimal_digits(m)
 
     # Keep correction arithmetic rational until the final display conversion.
     # Decimal's process-wide default precision (28) can otherwise round a value
