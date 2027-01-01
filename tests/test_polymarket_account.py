@@ -272,7 +272,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         from unittest.mock import patch
 
         with patch.object(
-            self.ledger, "events",
+            AppendOnlyLedger, "events",
             side_effect=AssertionError("Polymarket replay must use the streaming API"),
         ):
             account = PolymarketPaperAccountProjection.from_ledger(
@@ -280,6 +280,17 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             )
         self.assertEqual(account.cash, Decimal("49.50"))
         self.assertTrue(self.ledger.verify_integrity())
+
+    def test_ledger_instance_cannot_shadow_authenticated_stream_or_connection(self):
+        self.initialize()
+        for method_name in ("verified_event_stream", "_connect"):
+            with self.subTest(method=method_name):
+                with self.assertRaises(AttributeError):
+                    setattr(self.ledger, method_name, lambda *args, **kwargs: None)
+        projection = PolymarketPaperAccountProjection.from_ledger(
+            "pm-paper", "USDC", self.ledger
+        )
+        self.assertTrue(projection.account_initialized)
 
     def test_streaming_replay_does_not_retain_event_sequence_history(self):
         self.initialize("100")
@@ -337,15 +348,15 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.initialize()
         self.fill("buy", "1", "0.50")
         events = self.ledger.events()
-        original_stream = self.ledger.verified_event_stream
+        original_stream = AppendOnlyLedger.verified_event_stream
 
         @contextmanager
-        def truncated_stream():
-            with original_stream() as (_, final_sequence, final_hash):
+        def truncated_stream(ledger):
+            with original_stream(ledger) as (_, final_sequence, final_hash):
                 yield iter(events[:-1]), final_sequence, final_hash
 
         with mock.patch.object(
-            self.ledger, "verified_event_stream", side_effect=truncated_stream
+            AppendOnlyLedger, "verified_event_stream", new=truncated_stream
         ):
             with self.assertRaisesRegex(
                 PolymarketAccountIntegrityError, "truncated or differs"
@@ -361,15 +372,15 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             event_type="unrelated_event", payload={"evidence": "separate account"},
         )
         self.fill("buy", "1", "0.50")
-        original_stream = self.ledger.verified_event_stream
+        original_stream = AppendOnlyLedger.verified_event_stream
 
         @contextmanager
-        def account_filtered_stream():
-            with original_stream() as (_, final_sequence, final_hash):
-                yield iter(self.ledger.events("pm-paper")), final_sequence, final_hash
+        def account_filtered_stream(ledger):
+            with original_stream(ledger) as (_, final_sequence, final_hash):
+                yield iter(ledger.events("pm-paper")), final_sequence, final_hash
 
         with mock.patch.object(
-            self.ledger, "verified_event_stream", side_effect=account_filtered_stream
+            AppendOnlyLedger, "verified_event_stream", new=account_filtered_stream
         ):
             with self.assertRaisesRegex(
                 PolymarketAccountIntegrityError, "sequence discontinuity"
