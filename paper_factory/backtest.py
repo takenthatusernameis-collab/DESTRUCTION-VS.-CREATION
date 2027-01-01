@@ -470,12 +470,18 @@ class ExecutionQuote:
         if type(self) is not ExecutionQuote:
             raise BacktestError("execution quote must be an exact ExecutionQuote instance")
         try:
-            return ExecutionQuote(
-                market_id=self.market_id, token_id=self.token_id,
-                observed_at=self.observed_at, available_at=self.available_at,
-                bid=self.bid, ask=self.ask, bid_size=self.bid_size,
-                ask_size=self.ask_size, source=self.source, source_hash=self.source_hash,
+            # Pin every field read to the defining dataclass's slot descriptors.
+            # A concurrent object.__setattr__(quote, "__class__", ...) after the
+            # exact-type guard must not redirect these reads through hostile
+            # subclass __getattribute__ implementations.
+            values = tuple(
+                ExecutionQuote.__dict__[name].__get__(self, ExecutionQuote)
+                for name in (
+                    "market_id", "token_id", "observed_at", "available_at",
+                    "bid", "ask", "bid_size", "ask_size", "source", "source_hash",
+                )
             )
+            return ExecutionQuote(*values)
         except BacktestError:
             raise
         except Exception:
