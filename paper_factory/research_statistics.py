@@ -53,6 +53,17 @@ def _integer_decimal_digits(value: int) -> int:
     return digits
 
 
+def _trusted_slot_value(owner: type, instance: object, name: str):
+    """Read a dataclass slot through its defining class, bypassing mutable dispatch.
+
+    A frozen/slotted dataclass can still have its runtime class reassigned with
+    object.__setattr__. Snapshotting through the trusted member descriptor keeps
+    a concurrent reassignment from invoking a hostile __getattribute__ or a
+    replacement descriptor after the exact-class entry check.
+    """
+    return owner.__dict__[name].__get__(instance, owner)
+
+
 def _guarded_iter(values: Iterable[object], name: str):
     """Normalize hostile iterator construction and advancement failures."""
     try:
@@ -113,44 +124,64 @@ class MultipleTestingResult:
         The raw p-values are retained, so the declared family correction and every
         reject/null decision can be independently recomputed at this boundary.
         """
-        methods = {
-            "bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"
-        }
         if type(self) is not MultipleTestingResult:
             raise ResearchStatisticsError(
                 "multiple-testing result must be an exact MultipleTestingResult"
             )
-        if type(self.method) is not str or self.method not in methods:
+
+        # Pin every field read to the original slot descriptors. A class can be
+        # reassigned concurrently after the exact-type check; ordinary self.x
+        # access would then dispatch through the hostile replacement class.
+        method = _trusted_slot_value(MultipleTestingResult, self, "method")
+        family_size = _trusted_slot_value(MultipleTestingResult, self, "family_size")
+        alpha_value = _trusted_slot_value(MultipleTestingResult, self, "alpha")
+        tested_count = _trusted_slot_value(MultipleTestingResult, self, "tested_count")
+        unreported_count = _trusted_slot_value(
+            MultipleTestingResult, self, "unreported_count"
+        )
+        results = _trusted_slot_value(MultipleTestingResult, self, "results")
+
+        methods = {
+            "bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"
+        }
+        if type(method) is not str or method not in methods:
             raise ResearchStatisticsError("multiple-testing result method is invalid")
-        if type(self.family_size) is not int or self.family_size < 1:
+        if type(family_size) is not int or family_size < 1:
             raise ResearchStatisticsError("multiple-testing result family_size is invalid")
-        alpha = _decimal(self.alpha, "multiple-testing result alpha")
+        alpha = _decimal(alpha_value, "multiple-testing result alpha")
         if not Decimal(0) < alpha < Decimal(1):
             raise ResearchStatisticsError("multiple-testing result alpha is invalid")
-        if type(self.tested_count) is not int or self.tested_count < 1:
+        if type(tested_count) is not int or tested_count < 1:
             raise ResearchStatisticsError("multiple-testing result tested_count is invalid")
-        if type(self.unreported_count) is not int or self.unreported_count < 0:
+        if type(unreported_count) is not int or unreported_count < 0:
             raise ResearchStatisticsError("multiple-testing result unreported_count is invalid")
         if (
-            type(self.results) is not tuple
-            or len(self.results) > MAX_STATISTICAL_OBSERVATIONS
-            or len(self.results) != self.tested_count
-            or self.family_size < self.tested_count
-            or self.unreported_count != self.family_size - self.tested_count
+            type(results) is not tuple
+            or len(results) > MAX_STATISTICAL_OBSERVATIONS
+            or len(results) != tested_count
+            or family_size < tested_count
+            or unreported_count != family_size - tested_count
         ):
             raise ResearchStatisticsError(
                 "multiple-testing result counts or result container are inconsistent"
             )
 
         raw_rows: list[tuple[str, Decimal]] = []
+        observed_rows: list[tuple[str, Decimal, bool]] = []
         seen: set[str] = set()
         total_hypothesis_id_chars = 0
-        for row in self.results:
+        for row in results:
             if type(row) is not AdjustedPValue:
                 raise ResearchStatisticsError(
                     "multiple-testing result rows must be exact AdjustedPValue values"
                 )
-            hypothesis_id = row.hypothesis_id
+            # Row dataclasses are shallow-frozen too; pin their slot reads.
+            hypothesis_id = _trusted_slot_value(AdjustedPValue, row, "hypothesis_id")
+            raw_value = _trusted_slot_value(AdjustedPValue, row, "raw_p_value")
+            adjusted_value = _trusted_slot_value(
+                AdjustedPValue, row, "adjusted_p_value"
+            )
+            reject_null = _trusted_slot_value(AdjustedPValue, row, "reject_null")
             if (
                 type(hypothesis_id) is not str
                 or not hypothesis_id
@@ -170,37 +201,38 @@ class MultipleTestingResult:
                     "multiple-testing result hypothesis IDs are not unique"
                 )
             seen.add(hypothesis_id)
-            raw = _decimal(row.raw_p_value, "multiple-testing result raw p-value")
+            raw = _decimal(raw_value, "multiple-testing result raw p-value")
             adjusted = _decimal(
-                row.adjusted_p_value, "multiple-testing result adjusted p-value"
+                adjusted_value, "multiple-testing result adjusted p-value"
             )
             if (
                 not Decimal(0) <= raw <= Decimal(1)
                 or not Decimal(0) <= adjusted <= Decimal(1)
-                or type(row.reject_null) is not bool
+                or type(reject_null) is not bool
             ):
                 raise ResearchStatisticsError(
                     "multiple-testing result row values are invalid"
                 )
             raw_rows.append((hypothesis_id, raw))
+            observed_rows.append((hypothesis_id, adjusted, reject_null))
 
         expected = adjust_p_values(
             raw_rows,
-            method=self.method,
-            family_size=self.family_size,
+            method=method,
+            family_size=family_size,
             alpha=alpha,
         )
         expected_by_id = {row.hypothesis_id: row for row in expected.results}
-        for row in self.results:
-            canonical = expected_by_id[row.hypothesis_id]
+        for hypothesis_id, adjusted, reject_null in observed_rows:
+            canonical = expected_by_id[hypothesis_id]
             if (
-                row.adjusted_p_value != canonical.adjusted_p_value
-                or row.reject_null is not canonical.reject_null
+                adjusted != canonical.adjusted_p_value
+                or reject_null is not canonical.reject_null
             ):
                 raise ResearchStatisticsError(
                     "multiple-testing result does not match its declared correction"
                 )
-        if tuple(row.hypothesis_id for row in self.results) != tuple(sorted(seen)):
+        if tuple(row[0] for row in observed_rows) != tuple(sorted(seen)):
             raise ResearchStatisticsError(
                 "multiple-testing result rows are not in canonical ID order"
             )
@@ -424,32 +456,75 @@ class OOSRobustnessSummary:
             raise ResearchStatisticsError(
                 "OOS robustness result must be an exact OOSRobustnessSummary"
             )
-        if type(self._fold_returns) is not tuple:
+
+        # Snapshot all values through the trusted slot descriptors before
+        # invoking Decimal validation or recomputation. Those operations may
+        # yield control to other threads; no subsequent read may dispatch via
+        # a runtime class that was reassigned after this entry guard.
+        fold_returns = _trusted_slot_value(
+            OOSRobustnessSummary, self, "_fold_returns"
+        )
+        fold_count = _trusted_slot_value(OOSRobustnessSummary, self, "fold_count")
+        positive_fold_count = _trusted_slot_value(
+            OOSRobustnessSummary, self, "positive_fold_count"
+        )
+        positive_fold_fraction = _trusted_slot_value(
+            OOSRobustnessSummary, self, "positive_fold_fraction"
+        )
+        mean_fold_return = _trusted_slot_value(
+            OOSRobustnessSummary, self, "mean_fold_return"
+        )
+        median_fold_return = _trusted_slot_value(
+            OOSRobustnessSummary, self, "median_fold_return"
+        )
+        worst_fold_return = _trusted_slot_value(
+            OOSRobustnessSummary, self, "worst_fold_return"
+        )
+        best_fold_return = _trusted_slot_value(
+            OOSRobustnessSummary, self, "best_fold_return"
+        )
+        compounded_return = _trusted_slot_value(
+            OOSRobustnessSummary, self, "compounded_return"
+        )
+        leave_one_fold_out_min = _trusted_slot_value(
+            OOSRobustnessSummary, self, "leave_one_fold_out_min_compounded_return"
+        )
+        leave_one_fold_out_max = _trusted_slot_value(
+            OOSRobustnessSummary, self, "leave_one_fold_out_max_compounded_return"
+        )
+
+        if type(fold_returns) is not tuple:
             raise ResearchStatisticsError(
                 "OOS robustness source fold returns are unavailable or malformed"
             )
-        if type(self.fold_count) is not int or type(self.positive_fold_count) is not int:
+        if type(fold_count) is not int or type(positive_fold_count) is not int:
             raise ResearchStatisticsError("OOS robustness fold counts are invalid")
-        decimal_fields = (
-            "positive_fold_fraction", "mean_fold_return", "median_fold_return",
-            "worst_fold_return", "best_fold_return", "compounded_return",
-        )
-        for name in decimal_fields:
-            _decimal(getattr(self, name), f"OOS robustness {name}")
-        for name in (
-            "leave_one_fold_out_min_compounded_return",
-            "leave_one_fold_out_max_compounded_return",
+        decimal_values = {
+            "positive_fold_fraction": positive_fold_fraction,
+            "mean_fold_return": mean_fold_return,
+            "median_fold_return": median_fold_return,
+            "worst_fold_return": worst_fold_return,
+            "best_fold_return": best_fold_return,
+            "compounded_return": compounded_return,
+        }
+        for name, value in decimal_values.items():
+            _decimal(value, f"OOS robustness {name}")
+        for name, value in (
+            ("leave_one_fold_out_min_compounded_return", leave_one_fold_out_min),
+            ("leave_one_fold_out_max_compounded_return", leave_one_fold_out_max),
         ):
-            value = getattr(self, name)
             if value is not None:
                 _decimal(value, f"OOS robustness {name}")
-        expected = summarize_oos_robustness(self._fold_returns)
-        for name in (
-            "fold_count", "positive_fold_count", *decimal_fields,
-            "leave_one_fold_out_min_compounded_return",
-            "leave_one_fold_out_max_compounded_return",
-        ):
-            if getattr(self, name) != getattr(expected, name):
+        expected = summarize_oos_robustness(fold_returns)
+        observed = {
+            "fold_count": fold_count,
+            "positive_fold_count": positive_fold_count,
+            **decimal_values,
+            "leave_one_fold_out_min_compounded_return": leave_one_fold_out_min,
+            "leave_one_fold_out_max_compounded_return": leave_one_fold_out_max,
+        }
+        for name, value in observed.items():
+            if value != getattr(expected, name):
                 raise ResearchStatisticsError(
                     f"OOS robustness {name} does not match retained fold returns"
                 )
