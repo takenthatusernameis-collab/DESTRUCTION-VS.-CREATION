@@ -167,7 +167,10 @@ class LedgerTests(unittest.TestCase):
                 self.ledger.__class__ = AppendOnlyLedger
 
         self.assertFalse(worker.is_alive())
-        self.assertEqual(outcomes, [self.db])
+        self.assertEqual(len(outcomes), 1)
+        self.assertIsInstance(outcomes[0], TypeError)
+        self.assertIn("does not support subclassing", str(outcomes[0]))
+        self.assertEqual(self.ledger.database_path, self.db)
         self.assertEqual(alternate.database_path, alternate_path)
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
