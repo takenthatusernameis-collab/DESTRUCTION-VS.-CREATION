@@ -51,6 +51,51 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger.database_path, self.db)
         self.assertTrue(self.ledger.verify_integrity())
 
+
+    def test_database_identity_survives_post_init_class_reassignment(self):
+        original_path = self.ledger.database_path
+        alternate_path = Path(self.temp_dir.name) / "class-reassigned-alternate.sqlite3"
+        self.ledger.append(
+            event_id="class-reassignment-original",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"source": "original-ledger"},
+        )
+        alternate = AppendOnlyLedger(alternate_path)
+        alternate.append(
+            event_id="class-reassignment-alternate",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"source": "alternate-ledger"},
+        )
+        alternate_hash = hash(alternate)
+
+        class HashAliasLedger(AppendOnlyLedger):
+            __slots__ = ()
+
+            def __hash__(self):
+                return alternate_hash
+
+            def __eq__(self, other):
+                return other is alternate
+
+        # The layout-compatible class swap is permitted by Python; registry
+        # identity must remain tied to the object, not its mutable hash/equality.
+        self.ledger.__class__ = HashAliasLedger
+        self.assertEqual(hash(self.ledger), alternate_hash)
+        self.assertTrue(self.ledger == alternate)
+        self.assertEqual(self.ledger.database_path, original_path)
+        self.assertEqual(
+            [event.event_id for event in self.ledger.events()],
+            ["class-reassignment-original"],
+        )
+        self.assertEqual(
+            [event.event_id for event in alternate.events()],
+            ["class-reassignment-alternate"],
+        )
+        self.assertTrue(self.ledger.verify_integrity())
+        self.assertTrue(alternate.verify_integrity())
+
     def test_database_path_is_immutable_after_ledger_initialization(self):
         self.ledger.append(
             event_id="immutable-path-original",

@@ -15,9 +15,8 @@ import re
 from pathlib import Path
 import sqlite3
 import uuid
-from threading import Lock
 from typing import Any, Mapping
-from weakref import WeakKeyDictionary, WeakSet
+from .weak_identity import WeakIdentityRegistry
 
 from .project_registry import validate_registry
 from .project_registry_store import ProjectRegistryStore, registry_version
@@ -168,11 +167,9 @@ def _json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-# Keep constructor-selected identity/configuration outside the instance so
-# re-entrant or concurrent __init__ calls cannot redirect an active claim ledger.
-_EXECUTION_LEDGER_CONFIGS: WeakKeyDictionary[object, tuple[Path, float, int]] = WeakKeyDictionary()
-_EXECUTION_LEDGER_INITIALIZING: WeakSet[object] = WeakSet()
-_EXECUTION_LEDGER_IDENTITY_LOCK = Lock()
+# Integer object IDs plus weak-reference referent checks avoid invoking mutable
+# instance __hash__/__eq__ methods during storage-identity lookup.
+_EXECUTION_LEDGER_IDENTITIES: WeakIdentityRegistry[tuple[Path, float, int]] = WeakIdentityRegistry()
 
 
 class ExecutionLedger:
@@ -189,33 +186,30 @@ class ExecutionLedger:
 
     @property
     def database_path(self) -> Path:
-        with _EXECUTION_LEDGER_IDENTITY_LOCK:
-            try:
-                return _EXECUTION_LEDGER_CONFIGS[self][0]
-            except KeyError as exc:
-                raise ExecutionClaimError(
-                    "execution-ledger storage identity is not initialized"
-                ) from exc
+        try:
+            return _EXECUTION_LEDGER_IDENTITIES.get(self)[0]
+        except KeyError as exc:
+            raise ExecutionClaimError(
+                "execution-ledger storage identity is not initialized"
+            ) from exc
 
     @property
     def timeout_seconds(self) -> float:
-        with _EXECUTION_LEDGER_IDENTITY_LOCK:
-            try:
-                return _EXECUTION_LEDGER_CONFIGS[self][1]
-            except KeyError as exc:
-                raise ExecutionClaimError(
-                    "execution-ledger storage identity is not initialized"
-                ) from exc
+        try:
+            return _EXECUTION_LEDGER_IDENTITIES.get(self)[1]
+        except KeyError as exc:
+            raise ExecutionClaimError(
+                "execution-ledger storage identity is not initialized"
+            ) from exc
 
     @property
     def max_active_tasks(self) -> int:
-        with _EXECUTION_LEDGER_IDENTITY_LOCK:
-            try:
-                return _EXECUTION_LEDGER_CONFIGS[self][2]
-            except KeyError as exc:
-                raise ExecutionClaimError(
-                    "execution-ledger storage identity is not initialized"
-                ) from exc
+        try:
+            return _EXECUTION_LEDGER_IDENTITIES.get(self)[2]
+        except KeyError as exc:
+            raise ExecutionClaimError(
+                "execution-ledger storage identity is not initialized"
+            ) from exc
 
     def __init__(
         self,
@@ -224,8 +218,8 @@ class ExecutionLedger:
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
     ) -> None:
-        # WeakKeyDictionary and WeakSet honor overridable subclass key semantics.
-        # Keep this ledger's identity registry strictly instance-based.
+        # Reject subclass construction; registry lookup itself remains robust
+        # if a live instance's class is later reassigned.
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")
 
@@ -239,12 +233,10 @@ class ExecutionLedger:
             raise ValueError("timeout_seconds must be a finite positive number")
         if type(max_active_tasks) is not int or max_active_tasks < 1:
             raise ValueError("max_active_tasks must be a positive integer")
-        with _EXECUTION_LEDGER_IDENTITY_LOCK:
-            if self in _EXECUTION_LEDGER_CONFIGS or self in _EXECUTION_LEDGER_INITIALIZING:
-                raise ExecutionClaimError(
-                    "execution-ledger storage identity is already initialized"
-                )
-            _EXECUTION_LEDGER_INITIALIZING.add(self)
+        if not _EXECUTION_LEDGER_IDENTITIES.reserve(self):
+            raise ExecutionClaimError(
+                "execution-ledger storage identity is already initialized"
+            )
 
         try:
             # Custom PathLike.__fspath__ callbacks could re-enter this constructor
@@ -252,19 +244,16 @@ class ExecutionLedger:
             if type(database_path) not in (str, type(Path())):
                 raise TypeError("database_path must be a built-in str or pathlib.Path")
             path = Path(database_path)
-            with _EXECUTION_LEDGER_IDENTITY_LOCK:
-                _EXECUTION_LEDGER_CONFIGS[self] = (
-                    path, float(timeout_seconds), max_active_tasks
-                )
+            _EXECUTION_LEDGER_IDENTITIES.set(
+                self, (path, float(timeout_seconds), max_active_tasks)
+            )
             path.parent.mkdir(parents=True, exist_ok=True)
             self._initialize()
         except BaseException:
-            with _EXECUTION_LEDGER_IDENTITY_LOCK:
-                _EXECUTION_LEDGER_CONFIGS.pop(self, None)
+            _EXECUTION_LEDGER_IDENTITIES.discard(self)
             raise
         finally:
-            with _EXECUTION_LEDGER_IDENTITY_LOCK:
-                _EXECUTION_LEDGER_INITIALIZING.discard(self)
+            _EXECUTION_LEDGER_IDENTITIES.finish(self)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(

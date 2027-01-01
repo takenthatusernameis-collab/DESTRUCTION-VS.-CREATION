@@ -123,6 +123,39 @@ class ExecutionLedgerTests(unittest.TestCase):
                 connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
             )
 
+
+    def test_execution_identity_survives_post_init_class_reassignment(self):
+        original_path = self.ledger.database_path
+        alternate_path = Path(self.temp.name) / "class-reassigned-alternate-executions.sqlite3"
+        alternate = ExecutionLedger(alternate_path)
+        alternate_hash = hash(alternate)
+
+        class HashAliasLedger(ExecutionLedger):
+            __slots__ = ()
+
+            def __hash__(self):
+                return alternate_hash
+
+            def __eq__(self, other):
+                return other is alternate
+
+        # The layout-compatible class swap is permitted by Python; registry
+        # identity must remain tied to the object, not its mutable hash/equality.
+        self.ledger.__class__ = HashAliasLedger
+        self.assertEqual(hash(self.ledger), alternate_hash)
+        self.assertTrue(self.ledger == alternate)
+        self.assertEqual(self.ledger.database_path, original_path)
+        self.assertEqual(self.ledger.timeout_seconds, 30.0)
+        self.assertEqual(self.ledger.max_active_tasks, 1)
+        with closing(self.ledger._connect()) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
+            )
+        with closing(alternate._connect()) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
+            )
+
     def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
         original_path = self.ledger.database_path
         alternate_path = Path(self.temp.name) / "alternate-executions.sqlite3"

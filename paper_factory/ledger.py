@@ -9,18 +9,16 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Lock
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
-from weakref import WeakKeyDictionary, WeakSet
+
+from .weak_identity import WeakIdentityRegistry
 
 _GENESIS = "0" * 64
 
-# Keep the constructor-selected path outside the instance so even object-level
-# attribute primitives cannot redirect an authenticated ledger to another file.
-_LEDGER_DATABASE_PATHS: WeakKeyDictionary[object, Path] = WeakKeyDictionary()
-_LEDGER_INITIALIZING: WeakSet[object] = WeakSet()
-_LEDGER_IDENTITY_LOCK = Lock()
+# Integer object IDs plus weak-reference referent checks avoid invoking mutable
+# instance __hash__/__eq__ methods during storage-identity lookup.
+_LEDGER_IDENTITIES: WeakIdentityRegistry[Path] = WeakIdentityRegistry()
 
 # Bound untrusted event payloads before expensive JSON serialization.
 MAX_LEDGER_PAYLOAD_BYTES = 1024 * 1024
@@ -53,34 +51,31 @@ class AppendOnlyLedger:
     and tested before this foundation can represent an operational account.
     """
 
-    # No instance dictionary or writable storage-path slot: the identity lives
-    # in a private weak-key registry and cannot be changed through object APIs.
+    # No instance dictionary or writable storage-path slot; identity is held
+    # outside the object in a private identity registry.
     __slots__ = ("__weakref__",)
 
     @property
     def database_path(self) -> Path:
         """Return the constructor-selected SQLite path for this ledger."""
-        with _LEDGER_IDENTITY_LOCK:
-            try:
-                return _LEDGER_DATABASE_PATHS[self]
-            except KeyError as exc:
-                raise LedgerIntegrityError(
-                    "ledger storage identity is not initialized"
-                ) from exc
+        try:
+            return _LEDGER_IDENTITIES.get(self)
+        except KeyError as exc:
+            raise LedgerIntegrityError(
+                "ledger storage identity is not initialized"
+            ) from exc
 
     def __init__(self, database_path: str | Path):
-        # WeakKeyDictionary and WeakSet honor overridable subclass key semantics.
-        # Keep this ledger's identity registry strictly instance-based.
+        # Reject subclass construction; registry lookup itself remains robust
+        # if a live instance's class is later reassigned.
         if type(self) is not AppendOnlyLedger:
             raise TypeError("AppendOnlyLedger does not support subclassing")
 
         # Reserve this exact instance before any path conversion or filesystem
         # operation. This prevents re-entrant PathLike callbacks and concurrent
         # constructor calls from replacing its storage identity.
-        with _LEDGER_IDENTITY_LOCK:
-            if self in _LEDGER_DATABASE_PATHS or self in _LEDGER_INITIALIZING:
-                raise LedgerIntegrityError("ledger storage identity is already initialized")
-            _LEDGER_INITIALIZING.add(self)
+        if not _LEDGER_IDENTITIES.reserve(self):
+            raise LedgerIntegrityError("ledger storage identity is already initialized")
 
         try:
             # Only accept inert built-in path representations. A custom
@@ -88,17 +83,14 @@ class AppendOnlyLedger:
             if type(database_path) not in (str, type(Path())):
                 raise TypeError("database_path must be a built-in str or pathlib.Path")
             path = Path(database_path)
-            with _LEDGER_IDENTITY_LOCK:
-                _LEDGER_DATABASE_PATHS[self] = path
+            _LEDGER_IDENTITIES.set(self, path)
             path.parent.mkdir(parents=True, exist_ok=True)
             self._initialize()
         except BaseException:
-            with _LEDGER_IDENTITY_LOCK:
-                _LEDGER_DATABASE_PATHS.pop(self, None)
+            _LEDGER_IDENTITIES.discard(self)
             raise
         finally:
-            with _LEDGER_IDENTITY_LOCK:
-                _LEDGER_INITIALIZING.discard(self)
+            _LEDGER_IDENTITIES.finish(self)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path, timeout=30, isolation_level=None)
