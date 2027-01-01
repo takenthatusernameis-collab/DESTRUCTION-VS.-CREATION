@@ -3137,5 +3137,57 @@ class ExecutionLedgerTests(unittest.TestCase):
             self.assertEqual(connection.execute('SELECT COUNT(*) FROM execution_events').fetchone()[0], 0)
             self.assertEqual(connection.execute('PRAGMA integrity_check').fetchone()[0], 'ok')
 
+
+    def test_claim_rejects_runtime_class_reassignment_before_limit_property_dispatch(self):
+        calls = []
+
+        class HostileLayout:
+            @property
+            def max_active_tasks(self):
+                calls.append("max_active_tasks")
+                return 1
+
+        original_validate = ExecutionLedger._validate_operation
+
+        def reassign_after_entry(operation_id):
+            self.ledger.__class__ = HostileLayout
+            return original_validate(operation_id)
+
+        with patch.object(
+            ExecutionLedger,
+            "_validate_operation",
+            side_effect=reassign_after_entry,
+        ):
+            with self.assertRaisesRegex(
+                TypeError, "ExecutionLedger does not support subclassing"
+            ):
+                ExecutionLedger.claim(
+                    self.ledger,
+                    REGISTRY,
+                    expected_registry_version=self.version,
+                    project_id=PROJECT_ID,
+                    operation_id="class-guard-limit-property",
+                    owner_role="research",
+                    now_utc=T0,
+                    lease_seconds=10,
+                )
+
+        self.ledger.__class__ = ExecutionLedger
+        self.assertEqual(calls, [])
+        with closing(self.ledger._connect()) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM executions").fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM execution_events").fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0],
+                "ok",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
