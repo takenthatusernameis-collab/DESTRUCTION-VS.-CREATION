@@ -53,6 +53,13 @@ class PaperAccountProjectionTests(unittest.TestCase):
             PaperAccountProjection.from_ledger("paper-1", "USDT", hostile)
 
     def test_ledger_instance_cannot_shadow_authenticated_stream_or_connection(self):
+        original_path = self.ledger.database_path
+        for attribute in ("database_path", "_database_path"):
+            with self.subTest(attribute=attribute):
+                with self.assertRaises(AttributeError):
+                    setattr(self.ledger, attribute, "/tmp/untrusted-ledger.sqlite")
+                self.assertEqual(self.ledger.database_path, original_path)
+
         for method_name in ("verified_event_stream", "_connect"):
             with self.subTest(method=method_name):
                 with self.assertRaises(AttributeError):
