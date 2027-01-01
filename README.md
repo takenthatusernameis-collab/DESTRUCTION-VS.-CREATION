@@ -1106,3 +1106,22 @@ Gamma single-flight observation at 2026-12-31 22:06 UTC: the existing run [#5303
 - Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains the sole Gamma recovery owner. Catalogue acceptance remains **NOT_ESTABLISHED**: only two of eight partitions are evidenced, and no final immutable primary artifact or independent audit is available. Do not dispatch, rerun or cancel ingestion. Keep CLOB integration and paper exposure disabled; public Polymarket access remains read-only.
 
 **Next action:** follow the same run to terminal without polling in a tight loop; then reconcile all final steps, artifacts and independent audit. Only after terminal reconciliation and a fresh workflow inventory may scanner-watched PR #694 be considered for merge.
+
+
+## Current verified status — 2027-01-01 23:57 UTC
+
+### Execution-quote serialization integrity
+
+- PR [#698](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/698) merged normally as [commit `d323f026`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/d323f026f47a6b3993e1838ba55f5c9b2beb99f93ec0b9d3c246b2ea03539fa0). `ExecutionQuote._validated_copy()` now reads all ten fields through the defining class's slot descriptors after exact-type validation, preventing a runtime-class reassignment in the post-guard/pre-read window from routing reads through hostile subclass `__getattribute__`.
+- Added a deterministic trace-seam regression that reassigns the quote immediately after the exact-type guard and verifies that the hostile ask-price override is never observed and the original ask is serialized.
+- Changed paths: `paper_factory/backtest.py`, `tests/test_backtest.py`. No Gamma scanner-watched paths or workflow controls changed.
+- Exact PR-head Foundation run [#53219335979](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53219335979) passed compilation and **1,033 tests** on `9c835e9e0cc926a8fe4642d715969a7e8bb0155226fbdc8be0e15976fb390f8a`. Exact resulting-main Foundation run [#53219463343](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53219463343) passed compilation and **1,033 tests** on merge SHA `d323f026f47a6b3993e1838ba55f5c9b2beb99f93ec0b9d3c246b2ea03539fa0`.
+
+### Gamma recovery remains single-flight and unaccepted
+
+- Existing run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584), ingest job `164741036150`, remains API-reported `in_progress`. Scan step 7 is `failure`; standalone snapshot step 8 is `in_progress`; checkpoint summary, cache save and primary artifact upload remain pending. The run artifact inventory is empty while the enclosing job remains active.
+- The latest retrieved job log is **29,402,781 bytes** and still ends at `2027-01-01T22:49:11.128Z`: events/v1/closed page **17,393**, **1,368,053** cumulative unique records, **322 rejects**, **0 duplicates**, request limit **25**, `checkpoint_complete=false`, `complete=false`. At the latest run inspection this log window was approximately 68 minutes old. No newer page event or terminal error line was available; record `progress_delta=unavailable_or_zero_in_retrieved_window` and `terminal_cause=unknown_from_available_evidence`. This stale window does not prove a runner stall, timeout, snapshot failure or terminal artifact absence.
+- The workflow's actual push filters watch only `.github/workflows/gamma-ingestion.yml`, `paper_factory/gamma_*.py`, `paper_factory/polymarket.py` and `paper_factory/public_http.py`; the merged backtest source/test paths are outside those filters. No new Gamma run was triggered by this merge.
+- Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains the sole Gamma recovery owner. Keep scanner-watched PRs #650 and #695 unmerged while the equivalent run is active. Catalogue acceptance remains **NOT_ESTABLISHED**; do not dispatch, rerun or cancel ingestion, and keep CLOB integration and paper exposure disabled.
+
+**Next action:** continue non-invasive observation of run #53198828584. Once its enclosing job is terminal, inspect final logs, steps, immutable primary artifact and independent audit; then verify all eight partitions, page/cursor provenance, typed identities, rejection/conflict/orphan accounting, SQLite integrity and foreign keys before reconsidering scanner-path changes.
