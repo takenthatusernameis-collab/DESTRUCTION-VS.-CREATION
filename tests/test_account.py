@@ -41,16 +41,21 @@ class PaperAccountProjectionTests(unittest.TestCase):
                 "paper-1", "USDT", UntrustedLedger()
             )
 
-    def test_from_ledger_rejects_append_only_ledger_subclasses_before_streaming(self):
-        class HostileLedger(AppendOnlyLedger):
-            def verified_event_stream(self, account_id=None):
-                raise AssertionError("subclass verification override must never run")
+    def test_from_ledger_subclass_cannot_override_authenticated_stream(self):
+        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+            class HostileLedger(AppendOnlyLedger):
+                def __init__(self, database_path):
+                    # A hostile initializer must not bypass the base constructor.
+                    pass
 
-        hostile = object.__new__(HostileLedger)
-        with self.assertRaisesRegex(
-            AccountIntegrityError, "exact AppendOnlyLedger"
-        ):
-            PaperAccountProjection.from_ledger("paper-1", "USDT", hostile)
+                def verified_event_stream(self, account_id=None):
+                    raise AssertionError("subclass verification override must never run")
+
+        self.assertTrue(self.ledger.verify_integrity())
+        projection = PaperAccountProjection.from_ledger(
+            "paper-1", "USDT", self.ledger
+        )
+        self.assertEqual(projection.account_id, "paper-1")
 
     def test_ledger_instance_cannot_shadow_authenticated_stream_or_connection(self):
         for method_name in ("verified_event_stream", "_connect"):
