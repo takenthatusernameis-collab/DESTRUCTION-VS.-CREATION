@@ -162,6 +162,9 @@ MAX_BACKTEST_CALLBACK_OBSERVATIONS = 1_000_000
 
 # Bound the total text retained from untrusted result-map keys and string values.
 MAX_BACKTEST_MAPPING_TEXT_CHARS = 8 * 1024 * 1024
+# Bound text emitted by the equity-curve JSON array before materialization.
+MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS = 8 * 1024 * 1024
+_BACKTEST_EQUITY_CURVE_JSON_ROW_OVERHEAD = len('{"equity":"","timestamp":""}')
 
 # Bound each untrusted scalar identifier/source field retained in backtest evidence.
 MAX_BACKTEST_EVIDENCE_TEXT_BYTES = 4096
@@ -680,6 +683,8 @@ class BacktestResult:
             raise BacktestError("equity_curve must not be empty")
         normalized_curve = []
         previous_timestamp = None
+        # Include the JSON array brackets, object keys/quotes and row separators.
+        curve_text_chars = 2
         peak = self.initial_cash
         expected_drawdown = _ZERO
         for point in curve:
@@ -696,6 +701,17 @@ class BacktestResult:
                 raise BacktestError("equity_curve timestamps must be strictly increasing")
             previous_timestamp = timestamp
             normalized_curve.append((timestamp, equity))
+            if len(normalized_curve) > 1:
+                curve_text_chars += 1  # comma between JSON array elements
+            curve_text_chars += (
+                _BACKTEST_EQUITY_CURVE_JSON_ROW_OVERHEAD
+                + len(timestamp.isoformat()) + len(str(equity))
+            )
+            if curve_text_chars > MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS:
+                raise BacktestError(
+                    "equity_curve exceeds supported serialized text budget "
+                    f"({MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS} characters)"
+                )
             peak = max(peak, equity)
             if peak > _ZERO:
                 expected_drawdown = max(expected_drawdown, (peak - equity) / peak)

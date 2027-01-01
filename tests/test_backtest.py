@@ -1,4 +1,5 @@
 import unittest
+import json
 import itertools
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -10,7 +11,8 @@ from collections.abc import Mapping
 
 from paper_factory.backtest import (
     BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, BacktestSettlement, ExecutionQuote,
-    Resolution, run_backtest, MAX_BACKTEST_EVIDENCE_TEXT_BYTES, _bounded_input_snapshot,
+    Resolution, run_backtest, MAX_BACKTEST_EVIDENCE_TEXT_BYTES,
+    MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS, _bounded_input_snapshot,
 )
 from paper_factory.research import ExperimentManifest, HistoricalObservation
 
@@ -2476,6 +2478,37 @@ class DeterministicBacktestTests(unittest.TestCase):
                 self.assertIsNone(raised.exception.__cause__)
                 self.assertTrue(raised.exception.__suppress_context__)
 
+
+
+    def test_backtest_result_bounds_equity_curve_serialized_text(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+        curve_text_chars = len(json.dumps(
+            [
+                {"timestamp": timestamp.isoformat(), "equity": str(equity)}
+                for timestamp, equity in result.equity_curve
+            ],
+            sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        ))
+
+        # Reject one character beyond the serialized curve budget, while
+        # retaining the inclusive boundary for otherwise identical evidence.
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS",
+            curve_text_chars - 1,
+        ):
+            with self.assertRaisesRegex(
+                BacktestError, "equity_curve exceeds supported serialized text budget"
+            ):
+                replace(result)
+
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS",
+            curve_text_chars,
+        ):
+            replace(result)
 
 if __name__ == "__main__":
     unittest.main()
