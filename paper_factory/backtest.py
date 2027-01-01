@@ -47,6 +47,25 @@ def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
     raise BacktestError(f"{name} exceeds supported input budget ({max_items})")
 
 
+def _bounded_mapping_snapshot(value, name: str):
+    """Snapshot an untrusted Mapping without unbounded dict() materialization."""
+    if not isinstance(value, Mapping):
+        raise BacktestError(f"{name} must be a mapping")
+    keys = _bounded_input_snapshot(value, name)
+    snapshot = {}
+    for key in keys:
+        if type(key) is not str:
+            raise BacktestError(f"{name} must contain only string keys")
+        if key in snapshot:
+            raise BacktestError(f"{name} contains duplicate mapping keys")
+        try:
+            item = value[key]
+        except Exception:
+            raise BacktestError(f"{name} lookup failed") from None
+        snapshot[key] = item
+    return snapshot
+
+
 def _bounded_equity_curve_snapshot(values):
     """Bound outer curve rows and each untrusted timestamp/equity pair."""
     points = _bounded_input_snapshot(
@@ -621,21 +640,15 @@ class BacktestResult:
             raise BacktestError("result max_drawdown does not match equity_curve")
 
         def freeze_string_mapping(value: Mapping[str, str], field: str):
-            if not isinstance(value, Mapping):
-                raise BacktestError(f"{field} must be a mapping")
-            snapshot = dict(value)
-            if any(type(key) is not str or type(item) is not str
-                   for key, item in snapshot.items()):
+            snapshot = _bounded_mapping_snapshot(value, field)
+            if any(type(item) is not str for item in snapshot.values()):
                 raise BacktestError(f"{field} must contain only string keys and values")
             return MappingProxyType(snapshot)
 
         def freeze_decimal_mapping(value: Mapping[str, Decimal], field: str):
-            if not isinstance(value, Mapping):
-                raise BacktestError(f"{field} must be a mapping")
-            snapshot = dict(value)
-            if any(type(key) is not str or type(item) is not Decimal
-                   or not item.is_finite() or item < _ZERO
-                   for key, item in snapshot.items()):
+            snapshot = _bounded_mapping_snapshot(value, field)
+            if any(type(item) is not Decimal or not item.is_finite() or item < _ZERO
+                   for item in snapshot.values()):
                 raise BacktestError(f"{field} must contain string keys and nonnegative finite Decimal values")
             return MappingProxyType(snapshot)
 
