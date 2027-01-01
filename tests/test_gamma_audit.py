@@ -603,6 +603,37 @@ class GammaAuditTests(unittest.TestCase):
                     [first_reason != prefix, second_reason != prefix],
                 )
 
+    def test_oversized_persisted_rejection_reason_is_not_materialized(self):
+        scan_id = "events:v2:closed=1:limit=100"
+
+        def inject(db):
+            db.execute(
+                """INSERT INTO gamma_rejected_records
+                   (scan_id, page_number, item_index, raw_json, reason)
+                   VALUES (?, 1, 0, '{}', ?)""",
+                (scan_id, "x" * 513),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(Path(tmp), mutation=inject)
+            with patch("paper_factory.gamma_audit.MAX_RAW_JSON_BYTES", 512):
+                result = audit_gamma_database(snapshot, manifest_path=manifest)
+            partition = next(
+                item for item in result["partitions"]
+                if item["scan_id"] == scan_id
+            )
+
+        self.assertFalse(result["accepted"])
+        self.assertEqual(partition["rejection_reason_records_total"], 1)
+        self.assertEqual(partition["rejection_reason_records_omitted"], 1)
+        self.assertEqual(partition["rejection_reason_oversized_records"], 1)
+        self.assertEqual(partition["rejection_reason_counts"], [])
+        self.assertEqual(len(partition["rejection_samples"]), 1)
+        sample = partition["rejection_samples"][0]
+        self.assertEqual(sample["reason"], "oversized reason omitted")
+        self.assertIsNone(sample["reason_hash"])
+        self.assertTrue(sample["reason_truncated"])
+
     def test_non_boolean_closed_partition_value_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot, manifest = make_snapshot(Path(tmp))
