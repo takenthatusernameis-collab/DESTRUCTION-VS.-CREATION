@@ -13,6 +13,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Iterable
 
 from .ledger import AppendOnlyLedger, LedgerEvent
+from .decimal_safety import financial_precision
 
 
 class AccountIntegrityError(RuntimeError):
@@ -57,6 +58,7 @@ class Position:
     funding: Decimal = _ZERO
 
     @property
+    @financial_precision
     def unrealized_pnl(self) -> Decimal:
         if self.signed_quantity == _ZERO:
             return _ZERO
@@ -67,6 +69,7 @@ class Position:
         return self.signed_quantity * (self.mark_price - self.average_entry_price) * self.multiplier
 
     @property
+    @financial_precision
     def marked_notional(self) -> Decimal:
         if self.signed_quantity == _ZERO:
             return _ZERO
@@ -77,6 +80,7 @@ class Position:
         return self.signed_quantity * self.mark_price * self.multiplier
 
     @property
+    @financial_precision
     def gross_notional(self) -> Decimal:
         return abs(self.marked_notional)
 
@@ -170,6 +174,7 @@ class PaperAccountProjection:
         if expected_hash != event.event_hash:
             raise AccountIntegrityError("ledger event digest mismatch")
 
+    @financial_precision
     def apply(self, event: LedgerEvent) -> None:
         self._verify_event_digest(event)
         if event.account_id != self.account_id:
@@ -307,6 +312,7 @@ class PaperAccountProjection:
         return not self.unpriced_positions
 
     @property
+    @financial_precision
     def unrealized_pnl(self) -> Decimal:
         if not self.mark_coverage_complete:
             raise AccountIntegrityError(
@@ -316,22 +322,27 @@ class PaperAccountProjection:
         return sum((position.unrealized_pnl for position in self.positions.values()), _ZERO)
 
     @property
+    @financial_precision
     def realized_pnl(self) -> Decimal:
         return sum((position.realized_pnl for position in self.positions.values()), _ZERO)
 
     @property
+    @financial_precision
     def fees(self) -> Decimal:
         return sum((position.fees for position in self.positions.values()), _ZERO)
 
     @property
+    @financial_precision
     def funding(self) -> Decimal:
         return sum((position.funding for position in self.positions.values()), _ZERO)
 
     @property
+    @financial_precision
     def equity(self) -> Decimal:
         return self.cash + self.unrealized_pnl
 
     @property
+    @financial_precision
     def gross_notional(self) -> Decimal:
         if not self.mark_coverage_complete:
             raise AccountIntegrityError(
@@ -341,6 +352,7 @@ class PaperAccountProjection:
         return sum((position.gross_notional for position in self.positions.values()), _ZERO)
 
     @property
+    @financial_precision
     def net_notional(self) -> Decimal:
         if not self.mark_coverage_complete:
             raise AccountIntegrityError(
@@ -349,6 +361,7 @@ class PaperAccountProjection:
             )
         return sum((position.marked_notional for position in self.positions.values()), _ZERO)
 
+    @financial_precision
     def snapshot(self) -> dict[str, str | int | bool | None | dict | list]:
         marks_complete = self.mark_coverage_complete
         return {
