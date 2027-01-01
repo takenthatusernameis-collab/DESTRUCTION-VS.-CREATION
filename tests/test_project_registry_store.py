@@ -56,9 +56,6 @@ SEED["generated_at_utc"] = _format_utc(PROJECT_TIME + timedelta(minutes=1))
 BASE_TIME = _utc(SEED["generated_at_utc"])
 CANDIDATE_TIME = _format_utc(BASE_TIME + timedelta(minutes=1))
 LATER_TIME = _format_utc(BASE_TIME + timedelta(minutes=2))
-STALE_TIME = _format_utc(
-    _utc(SEED["projects"][0]["updated_at_utc"]) - timedelta(seconds=1)
-)
 
 
 class ProjectRegistryStoreTests(unittest.TestCase):
@@ -1455,8 +1452,17 @@ class ProjectRegistryStoreTests(unittest.TestCase):
     def test_project_progress_timestamps_cannot_move_backwards(self):
         stale = copy.deepcopy(self.candidate)
         stale["generated_at_utc"] = CANDIDATE_TIME
-        stale["projects"][0]["updated_at_utc"] = STALE_TIME
-        stale["projects"][0]["last_progress_at_utc"] = STALE_TIME
+        previous = self.initial.registry["projects"][0]
+        stale_updated = _format_utc(
+            _utc(previous["updated_at_utc"]) - timedelta(seconds=1)
+        )
+        stale_progress = _format_utc(
+            _utc(previous["last_progress_at_utc"]) - timedelta(seconds=1)
+        )
+        self.assertLess(_utc(stale_updated), _utc(previous["updated_at_utc"]))
+        self.assertLess(_utc(stale_progress), _utc(previous["last_progress_at_utc"]))
+        stale["projects"][0]["updated_at_utc"] = stale_updated
+        stale["projects"][0]["last_progress_at_utc"] = stale_progress
         with self.assertRaises(RegistryStoreError):
             self.store.apply(
                 stale, expected_version=self.initial.version, operation_id="stale-timestamp"
