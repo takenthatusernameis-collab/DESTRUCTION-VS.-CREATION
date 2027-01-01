@@ -27,7 +27,7 @@ class PaperAccountProjectionTests(unittest.TestCase):
 
     def projection(self):
         self.assertTrue(self.ledger.verify_integrity())
-        return PaperAccountProjection.from_events("paper-1", "USDT", self.ledger.events())
+        return PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
 
     def test_account_replay_and_snapshot_ignore_ambient_decimal_context(self):
         self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
@@ -303,7 +303,7 @@ class PaperAccountProjectionTests(unittest.TestCase):
         ):
             projection.apply(event)
 
-    def test_from_events_rejects_mutated_ledger_payload(self):
+    def test_apply_rejects_mutated_ledger_payload(self):
         event = self.add(
             "paper_account_initialized",
             {"initial_capital": "100", "account_currency": "USDT"},
@@ -312,9 +312,9 @@ class PaperAccountProjectionTests(unittest.TestCase):
         # can mutate the returned snapshot without changing its stored digest.
         event.payload["initial_capital"] = "900000"
         with self.assertRaisesRegex(AccountIntegrityError, "event digest mismatch"):
-            PaperAccountProjection.from_events("paper-1", "USDT", [event])
+            self.projection().apply(event)
 
-    def test_from_events_rejects_self_consistent_but_unlinked_event(self):
+    def test_apply_rejects_self_consistent_but_unlinked_event(self):
         first = self.add(
             "paper_account_initialized",
             {"initial_capital": "100", "account_currency": "USDT"},
@@ -342,9 +342,11 @@ class PaperAccountProjectionTests(unittest.TestCase):
         )
         # The forged event's own digest is valid; only the inter-event link is bad.
         with self.assertRaisesRegex(AccountIntegrityError, "hash chain mismatch"):
-            PaperAccountProjection.from_events("paper-1", "USDT", [first, forged])
+            projection = PaperAccountProjection("paper-1", "USDT")
+            projection.apply(first)
+            projection.apply(forged)
 
-    def test_from_events_rejects_missing_global_sequence(self):
+    def test_apply_rejects_missing_global_sequence(self):
         first = self.add(
             "paper_account_initialized",
             {"initial_capital": "100", "account_currency": "USDT"},
@@ -360,9 +362,11 @@ class PaperAccountProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(
             AccountIntegrityError, "contiguous global sequence"
         ):
-            PaperAccountProjection.from_events("paper-1", "USDT", [first, third])
+            projection = PaperAccountProjection("paper-1", "USDT")
+            projection.apply(first)
+            projection.apply(third)
 
-    def test_from_events_preserves_global_chain_across_account_filtering(self):
+    def test_replay_preserves_global_chain_across_account_filtering(self):
         self.add(
             "paper_account_initialized",
             {"initial_capital": "100", "account_currency": "USDT"},
@@ -376,7 +380,9 @@ class PaperAccountProjectionTests(unittest.TestCase):
         self.add("paper_capital_movement", {"amount": "25"})
 
         events = self.ledger.events()
-        projected = PaperAccountProjection.from_events("paper-1", "USDT", events)
+        projected = PaperAccountProjection("paper-1", "USDT")
+        for event in events:
+            projected.apply(event)
         streamed = PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
         self.assertEqual(projected.cash, Decimal("125"))
         self.assertEqual(streamed.cash, Decimal("125"))
