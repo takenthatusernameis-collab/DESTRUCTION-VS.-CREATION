@@ -343,6 +343,7 @@ class GammaAuditTests(unittest.TestCase):
         self.assertLessEqual(
             len(partition["rejection_samples"]), MAX_REJECTION_SAMPLES
         )
+        self.assertEqual(len(partition["rejection_samples"]), 1)
         self.assertTrue(all(
             len(sample["reason"].encode("utf-8")) <= MAX_REJECTION_REASON_BYTES
             for sample in partition["rejection_samples"]
