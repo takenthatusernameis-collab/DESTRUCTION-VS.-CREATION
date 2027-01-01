@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2027-01-01T21:34:00Z",
+  "generated_at_utc": "2027-01-01T21:35:08Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
@@ -88,13 +88,13 @@
       "title": "Polymarket Gamma catalogue recovery",
       "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2027-01-01T21:34:00Z",
+      "updated_at_utc": "2027-01-01T21:35:08Z",
       "status": "BLOCKED",
       "priority": "P0",
       "project_type": "data-acquisition",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "Continue non-invasive observation of Gamma run 53198828584 (immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3; ingest job 164741036150, scan step 7 active). Do not dispatch, rerun, cancel, merge scanner-path changes, or alter workflow controls. At terminal completion, inspect ingest/audit jobs, primary artifact bytes/digest and independent SQLite audit. Then reconcile PR #650 exact head b7ff9d7b5a49bfbb1855303c8385cc7a193d3b3c4d117776ab41258da9da4b2a against current main be3d58f6ddad30ebf78e155d9dfbe2408ccc9a851d2c2548246e56f92e327967 (12 commits ahead / 19 behind), without force-pushing; rerun exact-head Foundation CI and re-check repository-wide single-flight state before considering a normal merge.",
+      "next_action": "Continue non-invasive observation of Gamma run 53198828584 (immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3; ingest job 164741036150, scan step 7 active). Do not dispatch, rerun, cancel, merge scanner-path changes, or alter workflow controls. At terminal completion, inspect ingest/audit jobs, primary artifact bytes/digest and independent SQLite audit against all eight acceptance partitions. Keep PR #650 unmerged while the equivalent scan is active. PR #658 must pass exact-head Foundation CI after correcting registry timestamp monotonicity.",
       "acceptance_criteria": [
         "Reconcile the latest scheduled Gamma run and all equivalent active or queued runs using repository-wide Actions evidence.",
         "Obtain an independently inspectable SQLite database/report from a terminal run, or document the precise external/technical blocker and durable progress.",
@@ -102,8 +102,8 @@
         "Require ingestion_complete=true and conflict-free complete=true before calling the catalogue complete.",
         "Keep CLOB integration and paper exposure disabled until the catalogue acceptance gate passes."
       ],
-      "last_progress_at_utc": "2027-01-01T21:34:00Z",
-      "last_execution_id": "repository-work-order-20270101T213400Z",
+      "last_progress_at_utc": "2027-01-01T21:35:08Z",
+      "last_execution_id": "repository-work-order-20270101T213508Z",
       "owner_role": "data-acquisition",
       "branch": null,
       "evidence_paths": [
@@ -139,7 +139,7 @@
         "notes": "The issue-level hard boundary prohibits dispatch, rerun, cancellation and workflow-control changes. Follow only the natural scheduled run."
       },
       "archive_reason": null,
-      "blocker": "Gamma run 53198828584 remains API-reported in_progress on immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3 (ingest job 164741036150; scan step 7 active; snapshot/export steps pending; artifact inventory empty at 2027-01-01T21:34Z). Latest available page event remains 2027-01-01T21:27:56.8636495Z for events/v1/closed page 4,948, 494,488 cumulative unique records, 312 rejects and zero duplicates; no later progress is asserted. PR #650 exact head b7ff9d7b5a49bfbb1855303c8385cc7a193d3b3c4d117776ab41258da9da4b2a passed exact-head Foundation run #53201085174 (1,047 tests); current comparison to main be3d58f6ddad30ebf78e155d9dfbe2408ccc9a851d2c2548246e56f92e327967 is 12 commits ahead / 19 behind. PR #650 changes scanner-watched paths and must not be merged while the equivalent Gamma scan is active. Catalogue acceptance remains NOT_ESTABLISHED.",
+      "blocker": "Gamma run 53198828584 remains API-reported in_progress on immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3 (ingest job 164741036150; scan step 7 active; snapshot/export steps pending; artifact inventory empty at the latest inventory check). The latest retrieved page event is 2027-01-01T21:35:08.4490987Z for events/v1/closed page 6,194, 618,987 cumulative unique records, 313 rejects, zero duplicates, cursor advanced, checkpoint_complete=false. Relative to the 21:27:56.8636495Z event (page 4,948; 494,488 unique; 312 rejects), the retrieved window advanced 1,246 pages and 124,499 unique records, with one additional rejection and no duplicates. This is one incomplete partition only; catalogue acceptance remains NOT_ESTABLISHED. PR #650 exact head b7ff9d7b5a49bfbb1855303c8385cc7a193d3b3c4d117776ab41258da9da4b2a passed exact-head Foundation run #53201085174 (1,047 tests); it remains 12 commits ahead / 19 behind current main be3d58f6ddad30ebf78e155d9dfbe2408ccc9a851d2c2548246e56f92e327967 and changes scanner-watched paths, so do not merge while the equivalent scan is active. Replacement handoff PR #658 exact head 4fc58cca832809ec8a16379f69e53b32bebd5505ae1efeff52cc0c69bf21c5e1 failed Foundation run #53203500588: compile passed, but the registry's generated_at_utc (21:24:06Z) preceded project 2 updated_at_utc (21:34:00Z), causing one timestamp-contract failure and 25 registry-validation errors. This correction advances generated_at_utc to 21:35:08Z with the project timestamp; exact-head CI must be rerun before merge.",
       "independent_work": "The independent orchestration-registry/lifecycle workstream is COMPLETED as project 20261227-011421-001 on main commit 1e84f721fc8a0da54df36f15f231385cb285531bc5ca7a1410f953f2906b85f5; exact-main Foundation run #53201790384 passed all 1,006 tests. Do not repeat that completed work or create a duplicate project. Continue only newly evidenced independent defects that do not touch Gamma scanner-watched paths or workflow controls."
     }
   ]
