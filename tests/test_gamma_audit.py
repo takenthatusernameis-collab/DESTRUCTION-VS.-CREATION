@@ -487,7 +487,7 @@ class GammaAuditTests(unittest.TestCase):
             len(partition["rejection_reason_counts"]),
         )
         self.assertEqual(
-            partition["rejection_reason_aggregation"], "sha256-full-reason-first-50"
+            partition["rejection_reason_aggregation"], "sha256-bounded-reason-first-50"
         )
         self.assertEqual(partition["rejection_reason_buckets_omitted"], 10)
         self.assertTrue(partition["rejection_reason_buckets_omitted_is_upper_bound"])
@@ -616,7 +616,7 @@ class GammaAuditTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             snapshot, manifest = make_snapshot(Path(tmp), mutation=inject)
-            with patch("paper_factory.gamma_audit.MAX_RAW_JSON_BYTES", 512):
+            with patch("paper_factory.gamma_audit.MAX_REJECTION_REASON_SOURCE_BYTES", 512):
                 result = audit_gamma_database(snapshot, manifest_path=manifest)
             partition = next(
                 item for item in result["partitions"]
@@ -624,6 +624,8 @@ class GammaAuditTests(unittest.TestCase):
             )
 
         self.assertFalse(result["accepted"])
+        self.assertEqual(partition["rejection_reason_source_byte_limit"], 512)
+        self.assertEqual(partition["rejected_records"], 1)
         self.assertEqual(partition["rejection_reason_records_total"], 1)
         self.assertEqual(partition["rejection_reason_records_omitted"], 1)
         self.assertEqual(partition["rejection_reason_oversized_records"], 1)

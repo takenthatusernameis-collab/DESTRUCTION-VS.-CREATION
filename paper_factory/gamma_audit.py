@@ -44,6 +44,10 @@ MAX_COMPRESSED_PAYLOAD_BYTES = MAX_RAW_JSON_BYTES - 1
 # buckets and the byte length of each reason string in the report.
 MAX_REJECTION_REASON_BUCKETS = 50
 MAX_REJECTION_REASON_BYTES = 192
+# Bound diagnostic aggregation separately from the 50 MB raw-payload ceiling.
+# Larger untrusted reasons remain counted as rejections but are omitted from
+# diagnostic buckets/samples before SQLite returns their TEXT to Python.
+MAX_REJECTION_REASON_SOURCE_BYTES = 4_096
 # 43 Unicode code points are at most 172 UTF-8 bytes; the 20-byte
 # suffix (ellipsis, separator and 16-hex digest) keeps labels within 192 bytes.
 MAX_REJECTION_REASON_PREFIX_CHARS = (MAX_REJECTION_REASON_BYTES - 20) // 4
@@ -192,10 +196,11 @@ def _audit_partition(
            WHERE scan_id=? AND typeof(reason)='text'""",
         (scan_id,),
     ).fetchone()
-    # Do not GROUP BY untrusted reasons or materialize an unbounded diagnostic
-    # value. Stream rows in stable source order, returning the full reason only
-    # when its UTF-8 byte length is within the source-payload ceiling. Hash each
-    # accepted full reason so equal display prefixes remain distinguishable.
+    # Do not GROUP BY untrusted reasons or materialize source-sized diagnostic
+    # values. Stream rows in stable source order, returning the full reason only
+    # when its UTF-8 byte length is within the much smaller diagnostic ceiling.
+    # Larger reasons remain included in rejection accounting, but are omitted
+    # from diagnostic buckets before SQLite returns their TEXT to Python.
     reason_rows = db.execute(
         """SELECT CASE
                      WHEN length(CAST(reason AS BLOB)) <= ? THEN reason
@@ -205,7 +210,7 @@ def _audit_partition(
            FROM gamma_rejected_records
            WHERE scan_id=? AND typeof(reason)='text'
            ORDER BY page_number, item_index""",
-        (MAX_RAW_JSON_BYTES, scan_id),
+        (MAX_REJECTION_REASON_SOURCE_BYTES, scan_id),
     )
     reason_buckets: dict[str, dict[str, Any]] = {}
     reason_records_omitted = 0
@@ -242,7 +247,8 @@ def _audit_partition(
         reason_buckets.values(),
         key=lambda item: (-item["count"], item["bucket"]),
     )
-    result["rejection_reason_aggregation"] = "sha256-full-reason-first-50"
+    result["rejection_reason_aggregation"] = "sha256-bounded-reason-first-50"
+    result["rejection_reason_source_byte_limit"] = MAX_REJECTION_REASON_SOURCE_BYTES
     result["rejection_reason_counts"] = reason_counts
     result["rejection_reason_buckets_omitted"] = reason_records_omitted
     result["rejection_reason_buckets_omitted_is_upper_bound"] = True
@@ -265,7 +271,7 @@ def _audit_partition(
            ORDER BY page_number, item_index LIMIT ?""",
         (
             MAX_RAW_JSON_BYTES,
-            MAX_RAW_JSON_BYTES,
+            MAX_REJECTION_REASON_SOURCE_BYTES,
             scan_id,
             MAX_REJECTION_SAMPLES,
         ),
