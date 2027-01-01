@@ -2027,6 +2027,40 @@ class DeterministicBacktestTests(unittest.TestCase):
                 replace(result, unresolved_inventory=decimal_mapping)
             self.assertEqual(len(decimal_mapping.consumed), 21)
 
+    def test_backtest_result_bounds_mapping_text_materialization(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+        assumptions_chars = sum(
+            len(key) + (len(value) if type(value) is str else 0)
+            for key, value in result.assumptions.items()
+        )
+
+        # Keep required assumptions under budget and exercise the exact boundary.
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
+            assumptions_chars + 128,
+        ):
+            replace(
+                result,
+                assumptions={**result.assumptions, "k" * 64: "v" * 64},
+            )
+            oversized_value = {**result.assumptions, "oversized": "x" * 120}
+            with self.assertRaisesRegex(
+                BacktestError, "assumptions exceeds supported text budget"
+            ):
+                replace(result, assumptions=oversized_value)
+
+            oversized_key = {"x" * (assumptions_chars + 129): D("1")}
+            with self.assertRaisesRegex(
+                BacktestError, "unresolved_inventory exceeds supported text budget"
+            ):
+                replace(result, unresolved_inventory=oversized_key)
+
+
     def test_backtest_result_normalizes_mapping_iteration_failures(self):
         result = run_backtest(
             manifest=manifest(),
