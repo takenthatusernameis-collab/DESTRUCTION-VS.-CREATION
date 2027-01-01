@@ -97,7 +97,7 @@ class DeterministicBacktestTests(unittest.TestCase):
 
         # Reject huge ASCII identifiers before allocating an equally huge UTF-8 copy.
         import tracemalloc
-        oversized = "x" * (limit * 1024)
+        oversized = "x" * (limit * 1024 - 1) + " "
         tracemalloc.start()
         try:
             with self.assertRaisesRegex(
