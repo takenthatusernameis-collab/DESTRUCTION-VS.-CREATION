@@ -286,7 +286,7 @@ class ProjectRegistryStore:
 
             database_file.parent.mkdir(parents=True, exist_ok=True)
             snapshot_file.parent.mkdir(parents=True, exist_ok=True)
-            self._initialize()
+            ProjectRegistryStore._initialize(self)
         except BaseException:
             with _PROJECT_REGISTRY_STORE_IDENTITY_LOCK:
                 _PROJECT_REGISTRY_STORE_CONFIGS.pop(self, None)
@@ -423,7 +423,7 @@ class ProjectRegistryStore:
             )
 
     def _initialize(self) -> None:
-        connection = self._connect()
+        connection = ProjectRegistryStore._connect(self)
         try:
             # Reserve the writer before reading schema. This serializes
             # concurrent initializers without shared-lock upgrade deadlocks.
@@ -438,10 +438,10 @@ class ProjectRegistryStore:
             # Validate the owned schema and trigger inventory while the
             # writer reservation excludes competing schema writers.
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, self.SCHEMA_VERSION):
+            if version not in (0, 1, 2, ProjectRegistryStore.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
-            self._validate_existing_schema(connection, version)
-            self._validate_registry_trigger_inventory(connection)
+            ProjectRegistryStore._validate_existing_schema(connection, version)
+            ProjectRegistryStore._validate_registry_trigger_inventory(connection)
             journal_mode = connection.execute(
                 "PRAGMA journal_mode"
             ).fetchone()[0]
@@ -450,23 +450,23 @@ class ProjectRegistryStore:
             if journal_mode.lower() == "wal":
                 # In WAL mode BEGIN IMMEDIATE already serializes writers.
                 # Keep this transaction open through bootstrap.
-                self._enable_wal(connection)
+                ProjectRegistryStore._enable_wal(connection)
             else:
                 # In rollback-journal mode BEGIN IMMEDIATE holds only RESERVED.
                 # Rewriting the exact user_version value forces EXCLUSIVE
                 # locking without changing the registry schema version.
                 connection.execute(f"PRAGMA user_version = {version}")
                 connection.commit()
-                self._enable_wal(connection)
+                ProjectRegistryStore._enable_wal(connection)
                 connection.execute("BEGIN IMMEDIATE")
             # Repeat the trigger inventory while holding the SQLite write lock.
             # Otherwise a concurrent schema writer can add a trigger after the
             # initial pre-WAL check and before this transaction begins.
-            self._validate_registry_trigger_inventory(connection)
+            ProjectRegistryStore._validate_registry_trigger_inventory(connection)
             version = connection.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2, self.SCHEMA_VERSION):
+            if version not in (0, 1, 2, ProjectRegistryStore.SCHEMA_VERSION):
                 raise RegistryStoreError(f"unsupported store schema version: {version}")
-            existing = self._validate_existing_schema(connection, version)
+            existing = ProjectRegistryStore._validate_existing_schema(connection, version)
             if version == 1:
                 # Preserve legacy receipts but mark them explicitly unverifiable
                 # against their original expected version: v1 did not persist it.
@@ -488,10 +488,10 @@ class ProjectRegistryStore:
                 connection.execute(
                     "UPDATE registry_state SET schema_version = 2 WHERE singleton = 1"
                 )
-                existing = self._validate_existing_schema(
-                    connection, self.SCHEMA_VERSION
+                existing = ProjectRegistryStore._validate_existing_schema(
+                    connection, ProjectRegistryStore.SCHEMA_VERSION
                 )
-            for name, statement in self._REGISTRY_SCHEMA_SQL.items():
+            for name, statement in ProjectRegistryStore._REGISTRY_SCHEMA_SQL.items():
                 if name not in existing:
                     connection.execute(statement)
             # Schema v3 anchors the registry's current head even before the
@@ -512,27 +512,27 @@ class ProjectRegistryStore:
                             "registry state is missing while operation receipts remain; refusing migration"
                         )
                 else:
-                    if state["schema_version"] not in (1, 2, self.SCHEMA_VERSION):
+                    if state["schema_version"] not in (1, 2, ProjectRegistryStore.SCHEMA_VERSION):
                         raise RegistryStoreError(
                             f"unsupported registry state schema version: {state['schema_version']}"
                         )
                     payload = bytes(state["payload"])
                     if hashlib.sha256(payload).hexdigest() != state["version"]:
                         raise RegistryStoreError("stored registry version/hash mismatch")
-                    self._decode(payload)
-                    self._operation_ledger_digest(connection)
-                    self._validate_operation_ledger_state(
+                    ProjectRegistryStore._decode(payload)
+                    ProjectRegistryStore._operation_ledger_digest(connection)
+                    ProjectRegistryStore._validate_operation_ledger_state(
                         connection, state, require_anchor=False
                     )
                     anchor = connection.execute(
                         "SELECT operation_id FROM registry_operations WHERE operation_id = ?",
-                        (self.GENESIS_OPERATION_ID,),
+                        (ProjectRegistryStore.GENESIS_OPERATION_ID,),
                     ).fetchone()
                     if anchor is None:
                         previous = connection.execute(
                             "SELECT result_version FROM registry_operations ORDER BY rowid DESC LIMIT 1"
                         ).fetchone()
-                        self._insert_genesis_receipt(
+                        ProjectRegistryStore._insert_genesis_receipt(
                             connection,
                             payload,
                             state["version"],
@@ -540,14 +540,14 @@ class ProjectRegistryStore:
                         )
                     connection.execute(
                         "UPDATE registry_state SET schema_version = ? WHERE singleton = 1",
-                        (self.SCHEMA_VERSION,),
+                        (ProjectRegistryStore.SCHEMA_VERSION,),
                     )
                     migrated_state = connection.execute(
                         "SELECT schema_version, payload, version FROM registry_state WHERE singleton = 1"
                     ).fetchone()
-                    self._operation_ledger_digest(connection)
-                    self._validate_operation_ledger_state(connection, migrated_state)
-            connection.execute(f"PRAGMA user_version = {self.SCHEMA_VERSION}")
+                    ProjectRegistryStore._operation_ledger_digest(connection)
+                    ProjectRegistryStore._validate_operation_ledger_state(connection, migrated_state)
+            connection.execute(f"PRAGMA user_version = {ProjectRegistryStore.SCHEMA_VERSION}")
             integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
                 raise RegistryStoreError(f"SQLite integrity check failed: {integrity}")

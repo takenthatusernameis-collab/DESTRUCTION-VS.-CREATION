@@ -141,6 +141,67 @@ class ProjectRegistryStoreTests(unittest.TestCase):
         finally:
             object.__setattr__(self.store, "__class__", ProjectRegistryStore)
 
+    def test_constructor_bootstrap_pins_helpers_after_connect_class_reassignment(self):
+        store = ProjectRegistryStore.__new__(ProjectRegistryStore)
+        hostile_dispatches = []
+
+        class FakeConnection:
+            def __init__(self):
+                self.row_factory = None
+                self.next_row = None
+                self.closed = False
+
+            def execute(self, statement, parameters=()):
+                if statement == "PRAGMA locking_mode = EXCLUSIVE":
+                    self.next_row = ("exclusive",)
+                elif statement == "PRAGMA user_version":
+                    self.next_row = (0,)
+                elif statement.startswith(
+                    "SELECT type, name, sql FROM sqlite_master"
+                ):
+                    raise sqlite3.OperationalError(
+                        "stop after trusted schema-validator dispatch"
+                    )
+                return self
+
+            def fetchone(self):
+                return self.next_row
+
+            def rollback(self):
+                return None
+
+            def close(self):
+                self.closed = True
+
+        connection = FakeConnection()
+
+        class HostileLayout:
+            def __getattribute__(self, name):
+                hostile_dispatches.append(name)
+                raise AssertionError("hostile store attribute dispatch executed")
+
+        def reassign_during_connect(*args, **kwargs):
+            object.__setattr__(store, "__class__", HostileLayout)
+            return connection
+
+        database = self.database.parent / "bootstrap-class-guard" / "registry.sqlite3"
+        snapshot = self.snapshot.parent / "bootstrap-class-guard" / "PROJECT_REGISTRY.json"
+        try:
+            with patch(
+                "paper_factory.project_registry_store.sqlite3.connect",
+                side_effect=reassign_during_connect,
+            ):
+                with self.assertRaisesRegex(
+                    sqlite3.OperationalError,
+                    "stop after trusted schema-validator dispatch",
+                ):
+                    ProjectRegistryStore.__init__(store, database, snapshot)
+            self.assertEqual(hostile_dispatches, [])
+            self.assertTrue(connection.closed)
+            self.assertFalse(database.exists())
+        finally:
+            object.__setattr__(store, "__class__", ProjectRegistryStore)
+
     def test_pathlike_callback_runtime_class_reassignment_is_rejected_before_dispatch(self):
         store = ProjectRegistryStore.__new__(ProjectRegistryStore)
         hostile_dispatches = []
