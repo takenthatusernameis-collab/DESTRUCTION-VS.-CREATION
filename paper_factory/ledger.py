@@ -427,6 +427,11 @@ class AppendOnlyLedger:
 
             if character == '"':
                 nodes += 1  # count both object keys and string values
+                if previous in (":", ",", "[") and depth + 1 > MAX_LEDGER_PAYLOAD_DEPTH:
+                    raise ValueError(
+                        "payload exceeds supported nesting depth "
+                        f"({MAX_LEDGER_PAYLOAD_DEPTH})"
+                    )
                 in_string = True
             elif character in "{[":
                 if previous in (None, ":", ",", "["):
@@ -441,6 +446,11 @@ class AppendOnlyLedger:
                 depth -= 1
             elif character in "-0123456789tfn" and previous in (None, ":", ",", "["):
                 nodes += 1
+                if depth + 1 > MAX_LEDGER_PAYLOAD_DEPTH:
+                    raise ValueError(
+                        "payload exceeds supported nesting depth "
+                        f"({MAX_LEDGER_PAYLOAD_DEPTH})"
+                    )
 
             if nodes > MAX_LEDGER_PAYLOAD_NODES:
                 raise ValueError(
