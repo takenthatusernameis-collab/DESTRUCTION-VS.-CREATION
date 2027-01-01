@@ -10,6 +10,7 @@ from pathlib import Path
 
 from paper_factory.polymarket import GammaCheckpoint, GammaDiscoveryAdapter, GammaDiscoveryError
 from paper_factory.gamma_store import GammaDiscoveryStore, GammaStoreError
+from paper_factory.gamma_payload import decode_payload
 from paper_factory.public_http import PublicResponseSizeLimitError
 
 
@@ -42,6 +43,181 @@ class GammaStoreTests(unittest.TestCase):
             clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
         )
         return next(adapter.iter_keyset("markets", "v1", closed=False))
+
+    def _make_legacy_payload_scan(self, store, *, event_count=1, small_first=False):
+        events = []
+        for index in range(event_count):
+            payload = {"id": f"event-{index}", "slug": f"event-{index}",
+                       "title": f"Event {index}", "markets": []}
+            if not (small_first and index == 0):
+                payload["description"] = "D" * 7_000
+            events.append(payload)
+        event_adapter = GammaDiscoveryAdapter(
+            FakeGammaClient({
+                ("events", "v1", False, None): {
+                    "events": events, "next_cursor": None,
+                },
+            }),
+            page_size=max(2, event_count),
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        event_page = next(event_adapter.iter_keyset("events", "v1", closed=False))
+        store.save_page(event_page)
+
+        market_payload = dict(sample_market("m1"))
+        market_payload["events"] = []
+        market_payload["description"] = "M" * 7_000
+        market_adapter = GammaDiscoveryAdapter(
+            FakeGammaClient({
+                ("markets", "v1", False, None): {
+                    "markets": [market_payload], "next_cursor": None,
+                },
+            }),
+            page_size=2,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        market_page = next(market_adapter.iter_keyset("markets", "v1", closed=False))
+        store.save_page(market_page)
+
+        # Reconstitute legacy TEXT storage on this fixture, preserving source
+        # canonical bytes and SHA-256 before exercising the migration.
+        with closing(sqlite3.connect(store.database_path)) as db, db:
+            for table in ("gamma_pages", "gamma_events", "gamma_markets"):
+                rows = db.execute(
+                    f"SELECT rowid, raw_json, raw_json_zlib FROM {table} "
+                    "WHERE raw_json_zlib IS NOT NULL"
+                ).fetchall()
+                for rowid, inline_json, compressed in rows:
+                    raw_json = decode_payload(inline_json, compressed)
+                    db.execute(
+                        f"UPDATE {table} SET raw_json=?, raw_json_zlib=NULL WHERE rowid=?",
+                        (raw_json, rowid),
+                    )
+
+    def test_legacy_payload_compaction_is_bounded_hash_verified_and_reuses_space(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "legacy-payloads.sqlite")
+            self._make_legacy_payload_scan(store)
+            before = {}
+            with closing(sqlite3.connect(store.database_path)) as db:
+                for table in ("gamma_pages", "gamma_events", "gamma_markets"):
+                    before[table] = {
+                        row[0]: (row[1], row[2])
+                        for row in db.execute(
+                            f"SELECT rowid, raw_json, raw_sha256 FROM {table}"
+                        )
+                    }
+
+            report = store.compact_legacy_payloads(max_batch_raw_bytes=4096)
+            self.assertEqual(set(report), {"gamma_pages", "gamma_events", "gamma_markets"})
+            for table in ("gamma_pages", "gamma_events", "gamma_markets"):
+                self.assertTrue(report[table]["complete"])
+                self.assertGreater(report[table]["rows_examined"], 0)
+                self.assertGreater(report[table]["rows_compressed"], 0)
+                self.assertEqual(report[table]["last_rowid"], report[table]["cutoff_rowid"])
+
+            with closing(sqlite3.connect(store.database_path)) as db:
+                for table in ("gamma_pages", "gamma_events", "gamma_markets"):
+                    actual = db.execute(
+                        f"SELECT rowid, raw_json, raw_json_zlib, raw_sha256 FROM {table}"
+                    ).fetchall()
+                    self.assertEqual(len(actual), len(before[table]))
+                    for rowid, inline_json, compressed, digest in actual:
+                        raw_json = decode_payload(inline_json, compressed)
+                        self.assertEqual(raw_json, before[table][rowid][0])
+                        self.assertEqual(digest, before[table][rowid][1])
+                        self.assertEqual(hashlib.sha256(raw_json.encode("utf-8")).hexdigest(), digest)
+                        self.assertIsNotNone(compressed)
+                integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
+                foreign_keys = db.execute("PRAGMA foreign_key_check").fetchall()
+                freelist_before_append = db.execute("PRAGMA freelist_count").fetchone()[0]
+                page_count_before_append = db.execute("PRAGMA page_count").fetchone()[0]
+            self.assertEqual(integrity, "ok")
+            self.assertEqual(foreign_keys, [])
+            self.assertGreater(freelist_before_append, 0)
+
+            # A subsequent page write should consume existing free pages rather
+            # than grow the SQLite file to accommodate another raw payload.
+            new_event = {
+                "id": "event-after-compaction", "slug": "event-after-compaction",
+                "title": "After compaction", "markets": [], "description": "N" * 7_000,
+            }
+            append_page = next(GammaDiscoveryAdapter(
+                FakeGammaClient({
+                    ("events", "v1", True, None): {
+                        "events": [new_event], "next_cursor": None,
+                    },
+                }), page_size=2,
+                clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+            ).iter_keyset("events", "v1", closed=True))
+            store.save_page(append_page)
+            with closing(sqlite3.connect(store.database_path)) as db:
+                self.assertEqual(db.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(db.execute("PRAGMA foreign_key_check").fetchall(), [])
+                self.assertEqual(db.execute("PRAGMA page_count").fetchone()[0], page_count_before_append)
+                self.assertLess(
+                    db.execute("PRAGMA freelist_count").fetchone()[0],
+                    freelist_before_append,
+                )
+
+            # A second invocation is idempotent and only reports persisted counters.
+            repeated = store.compact_legacy_payloads(max_batch_raw_bytes=4096)
+            self.assertEqual(
+                {k: (v["rows_examined"], v["rows_compressed"]) for k, v in report.items()},
+                {k: (v["rows_examined"], v["rows_compressed"]) for k, v in repeated.items()},
+            )
+
+    def test_legacy_payload_compaction_rolls_back_a_failed_batch_and_resumes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = GammaDiscoveryStore(Path(tmp) / "resumable-legacy-payloads.sqlite")
+            self._make_legacy_payload_scan(store, event_count=3, small_first=True)
+            with closing(sqlite3.connect(store.database_path)) as db, db:
+                db.execute(
+                    """CREATE TRIGGER reject_event_two_compaction
+                       BEFORE UPDATE OF raw_json_zlib ON gamma_events
+                       WHEN NEW.event_id='event-2'
+                       BEGIN SELECT RAISE(ABORT, 'injected compaction failure'); END"""
+                )
+
+            with self.assertRaises(sqlite3.IntegrityError):
+                store.compact_legacy_payloads(max_batch_raw_bytes=8192)
+
+            with closing(sqlite3.connect(store.database_path)) as db:
+                marker = db.execute(
+                    """SELECT last_rowid, rows_examined, rows_compressed, complete
+                       FROM gamma_payload_migrations WHERE table_name='gamma_events'"""
+                ).fetchone()
+                events = db.execute(
+                    "SELECT event_id, raw_json_zlib FROM gamma_events ORDER BY rowid"
+                ).fetchall()
+            self.assertIsNotNone(marker)
+            self.assertEqual(marker[0], 2)
+            self.assertEqual(marker[1:3], (2, 1))
+            self.assertFalse(marker[3])
+            self.assertIsNone(events[0][1])
+            self.assertIsNotNone(events[1][1])
+            self.assertIsNone(events[2][1])
+
+            with closing(sqlite3.connect(store.database_path)) as db, db:
+                db.execute("DROP TRIGGER reject_event_two_compaction")
+
+            resumed = store.compact_legacy_payloads(max_batch_raw_bytes=8192)
+            self.assertTrue(resumed["gamma_pages"]["complete"])
+            self.assertTrue(resumed["gamma_events"]["complete"])
+            with closing(sqlite3.connect(store.database_path)) as db:
+                rows = db.execute(
+                    "SELECT event_id, raw_json, raw_json_zlib, raw_sha256 FROM gamma_events"
+                ).fetchall()
+                integrity = db.execute("PRAGMA integrity_check").fetchone()[0]
+                foreign_keys = db.execute("PRAGMA foreign_key_check").fetchall()
+            self.assertTrue(all(
+                hashlib.sha256(
+                    decode_payload(row[1], row[2]).encode("utf-8")
+                ).hexdigest() == row[3]
+                for row in rows
+            ))
+            self.assertEqual(integrity, "ok")
+            self.assertEqual(foreign_keys, [])
 
     def test_compact_encoder_does_not_traverse_normalized_history_arrays(self):
         class ExplodingHistory:

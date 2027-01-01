@@ -144,6 +144,13 @@ class GammaScanTests(unittest.TestCase):
             payload = report.to_dict()
             self.assertTrue(report.complete)
             self.assertTrue(payload["reconciliation"]["complete"])
+            self.assertEqual(
+                set(payload["legacy_payload_compaction"]),
+                {"gamma_pages", "gamma_events", "gamma_markets"},
+            )
+            self.assertTrue(all(
+                item["complete"] for item in payload["legacy_payload_compaction"].values()
+            ))
             self.assertEqual(len(payload["partitions"]), 8)
             self.assertEqual(payload["raw_page_hash_count"], 8)
             self.assertTrue(all(len(item["page_hashes"]) == 1

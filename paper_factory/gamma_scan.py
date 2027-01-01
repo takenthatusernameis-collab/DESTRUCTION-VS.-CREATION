@@ -114,6 +114,7 @@ class GammaCatalogueResult:
 
     partitions: tuple[GammaPartitionResult, ...]
     reconciliation: CatalogueReconciliation
+    legacy_payload_compaction: dict[str, Any] | None = None
 
     @property
     def ingestion_complete(self) -> bool:
@@ -133,6 +134,7 @@ class GammaCatalogueResult:
             "complete": self.complete,
             "partitions": [asdict(partition) for partition in self.partitions],
             "reconciliation": self.reconciliation.to_dict(),
+            "legacy_payload_compaction": self.legacy_payload_compaction,
             "raw_page_hash_count": sum(
                 len(partition.page_hashes) for partition in self.partitions
             ),
@@ -149,6 +151,10 @@ def run_gamma_catalogue(
     Incomplete scans or request/persistence failures raise and remain resumable;
     identity conflicts are retained in the returned report, never suppressed.
     """
+    # Reclaim reusable SQLite pages from legacy uncompressed JSON before
+    # acquiring any new Gamma pages. The migration is bounded, resumable and
+    # in-place, so disk exhaustion cannot force a duplicate database copy.
+    payload_compaction = store.compact_legacy_payloads()
     partitions = run_all_gamma_partitions(adapter_factory, store)
     reconciliation = reconcile_gamma_catalogue(store.database_path)
-    return GammaCatalogueResult(partitions, reconciliation)
+    return GammaCatalogueResult(partitions, reconciliation, payload_compaction)
