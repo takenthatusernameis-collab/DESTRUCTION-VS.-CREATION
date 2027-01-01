@@ -9,15 +9,18 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterator
 from zoneinfo import ZoneInfo
-from weakref import WeakKeyDictionary
+from weakref import WeakKeyDictionary, WeakSet
 
 _GENESIS = "0" * 64
 
 # Keep the constructor-selected path outside the instance so even object-level
 # attribute primitives cannot redirect an authenticated ledger to another file.
 _LEDGER_DATABASE_PATHS: WeakKeyDictionary[object, Path] = WeakKeyDictionary()
+_LEDGER_INITIALIZING: WeakSet[object] = WeakSet()
+_LEDGER_IDENTITY_LOCK = Lock()
 
 # Bound untrusted event payloads before expensive JSON serialization.
 MAX_LEDGER_PAYLOAD_BYTES = 1024 * 1024
@@ -57,20 +60,40 @@ class AppendOnlyLedger:
     @property
     def database_path(self) -> Path:
         """Return the constructor-selected SQLite path for this ledger."""
-        try:
-            return _LEDGER_DATABASE_PATHS[self]
-        except KeyError as exc:
-            raise LedgerIntegrityError(
-                "ledger storage identity is not initialized"
-            ) from exc
+        with _LEDGER_IDENTITY_LOCK:
+            try:
+                return _LEDGER_DATABASE_PATHS[self]
+            except KeyError as exc:
+                raise LedgerIntegrityError(
+                    "ledger storage identity is not initialized"
+                ) from exc
 
     def __init__(self, database_path: str | Path):
-        if self in _LEDGER_DATABASE_PATHS:
-            raise LedgerIntegrityError("ledger storage identity is already initialized")
-        path = Path(database_path)
-        _LEDGER_DATABASE_PATHS[self] = path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._initialize()
+        # Reserve this exact instance before any path conversion or filesystem
+        # operation. This prevents re-entrant PathLike callbacks and concurrent
+        # constructor calls from replacing its storage identity.
+        with _LEDGER_IDENTITY_LOCK:
+            if self in _LEDGER_DATABASE_PATHS or self in _LEDGER_INITIALIZING:
+                raise LedgerIntegrityError("ledger storage identity is already initialized")
+            _LEDGER_INITIALIZING.add(self)
+
+        try:
+            # Only accept inert built-in path representations. A custom
+            # __fspath__ implementation could otherwise re-enter __init__.
+            if type(database_path) not in (str, type(Path())):
+                raise TypeError("database_path must be a built-in str or pathlib.Path")
+            path = Path(database_path)
+            with _LEDGER_IDENTITY_LOCK:
+                _LEDGER_DATABASE_PATHS[self] = path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._initialize()
+        except BaseException:
+            with _LEDGER_IDENTITY_LOCK:
+                _LEDGER_DATABASE_PATHS.pop(self, None)
+            raise
+        finally:
+            with _LEDGER_IDENTITY_LOCK:
+                _LEDGER_INITIALIZING.discard(self)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database_path, timeout=30, isolation_level=None)
