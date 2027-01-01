@@ -8239,6 +8239,18 @@ PR [#633](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION
 - **Next action:** continue non-invasive observation of the exact Gamma run; once terminal, inspect its immutable artifact and independent audit against the eight-partition acceptance gate. In parallel, continue the active P1 ProjectRegistryStore red-team task recorded in `PROJECT_REGISTRY.json`; do not integrate or describe orchestration as operational until its remaining persistence and independent-validation criteria pass.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action occurred.
 
+
+## 2027-01-01 — add deterministic ledger identity TOCTOU regressions
+
+- **Starting main:** `ebca75fd469664c3c9853ccc56098b96d9cc1570d913a66d2ab9d20436562751`; PR [#635](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/635) merged as `593990f650bd65737890b2febc7214ee92ef82f4a8f1fa721743ca5444efe63c`, with exact-PR-head Foundation CI [#53193704661](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53193704661) passing compilation and 988 tests.
+- **Verified race:** exact-type property guards execute before acquiring the per-ledger identity lock. A second thread can reassign the same-layout instance's `__class__` after that guard but before the weak-registry lookup. A deterministic reproduction against `WeakKeyDictionary` returned a peer ledger's path under hostile hash/equality collision.
+- **Regression slice:** add barrier-controlled tests for both ledger classes. Each pauses the property getter after the type guard, changes the instance class to a hash-colliding hostile layout, then resumes the registry lookup and asserts the original constructor-selected path and peer ledger configuration remain intact. This directly exercises the TOCTOU interleaving that sequential class-reassignment tests do not reach.
+- **Changed paths:** `tests/test_ledger.py`, `tests/test_execution_claims.py`, and this append-only handoff. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledger history or paper positions changed.
+- **Verification:** exact-head Foundation CI is required; no test pass is claimed yet. This is a regression-only change; production behavior remains the identity-keyed registry merged in PR #635.
+- **Gamma single-flight:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains `in_progress`, ingest job `164666931619`, scan step 7 active, with no artifacts. Latest log event remains 2027-01-01T20:10:18.575Z; the later same-run retrieval returned the same 32,562-line/27,298,756-byte log window, so `progress_delta=unavailable_or_zero_in_retrieved_window`. This is a stale-log observation, not evidence of a stalled or terminal runner. Preserve the active scan and all eight-partition acceptance gates.
+- **Next action:** run exact-head Foundation CI for these regressions, then verify the exact resulting main SHA if merged. Continue the existing Gamma run non-invasively and inspect its immutable artifact only after terminal completion.
+- **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action occurred.
+
 ## 2027-01-01 20:22 UTC — destruction: test identity-registry class-reassignment race
 
 - **Starting main:** `ebca75fd469664c3c9853ccc56098b96d9cc1570d913a66d2ab9d20436562751`.
