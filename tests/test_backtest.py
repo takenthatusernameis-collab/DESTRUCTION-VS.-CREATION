@@ -1320,7 +1320,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             strategy=FixedTarget({"yes": D("10")}), config=config(),
         )
 
-        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 1):
+        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 3):
             with self.assertRaisesRegex(BacktestError, "equity_curve exceeds"):
                 replace(
                     result,
