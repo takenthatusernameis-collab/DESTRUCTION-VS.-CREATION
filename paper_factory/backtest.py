@@ -38,7 +38,7 @@ def _validate_unfilled_order_evidence(record: Mapping[str, str], curve_timestamp
         "quote_bid_size", "quote_ask_size",
     }
     keys = set(record)
-    if not keys.issubset(required | depth_fields | quote_fields):
+    if not required.issubset(keys) or not keys.issubset(required | depth_fields | quote_fields):
         raise BacktestError("unfilled_orders record fields are invalid")
     if keys.intersection(quote_fields) and not quote_fields.issubset(keys):
         raise BacktestError("unfilled_orders quote evidence is incomplete")
@@ -1643,7 +1643,7 @@ def run_backtest(
                                  "quote_available_at": quote.available_at.isoformat(),
                                  "quote_bid": str(quote.bid), "quote_ask": str(quote.ask),
                                  "quote_bid_size": str(quote.bid_size),
-                                 "quote_ask_size": str(quote.ask_size), "})
+                                 "quote_ask_size": str(quote.ask_size)})
                 return
             if requested > depth:
                 if config.insufficient_liquidity_policy == "reject":
@@ -1655,7 +1655,7 @@ def run_backtest(
                                  "quote_available_at": quote.available_at.isoformat(),
                                  "quote_bid": str(quote.bid), "quote_ask": str(quote.ask),
                                  "quote_bid_size": str(quote.bid_size),
-                                 "quote_ask_size": str(quote.ask_size), "})
+                                 "quote_ask_size": str(quote.ask_size)})
                     return
                 unfilled.append({"timestamp": timestamp.isoformat(), "token_id": token_id,
                                  "side": side, "reason": "partially_filled",
@@ -1665,7 +1665,7 @@ def run_backtest(
                                  "quote_available_at": quote.available_at.isoformat(),
                                  "quote_bid": str(quote.bid), "quote_ask": str(quote.ask),
                                  "quote_bid_size": str(quote.bid_size),
-                                 "quote_ask_size": str(quote.ask_size), "})
+                                 "quote_ask_size": str(quote.ask_size)})
                 requested = depth
             fill_price = price
             slip_cost = _ZERO
