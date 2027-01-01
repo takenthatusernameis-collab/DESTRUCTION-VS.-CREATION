@@ -677,7 +677,7 @@ class AppendOnlyLedger:
 
             # A new append must not extend a history that was modified offline
             # or by a privileged writer after the SQL append-only guards ran.
-            self._verify_integrity_connection(connection)
+            AppendOnlyLedger._verify_integrity_connection(connection)
             last = connection.execute(
                 "SELECT sequence, event_hash FROM ledger_events ORDER BY sequence DESC LIMIT 1"
             ).fetchone()
@@ -737,7 +737,7 @@ class AppendOnlyLedger:
             if persisted_count != sequence:
                 raise LedgerIntegrityError("ledger append produced unexpected additional rows")
             # Also authenticate the complete post-trigger chain before commit.
-            self._verify_integrity_connection(connection)
+            AppendOnlyLedger._verify_integrity_connection(connection)
             connection.execute("COMMIT")
 
         return LedgerEvent(
