@@ -56,6 +56,7 @@ def _bounded_mapping_snapshot(values, name: str):
         raise BacktestError(f"{name} keys must be iterable") from None
     rows = []
     seen = set()
+    text_chars = 0
     while len(rows) <= MAX_BACKTEST_CALLBACK_OBSERVATIONS:
         try:
             key = next(iterator)
@@ -72,11 +73,24 @@ def _bounded_mapping_snapshot(values, name: str):
             raise BacktestError(f"{name} must contain exact string keys")
         if key in seen:
             raise BacktestError(f"{name} contains duplicate keys")
+        text_chars += len(key)
+        if text_chars > MAX_BACKTEST_MAPPING_TEXT_CHARS:
+            raise BacktestError(
+                f"{name} exceeds supported text budget "
+                f"({MAX_BACKTEST_MAPPING_TEXT_CHARS} characters)"
+            )
         seen.add(key)
         try:
             item = values[key]
         except Exception:
             raise BacktestError(f"{name} value lookup failed") from None
+        if type(item) is str:
+            text_chars += len(item)
+            if text_chars > MAX_BACKTEST_MAPPING_TEXT_CHARS:
+                raise BacktestError(
+                    f"{name} exceeds supported text budget "
+                    f"({MAX_BACKTEST_MAPPING_TEXT_CHARS} characters)"
+                )
         rows.append((key, item))
     return tuple(rows)
 
@@ -130,6 +144,9 @@ _FINANCIAL_PRECISION = (
 # Bound aggregate strategy-history materialization across the entire run. The
 # input row limit alone does not bound repeated full-history callbacks.
 MAX_BACKTEST_CALLBACK_OBSERVATIONS = 1_000_000
+
+# Bound the total text retained from untrusted result-map keys and string values.
+MAX_BACKTEST_MAPPING_TEXT_CHARS = 8 * 1024 * 1024
 
 
 _FINANCIAL_CONTEXT = Context(
