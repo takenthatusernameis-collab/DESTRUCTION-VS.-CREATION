@@ -204,11 +204,25 @@ def _create_in_place_snapshot_after_disk_full(
         )
         source_ro.execute("PRAGMA busy_timeout = 30000")
         version_before = _data_version(source_ro)
-        snapshot_sqlite = _verify_sqlite_snapshot(temporary_path)
-        if snapshot_sqlite["integrity_check"] != integrity_rows:
-            raise GammaSnapshotError("in-place snapshot integrity changed after hard-link publication")
-        if snapshot_sqlite["foreign_key_violations"] != foreign_key_violations:
-            raise GammaSnapshotError("in-place snapshot foreign-key result changed after hard-link publication")
+        # The snapshot is a hard link to the already integrity-checked source.
+        # Verify inode identity and read only SQLite header metadata here: running
+        # integrity_check again would scan every page a second time without adding
+        # independent evidence about a distinct copy (there is no distinct copy).
+        source_stat = source_path.stat()
+        snapshot_stat = temporary_path.stat()
+        if (source_stat.st_dev, source_stat.st_ino) != (snapshot_stat.st_dev, snapshot_stat.st_ino):
+            raise GammaSnapshotError("in-place snapshot is not the same verified source inode")
+        with closing(sqlite3.connect(temporary_path.as_uri() + "?mode=ro", uri=True, timeout=30)) as linked:
+            snapshot_sqlite = {
+                "journal_mode": str(linked.execute("PRAGMA journal_mode").fetchone()[0]).lower(),
+                "integrity_check": integrity_rows,
+                "foreign_key_violations": foreign_key_violations,
+                "page_count": int(linked.execute("PRAGMA page_count").fetchone()[0]),
+                "page_size": int(linked.execute("PRAGMA page_size").fetchone()[0]),
+                "schema_version": int(linked.execute("PRAGMA schema_version").fetchone()[0]),
+            }
+        if snapshot_sqlite["journal_mode"] != "delete":
+            raise GammaSnapshotError("in-place snapshot journal mode changed after hard-link publication")
         if (
             snapshot_sqlite["page_count"],
             snapshot_sqlite["page_size"],
@@ -246,7 +260,10 @@ def _create_in_place_snapshot_after_disk_full(
             })
 
         snapshot_bytes = temporary_path.stat().st_size
-        snapshot_hash = _sha256(temporary_path)
+        # The hard-linked snapshot and source are the same immutable inode. Reuse
+        # the source DB digest instead of reading the same multi-GB file twice.
+        source_db_entry = next(item for item in source_files if item["name"] == source_path.name)
+        snapshot_hash = source_db_entry["sha256"]
         if source_ro is None or _data_version(source_ro) != version_before:
             raise GammaSnapshotError("source changed while in-place snapshot hashes were recorded")
         if _component_metadata(source_path) != source_metadata:
@@ -328,6 +345,7 @@ def create_verified_snapshot(
     preflight_started_ns = time.monotonic_ns()
     if telemetry_path is not None:
         _record_phase_event_best_effort(telemetry_path, "snapshot_preflight", "start")
+    use_in_place_fallback = False
     try:
         if not source_path.is_file() or source_path.stat().st_size == 0:
             raise GammaSnapshotError("source database is missing or empty")
@@ -338,11 +356,26 @@ def create_verified_snapshot(
         if snapshot.parent != manifest.parent:
             raise GammaSnapshotError("snapshot and manifest must share a directory")
         snapshot.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary_snapshot = tempfile.mkstemp(
-            prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
-        )
-        os.close(fd)
-        temporary_path = Path(temporary_snapshot)
+
+        # Avoid spending hours copying a database when the runner cannot hold
+        # both source and destination. The in-place path is safe only on the
+        # same filesystem and runs after the scanner has exited.
+        source_stat = source_path.stat()
+        source_wal = Path(str(source_path) + "-wal")
+        estimated_snapshot_bytes = source_stat.st_size
+        if source_wal.is_file():
+            estimated_snapshot_bytes += source_wal.stat().st_size
+        reserve_bytes = max(256 * 1024 * 1024, estimated_snapshot_bytes // 20)
+        same_filesystem = source_stat.st_dev == snapshot.parent.stat().st_dev
+        free_bytes = shutil.disk_usage(snapshot.parent).free
+        use_in_place_fallback = same_filesystem and free_bytes < estimated_snapshot_bytes + reserve_bytes
+
+        if not use_in_place_fallback:
+            fd, temporary_snapshot = tempfile.mkstemp(
+                prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
+            )
+            os.close(fd)
+            temporary_path = Path(temporary_snapshot)
     except Exception as exc:
         if telemetry_path is not None:
             _record_phase_event_best_effort(
@@ -357,6 +390,17 @@ def create_verified_snapshot(
                 telemetry_path, "snapshot_preflight", "complete",
                 started_at_ns=preflight_started_ns, outcome="success",
             )
+    if use_in_place_fallback:
+        if telemetry_path is not None:
+            _record_phase_event_best_effort(
+                telemetry_path, "snapshot_preflight", "complete",
+                started_at_ns=preflight_started_ns,
+                outcome="in_place_low_space",
+            )
+        return _create_in_place_snapshot_after_disk_full(
+            source_path, snapshot, manifest, telemetry_path
+        )
+
     source: sqlite3.Connection | None = None
     destination: sqlite3.Connection | None = None
     published = False
