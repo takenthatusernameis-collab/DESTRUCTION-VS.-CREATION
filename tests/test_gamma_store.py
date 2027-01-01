@@ -328,7 +328,7 @@ class GammaStoreTests(unittest.TestCase):
             self.assertTrue(restored.complete)
             self.assertEqual(
                 (restored.records_seen, restored.duplicate_records, restored.rejected_records),
-                (1, 0, 0),
+                (0, 0, 1),
             )
             self.assertEqual(restored.page_hashes, (original_page_hash,))
             with closing(sqlite3.connect(database)) as db:
@@ -363,19 +363,20 @@ class GammaStoreTests(unittest.TestCase):
                     (scan_id,),
                 ).fetchone()[0]
             self.assertEqual(scan[0], 2)
-            self.assertEqual(json.loads(scan[1])["records_seen"], 1)
+            self.assertEqual(json.loads(scan[1])["records_seen"], 0)
+            self.assertEqual(json.loads(scan[1])["rejected_records"], 1)
             self.assertEqual(receipt["parser_revision"], 2)
-            self.assertEqual((receipt["unique_count"], receipt["rejected_count"]), (1, 0))
+            self.assertEqual((receipt["unique_count"], receipt["rejected_count"]), (0, 1))
             self.assertEqual(prior_receipt["rejected_count"], 1)
             self.assertEqual(prior_rejection[0], rejected_raw)
             self.assertIn("old parser", prior_rejection[1])
-            self.assertEqual(tuple(history[:7]), (1, 2, 1, 0, 1, 1, 0))
+            self.assertEqual(tuple(history[:7]), (1, 2, 1, 0, 1, 0, 1))
             self.assertEqual(len(history[7]), 64)
             self.assertEqual(raw_page_hash, original_page_hash)
 
             # A second restore is idempotent and does not add another migration.
             again = store.load_checkpoint("events", "v1", closed=False, page_size=2)
-            self.assertEqual(again.records_seen, 1)
+            self.assertEqual((again.records_seen, again.rejected_records), (0, 1))
             with closing(sqlite3.connect(database)) as db:
                 self.assertEqual(
                     db.execute(
