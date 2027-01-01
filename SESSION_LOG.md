@@ -7921,3 +7921,15 @@ The preceding 18:29 UTC handoff was appended before the final merge and exact-ma
 - **Concurrent Gamma:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains in progress on immutable scanner head `1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6`; ingest job `164666931619` remains in scan step 7, with snapshot/export/audit pending and no artifact listed at observation. No dispatch, rerun, cancellation or scanner-path edit.
 - **Remaining blocker:** issue #11 remains open; Gamma catalogue acceptance remains **NOT_ESTABLISHED**. Keep CLOB integration and paper exposure disabled until independent eight-partition SQLite acceptance passes.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action.
+
+
+## 2027-01-01 19:11 UTC — destruction: pin exact-type ledger trust boundary with subclass regression
+
+- **Starting main:** `b8a84646227022167ddc62c2082a672ffd021eff13a5c86fc5e74ca65f9a0869`, which independently received the exact-`AppendOnlyLedger` replay gate and a duck-typed substitute regression while PR #576 was open. PR #576 was closed unmerged as duplicate; its implementation is already present on main.
+- **Remaining test gap:** the landed test rejects duck-typed substitutes but does not directly exercise an `AppendOnlyLedger` subclass overriding `verified_event_stream()`. Replacing the exact-type check with `isinstance()` would pass the existing test while reopening the subclass override path.
+- **Implementation:** this follow-up adds only a subclass-specific adversarial regression. It constructs a hostile subclass without initializing its database and proves replay rejects it before the overridden stream method executes. Production source is unchanged.
+- **Changed path:** `tests/test_account.py`; no Gamma scanner paths, workflow controls, source data, checkpoints, ledger history or paper positions changed.
+- **Verification:** Foundation CI on starting main SHA `b8a84646227022167ddc62c2082a672ffd021eff13a5c86fc5e74ca65f9a0869` completed successfully (run [#53185676050](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53185676050)). Exact PR-head CI for this test-only follow-up is pending; no local test run is claimed.
+- **Gamma single-flight:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains in progress on immutable scanner head `1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6`. No dispatch, rerun, cancellation or scanner-path edit.
+- **Remaining blocker:** issue #11 remains open; independent eight-partition Gamma catalogue acceptance remains `NOT_ESTABLISHED`. Keep CLOB integration and paper exposure disabled.
+- **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action.
