@@ -352,7 +352,7 @@ class AppendOnlyLedger:
             elif value_type is str:
                 estimated_bytes += account_string(value)
             elif value_type is int:
-                bits = abs(value).bit_length()
+                bits = value.bit_length()
                 digits = 1 if bits == 0 else (bits * 30_103 + 99_999) // 100_000
                 estimated_bytes += digits + (1 if value < 0 else 0)
             elif value_type is bool:
