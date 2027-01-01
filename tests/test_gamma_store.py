@@ -1676,5 +1676,83 @@ class GammaLegacyPayloadCompactionTests(unittest.TestCase):
 
 
 
+    def test_compaction_does_not_materialize_compressed_blobs(self):
+        import gc
+        import random
+        import string
+        import tracemalloc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            scan_id = "events:v1:closed=0:limit=100"
+            rng = random.Random(12345)
+            payload = "".join(
+                rng.choices(string.ascii_letters + string.digits, k=600_000)
+            )
+            raw_json = json.dumps({"payload": payload}, separators=(",", ":"))
+            stored_json, compressed = encode_payload(raw_json)
+            self.assertEqual(stored_json, "")
+            self.assertIsNotNone(compressed)
+            self.assertGreater(len(compressed) * 32, 8 * 1024 * 1024)
+            digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+
+            with closing(sqlite3.connect(database)) as db, db:
+                db.execute(
+                    """INSERT INTO gamma_scans
+                       (scan_id, collection, protocol_version, closed, page_size,
+                        parser_revision, checkpoint_json, updated_at)
+                       VALUES (?, 'events', 'v1', 0, 100, 2, '{}', '2027-01-01T00:00:00Z')""",
+                    (scan_id,),
+                )
+                db.executemany(
+                    """INSERT INTO gamma_events
+                       (scan_id, event_id, raw_json, raw_json_zlib, raw_sha256)
+                       VALUES (?, ?, '', ?, ?)""",
+                    [
+                        (scan_id, f"event-{index}", compressed, digest)
+                        for index in range(32)
+                    ],
+                )
+
+            del payload, raw_json, stored_json, compressed
+            gc.collect()
+            tracemalloc.start()
+            try:
+                result = store.compact_legacy_payloads(
+                    max_seconds=30, batch_bytes=4 * 1024 * 1024, batch_rows=32,
+                )
+                _current, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+
+            self.assertTrue(result["complete"], result)
+            self.assertEqual(result["rows_scanned"], 32)
+            self.assertLess(peak, 8 * 1024 * 1024)
+
+    def test_compaction_rejects_empty_legacy_payload_even_with_matching_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            scan_id = "events:v1:closed=0:limit=100"
+            with closing(sqlite3.connect(database)) as db, db:
+                db.execute(
+                    """INSERT INTO gamma_scans
+                       (scan_id, collection, protocol_version, closed, page_size,
+                        parser_revision, checkpoint_json, updated_at)
+                       VALUES (?, 'events', 'v1', 0, 100, 2, '{}', '2027-01-01T00:00:00Z')""",
+                    (scan_id,),
+                )
+                db.execute(
+                    """INSERT INTO gamma_events
+                       (scan_id, event_id, raw_json, raw_json_zlib, raw_sha256)
+                       VALUES (?, 'empty-event', '', NULL, ?)""",
+                    (scan_id, hashlib.sha256(b"").hexdigest()),
+                )
+
+            with self.assertRaisesRegex(GammaStoreError, "must not be empty"):
+                store.compact_legacy_payloads(max_seconds=30)
+
+
 if __name__ == "__main__":
     unittest.main()
