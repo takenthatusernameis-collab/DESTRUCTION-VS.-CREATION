@@ -103,7 +103,7 @@
         "Keep CLOB integration and paper exposure disabled until the catalogue acceptance gate passes."
       ],
       "last_progress_at_utc": "2027-01-01T21:43:18Z",
-      "last_execution_id": "repository-work-order-20270101T2147Z",
+      "last_execution_id": "repository-work-order-20270101T214746Z",
       "owner_role": "data-acquisition",
       "branch": null,
       "evidence_paths": [
