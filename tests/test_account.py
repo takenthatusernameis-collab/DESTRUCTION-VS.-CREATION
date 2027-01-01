@@ -1,6 +1,6 @@
 import tempfile
 import unittest
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from pathlib import Path
 
 from paper_factory.account import AccountIntegrityError, PaperAccountProjection
@@ -28,6 +28,39 @@ class PaperAccountProjectionTests(unittest.TestCase):
     def projection(self):
         self.assertTrue(self.ledger.verify_integrity())
         return PaperAccountProjection.from_events("paper-1", "USDT", self.ledger.events("paper-1"))
+
+    def test_account_replay_and_snapshot_ignore_ambient_decimal_context(self):
+        self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "2", "price": "100",
+            "fee": "0.1", "multiplier": "1", "quote_currency": "USDT",
+        })
+        self.add("paper_fill", {
+            "instrument": "X", "side": "buy", "quantity": "1", "price": "101",
+            "fee": "0.2", "multiplier": "1", "quote_currency": "USDT",
+        })
+        self.add("paper_fill", {
+            "instrument": "X", "side": "sell", "quantity": "1", "price": "102",
+            "fee": "0.3", "multiplier": "1", "quote_currency": "USDT",
+        })
+        self.add("mark_price", {
+            "instrument": "X", "price": "104", "multiplier": "1", "quote_currency": "USDT",
+        })
+
+        with localcontext() as context:
+            context.prec = 2
+            low_precision_snapshot = self.projection().snapshot()
+            self.assertEqual(context.prec, 2, "account arithmetic must restore caller context")
+        with localcontext() as context:
+            context.prec = 50
+            normal_precision_snapshot = self.projection().snapshot()
+            self.assertEqual(context.prec, 50, "account arithmetic must restore caller context")
+
+        self.assertEqual(low_precision_snapshot, normal_precision_snapshot)
+        self.assertGreater(
+            Decimal(low_precision_snapshot["positions"]["X"]["average_entry_price"]),
+            Decimal("100.3"),
+        )
 
     def test_long_fill_mark_fee_and_unrealized_pnl(self):
         self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
