@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 from paper_factory.backtest import (
     BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, BacktestSettlement, ExecutionQuote,
-    Resolution, run_backtest, MAX_BACKTEST_EVIDENCE_TEXT_BYTES,
+    Resolution, run_backtest, MAX_BACKTEST_EVIDENCE_TEXT_BYTES, _bounded_input_snapshot,
 )
 from paper_factory.research import ExperimentManifest, HistoricalObservation
 
@@ -2273,6 +2273,55 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertNotIn("private mapping lookup failure", str(raised.exception))
         self.assertIsNone(raised.exception.__cause__)
         self.assertTrue(raised.exception.__suppress_context__)
+
+
+    def test_backtest_result_bounds_outer_unfilled_and_provenance_iterables(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+        for field in ("unfilled_orders", "provenance"):
+            consumed = []
+
+            def rows():
+                for index in range(3):
+                    consumed.append(index)
+                    yield {}
+
+            def bounded_snapshot(values, name, *, max_items=None):
+                if name == field:
+                    max_items = 2
+                return _bounded_input_snapshot(values, name, max_items=max_items)
+
+            with self.subTest(field=field), patch(
+                "paper_factory.backtest._bounded_input_snapshot",
+                side_effect=bounded_snapshot,
+            ):
+                with self.assertRaisesRegex(
+                    BacktestError, rf"{field} exceeds supported input budget \(2\)"
+                ):
+                    replace(result, **{field: rows()})
+            # The snapshot probes exactly one item beyond the accepted limit.
+            self.assertEqual(consumed, [0, 1, 2])
+
+    def test_backtest_result_normalizes_outer_unfilled_and_provenance_iteration_failures(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+        for field in ("unfilled_orders", "provenance"):
+            def broken_rows():
+                yield {}
+                raise RuntimeError("private outer iterator detail")
+
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(
+                    BacktestError, rf"{field} iteration failed"
+                ) as raised:
+                    replace(result, **{field: broken_rows()})
+                self.assertNotIn("private outer iterator detail", str(raised.exception))
+                self.assertIsNone(raised.exception.__cause__)
+                self.assertTrue(raised.exception.__suppress_context__)
 
 
 if __name__ == "__main__":

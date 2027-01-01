@@ -962,14 +962,29 @@ class BacktestResult:
         )
         if reconciliation_difference != _ZERO:
             raise BacktestError("result summary accounting does not reconcile")
+        # The outer evidence ledgers are caller-owned iterables too. Bound
+        # them before freezing individual mappings; tuple(generator) here
+        # would otherwise permit an unbounded iterator to exhaust memory.
+        supplied_unfilled_orders = _bounded_input_snapshot(
+            self.unfilled_orders,
+            "unfilled_orders",
+            max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
+        )
+        supplied_provenance = _bounded_input_snapshot(
+            self.provenance,
+            "provenance",
+            max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
+        )
         object.__setattr__(self, "equity_curve", curve)
         object.__setattr__(self, "unresolved_inventory", unresolved_inventory)
         object.__setattr__(self, "settled_inventory", settled_inventory)
         object.__setattr__(self, "unfilled_orders", tuple(
-            freeze_string_mapping(item, "unfilled_orders") for item in self.unfilled_orders
+            freeze_string_mapping(item, "unfilled_orders")
+            for item in supplied_unfilled_orders
         ))
         provenance_snapshots = tuple(
-            freeze_string_mapping(item, "provenance") for item in self.provenance
+            freeze_string_mapping(item, "provenance")
+            for item in supplied_provenance
         )
         provenance_pairs = {
             (item.get("source"), item.get("source_hash"))
