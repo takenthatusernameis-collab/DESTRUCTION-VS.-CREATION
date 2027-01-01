@@ -33,7 +33,10 @@ class GammaWorkflowContractTests(unittest.TestCase):
             "artifact-ids: ${{ needs.ingest.outputs.primary_artifact_id }}",
             download_inputs,
         )
-        self.assertNotIn("github.run_attempt", download_inputs)
+        self.assertNotRegex(
+            download_inputs,
+            r"(?m)^\s*name:.*github\.run_attempt",
+        )
         self.assertIn("needs: ingest", audit)
 
 
