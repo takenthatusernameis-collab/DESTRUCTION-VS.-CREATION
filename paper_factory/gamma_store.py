@@ -293,7 +293,15 @@ class GammaDiscoveryStore:
                             # creating a full UTF-8 copy. The SQLite TEXT value is
                             # already materialized, but this prevents a second
                             # attacker-sized allocation before the 50 MB ceiling.
-                            if _exceeds_utf8_byte_limit(raw_json, MAX_RAW_JSON_BYTES):
+                            try:
+                                oversized = _exceeds_utf8_byte_limit(
+                                    raw_json, MAX_RAW_JSON_BYTES
+                                )
+                            except UnicodeEncodeError as exc:
+                                raise GammaStoreError(
+                                    "legacy payload is not valid UTF-8"
+                                ) from exc
+                            if oversized:
                                 raise GammaStoreError(
                                     "legacy payload exceeds the 50 MB safety ceiling"
                                 )
