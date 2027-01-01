@@ -37,6 +37,59 @@ class LedgerTests(unittest.TestCase):
 
         self.assertEqual(transaction_states, [True])
 
+    def test_integrity_streams_history_without_fetchall(self):
+        for index in range(3):
+            self.ledger.append(
+                event_id=f"evt-stream-{index}",
+                account_id="paper-1",
+                event_type="observation",
+                payload={"index": str(index)},
+            )
+
+        original_connect = self.ledger._connect
+        scanned_sequences = []
+
+        class StreamingCursor:
+            def __init__(self, cursor):
+                self.cursor = cursor
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                row = next(self.cursor)
+                scanned_sequences.append(row["sequence"])
+                return row
+
+            def fetchall(self):
+                raise AssertionError("integrity scan must not materialize all ledger rows")
+
+            def __getattr__(self, name):
+                return getattr(self.cursor, name)
+
+        class StreamingConnection:
+            def __init__(self, connection):
+                self.connection = connection
+
+            def execute(self, sql, parameters=()):
+                cursor = self.connection.execute(sql, parameters)
+                normalized = " ".join(sql.split()).upper()
+                if normalized == "SELECT * FROM LEDGER_EVENTS ORDER BY SEQUENCE":
+                    return StreamingCursor(cursor)
+                return cursor
+
+            def __getattr__(self, name):
+                return getattr(self.connection, name)
+
+        with mock.patch.object(
+            self.ledger,
+            "_connect",
+            side_effect=lambda: StreamingConnection(original_connect()),
+        ):
+            self.assertTrue(self.ledger.verify_integrity())
+
+        self.assertEqual(scanned_sequences, [1, 2, 3])
+
     def test_initialize_serializes_competing_schema_writer_during_wal_preflight(self):
         original = AppendOnlyLedger._preflight_existing_schema
         attempted = False
