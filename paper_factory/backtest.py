@@ -387,9 +387,7 @@ class BacktestSettlement:
 
     def __post_init__(self) -> None:
         for name in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
-            value = getattr(self, name)
-            if type(value) is not str or not value.strip():
-                raise BacktestError(f"{name} must be a non-empty string")
+            _validate_evidence_text(getattr(self, name), name)
         for name in ("resolved_at", "available_at", "settled_at"):
             value = getattr(self, name)
             _aware(value, name)
