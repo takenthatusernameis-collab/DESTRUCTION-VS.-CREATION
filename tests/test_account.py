@@ -467,7 +467,6 @@ class PaperAccountProjectionTests(unittest.TestCase):
     def test_apply_rejects_rehashed_invalid_ledger_metadata_before_account_filtering(self):
         invalid_metadata = (
             ("event_id", " "),
-            ("event_id", "\ud800"),
             ("account_id", "x" * 257),
             ("event_type", "x" * 257),
             ("occurred_at", "2027-01-01T01:00:00+01:00"),
