@@ -749,9 +749,9 @@ class BacktestResult:
                 raise BacktestError("fill fields do not satisfy the immutable result schema") from exc
             if not _trusted_aware_datetime(timestamp):
                 raise BacktestError("fill timestamp must be timezone-aware")
-            if any(type(value) is not str or not value.strip()
-                   for value in (market_id, token_id, side, execution_basis)):
-                raise BacktestError("fill identity and classification fields must be non-empty strings")
+            # BacktestFill reconstruction below performs bounded UTF-8 identity
+            # validation before any whitespace scan or copy. Do not call strip()
+            # on these untrusted, potentially mutated frozen-dataclass fields.
             if any(type(value) is not Decimal or not value.is_finite()
                    for value in (quantity, price, fee, slippage_cost, notional, realized_pnl)):
                 raise BacktestError("fill numeric fields must be finite Decimals")

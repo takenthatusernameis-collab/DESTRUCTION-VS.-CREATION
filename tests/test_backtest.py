@@ -1657,6 +1657,37 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result, fills=[corrupted])
 
 
+    def test_backtest_result_rejects_oversized_mutated_fill_identifiers_before_copy(self):
+        import tracemalloc
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        oversized = " " + ("x" * (4 * 1024 * 1024))
+        corrupted = result.fills[0]
+
+        for field in ("market_id", "token_id"):
+            original = getattr(corrupted, field)
+            object.__setattr__(corrupted, field, oversized)
+            tracemalloc.start()
+            try:
+                with self.assertRaisesRegex(
+                    BacktestError,
+                    rf"{field} exceeds supported UTF-8 byte budget",
+                ):
+                    replace(result, fills=[corrupted])
+                _, peak_bytes = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+                object.__setattr__(corrupted, field, original)
+            # The oversized input already exists before tracing. Revalidation
+            # must reject by length without making a proportional stripped copy.
+            self.assertLess(peak_bytes, 1024 * 1024)
+
+
     def test_backtest_fill_rejects_remaining_timestamp_identity_and_execution_corruption(self):
         result = run_backtest(
             manifest=manifest(),
