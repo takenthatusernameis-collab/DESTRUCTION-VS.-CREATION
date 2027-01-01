@@ -6,6 +6,7 @@ import unittest
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from paper_factory.gamma_audit import (
     MAX_REJECTION_REASON_BUCKETS,
@@ -167,6 +168,63 @@ class GammaAuditTests(unittest.TestCase):
             self.assertEqual(result["partitions_verified"], 8)
             self.assertEqual(result["integrity_check"], ["ok"])
             self.assertEqual(result["foreign_key_violations"], [])
+
+    def test_audit_rejects_oversized_compressed_page_before_loading_blob(self):
+        event = event_record("v1")
+        event["description"] = "repeated-event-description-" * 300
+        responses_override = {
+            ("events", "v1", False): {"events": [event], "next_cursor": None},
+        }
+
+        def inject_oversized_blob(db):
+            row = db.execute(
+                """SELECT scan_id, page_number FROM gamma_pages
+                   WHERE raw_json_zlib IS NOT NULL LIMIT 1"""
+            ).fetchone()
+            if row is None:
+                raise AssertionError("fixture did not produce a compressed page")
+            db.execute(
+                """UPDATE gamma_pages
+                   SET raw_json='', raw_json_zlib=zeroblob(513)
+                   WHERE scan_id=? AND page_number=?""",
+                (row[0], row[1]),
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, manifest = make_snapshot(
+                Path(tmp), mutation=inject_oversized_blob,
+                responses_override=responses_override,
+            )
+
+            from paper_factory.gamma_payload import decode_payload as decode
+            decoded_compressed_sizes = []
+
+            def observe_decode(raw_json, compressed_payload):
+                if compressed_payload is not None:
+                    decoded_compressed_sizes.append(memoryview(compressed_payload).nbytes)
+                    self.assertLessEqual(decoded_compressed_sizes[-1], 512)
+                return decode(raw_json, compressed_payload)
+
+            with (
+                patch("paper_factory.gamma_audit.MAX_COMPRESSED_PAYLOAD_BYTES", 512),
+                patch("paper_factory.gamma_audit.decode_payload", side_effect=observe_decode),
+            ):
+                result = audit_gamma_database(snapshot, manifest_path=manifest)
+
+        partition = next(
+            item for item in result["partitions"]
+            if item["collection"] == "events"
+            and item["protocol_version"] == "v1"
+            and item["closed"] is False
+        )
+        self.assertFalse(result["accepted"])
+        self.assertTrue(any(
+            "compressed raw JSON exceeds the 512-byte encoded-input ceiling" in error
+            for error in partition["errors"]
+        ), partition["errors"])
+        # The oversized SQLite BLOB is rejected using SQL length metadata; it
+        # never crosses the SQLite/Python boundary or reaches the decoder.
+        self.assertEqual(decoded_compressed_sizes, [])
 
     def test_audit_rejects_event_partitions_from_obsolete_parser_revision(self):
         def mark_obsolete(db):
