@@ -486,6 +486,17 @@ class PaperAccountProjectionTests(unittest.TestCase):
         with self.assertRaisesRegex(AccountIntegrityError, "contiguous global sequence"):
             account.apply(last_event)
 
+    def test_from_ledger_rejects_untrusted_ledger_subclasses_before_streaming(self):
+        class HostileLedger(AppendOnlyLedger):
+            def verified_event_stream(self, account_id=None):
+                raise AssertionError("caller-controlled verification must never run")
+
+        hostile = object.__new__(HostileLedger)
+        with self.assertRaisesRegex(
+            AccountIntegrityError, "account replay requires an exact AppendOnlyLedger"
+        ):
+            PaperAccountProjection.from_ledger("paper-1", "USDT", hostile)
+
     def test_unknown_event_type_fails_closed(self):
         self.add("mystery", {})
         with self.assertRaises(AccountIntegrityError):
