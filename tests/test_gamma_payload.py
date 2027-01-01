@@ -1,7 +1,9 @@
 """Adversarial tests for versioned, bounded Gamma payload storage."""
 from __future__ import annotations
 
+import base64
 import hashlib
+import random
 import sqlite3
 import tempfile
 import unittest
@@ -24,6 +26,15 @@ class GammaPayloadTests(unittest.TestCase):
         self.assertEqual(stored_text, raw)
         self.assertIsNone(stored_blob)
         self.assertEqual(decode_payload(stored_text, stored_blob), raw)
+
+    def test_short_and_incompressible_inputs_remain_legacy_text(self):
+        short = '{"id":"short"}'
+        self.assertEqual(encode_payload(short), (short, None))
+        noise = base64.b64encode(random.Random(2027).randbytes(8_192)).decode("ascii")
+        incompressible = '{"payload":"' + noise + '"}'
+        stored_text, stored_blob = encode_payload(incompressible)
+        self.assertEqual(stored_text, incompressible)
+        self.assertIsNone(stored_blob)
 
     def test_compressed_round_trip_preserves_canonical_hash(self):
         raw = '{"payload":"' + ("market-data-" * 8_000) + '"}'
