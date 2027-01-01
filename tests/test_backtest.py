@@ -1,3 +1,5 @@
+import inspect
+import sys
 import unittest
 import json
 import itertools
@@ -2803,6 +2805,48 @@ class DeterministicBacktestTests(unittest.TestCase):
             BacktestError, "result must be an exact BacktestResult instance"
         ):
             BacktestResult.to_json(valid_result)
+
+
+    def test_execution_quote_copy_pins_slot_reads_after_runtime_class_reassignment(self):
+        valid_quote = quote(1, ask="0.62")
+        hostile_reads = []
+
+        class HostileExecutionQuote(ExecutionQuote):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name == "ask":
+                    hostile_reads.append(name)
+                    return D("0.38")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(ExecutionQuote._validated_copy)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(self) is not ExecutionQuote:" in line
+        )
+        reassigned = {"value": False}
+        validator_code = ExecutionQuote._validated_copy.__code__
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(valid_quote, "__class__", HostileExecutionQuote)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            serialized = ExecutionQuote.as_dict(valid_quote)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(valid_quote, "__class__", ExecutionQuote)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(serialized["ask"], "0.62")
 
 
 if __name__ == "__main__":
