@@ -2082,13 +2082,21 @@ class DeterministicBacktestTests(unittest.TestCase):
             def __len__(self):
                 return 2
 
-            def __getitem__(self, key):
-                raise AssertionError("duplicate keys must be rejected before lookup")
+            def __init__(self):
+                self.lookups = 0
 
+            def __getitem__(self, key):
+                self.lookups += 1
+                return D("0")
+
+        duplicate_mapping = DuplicateKeyMapping()
         with self.assertRaisesRegex(
             BacktestError, "assumptions contains duplicate keys"
         ):
-            replace(result, assumptions=DuplicateKeyMapping())
+            replace(result, assumptions=duplicate_mapping)
+        # The first occurrence is read; the duplicate must be rejected before
+        # a second caller-controlled lookup is attempted.
+        self.assertEqual(duplicate_mapping.lookups, 1)
 
         class UnreadableMapping(Mapping):
             def __iter__(self):
