@@ -37,6 +37,9 @@ EXPECTED_PARTITIONS = {
     for closed in (False, True)
 }
 
+# The compressed writer emits only BLOBs strictly smaller than MAX_RAW_JSON_BYTES.
+MAX_COMPRESSED_PAYLOAD_BYTES = MAX_RAW_JSON_BYTES - 1
+
 # Diagnostics are untrusted-input surfaces. Bound both the number of emitted
 # buckets and the byte length of each reason string in the report.
 MAX_REJECTION_REASON_BUCKETS = 50
@@ -169,13 +172,13 @@ def _audit_partition(
                             OR length(CAST(raw_json AS BLOB)) <= ?
                        THEN raw_json ELSE NULL END AS raw_json,
                   CASE WHEN {page_payload_column} IS NULL
-                            OR length({page_payload_column}) < ?
+                            OR length({page_payload_column}) <= ?
                        THEN {page_payload_column} ELSE NULL END AS raw_json_zlib,
                   length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
                   length({page_payload_column}) AS raw_json_zlib_bytes,
                   raw_sha256, receipt_json, retrieved_at
            FROM gamma_pages WHERE scan_id=? ORDER BY page_number""",
-        (MAX_RAW_JSON_BYTES, MAX_RAW_JSON_BYTES, scan_id),
+        (MAX_RAW_JSON_BYTES, MAX_COMPRESSED_PAYLOAD_BYTES, scan_id),
     )
     result["pages"] = page_count
     if page_count == 0:
