@@ -53,10 +53,11 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(len(item.raw_sha256), 64)
         self.assertEqual(json.loads(item.raw_json)["id"], "e1")
 
-    def test_event_embedded_markets_require_explicit_typed_identity(self):
+    def test_event_rejects_embedded_markets_without_complete_typed_identity(self):
         invalid_markets = (
             {"id": "missing-version"},
             {"id": "null-version", "version": None},
+            {"id": "wrong-version", "version": "v2"},
             {
                 "id": "partial-outcomes", "version": "v1",
                 "outcomes": {"YES": {"tokenId": "1"}},
@@ -69,6 +70,50 @@ class IdentityTests(unittest.TestCase):
                         {"id": "event", "markets": [market]},
                         requested_version="v1",
                     )
+
+    def test_event_validates_embedded_v2_market_using_position_ids(self):
+        market = {
+            "id": "v2-market", "version": "v2",
+            "outcomes": {
+                "YES": {"positionId": "201", "tokenId": "101"},
+                "NO": {"positionId": "202", "tokenId": "102"},
+            },
+        }
+        event = EventIdentity.from_payload(
+            {"id": "event", "markets": [market]},
+            requested_version="v2",
+        )
+        self.assertEqual(event.market_ids, ("v2-market",))
+        with self.assertRaises(GammaDiscoveryError):
+            EventIdentity.from_payload(
+                {"id": "event", "markets": [market]},
+                requested_version="v1",
+            )
+
+        missing_selected_id = {
+            "id": "missing-selected-v2-id", "version": "v2",
+            "outcomes": {
+                "YES": {"positionId": None, "tokenId": "201"},
+                "NO": {"positionId": "202", "tokenId": "203"},
+            },
+        }
+        with self.assertRaisesRegex(GammaDiscoveryError, "positionId"):
+            EventIdentity.from_payload(
+                {"id": "event", "markets": [missing_selected_id]},
+                requested_version="v2",
+            )
+
+    def test_event_embedded_markets_still_require_object_entries_and_unique_ids(self):
+        with self.assertRaisesRegex(GammaDiscoveryError, "entries must be objects"):
+            EventIdentity.from_payload(
+                {"id": "event", "markets": [{"id": "m1"}, "m2"]},
+                requested_version="v1",
+            )
+        with self.assertRaisesRegex(GammaDiscoveryError, "duplicate market IDs"):
+            EventIdentity.from_payload(
+                {"id": "event", "markets": [{"id": "m1"}, {"id": "m1"}]},
+                requested_version="v1",
+            )
 
     def test_multi_outcome_market_preserves_each_token(self):
         item = MarketIdentity.from_payload(
@@ -185,7 +230,7 @@ class KeysetTests(unittest.TestCase):
     def test_cursor_pagination_emits_provenance_and_completion(self):
         pages = {
             ("events", "v1", False, None): {
-                "events": [{"id": "e1", "markets": [{"id": "m1"}]},
+                "events": [{"id": "e1", "markets": [sample_market()]},
                            {"id": "e2", "markets": []}],
                 "next_cursor": "next-1",
             },

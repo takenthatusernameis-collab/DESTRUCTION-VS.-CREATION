@@ -11,7 +11,11 @@ from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .gamma_scan import run_gamma_catalogue
-from .gamma_store import GammaDiscoveryStore
+from .gamma_store import (
+    LEGACY_PAYLOAD_COMPACTION_MAX_SECONDS,
+    GammaDiscoveryStore,
+    GammaStoreError,
+)
 from .polymarket import GammaDiscoveryAdapter
 from .public_http import PublicJsonClient
 
@@ -24,6 +28,7 @@ GAMMA_ROUTES = {
 # Gamma keyset event pages embed nested markets and can exceed the generic
 # 2 MB response default. Keep a strict 50 MB compressed/decompressed ceiling.
 GAMMA_MAX_RESPONSE_BYTES = 50_000_000
+GAMMA_LEGACY_PAYLOAD_COMPACTION_SECONDS = LEGACY_PAYLOAD_COMPACTION_MAX_SECONDS
 
 
 def build_gamma_adapter(
@@ -78,6 +83,19 @@ def run_and_write_report(
 ) -> dict[str, Any]:
     """Run/resume all eight partitions and persist only a completed scan report."""
     store = GammaDiscoveryStore(database_path)
+    compaction = store.compact_legacy_payloads(
+        max_seconds=GAMMA_LEGACY_PAYLOAD_COMPACTION_SECONDS,
+    )
+    print(json.dumps({
+        "event": "legacy_payload_compaction",
+        **compaction,
+    }, sort_keys=True, separators=(",", ":"), allow_nan=False),
+          file=sys.stderr, flush=True))
+    if not compaction["complete"]:
+        raise GammaStoreError(
+            "legacy Gamma payload compaction did not complete within its bounded "
+            "budget; scan withheld and durable progress retained"
+        )
     catalogue = run_gamma_catalogue(adapter_factory, store)
     payload = {
         "schema_version": 1,
