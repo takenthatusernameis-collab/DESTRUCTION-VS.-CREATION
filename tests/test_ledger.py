@@ -1102,6 +1102,45 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
 
 
+    def test_append_bounds_identifier_utf8_bytes_before_database_write(self):
+        valid = {
+            "event_id": "evt-bounded-identifiers",
+            "account_id": "paper-1",
+            "event_type": "observation",
+            "payload": {},
+        }
+        for field_name in ("event_id", "account_id", "event_type"):
+            with self.subTest(field=field_name):
+                args = dict(valid)
+                args[field_name] = "x" * 257
+                with self.assertRaisesRegex(
+                    ValueError,
+                    f"{field_name} exceeds supported UTF-8 byte budget \\(256\\)",
+                ):
+                    self.ledger.append(**args)
+
+        invalid_utf8 = dict(valid)
+        invalid_utf8["event_id"] = "invalid-\ud800"
+        with self.assertRaisesRegex(ValueError, "event_id must contain valid UTF-8 text"):
+            self.ledger.append(**invalid_utf8)
+
+        self.assertEqual(self.ledger.events(), [])
+        self.assertTrue(self.ledger.verify_integrity())
+
+    def test_append_accepts_identifiers_at_exact_utf8_byte_budget(self):
+        exact_budget = "é" * 128
+        event = self.ledger.append(
+            event_id=exact_budget,
+            account_id=exact_budget,
+            event_type=exact_budget,
+            payload={},
+        )
+        self.assertEqual(event.event_id, exact_budget)
+        self.assertEqual(event.account_id, exact_budget)
+        self.assertEqual(event.event_type, exact_budget)
+        self.assertTrue(self.ledger.verify_integrity())
+
+
     def test_rejects_hostile_text_subclasses_before_string_methods_run(self):
         class HostileString(str):
             def strip(self):
