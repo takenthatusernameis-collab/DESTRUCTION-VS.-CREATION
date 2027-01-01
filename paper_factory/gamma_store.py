@@ -21,7 +21,8 @@ from .polymarket import (
     MarketIdentity,
 )
 from .gamma_payload import (
-    MAX_RAW_JSON_BYTES, _exceeds_utf8_byte_limit, decode_payload, encode_payload,
+    MAX_RAW_JSON_BYTES, PAYLOAD_MAGIC, _exceeds_utf8_byte_limit,
+    decode_payload, encode_payload,
 )
 
 
@@ -274,21 +275,29 @@ class GammaDiscoveryStore:
                         db.execute("COMMIT")
                         table_complete = True
                         break
+                    # Never select raw_json_zlib itself here: a batch of
+                    # already-compressed 50 MB rows could otherwise allocate
+                    # gigabytes before the byte budget is applied. SQLite returns
+                    # only type/length metadata for compressed rows.
                     cursor = db.execute(
-                        "SELECT rowid AS payload_rowid, raw_json, raw_json_zlib, raw_sha256 "
+                        "SELECT rowid AS payload_rowid, raw_json, "
+                        "typeof(raw_json_zlib) AS raw_json_zlib_type, "
+                        "length(raw_json_zlib) AS raw_json_zlib_bytes, raw_sha256 "
                         "FROM " + table + " WHERE rowid > ? ORDER BY rowid LIMIT ?",
                         (state["last_rowid"], batch_rows),
                     )
-                    batch: list[tuple[int, str, Any, int]] = []
+                    batch: list[tuple[int, str, bool, int]] = []
                     batch_size = 0
                     exhausted = True
                     for row in cursor:
-                        rowid, raw_json, compressed = (
-                            row["payload_rowid"], row["raw_json"], row["raw_json_zlib"]
-                        )
-                        if compressed is None:
+                        rowid, raw_json = row["payload_rowid"], row["raw_json"]
+                        compressed_type = row["raw_json_zlib_type"]
+                        compressed_size = row["raw_json_zlib_bytes"]
+                        if compressed_type is None:
                             if type(raw_json) is not str:
                                 raise GammaStoreError("legacy payload must be exact TEXT")
+                            if not raw_json:
+                                raise GammaStoreError("legacy payload must not be empty")
                             # Reject oversized TEXT in bounded Unicode chunks before
                             # creating a full UTF-8 copy. The SQLite TEXT value is
                             # already materialized, but this prevents a second
@@ -314,13 +323,18 @@ class GammaDiscoveryStore:
                                 raise GammaStoreError("legacy payload SHA-256 mismatch")
                             row_size = len(raw_bytes)
                         else:
-                            if raw_json != "" or not isinstance(compressed, (bytes, bytearray, memoryview)):
+                            if (
+                                raw_json != "" or compressed_type != "blob"
+                                or type(compressed_size) is not int
+                                or compressed_size <= len(PAYLOAD_MAGIC)
+                                or compressed_size >= MAX_RAW_JSON_BYTES
+                            ):
                                 raise GammaStoreError("compressed payload representation is invalid")
-                            row_size = 0
+                            row_size = compressed_size
                         if batch and batch_size + row_size > batch_bytes:
                             exhausted = False
                             break
-                        batch.append((rowid, raw_json, compressed, row_size))
+                        batch.append((rowid, raw_json, compressed_type is not None, row_size))
                         batch_size += row_size
                         if len(batch) >= batch_rows or batch_size >= batch_bytes:
                             exhausted = False
@@ -337,8 +351,8 @@ class GammaDiscoveryStore:
                             raise GammaStoreError("legacy payload compaction WAL checkpoint is busy")
                         table_complete = True
                         break
-                    for rowid, raw_json, compressed, row_size in batch:
-                        if compressed is not None or not raw_json:
+                    for rowid, raw_json, compressed_present, row_size in batch:
+                        if compressed_present:
                             continue
                         try:
                             stored_json, encoded = encode_payload(raw_json)
