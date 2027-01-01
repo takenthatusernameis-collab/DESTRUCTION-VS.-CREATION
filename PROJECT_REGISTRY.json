@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2027-01-01T20:55:00Z",
+  "generated_at_utc": "2027-01-01T21:05:00Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
@@ -69,13 +69,13 @@
       "title": "Polymarket Gamma catalogue recovery",
       "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2027-01-01T20:55:00Z",
+      "updated_at_utc": "2027-01-01T21:05:00Z",
       "status": "BLOCKED",
       "priority": "P0",
       "project_type": "data-acquisition",
       "parent_project_id": null,
       "dependencies": [],
-      "next_action": "Follow only the next naturally triggered Gamma ingestion opportunity; do not dispatch, rerun or cancel a scan. For each terminal run, inspect the ingest job's actual terminal cause, durable checkpoint, immutable primary artifact and independent audit input before assessing the eight required partitions, cursor/page provenance, typed identities, rejection/conflict/orphan counts, SQLite integrity and foreign keys. Reconcile PR #514 with current main only through a Git-capable safe rebase/merge route and exact-head tests; do not manually overlay its diverged scanner changes.",
+      "next_action": "Follow the existing Gamma run 53198828584 non-invasively until terminal; then inspect its ingest/audit jobs, durable checkpoint, immutable primary artifact and independent audit against all eight acceptance partitions. PR #650 is not mergeable: its exact-head Foundation run 53199435787 failed compileall because its branch version of paper_factory/gamma_cli.py has an unmatched closing parenthesis at line 93. After the active Gamma run is terminal, correct that branch-only syntax defect, rerun exact-head Foundation CI, and re-check repository-wide single-flight state before any scanner-path merge. Do not dispatch, rerun, cancel or change workflow controls.",
       "acceptance_criteria": [
         "Reconcile the latest scheduled Gamma run and all equivalent active or queued runs using repository-wide Actions evidence.",
         "Obtain an independently inspectable SQLite database/report from a terminal run, or document the precise external/technical blocker and durable progress.",
@@ -83,8 +83,8 @@
         "Require ingestion_complete=true and conflict-free complete=true before calling the catalogue complete.",
         "Keep CLOB integration and paper exposure disabled until the catalogue acceptance gate passes."
       ],
-      "last_progress_at_utc": "2027-01-01T20:55:00Z",
-      "last_execution_id": "repository-work-order-20270101T205500Z",
+      "last_progress_at_utc": "2027-01-01T21:05:00Z",
+      "last_execution_id": "repository-work-order-20270101T210500Z",
       "owner_role": "data-acquisition",
       "branch": null,
       "evidence_paths": [
@@ -96,7 +96,11 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185/artifacts/18425515008",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/514"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/514",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53199435787",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/650",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/78f58bb9ac6b0f1283c6b6dc7e61e73b44b20fbe29931615b4658aa8e10c97fd"
       ],
       "risk_level": "high",
       "resource_budget": {
@@ -109,7 +113,7 @@
         "notes": "The issue-level hard boundary prohibits dispatch, rerun, cancellation and workflow-control changes. Follow only the natural scheduled run."
       },
       "archive_reason": null,
-      "blocker": "Run #53175461185 is terminal failure. Ingest job 164666931619 reports failure while scan step 7 remains stale in_progress and later steps remain pending; the final retrievable log window ends at 2027-01-01T20:17:16.6998872Z with events/v1/closed page 17,395, 1,368,104 cumulative unique records, 321 rejects, zero duplicates and checkpoint_complete=false. No terminal cause is present in available logs. Audit job 164737354706 found neither a standalone snapshot/manifest nor source SQLite fallback; its report says database is missing or empty. Only audit artifact 18425515008 (285 bytes, SHA-256 a2210f80b81d7404348390cd76f64fbfce816bcf1c667a1da2ba1972cd5b2b5c) is listed. This is unavailable audit input, not a substantive integrity finding. Prior durable evidence covers only two of eight required partitions; six remain unevidenced. Catalogue acceptance is NOT_ESTABLISHED.",
+      "blocker": "Gamma run 53198828584 remains in_progress on immutable main SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3 (ingest job 164741036150, scan step 7 active; snapshot/cache/artifact steps pending). PR #650 head 2d2cc8d645b5ab1621cd591ef53af09daff78750a64be1cdc440333b2531f93 failed Foundation run 53199435787 during compileall: paper_factory/gamma_cli.py line 93 raises SyntaxError: unmatched ')'; unit tests were skipped. gamma_cli.py is a Gamma workflow-watched path, so do not edit it while run 53198828584 is active. The PR is draft/unmerged; catalogue acceptance remains NOT_ESTABLISHED.",
       "independent_work": "Continue independent orchestration-registry and lifecycle validation work. Preserve the Polymarket public-read-only and paper-only boundaries; do not start CLOB integration or paper exposure before catalogue acceptance."
     }
   ]
