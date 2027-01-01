@@ -292,7 +292,7 @@ class AppendOnlyLedger:
         # deeply nested or very large objects can exhaust recursion or memory
         # before SQLite has a chance to reject the write.
         estimated_bytes = 0
-        visited_nodes = 0
+        visited_nodes = 1  # root payload object
         stack = [(payload, 0)]
 
         def account_string(value: str) -> int:
