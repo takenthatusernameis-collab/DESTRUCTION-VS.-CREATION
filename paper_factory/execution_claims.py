@@ -54,12 +54,28 @@ class ExecutionRecord:
 
     def __post_init__(self) -> None:
         """Fail closed when persisted execution evidence is malformed or corrupted."""
+        (
+            execution_id,
+            project_id,
+            owner_role,
+            status,
+            started_at_utc,
+            lease_expires_at_utc,
+            last_heartbeat_at_utc,
+            completed_at_utc,
+            recovered_from_execution_id,
+            evidence_refs,
+        ) = _trusted_execution_record_fields(self)
         try:
-            for name in ("execution_id", "project_id", "owner_role"):
-                _require_text(getattr(self, name), name, non_empty=True)
-            if self.recovered_from_execution_id is not None:
+            for name, value in (
+                ("execution_id", execution_id),
+                ("project_id", project_id),
+                ("owner_role", owner_role),
+            ):
+                _require_text(value, name, non_empty=True)
+            if recovered_from_execution_id is not None:
                 _require_text(
-                    self.recovered_from_execution_id,
+                    recovered_from_execution_id,
                     "recovered_from_execution_id",
                     non_empty=True,
                 )
@@ -67,19 +83,19 @@ class ExecutionRecord:
             raise ExecutionClaimError(
                 "execution record identifiers are invalid"
             ) from None
-        if type(self.status) is not str or self.status not in {
+        if type(status) is not str or status not in {
             "ACTIVE", "COMPLETED", "FAILED", "BLOCKED", "EXPIRED"
         }:
             raise ExecutionClaimError("execution record status is invalid")
         try:
-            started = _timestamp(self.started_at_utc, "started_at_utc")
-            expires = _timestamp(self.lease_expires_at_utc, "lease_expires_at_utc")
+            started = _timestamp(started_at_utc, "started_at_utc")
+            expires = _timestamp(lease_expires_at_utc, "lease_expires_at_utc")
             heartbeat = _timestamp(
-                self.last_heartbeat_at_utc, "last_heartbeat_at_utc"
+                last_heartbeat_at_utc, "last_heartbeat_at_utc"
             )
             completed = (
-                None if self.completed_at_utc is None
-                else _timestamp(self.completed_at_utc, "completed_at_utc")
+                None if completed_at_utc is None
+                else _timestamp(completed_at_utc, "completed_at_utc")
             )
         except (TypeError, ValueError, OverflowError):
             raise ExecutionClaimError(
@@ -89,7 +105,7 @@ class ExecutionRecord:
             raise ExecutionClaimError(
                 "execution record start, heartbeat and lease timestamps are inconsistent"
             )
-        if (self.status == "ACTIVE") != (completed is None):
+        if (status == "ACTIVE") != (completed is None):
             raise ExecutionClaimError(
                 "execution record terminal status and completion timestamp are inconsistent"
             )
@@ -98,7 +114,7 @@ class ExecutionRecord:
                 raise ExecutionClaimError(
                     "execution record completion precedes its last heartbeat"
                 )
-            if self.status == "EXPIRED":
+            if status == "EXPIRED":
                 if completed < expires:
                     raise ExecutionClaimError(
                         "expired execution completion precedes lease expiry"
@@ -107,30 +123,76 @@ class ExecutionRecord:
                 raise ExecutionClaimError(
                     "terminal execution completion must precede lease expiry"
                 )
-        if self.recovered_from_execution_id is not None:
-            if self.recovered_from_execution_id == self.execution_id:
+        if recovered_from_execution_id is not None:
+            if recovered_from_execution_id == execution_id:
                 raise ExecutionClaimError(
                     "execution record cannot recover from itself"
                 )
-        if type(self.evidence_refs) is not tuple or any(
+        if type(evidence_refs) is not tuple or any(
             type(item) is not str or not item.strip()
-            for item in self.evidence_refs
+            for item in evidence_refs
         ):
             raise ExecutionClaimError(
                 "execution record evidence references must be a tuple of non-empty strings"
             )
-        if len(set(self.evidence_refs)) != len(self.evidence_refs):
+        if len(set(evidence_refs)) != len(evidence_refs):
             raise ExecutionClaimError(
                 "execution record evidence references must be unique"
             )
-        if self.status == "ACTIVE" and self.evidence_refs:
+        if status == "ACTIVE" and evidence_refs:
             raise ExecutionClaimError(
                 "active execution record cannot contain terminal evidence references"
             )
-        if self.status == "COMPLETED" and not self.evidence_refs:
+        if status == "COMPLETED" and not evidence_refs:
             raise ExecutionClaimError(
                 "completed execution record requires evidence references"
             )
+
+
+def _trusted_execution_record_fields(
+    record: ExecutionRecord,
+) -> tuple[object, ...]:
+    """Snapshot record state without dispatching through a reassigned runtime class.
+
+    ExecutionRecord is intentionally a regular dataclass with an instance dict.
+    A concurrent object.__setattr__(record, "__class__", HostileLayout) after an
+    exact-type check can otherwise redirect subsequent field reads through a
+    hostile __getattribute__. Pin the original class's built-in __dict__
+    descriptor and copy its exact dict before validating any field.
+    """
+    if type(record) is not ExecutionRecord:
+        raise ExecutionClaimError(
+            "execution record must be an exact ExecutionRecord"
+        )
+    try:
+        state = ExecutionRecord.__dict__["__dict__"].__get__(
+            record, ExecutionRecord
+        )
+    except (AttributeError, TypeError):
+        raise ExecutionClaimError(
+            "execution record state is unavailable"
+        ) from None
+    if type(state) is not dict:
+        raise ExecutionClaimError("execution record state is invalid")
+    snapshot = dict.copy(state)
+    names = (
+        "execution_id",
+        "project_id",
+        "owner_role",
+        "status",
+        "started_at_utc",
+        "lease_expires_at_utc",
+        "last_heartbeat_at_utc",
+        "completed_at_utc",
+        "recovered_from_execution_id",
+        "evidence_refs",
+    )
+    try:
+        return tuple(dict.__getitem__(snapshot, name) for name in names)
+    except KeyError:
+        raise ExecutionClaimError(
+            "execution record state is incomplete"
+        ) from None
 
 
 def _require_text(value: Any, field: str, *, non_empty: bool = False) -> str:
