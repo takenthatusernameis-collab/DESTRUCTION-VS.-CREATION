@@ -51,7 +51,9 @@ def _bounded_mapping_snapshot(value, name: str):
     """Snapshot an untrusted Mapping without unbounded dict() materialization."""
     if not isinstance(value, Mapping):
         raise BacktestError(f"{name} must be a mapping")
-    keys = _bounded_input_snapshot(value, name)
+    keys = _bounded_input_snapshot(
+        value, name, max_items=MAX_BACKTEST_RESULT_MAPPING_ENTRIES
+    )
     snapshot = {}
     for key in keys:
         if type(key) is not str:
@@ -115,6 +117,9 @@ _FINANCIAL_PRECISION = (
 # Bound aggregate strategy-history materialization across the entire run. The
 # input row limit alone does not bound repeated full-history callbacks.
 MAX_BACKTEST_CALLBACK_OBSERVATIONS = 1_000_000
+
+# Bound result metadata maps independently of the research-input test budget.
+MAX_BACKTEST_RESULT_MAPPING_ENTRIES = MAX_RESEARCH_OBSERVATIONS
 
 
 _FINANCIAL_CONTEXT = Context(
