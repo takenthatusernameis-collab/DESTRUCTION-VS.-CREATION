@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+from contextlib import contextmanager
+from unittest import mock
 from decimal import (
     Context, Decimal, Inexact, ROUND_HALF_EVEN, ROUND_UP, localcontext,
 )
@@ -69,14 +71,8 @@ class PolymarketPaperAccountTests(unittest.TestCase):
 
     def projection(self):
         self.assertTrue(self.ledger.verify_integrity())
-        events = self.ledger.events()
-        final_event = events[-1] if events else None
-        return PolymarketPaperAccountProjection.from_events(
-            "pm-paper",
-            "USDC",
-            events,
-            expected_final_sequence=final_event.sequence if final_event else 0,
-            expected_final_hash=final_event.event_hash if final_event else "0" * 64,
+        return PolymarketPaperAccountProjection.from_ledger(
+            "pm-paper", "USDC", self.ledger
         )
 
     def test_buy_mark_and_equity_use_cash_plus_token_market_value(self):
@@ -311,7 +307,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
                 "pm-paper", "USDC", _last_sequence=1, _last_event_hash="f" * 64
             )
 
-    def test_from_events_rejects_rehashed_broken_predecessor_link(self):
+    def test_from_ledger_rejects_rehashed_broken_predecessor_link(self):
         self.initialize()
         self.fill("buy", "1", "0.50")
         events = self.ledger.events()
@@ -327,49 +323,57 @@ class PolymarketPaperAccountTests(unittest.TestCase):
                 tampered.previous_hash,
             ),
         )
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
         with self.assertRaisesRegex(
             PolymarketAccountIntegrityError, "previous hash mismatch"
         ):
-            PolymarketPaperAccountProjection.from_events(
-                "pm-paper",
-                "USDC",
-                events,
-                expected_final_sequence=events[-1].sequence,
-                expected_final_hash=events[-1].event_hash,
-            )
+            for event in events:
+                projection.apply(event)
 
-    def test_from_events_rejects_truncated_valid_prefix(self):
+    def test_from_ledger_rejects_truncated_valid_prefix(self):
         self.initialize()
         self.fill("buy", "1", "0.50")
         events = self.ledger.events()
-        with self.assertRaisesRegex(
-            PolymarketAccountIntegrityError, "truncated or does not match"
-        ):
-            PolymarketPaperAccountProjection.from_events(
-                "pm-paper",
-                "USDC",
-                events[:-1],
-                expected_final_sequence=events[-1].sequence,
-                expected_final_hash=events[-1].event_hash,
-            )
+        original_stream = self.ledger.verified_event_stream
 
-    def test_from_events_requires_full_stream_across_other_accounts(self):
+        @contextmanager
+        def truncated_stream():
+            with original_stream() as (_, final_sequence, final_hash):
+                yield iter(events[:-1]), final_sequence, final_hash
+
+        with mock.patch.object(
+            self.ledger, "verified_event_stream", side_effect=truncated_stream
+        ):
+            with self.assertRaisesRegex(
+                PolymarketAccountIntegrityError, "truncated or differs"
+            ):
+                PolymarketPaperAccountProjection.from_ledger(
+                    "pm-paper", "USDC", self.ledger
+                )
+
+    def test_from_ledger_requires_full_stream_across_other_accounts(self):
         self.initialize()
         self.ledger.append(
             event_id="other-account-event", account_id="another-account",
             event_type="unrelated_event", payload={"evidence": "separate account"},
         )
         self.fill("buy", "1", "0.50")
-        with self.assertRaisesRegex(
-            PolymarketAccountIntegrityError, "sequence discontinuity"
+        original_stream = self.ledger.verified_event_stream
+
+        @contextmanager
+        def account_filtered_stream():
+            with original_stream() as (_, final_sequence, final_hash):
+                yield iter(self.ledger.events("pm-paper")), final_sequence, final_hash
+
+        with mock.patch.object(
+            self.ledger, "verified_event_stream", side_effect=account_filtered_stream
         ):
-            PolymarketPaperAccountProjection.from_events(
-                "pm-paper",
-                "USDC",
-                self.ledger.events("pm-paper"),
-                expected_final_sequence=self.ledger.events()[-1].sequence,
-                expected_final_hash=self.ledger.events()[-1].event_hash,
-            )
+            with self.assertRaisesRegex(
+                PolymarketAccountIntegrityError, "sequence discontinuity"
+            ):
+                PolymarketPaperAccountProjection.from_ledger(
+                    "pm-paper", "USDC", self.ledger
+                )
         account = PolymarketPaperAccountProjection.from_ledger(
             "pm-paper", "USDC", self.ledger
         )
@@ -377,7 +381,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.snapshot()["processed_events"], 2)
         self.assertFalse(hasattr(account, "processed_sequences"))
 
-    def test_from_events_rejects_mutated_ledger_payload(self):
+    def test_from_ledger_rejects_mutated_ledger_payload(self):
         event = self.add(
             "polymarket_paper_account_initialized",
             {"initial_capital": "100", "account_currency": "USDC"},
@@ -385,16 +389,11 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         # LedgerEvent is frozen, but its payload dictionary is not. A caller
         # can mutate the returned snapshot without changing its stored digest.
         event.payload["initial_capital"] = "900000"
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
         with self.assertRaisesRegex(
             PolymarketAccountIntegrityError, "ledger event digest mismatch"
         ):
-            PolymarketPaperAccountProjection.from_events(
-                "pm-paper",
-                "USDC",
-                [event],
-                expected_final_sequence=event.sequence,
-                expected_final_hash=event.event_hash,
-            )
+            projection.apply(event)
 
     def test_apply_checks_event_identity_before_account_filtering(self):
         event = self.add(
@@ -466,19 +465,6 @@ class PolymarketPaperAccountTests(unittest.TestCase):
 
         self.initialize()
         events = self.ledger.events()
-        with self.assertRaisesRegex(PolymarketAccountIntegrityError, "final ledger sequence"):
-            PolymarketPaperAccountProjection.from_events(
-                "pm-paper", "USDC", events,
-                expected_final_sequence=HostileInt(1),
-                expected_final_hash=events[-1].event_hash,
-            )
-        with self.assertRaisesRegex(PolymarketAccountIntegrityError, "final ledger hash"):
-            PolymarketPaperAccountProjection.from_events(
-                "pm-paper", "USDC", events,
-                expected_final_sequence=1,
-                expected_final_hash=HostileString(events[-1].event_hash),
-            )
-
         hostile_event = events[0]
         object.__setattr__(hostile_event, "sequence", HostileInt(1))
         projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
