@@ -46,8 +46,8 @@ def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
             raise BacktestError(f"{name} iteration failed") from None
     raise BacktestError(f"{name} exceeds supported input budget ({max_items})")
 
-def _bounded_mapping_snapshot(values, name: str):
-    """Snapshot untrusted mapping keys/values with bounded iteration and lookup."""
+def _bounded_mapping_snapshot(values, name: str, *, aggregate_text_budget=None):
+    """Snapshot untrusted mapping keys/values under per-map and result-wide budgets."""
     if not isinstance(values, Mapping):
         raise BacktestError(f"{name} must be a mapping")
     try:
@@ -57,6 +57,23 @@ def _bounded_mapping_snapshot(values, name: str):
     rows = []
     seen = set()
     text_chars = 0
+    aggregate_text_chars = (
+        aggregate_text_budget[0] if aggregate_text_budget is not None else 0
+    )
+
+    def account_text(size: int) -> None:
+        nonlocal text_chars, aggregate_text_chars
+        text_chars += size
+        aggregate_text_chars += size
+        if (text_chars > MAX_BACKTEST_MAPPING_TEXT_CHARS
+                or aggregate_text_chars > MAX_BACKTEST_MAPPING_TEXT_CHARS):
+            raise BacktestError(
+                f"{name} exceeds supported text budget "
+                f"({MAX_BACKTEST_MAPPING_TEXT_CHARS} characters)"
+            )
+        if aggregate_text_budget is not None:
+            aggregate_text_budget[0] = aggregate_text_chars
+
     while len(rows) <= MAX_BACKTEST_CALLBACK_OBSERVATIONS:
         try:
             key = next(iterator)
@@ -73,24 +90,14 @@ def _bounded_mapping_snapshot(values, name: str):
             raise BacktestError(f"{name} must contain exact string keys")
         if key in seen:
             raise BacktestError(f"{name} contains duplicate keys")
-        text_chars += len(key)
-        if text_chars > MAX_BACKTEST_MAPPING_TEXT_CHARS:
-            raise BacktestError(
-                f"{name} exceeds supported text budget "
-                f"({MAX_BACKTEST_MAPPING_TEXT_CHARS} characters)"
-            )
+        account_text(len(key))
         seen.add(key)
         try:
             item = values[key]
         except Exception:
             raise BacktestError(f"{name} value lookup failed") from None
         if type(item) is str:
-            text_chars += len(item)
-            if text_chars > MAX_BACKTEST_MAPPING_TEXT_CHARS:
-                raise BacktestError(
-                    f"{name} exceeds supported text budget "
-                    f"({MAX_BACKTEST_MAPPING_TEXT_CHARS} characters)"
-                )
+            account_text(len(item))
         rows.append((key, item))
     return tuple(rows)
 
@@ -671,9 +678,15 @@ class BacktestResult:
         if self.max_drawdown != expected_drawdown:
             raise BacktestError("result max_drawdown does not match equity_curve")
 
+        # One aggregate budget covers every mapping retained by this result,
+        # not merely each mapping in isolation (e.g. all provenance records).
+        mapping_text_budget = [0]
+
         def freeze_string_mapping(value: Mapping[str, str], field: str):
             snapshot = {}
-            for key, item in _bounded_mapping_snapshot(value, field):
+            for key, item in _bounded_mapping_snapshot(
+                value, field, aggregate_text_budget=mapping_text_budget
+            ):
                 if type(item) is not str:
                     raise BacktestError(f"{field} must contain only string keys and values")
                 snapshot[key] = item
@@ -681,7 +694,9 @@ class BacktestResult:
 
         def freeze_decimal_mapping(value: Mapping[str, Decimal], field: str):
             snapshot = {}
-            for key, item in _bounded_mapping_snapshot(value, field):
+            for key, item in _bounded_mapping_snapshot(
+                value, field, aggregate_text_budget=mapping_text_budget
+            ):
                 if (type(item) is not Decimal or not item.is_finite()
                         or item < _ZERO):
                     raise BacktestError(
