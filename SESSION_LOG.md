@@ -7745,3 +7745,13 @@ The preceding 18:14 UTC entry's **Starting main** field omitted characters. The 
 - **Concurrent Gamma state:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains `in_progress` on scanner head `1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6`; ingest job `164666931619` remains in scan step 7, with snapshot/export/audit pending and no artifacts listed at observation. No dispatch, rerun or cancellation occurred. This PR does not touch watched paths.
 - **Remaining gate:** PR #564 remains draft pending updated exact-head CI and normal review/merge. Issue #11 remains open; Gamma catalogue acceptance remains **NOT_ESTABLISHED** until all eight partitions and independent SQLite/provenance/reconciliation gates pass. Keep CLOB integration and paper exposure disabled.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no wallet/signing, order submission, trading, funds movement, paper-position mutation, ingestion dispatch/retry/cancellation or external-account mutation.
+
+
+## 2027-01-01 18:30 UTC — correction: resolution-privacy change merged and exact-main CI passed
+
+The preceding 18:29 UTC handoff was appended before the final merge and exact-main verification. Correct its provisional status fields as follows:
+
+- PR [#564](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/564) was marked ready for review and squash-merged normally, not left draft. Resulting main commit: [`3357251a10276671de90f4468687d5c811f9f144ae6d916d033f0bf6f97bf8ff`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/3357251a10276671de90f4468687d5c811f9f144ae6d916d033f0bf6f97bf8ff).
+- The complete merged change includes `paper_factory/backtest.py`, `tests/test_backtest.py`, `tests/test_walk_forward.py`, and this append-only `SESSION_LOG.md) evidence.
+- Exact PR-head Foundation CI [#53180734289](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53180734289) passed compilation and all **954 tests** on PR head `e9b5eb0efcf36a8fc34b314291a92e02e0f943bc538420079b4e0c083cd65473`. Exact resulting-main Foundation CI [#53180808928](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53180808928) also passed compilation and all **954 tests** on merge SHA `3357251a10276671de90f4468687d5c811f9f144ae6d916d033f0bf6f97bf8ff).
+- The current Gamma run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains separately active; no scanner-watched paths or workflow controls were changed, and no ingestion action was taken.
