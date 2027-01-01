@@ -3189,5 +3189,60 @@ class ExecutionLedgerTests(unittest.TestCase):
             )
 
 
+
+    def test_claim_rejects_runtime_class_reassignment_before_active_limit_check(self):
+        calls = []
+
+        class HostileLayout:
+            @property
+            def max_active_tasks(self):
+                calls.append("max_active_tasks")
+                return 1
+
+        original_connect = ExecutionLedger._connect
+
+        def reassign_after_connection(ledger):
+            connection = original_connect(ledger)
+            ledger.__class__ = HostileLayout
+            return connection
+
+        try:
+            with patch.object(
+                ExecutionLedger,
+                "_connect",
+                side_effect=reassign_after_connection,
+            ):
+                with self.assertRaisesRegex(
+                    TypeError, "ExecutionLedger does not support subclassing"
+                ):
+                    ExecutionLedger.claim(
+                        self.ledger,
+                        REGISTRY,
+                        expected_registry_version=self.version,
+                        project_id=PROJECT_ID,
+                        operation_id="class-guard-active-limit-check",
+                        owner_role="research",
+                        now_utc=T0,
+                        lease_seconds=10,
+                    )
+        finally:
+            self.ledger.__class__ = ExecutionLedger
+
+        self.assertEqual(calls, [])
+        with closing(self.ledger._connect()) as connection:
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM executions").fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                connection.execute("SELECT COUNT(*) FROM execution_events").fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0],
+                "ok",
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
