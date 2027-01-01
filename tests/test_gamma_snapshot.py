@@ -19,6 +19,40 @@ from paper_factory.gamma_snapshot import (
 
 
 class GammaSnapshotTests(unittest.TestCase):
+    def test_preflight_low_space_uses_in_place_snapshot_without_backup_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+                db.executemany(
+                    "INSERT INTO sample VALUES (?)",
+                    [(f"row-{index}",) for index in range(50)],
+                )
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot.shutil.disk_usage",
+                    return_value=mock.Mock(free=0),
+                ),
+                mock.patch(
+                    "paper_factory.gamma_snapshot._backup_database",
+                    side_effect=AssertionError("backup copy must not be attempted"),
+                ) as backup,
+            ):
+                result = create_verified_snapshot(source, snapshot, manifest)
+
+            backup.assert_not_called()
+            self.assertTrue(result["verification"]["snapshot_created_by_hard_link"])
+            self.assertEqual(os.stat(source).st_ino, os.stat(snapshot).st_ino)
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
+            self.assertEqual(verified["sqlite"]["foreign_key_violations"], [])
+            with closing(sqlite3.connect(snapshot)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM sample").fetchone()[0], 50)
+
     def test_backup_includes_committed_wal_and_manifest_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
