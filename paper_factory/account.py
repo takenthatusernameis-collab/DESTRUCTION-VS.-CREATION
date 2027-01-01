@@ -113,7 +113,7 @@ class PaperAccountProjection:
     initial_capital: Decimal = _ZERO
     account_initialized: bool = False
     positions: dict[str, Position] = field(default_factory=dict)
-    processed_sequences: list[int] = field(default_factory=list)
+    _processed_events: int = field(default=0, init=False, repr=False)
     _last_sequence: int = field(default=0, init=False, repr=False)
     _last_event_hash: str = field(default="0" * 64, init=False, repr=False)
 
@@ -328,7 +328,7 @@ class PaperAccountProjection:
         else:
             raise AccountIntegrityError(f"unsupported account event type: {event.event_type}")
 
-        self.processed_sequences.append(event.sequence)
+        self._processed_events += 1
         if not chain_verified:
             self._last_sequence = event.sequence
             self._last_event_hash = event.event_hash
@@ -417,7 +417,7 @@ class PaperAccountProjection:
             "net_notional": str(self.net_notional) if marks_complete else None,
             "mark_coverage_complete": marks_complete,
             "unpriced_positions": list(self.unpriced_positions),
-            "processed_events": len(self.processed_sequences),
+            "processed_events": self._processed_events,
             "positions": {
                 instrument: {
                     "signed_quantity": str(position.signed_quantity),

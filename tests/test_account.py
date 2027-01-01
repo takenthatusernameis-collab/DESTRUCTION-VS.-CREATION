@@ -380,8 +380,10 @@ class PaperAccountProjectionTests(unittest.TestCase):
         streamed = PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
         self.assertEqual(projected.cash, Decimal("125"))
         self.assertEqual(streamed.cash, Decimal("125"))
-        self.assertEqual(projected.processed_sequences, [1, 3])
-        self.assertEqual(streamed.processed_sequences, [1, 3])
+        self.assertEqual(projected.snapshot()["processed_events"], 2)
+        self.assertEqual(streamed.snapshot()["processed_events"], 2)
+        self.assertFalse(hasattr(projected, "processed_sequences"))
+        self.assertFalse(hasattr(streamed, "processed_sequences"))
 
         next_event = self.add("paper_capital_movement", {"amount": "1"})
         projected.apply(next_event)
