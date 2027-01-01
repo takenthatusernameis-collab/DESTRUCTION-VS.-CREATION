@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at_utc": "2027-01-01T21:46:00Z",
+  "generated_at_utc": "2027-01-01T21:47:00Z",
   "projects": [
     {
       "project_id": "20261227-011421-001",
@@ -88,7 +88,7 @@
       "title": "Polymarket Gamma catalogue recovery",
       "objective": "Obtain and independently verify a complete, conflict-free Polymarket Gamma catalogue while preserving existing scheduled scan controls and avoiding duplicate ingestion.",
       "created_at_utc": "2026-12-27T01:14:21Z",
-      "updated_at_utc": "2027-01-01T21:46:00Z",
+      "updated_at_utc": "2027-01-01T21:47:00Z",
       "status": "BLOCKED",
       "priority": "P0",
       "project_type": "data-acquisition",
@@ -103,7 +103,7 @@
         "Keep CLOB integration and paper exposure disabled until the catalogue acceptance gate passes."
       ],
       "last_progress_at_utc": "2027-01-01T21:43:18Z",
-      "last_execution_id": "repository-work-order-20270101T214600Z",
+      "last_execution_id": "repository-work-order-20270101T214700Z",
       "owner_role": "data-acquisition",
       "branch": null,
       "evidence_paths": [
@@ -139,7 +139,9 @@
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53204233162",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/8c884fdfc7e633cd04689cccd133753beca13b8f9ef72ae0c4cdcbf530a933d8",
         "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53204392635",
-        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11#issuecomment-8291668438"
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11#issuecomment-8291668438",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/65e6df77782ee832d65ffbd1d1fd81616fb7b1da227851deac59e8867f4ab148",
+        "https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53204504199"
       ],
       "risk_level": "high",
       "resource_budget": {
@@ -152,7 +154,7 @@
         "notes": "The issue-level hard boundary prohibits dispatch, rerun, cancellation and workflow-control changes. Follow only the natural scheduled run."
       },
       "archive_reason": null,
-      "blocker": "Gamma run 53198828584 remains API-reported in_progress on immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3 (ingest job 164741036150; scan step 7 active; snapshot/export steps pending; artifact inventory empty at the latest inventory check). The latest retrieved page event is 2027-01-01T21:43:18.7316337Z for events/v1/closed page 7,439, 743,584 cumulative unique records, 316 rejects, zero duplicates, cursor advanced, checkpoint_complete=false. Relative to the 21:35:08.4490987Z event (page 6,194; 619,087 unique; 313 rejects), the retrieved window advanced 1,245 pages and 124,497 unique records, with three additional rejections and no duplicates in 8m10.282s. This is one incomplete partition only; catalogue acceptance remains NOT_ESTABLISHED. PR #650 exact head b7ff9d7b5a49bfbb1855303c8385cc7a193d3b3c4d117776ab41258da9da4b2a passed exact-head Foundation run #53201085174 (1,047 tests); it remains 12 commits ahead / 22 behind current main 8c884fdfc7e633cd04689cccd133753beca13b8f9ef72ae0c4cdcbf530a933d8 and changes scanner-watched paths, so do not merge while the equivalent scan is active. The recovery-handoff corrections PRs #658 and #659 are merged; PR #658 exact-head Foundation run #53203683700 passed 1,006 tests and resulting-main run #53203800070 passed on 01dd1ec; PR #659 exact-head run #53204134616 passed 1,006 tests and resulting-main run #53204233162 passed on 6fc8640. The latest main-only telemetry correction commit 8c884fdfc7e633cd04689cccd133753beca13b8f9ef72ae0c4cdcbf530a933d8 passed exact-main Foundation run #53204392635 (1,006 tests).",
+      "blocker": "Gamma run 53198828584 remains API-reported in_progress on immutable scan SHA 1b34b4dbd58615121f30895d14635a7e2e68438473e264d83b4cc7f59715c5b3 (ingest job 164741036150; scan step 7 active; snapshot/export steps pending; artifact inventory empty at the latest inventory check). The latest retrieved page event is 2027-01-01T21:43:18.7316337Z for events/v1/closed page 7,439, 743,584 cumulative unique records, 316 rejects, zero duplicates, cursor advanced, checkpoint_complete=false. Relative to the 21:35:08.4490987Z event (page 6,194; 619,087 unique; 313 rejects), the retrieved window advanced 1,245 pages and 124,497 unique records, with three additional rejections and no duplicates in 8m10.282s. This is one incomplete partition only; catalogue acceptance remains NOT_ESTABLISHED. PR #650 exact head b7ff9d7b5a49bfbb1855303c8385cc7a193d3b3c4d117776ab41258da9da4b2a passed exact-head Foundation run #53201085174 (1,047 tests); it remains 12 commits ahead / 23 behind current main 65e6df77782ee832d65ffbd1d1fd81616fb7b1da227851deac59e8867f4ab148 and changes scanner-watched paths, so do not merge while the equivalent scan is active. Recovery-handoff PRs #658 and #659 are merged; their exact-head Foundation runs #53203683700 and #53204134616 passed 1,006 tests, and resulting-main runs #53203800070 and #53204233162 passed. The latest main telemetry correction commit 65e6df77782ee832d65ffbd1d1fd81616fb7b1da227851deac59e8867f4ab148 passed exact-main Foundation run #53204504199.",
       "independent_work": "The independent orchestration-registry/lifecycle workstream is COMPLETED as project 20261227-011421-001 on main commit 1e84f721fc8a0da54df36f15f231385cb285531bc5ca7a1410f953f2906b85f5; exact-main Foundation run #53201790384 passed all 1,006 tests. Do not repeat that completed work or create a duplicate project. Continue only newly evidenced independent defects that do not touch Gamma scanner-watched paths or workflow controls."
     }
   ]
