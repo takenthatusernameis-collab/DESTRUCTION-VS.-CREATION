@@ -57,11 +57,16 @@ def _trusted_slot_value(owner: type, instance: object, name: str):
     """Read a dataclass slot through its defining class, bypassing mutable dispatch.
 
     A frozen/slotted dataclass can still have its runtime class reassigned with
-    object.__setattr__. Snapshotting through the trusted member descriptor keeps
-    a concurrent reassignment from invoking a hostile __getattribute__ or a
-    replacement descriptor after the exact-class entry check.
+    object.__setattr__. The trusted base descriptor bypasses a hostile
+    __getattribute__; if the instance's class changed to an incompatible layout,
+    the descriptor rejects the read before executing replacement code.
     """
-    return owner.__dict__[name].__get__(instance, owner)
+    try:
+        return owner.__dict__[name].__get__(instance, owner)
+    except TypeError:
+        raise ResearchStatisticsError(
+            f"{owner.__name__} identity changed during validation"
+        ) from None
 
 
 def _guarded_iter(values: Iterable[object], name: str):
