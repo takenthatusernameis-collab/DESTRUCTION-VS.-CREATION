@@ -1594,6 +1594,37 @@ class ProjectRegistryStoreTests(unittest.TestCase):
                     with self.assertRaisesRegex(RegistryStoreError, "registry receipt"):
                         accessor()
 
+    def test_write_result_rejects_runtime_class_reassignment_before_hostile_dispatch(self):
+        result = RegistryWriteResult(self.initial.registry, self.initial.version, False)
+        hostile_calls = []
+
+        class HostileLayout:
+            def __getattribute__(self, name):
+                hostile_calls.append(("getattribute", name))
+                raise AssertionError("hostile attribute dispatch must not execute")
+
+            def _validated_state(self):
+                hostile_calls.append(("validated_state", None))
+                raise AssertionError("hostile receipt validator must not execute")
+
+        object.__setattr__(result, "__class__", HostileLayout)
+        for descriptor in (
+            RegistryWriteResult.registry,
+            RegistryWriteResult.version,
+            RegistryWriteResult.replayed,
+        ):
+            with self.subTest(property=descriptor.fget.__name__):
+                with self.assertRaisesRegex(
+                    RegistryStoreError, "exact RegistryWriteResult"
+                ):
+                    descriptor.fget(result)
+
+        self.assertEqual(hostile_calls, [])
+        object.__setattr__(result, "__class__", RegistryWriteResult)
+        self.assertEqual(result.registry, self.initial.registry)
+        self.assertEqual(result.version, self.initial.version)
+        self.assertFalse(result.replayed)
+
     def test_version_is_a_deterministic_sha256_of_validated_registry(self):
         self.assertEqual(registry_version(self.initial.registry), self.initial.version)
 
