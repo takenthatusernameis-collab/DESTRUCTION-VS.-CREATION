@@ -121,7 +121,7 @@ class GammaSnapshotWorkflowTests(unittest.TestCase):
         download_step = audit[download_at:recovery_at]
         # Only the primary input must be pinned by immutable artifact ID. The
         # later audit-report artifact may legitimately include run_attempt.
-        self.assertNotRegex(download_step, r"(?m)^\\s*name:.*github\\.run_attempt")
+        self.assertNotRegex(download_step, r"(?m)^\s*name:.*github\.run_attempt")
         self.assertIn("path: runtime/audit-input", audit)
         self.assertIn("name: Recover standalone snapshot from preserved source database when needed", audit)
         recovery_at = audit.index("Recover standalone snapshot from preserved source database")
