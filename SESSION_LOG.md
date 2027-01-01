@@ -7644,3 +7644,11 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Concurrent Gamma state:** run #53175461185 remains in progress; ingest job 164666931619 is still executing scan step 7. No dispatch, rerun, cancellation or scanner-path edit was performed.
 - **Next action:** obtain exact-head Foundation CI for the latest PR #562 head; inspect any failing logs and fix with focused regressions. After a pass, inspect the complete PR diff and review/branch-protection gates, then verify exact resulting-main CI. Keep Gamma run #53175461185 isolated and issue #11 open until all eight catalogue partitions and independent audit gates are proven.
 - **Safety:** no Polymarket endpoint access, authenticated access, wallet/signing, order submission, trading, funds movement, paper-position mutation, workflow-control change or external-account action.
+
+
+## 2027-01-01 18:09:34 UTC — correction: final ledger resource-boundary CI and integer preflight
+
+- **Correction to the 18:07:27 UTC entry:** subsequent red-team review found that `abs(value).bit_length()` could allocate a copy of an arbitrarily large negative integer before the payload byte budget rejected it. The preflight now uses `value.bit_length()` directly. Added a regression proving an oversized negative integer is rejected before JSON serialization and without calling `abs()`.
+- **Final code/test head:** `fb75e17ebcf99d46ea41206114a203d14b0ba102dc173d1982283dc507bcee47`. Foundation CI run [#53178208627](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53178208627) passed source/test compilation and all **952 unit tests** on that exact head.
+- **PR state:** #562 is now ready for review, mergeable, and has no submitted reviews or unresolved review threads. The complete diff remains limited to `paper_factory/ledger.py`, `tests/test_ledger.py` and this append-only handoff. No Gamma scanner-watched path or workflow control is changed.
+- **Next action:** merge PR #562 using the normal squash/branch-protection path only if GitHub accepts it; verify the exact resulting main SHA and its Foundation CI. Keep Gamma run #53175461185 isolated and issue #11 open pending the independent eight-partition catalogue acceptance audit.
