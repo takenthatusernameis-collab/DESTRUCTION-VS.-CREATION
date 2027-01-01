@@ -20,6 +20,10 @@ def encode_payload(raw_json: str) -> tuple[str, bytes | None]:
     """
     if type(raw_json) is not str:
         raise TypeError("raw Gamma JSON must be exact text")
+    # Every Unicode code point occupies at least one UTF-8 byte. Reject
+    # oversized text before encode() can allocate a proportional byte copy.
+    if len(raw_json) > MAX_RAW_JSON_BYTES:
+        raise ValueError("raw Gamma JSON exceeds the 50 MB storage safety ceiling")
     raw = raw_json.encode("utf-8")
     if len(raw) > MAX_RAW_JSON_BYTES:
         raise ValueError("raw Gamma JSON exceeds the 50 MB storage safety ceiling")
