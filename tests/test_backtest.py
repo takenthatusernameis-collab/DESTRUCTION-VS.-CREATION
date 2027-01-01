@@ -95,6 +95,20 @@ class DeterministicBacktestTests(unittest.TestCase):
         with self.assertRaisesRegex(BacktestError, "source must be valid UTF-8 text"):
             replace(quote(1), source="\ud800")
 
+        # Reject huge ASCII identifiers before allocating an equally huge UTF-8 copy.
+        import tracemalloc
+        oversized = "x" * (limit * 1024)
+        tracemalloc.start()
+        try:
+            with self.assertRaisesRegex(
+                BacktestError, "source exceeds supported UTF-8 byte budget"
+            ):
+                replace(quote(1), source=oversized)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 1024 * 1024)
+
         with self.assertRaisesRegex(BacktestError, "resolution_id exceeds supported UTF-8 byte budget"):
             replace(resolution(4), resolution_id="r" * (limit + 1))
 
