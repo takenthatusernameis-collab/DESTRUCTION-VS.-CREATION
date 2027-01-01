@@ -73,6 +73,41 @@ class HostileList(list):
 
 
 class ExecutionLedgerTests(unittest.TestCase):
+    def test_connect_closes_native_handle_when_pragma_setup_fails(self):
+        class FailingConnection:
+            def __init__(self):
+                self.row_factory = None
+                self.closed = False
+                self.statements = []
+
+            def execute(self, statement):
+                self.statements.append(statement)
+                if statement == "PRAGMA foreign_keys = ON":
+                    raise sqlite3.OperationalError("simulated connection setup failure")
+                return self
+
+            def close(self):
+                self.closed = True
+
+        connection = FailingConnection()
+        with patch(
+            "paper_factory.execution_claims.sqlite3.connect",
+            return_value=connection,
+        ):
+            with self.assertRaisesRegex(
+                sqlite3.OperationalError, "simulated connection setup failure"
+            ):
+                self.ledger._connect()
+
+        self.assertTrue(connection.closed)
+        self.assertEqual(
+            connection.statements,
+            [
+                "PRAGMA busy_timeout = %d" % int(self.ledger.timeout_seconds * 1000),
+                "PRAGMA foreign_keys = ON",
+            ],
+        )
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
