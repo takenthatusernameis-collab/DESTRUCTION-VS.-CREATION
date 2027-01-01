@@ -491,7 +491,7 @@ class ProjectRegistryStore:
                 existing = ProjectRegistryStore._validate_existing_schema(
                     connection, ProjectRegistryStore.SCHEMA_VERSION
                 )
-            for name, statement in self._REGISTRY_SCHEMA_SQL.items():
+            for name, statement in ProjectRegistryStore._REGISTRY_SCHEMA_SQL.items():
                 if name not in existing:
                     connection.execute(statement)
             # Schema v3 anchors the registry's current head even before the
