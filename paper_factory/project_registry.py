@@ -308,8 +308,8 @@ def select_next_project(
     if not candidates:
         return None
     candidates.sort(key=lambda project: (
-        PRIORITIES[project["priority"]],
         0 if project["status"] == "ACTIVE" else 1,
+        PRIORITIES[project["priority"]],
         project["last_progress_at_utc"],
         project["project_id"],
     ))

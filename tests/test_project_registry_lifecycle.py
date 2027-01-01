@@ -145,7 +145,7 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
         self.assertEqual(self.registry, original)
         self.assertEqual(set(selected), {"project_id", "title", "status", "priority", "action"})
 
-    def test_dispatch_prioritizes_priority_before_active_status(self):
+    def test_dispatch_keeps_active_work_ahead_of_higher_priority_ready_work(self):
         candidate = transition_project(
             self.registry,
             self.blocked_id,
@@ -166,9 +166,9 @@ class ProjectRegistryLifecycleTests(unittest.TestCase):
 
         selected = select_next_project(candidate)
 
-        self.assertEqual(selected["project_id"], self.blocked_id)
-        self.assertEqual(selected["status"], "READY")
-        self.assertEqual(selected["priority"], "P0")
+        self.assertEqual(selected["project_id"], self.active_id)
+        self.assertEqual(selected["status"], "ACTIVE")
+        self.assertEqual(selected["priority"], "P3")
 
     def test_dispatch_prefers_active_within_the_same_priority(self):
         candidate = transition_project(
