@@ -40,12 +40,20 @@ class LedgerTests(unittest.TestCase):
         )
 
         self.assertEqual(self.ledger.database_path, self.db)
-        for attribute in ("database_path", "_database_path"):
-            with self.subTest(attribute=attribute):
-                with self.assertRaisesRegex(AttributeError, "immutable"):
-                    setattr(self.ledger, attribute, alternate_path)
-                with self.assertRaisesRegex(AttributeError, "immutable"):
-                    delattr(self.ledger, attribute)
+        operations = (
+            ("setattr", setattr),
+            ("object.__setattr__", object.__setattr__),
+            ("delattr", delattr),
+            ("object.__delattr__", object.__delattr__),
+        )
+        for operation, mutate in operations:
+            for attribute in ("database_path", "_database_path"):
+                with self.subTest(operation=operation, attribute=attribute):
+                    with self.assertRaises(AttributeError):
+                        if operation.startswith("del"):
+                            mutate(self.ledger, attribute)
+                        else:
+                            mutate(self.ledger, attribute, alternate_path)
 
         self.assertEqual(self.ledger.database_path, self.db)
         self.assertEqual([event.event_id for event in self.ledger.events()], ["immutable-path-original"])
