@@ -7715,3 +7715,8 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Concurrent Gamma state:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains in progress on immutable head `1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6`, with ingest scan step 7 active and no artifacts listed. Two authorized log reads returned the same latest event, 18:06:37.523 UTC; page 2,456 of the closed-v1 events partition had 245,455 cumulative unique records, 145 rejects and zero duplicates. The retrieved window is stale; progress after that event is unavailable, not inferred. No dispatch, rerun or cancellation was performed.
 - **Next action:** verify Foundation CI on the exact resulting-main head after this handoff commit. Continue observing the existing Gamma run only; after it becomes terminal, reconcile its artifact and independent eight-partition audit. Keep issue #11 open and CLOB/paper exposure disabled until the catalogue acceptance gate passes.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no wallet/signing, order submission, trading, funds movement, paper-position mutation, scanner dispatch/retry/cancellation or workflow-control change.
+
+
+## 2027-01-01 18:14 UTC — correction to the preceding handoff SHA
+
+The preceding 18:14 UTC entry's **Starting main** field omitted characters. The exact starting main SHA was `2d2381a4a67db5f92f7c133f75894e6b6b776ad4b60ef4acf0cd23a71120377e`. No repository code, test, merge or CI evidence is changed by this correction.
