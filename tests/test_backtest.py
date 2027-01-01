@@ -2035,8 +2035,8 @@ class DeterministicBacktestTests(unittest.TestCase):
             config=config(),
         )
 
-        with patch("paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS", 128):
-            oversized_value = {**result.assumptions, "oversized": "x" * 129}
+        with patch("paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS", 1024):
+            oversized_value = {**result.assumptions, "oversized": "x" * 1025}
             with self.assertRaisesRegex(
                 BacktestError, "assumptions exceeds supported text budget"
             ):
@@ -2057,7 +2057,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
             assumptions_chars + 128,
         ):
-            oversized_key = {"x" * 129: D("1")}
+            oversized_key = {"x" * 1025: D("1")}
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory exceeds supported text budget"
             ):
