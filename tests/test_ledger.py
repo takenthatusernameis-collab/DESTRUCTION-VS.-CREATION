@@ -61,6 +61,26 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
 
+    def test_database_path_cannot_be_reinitialized(self):
+        self.ledger.append(
+            event_id="immutable-path-before-reinit",
+            account_id="paper-1",
+            event_type="observation",
+            payload={"source": "original-ledger"},
+        )
+        alternate_path = Path(self.temp_dir.name) / "not-created" / "alternate.sqlite3"
+
+        with self.assertRaisesRegex(LedgerIntegrityError, "already initialized"):
+            self.ledger.__init__(alternate_path)
+
+        self.assertEqual(self.ledger.database_path, self.db)
+        self.assertFalse(alternate_path.parent.exists())
+        self.assertEqual(
+            [event.event_id for event in self.ledger.events()],
+            ["immutable-path-before-reinit"],
+        )
+        self.assertTrue(self.ledger.verify_integrity())
+
     def test_verify_integrity_checks_schema_inside_one_read_transaction(self):
         transaction_states = []
         original_preflight = AppendOnlyLedger._preflight_existing_schema

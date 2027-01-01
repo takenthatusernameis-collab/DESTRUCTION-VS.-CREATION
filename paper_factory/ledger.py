@@ -65,6 +65,10 @@ class AppendOnlyLedger:
             ) from exc
 
     def __init__(self, database_path: str | Path):
+        # Re-running __init__ on an existing exact instance must not replace
+        # the constructor-selected path held in the weak-key identity registry.
+        if self in _LEDGER_DATABASE_PATHS:
+            raise LedgerIntegrityError("ledger storage identity is already initialized")
         path = Path(database_path)
         _LEDGER_DATABASE_PATHS[self] = path
         path.parent.mkdir(parents=True, exist_ok=True)
