@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 from paper_factory.backtest import (
     BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, BacktestSettlement, ExecutionQuote,
-    Resolution, run_backtest, MAX_BACKTEST_EVIDENCE_TEXT_BYTES,
+    Resolution, run_backtest, MAX_BACKTEST_EVIDENCE_TEXT_BYTES, _bounded_input_snapshot,
 )
 from paper_factory.research import ExperimentManifest, HistoricalObservation
 
@@ -2274,8 +2274,14 @@ class DeterministicBacktestTests(unittest.TestCase):
                     consumed.append(index)
                     yield {}
 
+            def bounded_snapshot(values, name, *, max_items=None):
+                if name == field:
+                    max_items = 2
+                return _bounded_input_snapshot(values, name, max_items=max_items)
+
             with self.subTest(field=field), patch(
-                "paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 2
+                "paper_factory.backtest._bounded_input_snapshot",
+                side_effect=bounded_snapshot,
             ):
                 with self.assertRaisesRegex(
                     BacktestError, rf"{field} exceeds supported input budget \(2\)"
