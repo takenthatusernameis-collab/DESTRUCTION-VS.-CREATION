@@ -645,10 +645,13 @@ class AppendOnlyLedger:
                     f"({MAX_LEDGER_IDENTIFIER_BYTES})"
                 )
 
-        payload_json = self._canonical_payload(payload)
+        payload_json = AppendOnlyLedger._canonical_payload(payload)
         # An explicitly supplied event time is part of the idempotency identity.
         # An omitted time on retry means "replay the original event", not "now".
-        requested_timestamp = self._timestamp(occurred_at) if occurred_at is not None else None
+        requested_timestamp = (
+            AppendOnlyLedger._timestamp(occurred_at)
+            if occurred_at is not None else None
+        )
         with closing(AppendOnlyLedger._connect(self)) as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
@@ -664,13 +667,13 @@ class AppendOnlyLedger:
                         or existing["occurred_at"] == requested_timestamp
                     )
                 )
-                self._verify_integrity_connection(connection)
+                AppendOnlyLedger._verify_integrity_connection(connection)
                 connection.execute("COMMIT")
                 if not same_content:
                     raise LedgerIntegrityError(
                         "event_id was already used with different account, type, payload or timestamp"
                     )
-                return self._to_event(existing)
+                return AppendOnlyLedger._to_event(existing)
 
             # A new append must not extend a history that was modified offline
             # or by a privileged writer after the SQL append-only guards ran.
@@ -680,8 +683,8 @@ class AppendOnlyLedger:
             ).fetchone()
             sequence = int(last["sequence"]) + 1 if last is not None else 1
             previous_hash = last["event_hash"] if last is not None else _GENESIS
-            timestamp = requested_timestamp or self._timestamp(None)
-            event_hash = self._hash_event(
+            timestamp = requested_timestamp or AppendOnlyLedger._timestamp(None)
+            event_hash = AppendOnlyLedger._hash_event(
                 sequence, event_id, account_id, event_type, timestamp, payload_json, previous_hash
             )
             connection.execute(
@@ -718,7 +721,7 @@ class AppendOnlyLedger:
             ))
             if persisted_row != expected_row:
                 raise LedgerIntegrityError("ledger event changed during append")
-            calculated_hash = self._hash_event(
+            calculated_hash = AppendOnlyLedger._hash_event(
                 persisted["sequence"], persisted["event_id"], persisted["account_id"],
                 persisted["event_type"], persisted["occurred_at"], persisted["payload_json"],
                 persisted["previous_hash"],
