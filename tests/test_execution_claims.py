@@ -848,6 +848,53 @@ class ExecutionLedgerTests(unittest.TestCase):
         }
         ExecutionRecord(**completed)
 
+    def test_execution_record_validation_pins_fields_after_runtime_class_reassignment(self):
+        valid = dict(
+            execution_id="execution-1",
+            project_id=PROJECT_ID,
+            owner_role="research",
+            status="ACTIVE",
+            started_at_utc=T0,
+            lease_expires_at_utc="2026-12-27T02:00:10Z",
+            last_heartbeat_at_utc=T0,
+            completed_at_utc=None,
+            recovered_from_execution_id=None,
+            evidence_refs=(),
+        )
+        record = ExecutionRecord.__new__(ExecutionRecord)
+        for name, value in valid.items():
+            object.__setattr__(record, name, value)
+        hostile_dispatches = []
+
+        class HostileLayout:
+            def __getattribute__(self, name):
+                hostile_dispatches.append(name)
+                raise AssertionError("hostile execution-record dispatch executed")
+
+        original_require_text = execution_claims_module._require_text
+
+        def reassign_after_entry_guard(value, field, *, non_empty=False):
+            if field == "execution_id":
+                object.__setattr__(record, "__class__", HostileLayout)
+            return original_require_text(value, field, non_empty=non_empty)
+
+        try:
+            with patch.object(
+                execution_claims_module,
+                "_require_text",
+                side_effect=reassign_after_entry_guard,
+            ):
+                ExecutionRecord.__post_init__(record)
+            self.assertEqual(hostile_dispatches, [])
+            object.__setattr__(record, "__class__", HostileLayout)
+            with self.assertRaisesRegex(
+                ExecutionClaimError, "must be an exact ExecutionRecord"
+            ):
+                ExecutionRecord.__post_init__(record)
+            self.assertEqual(hostile_dispatches, [])
+        finally:
+            object.__setattr__(record, "__class__", ExecutionRecord)
+
     def test_persisted_row_normalizes_invalid_identifiers_to_domain_error(self):
         row = {
             "execution_id": "execution-1",
