@@ -27,12 +27,14 @@ class LedgerTests(unittest.TestCase):
     def test_database_identity_registry_rejects_subclasses_with_custom_equality(self):
         alternate_path = Path(self.temp_dir.name) / "subclass-ledger.sqlite3"
 
+        existing_ledger = self.ledger
+
         class EqualLedger(AppendOnlyLedger):
             def __eq__(self, other):
                 return True
 
             def __hash__(self):
-                return hash(self.ledger)
+                return hash(existing_ledger)
 
         class UnhashableLedger(AppendOnlyLedger):
             __hash__ = None
