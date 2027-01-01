@@ -84,21 +84,19 @@ class DeterministicBacktestTests(unittest.TestCase):
     def test_persisted_evidence_text_is_utf8_valid_and_byte_bounded(self):
         limit = MAX_BACKTEST_EVIDENCE_TEXT_BYTES
 
-        # Exact byte boundary remains valid, while one byte over is rejected.
         self.assertEqual(replace(quote(1), source="x" * limit).source, "x" * limit)
         with self.assertRaisesRegex(BacktestError, "source exceeds supported UTF-8 byte budget"):
             replace(quote(1), source="x" * (limit + 1))
 
-        # The limit is bytes, not Python code points; malformed Unicode cannot
-        # escape later through canonical ensure_ascii=False JSON serialization.
+        # UTF-8 byte length, not code-point count, defines the limit. Reject
+        # malformed Unicode before canonical ensure_ascii=False serialization.
         with self.assertRaisesRegex(BacktestError, "source_hash exceeds supported UTF-8 byte budget"):
             replace(quote(1), source_hash="é" * (limit // 2 + 1))
         with self.assertRaisesRegex(BacktestError, "source must be valid UTF-8 text"):
             replace(quote(1), source="\ud800")
 
-        valid_resolution = resolution(4)
         with self.assertRaisesRegex(BacktestError, "resolution_id exceeds supported UTF-8 byte budget"):
-            replace(valid_resolution, resolution_id="r" * (limit + 1))
+            replace(resolution(4), resolution_id="r" * (limit + 1))
 
         settlement = BacktestSettlement(
             market_id="m1", token_id="yes", resolved_at=dt(4),
@@ -2072,15 +2070,25 @@ class DeterministicBacktestTests(unittest.TestCase):
             strategy=FixedTarget({}),
             config=config(),
         )
-        assumptions_chars = sum(
-            len(key) + (len(value) if type(value) is str else 0)
-            for key, value in result.assumptions.items()
-        )
 
-        # Keep required assumptions under budget and exercise the exact boundary.
+        def retained_mapping_text(value):
+            return sum(
+                len(key) + (len(item) if type(item) is str else 0)
+                for key, item in value.items()
+            )
+
+        baseline_chars = sum((
+            retained_mapping_text(result.assumptions),
+            retained_mapping_text(result.unresolved_inventory),
+            retained_mapping_text(result.settled_inventory),
+            *(retained_mapping_text(item) for item in result.unfilled_orders),
+            *(retained_mapping_text(item) for item in result.provenance),
+        ))
+
+        # The aggregate budget accepts the exact boundary across all mappings.
         with patch(
             "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
-            assumptions_chars + 128,
+            baseline_chars + 128,
         ):
             replace(
                 result,
@@ -2088,16 +2096,54 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
             oversized_value = {**result.assumptions, "oversized": "x" * 120}
             with self.assertRaisesRegex(
-                BacktestError, "assumptions exceeds supported text budget"
+                BacktestError, "provenance exceeds supported text budget"
             ):
                 replace(result, assumptions=oversized_value)
 
-            oversized_key = {"x" * (assumptions_chars + 129): D("1")}
+            oversized_key = {"x" * (baseline_chars + 129): D("1")}
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory exceeds supported text budget"
             ):
                 replace(result, unresolved_inventory=oversized_key)
 
+    def test_backtest_result_aggregate_mapping_text_budget_spans_all_ledgers(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+        self.assertTrue(result.provenance)
+
+        def retained_mapping_text(value):
+            return sum(
+                len(key) + (len(item) if type(item) is str else 0)
+                for key, item in value.items()
+            )
+
+        baseline_chars = sum((
+            retained_mapping_text(result.assumptions),
+            retained_mapping_text(result.unresolved_inventory),
+            retained_mapping_text(result.settled_inventory),
+            *(retained_mapping_text(item) for item in result.unfilled_orders),
+            *(retained_mapping_text(item) for item in result.provenance),
+        ))
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
+            baseline_chars + 100,
+        ):
+            assumptions = {**result.assumptions, "extra": "a" * 55}
+            provenance = list(result.provenance)
+            provenance[0] = {**provenance[0], "extra": "b" * 55}
+
+            # Each changed mapping remains individually below the limit, but
+            # their combined retained text exceeds the result-wide budget.
+            self.assertLessEqual(retained_mapping_text(assumptions), baseline_chars + 100)
+            self.assertLessEqual(retained_mapping_text(provenance[0]), baseline_chars + 100)
+            with self.assertRaisesRegex(
+                BacktestError, "provenance exceeds supported text budget"
+            ):
+                replace(result, assumptions=assumptions, provenance=provenance)
 
     def test_backtest_result_normalizes_mapping_iteration_failures(self):
         result = run_backtest(
