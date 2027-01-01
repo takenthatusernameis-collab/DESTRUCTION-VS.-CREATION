@@ -988,7 +988,7 @@ class ExecutionLedger:
         request_hash = hashlib.sha256(_json(request).encode("utf-8")).hexdigest()
         execution_id = uuid.uuid4().hex
         expires = _format(now + timedelta(seconds=lease_seconds))
-        connection = self._connect()
+        connection = ExecutionLedger._connect(self)
         try:
             connection.execute("BEGIN IMMEDIATE")
             replay = self._replay_or_conflict(connection, operation_id, request_hash)
@@ -1109,7 +1109,7 @@ class ExecutionLedger:
         now_utc: str, event_type: str, values: Any, *, require_unexpired: bool = False,
     ) -> ExecutionRecord:
         request_hash = hashlib.sha256(_json(dict(request)).encode("utf-8")).hexdigest()
-        connection = self._connect()
+        connection = ExecutionLedger._connect(self)
         try:
             connection.execute("BEGIN IMMEDIATE")
             replay = self._replay_or_conflict(connection, operation_id, request_hash)
@@ -1170,7 +1170,7 @@ class ExecutionLedger:
                    "now_utc": now_utc, "lease_seconds": lease_seconds, "reason": reason}
         request_hash = hashlib.sha256(_json(request).encode("utf-8")).hexdigest()
         new_id = uuid.uuid4().hex
-        connection = self._connect()
+        connection = ExecutionLedger._connect(self)
         try:
             connection.execute("BEGIN IMMEDIATE")
             replay = self._replay_or_conflict(connection, operation_id, request_hash)
@@ -1505,7 +1505,7 @@ class ExecutionLedger:
 
     def get(self, execution_id: str) -> ExecutionRecord:
         _require_text(execution_id, "execution_id", non_empty=True)
-        connection = self._connect()
+        connection = ExecutionLedger._connect(self)
         try:
             connection.execute("BEGIN")
             row = connection.execute(
@@ -1950,7 +1950,7 @@ class ExecutionLedger:
 
     def events(self, execution_id: str) -> list[dict[str, Any]]:
         _require_text(execution_id, "execution_id", non_empty=True)
-        connection = self._connect()
+        connection = ExecutionLedger._connect(self)
         try:
             # Keep the event list, current projection and receipt-tail check on
             # one SQLite read snapshot while concurrent writers may commit.
