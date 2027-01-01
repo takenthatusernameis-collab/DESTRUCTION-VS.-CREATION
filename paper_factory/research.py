@@ -364,6 +364,10 @@ class PromotionEvidence:
     oos_max_drawdown: Decimal
 
     def eligible_for_forward_testing(self) -> bool:
+        # Frozen dataclasses are subclassable. Reject subclasses before reading
+        # any fields so caller-overridden attribute access cannot forge a pass.
+        if type(self) is not PromotionEvidence:
+            return False
         # Malformed evidence must block promotion rather than leak AttributeError
         # or coerce truthy non-boolean values into a passing gate.
         if type(self.manifest_id) is not str or not self.manifest_id.strip():
