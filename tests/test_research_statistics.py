@@ -492,33 +492,24 @@ class MultipleTestingTests(unittest.TestCase):
                 raise AssertionError("hostile row attribute dispatch must not execute")
 
         original_decimal = statistics._decimal
-        original_slot_value = statistics._trusted_slot_value
-        row_reassigned = False
 
-        def reassign_result_during_validation(value, name):
-            object.__setattr__(result, "__class__", HostileResult)
-            return original_decimal(value, name)
-
-        def reassign_row_after_exact_type_check(owner, instance, name):
-            nonlocal row_reassigned
-            if owner is AdjustedPValue and name == "hypothesis_id" and not row_reassigned:
-                row_reassigned = True
+        def reassign_during_validation(value, name):
+            # Result fields have already been snapshotted before alpha validation.
+            if name == "multiple-testing result alpha":
+                object.__setattr__(result, "__class__", HostileResult)
+            # Row fields have already been snapshotted before raw-p validation.
+            if name == "multiple-testing result raw p-value":
                 object.__setattr__(row, "__class__", HostileRow)
-            return original_slot_value(owner, instance, name)
+            return original_decimal(value, name)
 
         try:
             with patch(
                 "paper_factory.research_statistics._decimal",
-                side_effect=reassign_result_during_validation,
+                side_effect=reassign_during_validation,
             ):
-                with patch(
-                    "paper_factory.research_statistics._trusted_slot_value",
-                    side_effect=reassign_row_after_exact_type_check,
-                ):
-                    with self.assertRaisesRegex(
-                        ResearchStatisticsError, "identity changed during validation"
-                    ):
-                        MultipleTestingResult.as_dict(result)
+                serialized = MultipleTestingResult.as_dict(result)
+            self.assertEqual(serialized["tested_count"], 1)
+            self.assertEqual(serialized["results"][0]["hypothesis_id"], "a")
             self.assertEqual(hostile_reads, [])
         finally:
             object.__setattr__(result, "__class__", MultipleTestingResult)
