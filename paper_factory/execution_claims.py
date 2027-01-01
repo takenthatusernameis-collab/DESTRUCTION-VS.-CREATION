@@ -220,6 +220,11 @@ class ExecutionLedger:
     def __init__(
         self,
         database_path: str | os.PathLike[str],
+        # WeakKeyDictionary and WeakSet honor overridable subclass key semantics.
+        # Keep this ledger's identity registry strictly instance-based.
+        if type(self) is not ExecutionLedger:
+            raise TypeError("ExecutionLedger does not support subclassing")
+
         *,
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
