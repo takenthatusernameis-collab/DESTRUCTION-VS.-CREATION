@@ -8105,3 +8105,8 @@ The prior 19:13 handoff was appended before the resulting-main workflow finished
 - **Validation:** no local test run or exact-head CI pass is claimed yet. Run exact-head Foundation CI and inspect the complete PR diff. Keep the PR draft until exact-head CI passes and the no-subclass contract is reviewed.
 - **Gamma single-flight:** run `#53175461185` was still API-reported `in_progress` at the last observation; ingest job `164666931619` remained in step 7, with snapshot/export steps pending and no artifacts listed. Do not dispatch, rerun, cancel or edit scanner-watched paths. Catalogue acceptance remains unestablished until all eight partitions and independent audit pass.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action occurred.
+
+
+### Verification correction — 2027-01-01
+
+The first exact-head Foundation run for this PR, #53191051419, failed at the source/test compilation step; unit tests were skipped. Inspection of the complete PR patch showed the ExecutionLedger guard had been inserted inside the constructor parameter list. This was an implementation-placement error, not a test failure. The guard has been moved into the constructor body immediately after the signature in commit `12084a0f3fa54deaa86adb8fb6b2ab84b9fb6c0ddd88dff51d65dc5aa1af05f7`. The failed run is retained as evidence; require a new exact-head Foundation run before merge.
