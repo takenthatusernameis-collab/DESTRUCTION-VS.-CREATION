@@ -199,8 +199,34 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Download immutable primary Gamma artifact
+      - name: Require immutable primary Gamma artifact ID
+        id: primary_artifact_preflight
         if: always()
+        shell: bash
+        env:
+          PRIMARY_ARTIFACT_ID: ${{ needs.ingest.outputs.primary_artifact_id }}
+        run: |
+          mkdir -p runtime
+          if [ -z "$PRIMARY_ARTIFACT_ID" ]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            cat > runtime/polymarket-gamma-audit-report.json <<'JSON'
+          {
+            "accepted": false,
+            "errors": [
+              "primary_artifact_id_missing: the ingest job did not expose an immutable primary artifact ID; independent database audit input is unavailable"
+            ],
+            "schema_version": 1
+          }
+          JSON
+            echo "::error::The ingest job did not expose an immutable primary Gamma artifact ID; refusing an unpinned artifact download."
+            exit 2
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+
+      - name: Download immutable primary Gamma artifact
+        id: primary_artifact_download
+        if: ${{ always() && steps.primary_artifact_preflight.outputs.available == 'true' }}
         uses: actions/download-artifact@v6
         with:
           # Pin the immutable artifact emitted by the ingest job. An audit-only
@@ -209,7 +235,7 @@ jobs:
           path: runtime/audit-input
 
       - name: Recover standalone snapshot from preserved source database when needed
-        if: always()
+        if: ${{ always() && steps.primary_artifact_preflight.outputs.available == 'true' }}
         shell: bash
         run: |
           if [ -s runtime/audit-input/polymarket-gamma-snapshot.sqlite ] && [ -s runtime/audit-input/polymarket-gamma-snapshot-manifest.json ]; then
@@ -225,7 +251,7 @@ jobs:
           fi
 
       - name: Independently audit standalone Gamma snapshot
-        if: always()
+        if: ${{ always() && steps.primary_artifact_preflight.outputs.available == 'true' }}
         run: >-
           PYTHONPATH=. python -m paper_factory.gamma_audit
           --database runtime/audit-input/polymarket-gamma-snapshot.sqlite
