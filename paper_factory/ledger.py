@@ -44,11 +44,23 @@ class AppendOnlyLedger:
     and tested before this foundation can represent an operational account.
     """
 
-    # Prevent per-instance overrides of authenticated storage methods.
-    __slots__ = ("database_path",)
+    # Prevent per-instance overrides of authenticated storage methods and
+    # prevent an initialized ledger from being redirected to another database.
+    __slots__ = ("_database_path",)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "database_path":
+            raise AttributeError("database_path is read-only")
+        if name == "_database_path" and hasattr(self, "_database_path"):
+            raise AttributeError("database_path is immutable")
+        object.__setattr__(self, name, value)
+
+    @property
+    def database_path(self) -> Path:
+        return self._database_path
 
     def __init__(self, database_path: str | Path):
-        self.database_path = Path(database_path)
+        self._database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
 
