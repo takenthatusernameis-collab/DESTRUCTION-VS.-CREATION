@@ -7781,6 +7781,14 @@ The preceding 18:29 UTC handoff was appended before the final merge and exact-ma
 - **Safety:** paper-only and public-read-only boundaries unchanged; no venue API, wallet, signing, order, trading, funds movement, external account or paper-position action.
 
 
+## 2027-01-01 18:36:12 UTC — Gamma active-run telemetry observation (read-only)
+
+- **Observation:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185), ingest job `164666931619`, remains `in_progress` on immutable scan head `1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6`; scan step 7 is active. The 10,500,273-byte job log contains 6,222 page events; newest durable page event is 18:36:11.775 UTC. Run/job state is active; no terminal conclusion or artifact is inferred.
+- **Partition evidence in this retrieved log:** `events/v1/open` page events 1–31 (31 events), 3,041 cumulative unique records, 6 rejects, zero duplicates; its last event reports `checkpoint_complete=true` but `complete=false`. `events/v1/closed` has 6,191 page events over page numbers 1–6,194, with telemetry event numbers 2,457, 3,703 and 4,949 absent; cumulative 619,088 unique records, 312 rejects, zero duplicates, `checkpoint_complete=false`, `complete=false`. Treat the missing page-event numbers as log-telemetry gaps only; they do not prove missing persisted pages. Only these two of eight required partitions are evidenced; six remain unevidenced.
+- **Measured activity:** the closed-v1 event partition advanced at approximately 126.65 pages/minute over its logged elapsed interval of 2,934.307 seconds. This is a measured telemetry rate, not a completion forecast or evidence of catalogue acceptance.
+- **Disposition:** issue #11 remains open; catalogue acceptance remains **NOT_ESTABLISHED**. Continue following this exact run. Do not dispatch, rerun, cancel, edit scanner-watched paths or alter workflow controls. Keep CLOB integration and paper exposure disabled pending the complete independent eight-partition audit.
+
+
 
 ## 2027-01-01 18:38 UTC — destruction: enforce shared Decimal resource bounds in paper-account parsing
 
