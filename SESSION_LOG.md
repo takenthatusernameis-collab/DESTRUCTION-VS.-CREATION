@@ -7908,3 +7908,16 @@ The preceding 18:29 UTC handoff was appended before the final merge and exact-ma
 - **Remaining blocker:** issue #11 remains open; Gamma catalogue acceptance remains **NOT_ESTABLISHED**. Keep CLOB integration and paper exposure disabled until the independently inspectable eight-partition database passes provenance, reconciliation, conflict/orphan, SQLite integrity and foreign-key gates.
 - **Next action:** continue following the same Gamma run to terminal without dispatch, rerun, cancellation or scanner-path edits; then inspect its immutable artifact and independent audit. Do not infer completion from telemetry alone.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action.
+
+
+## 2027-01-01 19:06 UTC — destruction: require exact ledger type for derivative replay
+
+- **Starting main:** `dafa4db643bee0f2add7ef87a9dcb707aa601ca6f3c3fb3e64c4541a4e3c3111`.
+- **Selected defect:** `PaperAccountProjection.from_ledger()` trusted any duck-typed object exposing `verified_event_stream()`. Such an object could fabricate an event iterator and terminal anchor, bypassing the real SQLite snapshot, schema/trigger checks and complete global hash-chain verification. The Polymarket projection already enforced an exact `AppendOnlyLedger` type, so the derivatives replay had a weaker trust boundary.
+- **Implementation:** require `type(ledger) is AppendOnlyLedger` before opening the stream and annotate the parameter accordingly. Reject subclasses and substitutes consistently with the Polymarket projection's fail-closed boundary.
+- **Regression:** an untrusted ledger substitute whose stream method would raise if called is rejected before that method executes. Existing authenticated replay, interleaved-account continuity and terminal-chain regressions remain unchanged.
+- **Changed paths:** `paper_factory/account.py`, `tests/test_account.py`, and this append-only handoff. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledger history or paper positions changed.
+- **Verification:** candidate branch requires exact-head Foundation CI (compile plus complete unittest discovery); no local execution is claimed. Full diff and resulting SHA must be checked before merge.
+- **Concurrent Gamma:** run [#53175461185](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53175461185) remains in progress on immutable scanner head `1982b55a4fb2ad22395304ac010b9f65faa07385a3f0172e4f9c133b526183b6`; ingest job `164666931619` remains in scan step 7, with snapshot/export/audit pending and no artifact listed at observation. No dispatch, rerun, cancellation or scanner-path edit.
+- **Remaining blocker:** issue #11 remains open; Gamma catalogue acceptance remains **NOT_ESTABLISHED**. Keep CLOB integration and paper exposure disabled until independent eight-partition SQLite acceptance passes.
+- **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action.
