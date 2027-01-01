@@ -409,7 +409,8 @@ class AppendOnlyLedger:
         except UnicodeEncodeError:
             raise ValueError("persisted payload must contain valid UTF-8 text") from None
 
-        depth = 0
+        # Match _canonical_payload(): the root object is depth zero.
+        depth = -1
         nodes = 0
         in_string = False
         escaped = False
