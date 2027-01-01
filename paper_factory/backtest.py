@@ -111,20 +111,34 @@ def _bounded_mapping_snapshot(values, name: str, *, aggregate_text_budget=None):
 
 
 def _bounded_equity_curve_snapshot(values):
-    """Bound outer curve rows and each untrusted timestamp/equity pair."""
-    points = _bounded_input_snapshot(
-        values,
-        "equity_curve",
-        max_items=2 * MAX_RESEARCH_OBSERVATIONS + 1,
-    )
+    """Stream-validate curve rows and enforce the serialized-text budget."""
+    try:
+        iterator = iter(values)
+    except Exception:
+        raise BacktestError("equity_curve must be iterable") from None
+
     snapshot = []
-    for point in points:
+    max_items = 2 * MAX_RESEARCH_OBSERVATIONS + 1
+    curve_text_chars = 2  # JSON array brackets
+    while len(snapshot) <= max_items:
         try:
-            iterator = iter(point)
-            timestamp = next(iterator)
-            equity = next(iterator)
+            point = next(iterator)
+        except StopIteration:
+            return tuple(snapshot)
+        except Exception:
+            raise BacktestError("equity_curve iteration failed") from None
+        if len(snapshot) == max_items:
+            raise BacktestError(
+                "equity_curve exceeds supported input budget "
+                f"({max_items})"
+            )
+
+        try:
+            pair = iter(point)
+            timestamp = next(pair)
+            equity = next(pair)
             try:
-                next(iterator)
+                next(pair)
             except StopIteration:
                 pass
             else:
@@ -135,8 +149,33 @@ def _bounded_equity_curve_snapshot(values):
             raise BacktestError(
                 "equity_curve entries must be timestamp/equity pairs"
             ) from None
+
+        # The previous implementation first copied the complete caller iterable
+        # and only then checked its serialized size in BacktestResult.__post_init__.
+        # Validate the bounded scalar types and account for their canonical JSON
+        # representation before retaining each row, so an over-budget generator
+        # cannot force an oversized intermediate tuple into memory.
+        _aware(timestamp, "equity_curve timestamp")
+        normalized_timestamp = _utc_instant(timestamp)
+        _derived_decimal(equity, "equity_curve equity", minimum=_ZERO)
+        if snapshot:
+            curve_text_chars += 1  # comma between JSON array elements
+        curve_text_chars += (
+            _BACKTEST_EQUITY_CURVE_JSON_ROW_OVERHEAD
+            + len(normalized_timestamp.isoformat())
+            + len(str(equity))
+        )
+        if curve_text_chars > MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS:
+            raise BacktestError(
+                "equity_curve exceeds supported serialized text budget "
+                f"({MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS} characters)"
+            )
         snapshot.append((timestamp, equity))
-    return tuple(snapshot)
+
+    raise BacktestError(
+        "equity_curve exceeds supported input budget "
+        f"({max_items})"
+    )
 
 
 _ZERO = Decimal("0")
