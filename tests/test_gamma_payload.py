@@ -66,6 +66,17 @@ class GammaPayloadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "truncated or has trailing data"):
             decode_payload("", blob)
 
+    def test_rejects_oversized_encoded_blob_before_copy_or_decompression(self):
+        # A valid small stream followed by a hostile tail is not a value the
+        # writer can produce: valid encoded payloads are strictly below the
+        # 50 MB raw-input ceiling. memoryview.nbytes must be checked first.
+        blob = memoryview(
+            PAYLOAD_MAGIC + zlib.compress(b"{}") + (b"x" * MAX_RAW_JSON_BYTES)
+        )
+        self.assertGreaterEqual(blob.nbytes, MAX_RAW_JSON_BYTES)
+        with self.assertRaisesRegex(ValueError, "encoded-input safety ceiling"):
+            decode_payload("", blob)
+
     def test_rejects_non_utf8_decompressed_payload(self):
         blob = PAYLOAD_MAGIC + zlib.compress(b"\xff")
         with self.assertRaisesRegex(ValueError, "not valid UTF-8"):
