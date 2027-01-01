@@ -109,6 +109,20 @@ A terminal job or step conclusion identifies the outcome, not necessarily its ca
 For any ingestion workflow that exports a primary artifact for a separate audit job, treat the artifact ID emitted by the ingest job as the authoritative immutable input identity. The audit job and every audit-only retry must consume that exact ID (or a manifest that pins the same immutable ID and digest); never reconstruct an artifact name from the current `github.run_attempt`, a mutable latest-artifact query, or an assumed attempt suffix. Persist the selected ID, originating run/attempt, artifact name, digest and size in the audit provenance before download. Fail closed if the ID is missing, ambiguous, expired or does not match the expected run/repository; do not silently fall back to another artifact. A retry may repeat the audit against the same immutable artifact without rerunning ingestion, but must preserve a distinct audit-attempt record and must not overwrite prior audit evidence. Add a workflow-contract regression that simulates an ingest artifact created on attempt 1 followed by an audit-only retry on attempt 2, and proves the retry selects the attempt-1 artifact ID. This rule protects audit reproducibility; it does not establish that the artifact bytes or database have passed integrity or catalogue acceptance.
 
 
+### Default-branch workflow conformance for immutable audit inputs
+
+The immutable-artifact rule is not satisfied merely because a PR description or test claims the intended behavior. Inspect the live default-branch workflow and the candidate workflow diff. The production audit download step must consume the exact artifact ID exported by the ingest job (or a manifest output that pins that same ID and digest); it must not reconstruct the artifact name from `github.run_attempt`. Verify the complete producer-to-consumer output path, including job outputs, step IDs, dependency declarations, and audit-only retry behavior.
+
+Before treating an implementation PR as merge-ready:
+- Confirm the default-branch workflow currently conforms; if it does not, classify this as an outstanding production-path defect even when the PR branch contains a fix.
+- Require a workflow-contract regression that proves an artifact created on ingest attempt 1 is selected by audit attempt 2 using the original immutable ID, and that missing, ambiguous, wrong-run, or expired IDs fail closed.
+- Inspect exact-head CI for the candidate workflow and tests. A passing test on an earlier commit, a PR description, or current-main CI does not validate the candidate head.
+- Do not merge a scanner-watched workflow change while an equivalent Gamma ingestion run is queued or active. Apply the scanner-path single-flight gate before and after the protected merge.
+- After merge, re-fetch the default-branch workflow and verify the resulting main SHA and its exact-head Foundation/workflow-contract CI. Do not claim production remediation until those checks pass.
+
+This is a production-conformance gate, not permission to dispatch or rerun ingestion, alter workflow controls, or weaken catalogue acceptance.
+
+
 Treat artifact metadata, transfer, byte-level integrity, extraction, database inspection, and catalogue acceptance as separate evidence stages. For every primary artifact, preserve its immutable artifact ID, exact name, byte size, SHA-256 digest, creation/expiry timestamps, originating run/attempt, and the exact route used to obtain it.
 
 When an artifact is large or a connector download fails:
