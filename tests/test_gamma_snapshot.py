@@ -154,6 +154,60 @@ class GammaSnapshotTests(unittest.TestCase):
                 True,
             )
 
+    def test_disk_full_fallback_rejects_commit_after_integrity_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value INTEGER NOT NULL)")
+                db.execute("INSERT INTO sample VALUES (1)")
+
+            original_metadata = snapshot_module._component_metadata
+            mutation_applied = False
+
+            def mutate_after_integrity_metadata(database):
+                nonlocal mutation_applied
+                metadata = original_metadata(database)
+                if database == source and not mutation_applied:
+                    mutation_applied = True
+                    # A second writer commits after integrity_check and after
+                    # the metadata vector is sampled. Restore mtime so metadata
+                    # comparison alone cannot detect the changed same-size DB.
+                    stat = source.stat()
+                    with closing(sqlite3.connect(source)) as writer:
+                        writer.execute("INSERT INTO sample VALUES (2)")
+                        writer.commit()
+                    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                return metadata
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot._backup_database",
+                    side_effect=sqlite3.OperationalError("database or disk is full"),
+                ),
+                mock.patch.object(
+                    snapshot_module,
+                    "_component_metadata",
+                    side_effect=mutate_after_integrity_metadata,
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError,
+                    "source changed while in-place snapshot hashes were recorded",
+                ):
+                    create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertTrue(mutation_applied)
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+            with closing(sqlite3.connect(source)) as db:
+                self.assertEqual(
+                    db.execute("SELECT COUNT(*) FROM sample").fetchone()[0],
+                    2,
+                )
+
     def test_non_disk_full_backup_error_does_not_mutate_source_or_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
