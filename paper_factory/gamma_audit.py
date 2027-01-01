@@ -695,13 +695,42 @@ def _audit_partition(
             "raw_json_zlib" if "raw_json_zlib" in event_columns else "NULL"
         )
         rows = db.execute(
-            f"""SELECT event_id, raw_json, {event_payload_column} AS raw_json_zlib,
-                       raw_sha256 FROM gamma_events
-                WHERE scan_id=? ORDER BY event_id""",
-            (scan_id,),
+            f"""SELECT event_id,
+                       CASE WHEN raw_json IS NULL
+                                 OR length(CAST(raw_json AS BLOB)) <= ?
+                            THEN raw_json ELSE NULL END AS raw_json,
+                       CASE WHEN {event_payload_column} IS NULL
+                                 OR (typeof({event_payload_column})='blob'
+                                     AND length({event_payload_column}) <= ?)
+                            THEN {event_payload_column} ELSE NULL END AS raw_json_zlib,
+                       length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
+                       length({event_payload_column}) AS raw_json_zlib_bytes,
+                       typeof({event_payload_column}) AS raw_json_zlib_type,
+                       raw_sha256
+                FROM gamma_events WHERE scan_id=? ORDER BY event_id""",
+            (MAX_RAW_JSON_BYTES, MAX_COMPRESSED_PAYLOAD_BYTES, scan_id),
         )
         for row in rows:
             event_id = str(row["event_id"])
+            raw_text_size = row["raw_json_bytes"]
+            if type(raw_text_size) is not int or raw_text_size > MAX_RAW_JSON_BYTES:
+                errors.append(
+                    f"event {event_id} raw JSON exceeds the {MAX_RAW_JSON_BYTES}-byte storage ceiling"
+                )
+                identity_rows_match = False
+                continue
+            compressed_size = row["raw_json_zlib_bytes"]
+            if compressed_size is not None and (
+                row["raw_json_zlib_type"] != "blob"
+                or type(compressed_size) is not int
+                or compressed_size > MAX_COMPRESSED_PAYLOAD_BYTES
+            ):
+                errors.append(
+                    f"event {event_id} compressed raw JSON is not a bounded SQLite BLOB "
+                    f"(maximum {MAX_COMPRESSED_PAYLOAD_BYTES} bytes)"
+                )
+                identity_rows_match = False
+                continue
             try:
                 raw_json = decode_payload(row["raw_json"], row["raw_json_zlib"])
             except (TypeError, ValueError) as exc:
@@ -750,13 +779,42 @@ def _audit_partition(
             "raw_json_zlib" if "raw_json_zlib" in market_columns else "NULL"
         )
         rows = db.execute(
-            f"""SELECT market_id, protocol_version, condition_id, raw_json,
-                       {market_payload_column} AS raw_json_zlib, raw_sha256
+            f"""SELECT market_id, protocol_version, condition_id,
+                       CASE WHEN raw_json IS NULL
+                                 OR length(CAST(raw_json AS BLOB)) <= ?
+                            THEN raw_json ELSE NULL END AS raw_json,
+                       CASE WHEN {market_payload_column} IS NULL
+                                 OR (typeof({market_payload_column})='blob'
+                                     AND length({market_payload_column}) <= ?)
+                            THEN {market_payload_column} ELSE NULL END AS raw_json_zlib,
+                       length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
+                       length({market_payload_column}) AS raw_json_zlib_bytes,
+                       typeof({market_payload_column}) AS raw_json_zlib_type,
+                       raw_sha256
                 FROM gamma_markets WHERE scan_id=? ORDER BY market_id""",
-            (scan_id,),
+            (MAX_RAW_JSON_BYTES, MAX_COMPRESSED_PAYLOAD_BYTES, scan_id),
         )
         for row in rows:
             market_id = str(row["market_id"])
+            raw_text_size = row["raw_json_bytes"]
+            if type(raw_text_size) is not int or raw_text_size > MAX_RAW_JSON_BYTES:
+                errors.append(
+                    f"market {market_id} raw JSON exceeds the {MAX_RAW_JSON_BYTES}-byte storage ceiling"
+                )
+                identity_rows_match = False
+                continue
+            compressed_size = row["raw_json_zlib_bytes"]
+            if compressed_size is not None and (
+                row["raw_json_zlib_type"] != "blob"
+                or type(compressed_size) is not int
+                or compressed_size > MAX_COMPRESSED_PAYLOAD_BYTES
+            ):
+                errors.append(
+                    f"market {market_id} compressed raw JSON is not a bounded SQLite BLOB "
+                    f"(maximum {MAX_COMPRESSED_PAYLOAD_BYTES} bytes)"
+                )
+                identity_rows_match = False
+                continue
             try:
                 raw_json = decode_payload(row["raw_json"], row["raw_json_zlib"])
             except (TypeError, ValueError) as exc:
