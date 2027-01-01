@@ -53,24 +53,49 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(len(item.raw_sha256), 64)
         self.assertEqual(json.loads(item.raw_json)["id"], "e1")
 
-    def test_event_accepts_partial_market_summaries_but_market_parser_rejects_them(self):
-        partial_markets = (
+    def test_event_rejects_embedded_markets_without_complete_typed_identity(self):
+        invalid_markets = (
             {"id": "missing-version"},
             {"id": "null-version", "version": None},
+            {"id": "wrong-version", "version": "v2"},
             {
                 "id": "partial-outcomes", "version": "v1",
                 "outcomes": {"YES": {"tokenId": "1"}},
             },
+            {
+                "id": "missing-selected-v2-id", "version": "v2",
+                "outcomes": {
+                    "YES": {"positionId": None, "tokenId": "201"},
+                    "NO": {"positionId": "202", "tokenId": "203"},
+                },
+            },
         )
-        for market in partial_markets:
+        for market in invalid_markets:
             with self.subTest(market=market):
-                event = EventIdentity.from_payload(
-                    {"id": "event", "markets": [market]},
-                    requested_version="v1",
-                )
-                self.assertEqual(event.market_ids, (market["id"],))
                 with self.assertRaises(GammaDiscoveryError):
-                    MarketIdentity.from_payload(market, requested_version="v1")
+                    EventIdentity.from_payload(
+                        {"id": "event", "markets": [market]},
+                        requested_version="v1",
+                    )
+
+    def test_event_validates_embedded_v2_market_using_position_ids(self):
+        market = {
+            "id": "v2-market", "version": "v2",
+            "outcomes": {
+                "YES": {"positionId": "201", "tokenId": "101"},
+                "NO": {"positionId": "202", "tokenId": "102"},
+            },
+        }
+        event = EventIdentity.from_payload(
+            {"id": "event", "markets": [market]},
+            requested_version="v2",
+        )
+        self.assertEqual(event.market_ids, ("v2-market",))
+        with self.assertRaises(GammaDiscoveryError):
+            EventIdentity.from_payload(
+                {"id": "event", "markets": [market]},
+                requested_version="v1",
+            )
 
     def test_event_embedded_markets_still_require_object_entries_and_unique_ids(self):
         with self.assertRaisesRegex(GammaDiscoveryError, "entries must be objects"):
