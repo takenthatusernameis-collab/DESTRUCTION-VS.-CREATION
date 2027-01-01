@@ -37,15 +37,15 @@ class LedgerEvent:
 
 
 class AppendOnlyLedger:
-    # Prevent per-instance overrides of authenticated storage methods.
-    __slots__ = ("database_path",)
-
     """SQLite event store with idempotent appends and hash-chain checks.
 
     The ledger intentionally does not implement portfolio accounting yet.
     Typed financial event schemas and deterministic projections must be added
     and tested before this foundation can represent an operational account.
     """
+
+    # Prevent per-instance overrides of authenticated storage methods.
+    __slots__ = ("database_path",)
 
     def __init__(self, database_path: str | Path):
         self.database_path = Path(database_path)
