@@ -106,12 +106,12 @@ class IdentityTests(unittest.TestCase):
     def test_event_embedded_markets_still_require_object_entries_and_unique_ids(self):
         with self.assertRaisesRegex(GammaDiscoveryError, "entries must be objects"):
             EventIdentity.from_payload(
-                {"id": "event", "markets": [{"id": "m1"}, "m2"]},
+                {"id": "event", "markets": [{"id": "m1", "version": "v1"}, "m2"]},
                 requested_version="v1",
             )
         with self.assertRaisesRegex(GammaDiscoveryError, "duplicate market IDs"):
             EventIdentity.from_payload(
-                {"id": "event", "markets": [{"id": "m1"}, {"id": "m1"}]},
+                {"id": "event", "markets": [{"id": "m1", "version": "v1"}, {"id": "m1", "version": "v1"}]},
                 requested_version="v1",
             )
 
