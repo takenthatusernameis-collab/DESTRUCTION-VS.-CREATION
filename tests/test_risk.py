@@ -224,7 +224,10 @@ class RiskGateTests(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "takes no arguments"):
             decision_type(True, ())
 
+        approved = evaluate()
         forged = decision_type()
+        object.__setattr__(forged, "allowed", approved.allowed)
+        object.__setattr__(forged, "violations", approved.violations)
         with self.assertRaisesRegex(PermissionError, "not issued by the risk evaluator"):
             require_allowed(forged)
 
