@@ -1,4 +1,5 @@
 import sqlite3
+import threading
 from unittest import mock
 from contextlib import closing
 import tempfile
@@ -63,6 +64,55 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual([event.event_id for event in alternate.events()], ["immutable-path-alternate"])
         self.assertTrue(self.ledger.verify_integrity())
         self.assertTrue(alternate.verify_integrity())
+
+    def test_database_path_rejects_reentrant_pathlike_before_identity_reservation(self):
+        ledger = AppendOnlyLedger.__new__(AppendOnlyLedger)
+        original_path = Path(self.temp_dir.name) / "reentrant-original.sqlite3"
+        alternate_path = Path(self.temp_dir.name) / "reentrant" / "alternate.sqlite3"
+        callback_called = False
+
+        class ReentrantPath:
+            def __fspath__(self):
+                nonlocal callback_called
+                callback_called = True
+                ledger.__init__(alternate_path)
+                return str(original_path)
+
+        with self.assertRaisesRegex(TypeError, "built-in str or pathlib.Path"):
+            ledger.__init__(ReentrantPath())
+
+        self.assertFalse(callback_called)
+        self.assertFalse(alternate_path.parent.exists())
+        with self.assertRaisesRegex(LedgerIntegrityError, "identity is not initialized"):
+            _ = ledger.database_path
+
+        # A rejected custom path must not poison the one-time initialization.
+        ledger.__init__(original_path)
+        self.assertEqual(ledger.database_path, original_path)
+        self.assertTrue(ledger.verify_integrity())
+
+    def test_database_path_allows_only_one_concurrent_initialization(self):
+        ledger = AppendOnlyLedger.__new__(AppendOnlyLedger)
+        barrier = threading.Barrier(2)
+        paths = (
+            Path(self.temp_dir.name) / "concurrent-a.sqlite3",
+            Path(self.temp_dir.name) / "concurrent-b.sqlite3",
+        )
+
+        def initialize(path):
+            barrier.wait()
+            try:
+                ledger.__init__(path)
+                return "initialized"
+            except LedgerIntegrityError:
+                return "rejected"
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(initialize, paths))
+
+        self.assertCountEqual(outcomes, ["initialized", "rejected"])
+        self.assertIn(ledger.database_path, paths)
+        self.assertTrue(ledger.verify_integrity())
 
     def test_verify_integrity_checks_schema_inside_one_read_transaction(self):
         transaction_states = []
