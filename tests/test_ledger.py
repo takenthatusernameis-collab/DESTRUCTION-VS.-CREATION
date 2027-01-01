@@ -24,6 +24,32 @@ class LedgerTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_database_identity_registry_rejects_subclasses_with_custom_equality(self):
+        alternate_path = Path(self.temp_dir.name) / "subclass-ledger.sqlite3"
+
+        class EqualLedger(AppendOnlyLedger):
+            def __eq__(self, other):
+                return True
+
+            def __hash__(self):
+                return hash(self.ledger)
+
+        class UnhashableLedger(AppendOnlyLedger):
+            __hash__ = None
+
+        equality_probe = EqualLedger.__new__(EqualLedger)
+        self.assertEqual(hash(equality_probe), hash(self.ledger))
+        self.assertTrue(equality_probe == self.ledger)
+
+        for ledger_type in (EqualLedger, UnhashableLedger):
+            with self.subTest(ledger_type=ledger_type.__name__):
+                with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+                    ledger_type(alternate_path)
+
+        self.assertFalse(alternate_path.exists())
+        self.assertEqual(self.ledger.database_path, self.db)
+        self.assertTrue(self.ledger.verify_integrity())
+
     def test_database_path_is_immutable_after_ledger_initialization(self):
         self.ledger.append(
             event_id="immutable-path-original",
