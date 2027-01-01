@@ -22,11 +22,14 @@ from paper_factory.execution_claims import (
     ExecutionRecord,
 )
 from paper_factory.project_registry import transition_project
+from _project_registry_fixtures import registry_with_active_project
 from paper_factory.project_registry_store import ProjectRegistryStore, registry_version
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REGISTRY = json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8"))
+REGISTRY = registry_with_active_project(
+    json.loads((ROOT / "PROJECT_REGISTRY.json").read_text(encoding="utf-8"))
+)
 # Keep execution-claim mechanics tests independent of operational registry
 # refreshes. Their deliberately fixed event timestamps are relative to this
 # immutable fixture generation time, not the current project-index timestamp.
