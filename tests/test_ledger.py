@@ -58,6 +58,30 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(self.ledger.database_path, self.db)
         self.assertTrue(self.ledger.verify_integrity())
 
+    def test_identity_registry_survives_post_init_class_reassignment(self):
+        alternate_path = Path(self.temp_dir.name) / "identity-peer.sqlite3"
+        alternate = AppendOnlyLedger(alternate_path)
+
+        class HostileLayout:
+            __slots__ = ("__weakref__",)
+
+            def __hash__(self):
+                return hash(alternate)
+
+            def __eq__(self, other):
+                return True
+
+        self.ledger.__class__ = HostileLayout
+        self.assertEqual(hash(self.ledger), hash(alternate))
+        self.assertTrue(self.ledger == alternate)
+        with self.assertRaisesRegex(TypeError, "does not support subclassing"):
+            AppendOnlyLedger.database_path.fget(self.ledger)
+        self.assertEqual(alternate.database_path, alternate_path)
+        self.ledger.__class__ = AppendOnlyLedger
+        self.assertEqual(self.ledger.database_path, self.db)
+        self.assertTrue(self.ledger.verify_integrity())
+        self.assertTrue(alternate.verify_integrity())
+
     def test_database_path_is_immutable_after_ledger_initialization(self):
         self.ledger.append(
             event_id="immutable-path-original",
