@@ -17,7 +17,7 @@ import sqlite3
 import uuid
 from threading import Lock
 from typing import Any, Mapping
-from weakref import WeakKeyDictionary, WeakSet
+from .identity_registry import IdentityWeakKeyDictionary, IdentityWeakSet
 
 from .project_registry import validate_registry
 from .project_registry_store import ProjectRegistryStore, registry_version
@@ -170,8 +170,8 @@ def _json(value: Any) -> str:
 
 # Keep constructor-selected identity/configuration outside the instance so
 # re-entrant or concurrent __init__ calls cannot redirect an active claim ledger.
-_EXECUTION_LEDGER_CONFIGS: WeakKeyDictionary[object, tuple[Path, float, int]] = WeakKeyDictionary()
-_EXECUTION_LEDGER_INITIALIZING: WeakSet[object] = WeakSet()
+_EXECUTION_LEDGER_CONFIGS: IdentityWeakKeyDictionary[object, tuple[Path, float, int]] = IdentityWeakKeyDictionary()
+_EXECUTION_LEDGER_INITIALIZING: IdentityWeakSet[object] = IdentityWeakSet()
 _EXECUTION_LEDGER_IDENTITY_LOCK = Lock()
 
 
@@ -190,8 +190,6 @@ class ExecutionLedger:
     @property
     def database_path(self) -> Path:
         # __new__ can bypass __init__; guard before weak-key registry access.
-        if type(self) is not ExecutionLedger:
-            raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][0]
@@ -202,8 +200,6 @@ class ExecutionLedger:
 
     @property
     def timeout_seconds(self) -> float:
-        if type(self) is not ExecutionLedger:
-            raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][1]
@@ -214,8 +210,6 @@ class ExecutionLedger:
 
     @property
     def max_active_tasks(self) -> int:
-        if type(self) is not ExecutionLedger:
-            raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][2]
@@ -231,7 +225,7 @@ class ExecutionLedger:
         timeout_seconds: float = 30.0,
         max_active_tasks: int = 1,
     ) -> None:
-        # WeakKeyDictionary and WeakSet honor overridable subclass key semantics.
+        # Identity weak registries never invoke overridable hash/equality methods.
         # Keep this ledger's identity registry strictly instance-based.
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")
