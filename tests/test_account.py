@@ -41,6 +41,17 @@ class PaperAccountProjectionTests(unittest.TestCase):
                 "paper-1", "USDT", UntrustedLedger()
             )
 
+    def test_from_ledger_rejects_append_only_ledger_subclasses_before_streaming(self):
+        class HostileLedger(AppendOnlyLedger):
+            def verified_event_stream(self, account_id=None):
+                raise AssertionError("subclass verification override must never run")
+
+        hostile = object.__new__(HostileLedger)
+        with self.assertRaisesRegex(
+            AccountIntegrityError, "exact AppendOnlyLedger"
+        ):
+            PaperAccountProjection.from_ledger("paper-1", "USDT", hostile)
+
     def test_account_replay_and_snapshot_ignore_ambient_decimal_context(self):
         self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
         self.add("paper_fill", {
