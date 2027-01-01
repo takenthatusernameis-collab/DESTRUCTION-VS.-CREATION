@@ -8117,3 +8117,8 @@ The prior 19:13 handoff was appended before the resulting-main workflow finished
 - **Validation:** prior PR #620's first exact-head Foundation run #53191051419 failed source/test compilation because of a misplaced guard; the defect was corrected and then reapplied to this clean branch. No successful test run is claimed. Verify exact-head compilation and the full Foundation suite before merge.
 - **Gamma single-flight:** run `#53175461185` remains API-reported `in_progress` at the last status check; ingest job `164666931619` remains in scan step 7, with snapshot/export steps pending and no artifacts listed. Do not dispatch, rerun, cancel or modify scanner-watched paths. Catalogue acceptance remains unestablished until all eight partitions and the independent audit pass.
 - **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no authenticated venue access, wallet/signing, order submission, trading, funds movement, external-account mutation or paper-position action occurred.
+
+
+### Syntax-check correction — 2027-01-01
+
+A complete patch review found a duplicated keyword-only `*` marker in `ExecutionLedger.__init__`, introduced while reapplying the guard to the latest main signature. It was removed in commit `c3521c9b898dfb964d013ca7168aca31dce5fb309b4d3ba8a259e20c1c49aed7`. The previous PR #620 compile failure remains documented; the current branch now needs a fresh exact-head Foundation run. No test pass is claimed.
