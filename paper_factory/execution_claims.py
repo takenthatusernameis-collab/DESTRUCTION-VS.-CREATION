@@ -183,8 +183,6 @@ class ExecutionLedger:
     registry snapshot/version when claiming a task.
     """
 
-    __slots__ = ("__weakref__",)
-
     SCHEMA_VERSION = 1
     ACTIVE = "ACTIVE"
     TERMINAL = frozenset({"COMPLETED", "FAILED", "BLOCKED", "EXPIRED"})
