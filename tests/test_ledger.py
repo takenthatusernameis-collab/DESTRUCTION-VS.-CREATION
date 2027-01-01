@@ -1450,5 +1450,28 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(self.ledger.events()[0].payload, payload)
 
 
+    def test_verified_event_stream_decodes_rows_incrementally_and_returns_snapshot_anchor(self):
+        from unittest.mock import patch
+
+        first = self.ledger.append(
+            event_id="evt-stream-1", account_id="paper-1",
+            event_type="observation", payload={"value": "one"},
+        )
+        second = self.ledger.append(
+            event_id="evt-stream-2", account_id="paper-2",
+            event_type="observation", payload={"value": "two"},
+        )
+        original = self.ledger._to_event
+        with patch.object(self.ledger, "_to_event", wraps=original) as decode:
+            with self.ledger.verified_event_stream("paper-1") as (events, sequence, digest):
+                self.assertEqual((sequence, digest), (second.sequence, second.event_hash))
+                decode.assert_not_called()
+                streamed = next(events)
+                self.assertEqual(streamed, first)
+                self.assertEqual(decode.call_count, 1)
+                with self.assertRaises(StopIteration):
+                    next(events)
+                self.assertEqual(decode.call_count, 1)
+
 if __name__ == "__main__":
     unittest.main()

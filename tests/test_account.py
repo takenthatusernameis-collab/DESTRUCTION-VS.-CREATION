@@ -326,7 +326,13 @@ class PaperAccountProjectionTests(unittest.TestCase):
 
     def test_from_ledger_verifies_hash_chain(self):
         self.add("paper_account_initialized", {"initial_capital": "100", "account_currency": "USDT"})
-        p = PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
+        from unittest.mock import patch
+
+        with patch.object(
+            self.ledger, "events",
+            side_effect=AssertionError("account replay must use the streaming API"),
+        ):
+            p = PaperAccountProjection.from_ledger("paper-1", "USDT", self.ledger)
         self.assertTrue(p.account_initialized)
         self.assertEqual(p.cash, Decimal("100"))
 

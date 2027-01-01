@@ -273,9 +273,15 @@ class PolymarketPaperAccountTests(unittest.TestCase):
     def test_from_ledger_verifies_hash_chain(self):
         self.initialize("50")
         self.fill("buy", "2", "0.25")
-        account = PolymarketPaperAccountProjection.from_ledger(
-            "pm-paper", "USDC", self.ledger
-        )
+        from unittest.mock import patch
+
+        with patch.object(
+            self.ledger, "events",
+            side_effect=AssertionError("Polymarket replay must use the streaming API"),
+        ):
+            account = PolymarketPaperAccountProjection.from_ledger(
+                "pm-paper", "USDC", self.ledger
+            )
         self.assertEqual(account.cash, Decimal("49.50"))
         self.assertTrue(self.ledger.verify_integrity())
 

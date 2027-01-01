@@ -239,16 +239,14 @@ class PolymarketPaperAccountProjection:
         ledger,
     ) -> "PolymarketPaperAccountProjection":
         """Verify the entire hash chain before replaying this account."""
-        ledger.verify_integrity()
-        events = ledger.events()
-        final_event = events[-1] if events else None
-        return cls.from_events(
-            account_id,
-            account_currency,
-            events,
-            expected_final_sequence=final_event.sequence if final_event else 0,
-            expected_final_hash=final_event.event_hash if final_event else "0" * 64,
-        )
+        with ledger.verified_event_stream() as (events, final_sequence, final_hash):
+            return cls.from_events(
+                account_id,
+                account_currency,
+                events,
+                expected_final_sequence=final_sequence,
+                expected_final_hash=final_hash,
+            )
 
     def _require_initialized(self) -> None:
         if not self.account_initialized:
