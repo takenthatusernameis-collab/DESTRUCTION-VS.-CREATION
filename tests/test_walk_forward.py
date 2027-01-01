@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo
 from decimal import Context, Decimal, ROUND_DOWN, ROUND_UP, localcontext
 from pathlib import Path
 
