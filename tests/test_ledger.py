@@ -1298,6 +1298,26 @@ class LedgerTests(unittest.TestCase):
                     )
         self.assertEqual(self.ledger.events(), [])
 
+    def test_oversized_negative_integer_is_rejected_without_abs_or_json_serialization(self):
+        from unittest.mock import patch
+
+        with patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_BYTES", 64):
+            with patch(
+                "paper_factory.ledger.json.dumps",
+                side_effect=AssertionError("oversized integer reached JSON serialization"),
+            ):
+                with patch("builtins.abs") as absolute_value:
+                    with self.assertRaisesRegex(ValueError, "serialized byte budget"):
+                        self.ledger.append(
+                            event_id="evt-oversized-negative-integer",
+                            account_id="paper-1",
+                            event_type="observation",
+                            payload={"value": -(1 << 1024)},
+                        )
+                    absolute_value.assert_not_called()
+        self.assertEqual(self.ledger.events(), [])
+
+
     def test_payload_depth_and_node_budgets_fail_closed_without_recursion(self):
         from unittest.mock import patch
 
