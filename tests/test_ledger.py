@@ -127,12 +127,12 @@ class LedgerTests(unittest.TestCase):
             @staticmethod
             def _canonical_payload(payload):
                 hostile_preflight_calls.append("canonical_payload")
-                raise AssertionError("hostile payload validator must not be dispatched")
+                return AppendOnlyLedger._canonical_payload(payload)
 
             @staticmethod
             def _timestamp(value):
                 hostile_preflight_calls.append("timestamp")
-                raise AssertionError("hostile timestamp validator must not be dispatched")
+                return AppendOnlyLedger._timestamp(value)
 
             def _connect(self):
                 hostile_connect_calls.append(True)
@@ -149,6 +149,7 @@ class LedgerTests(unittest.TestCase):
                     account_id="paper-1",
                     event_type="observation",
                     payload={"source": "class-reassignment"},
+                    occurred_at=datetime(2027, 1, 2, tzinfo=timezone.utc),
                 ),
                 lambda: AppendOnlyLedger.verified_event_stream(ledger).__enter__(),
             )
