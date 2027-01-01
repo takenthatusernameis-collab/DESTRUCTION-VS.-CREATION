@@ -252,8 +252,11 @@ def transition_project(
     timestamp = _utc(at_utc, "at_utc")
     generated = _utc(updated["generated_at_utc"], "generated_at_utc")
     created = _utc(target["created_at_utc"], "created_at_utc")
-    if timestamp < created or timestamp < _utc(target["updated_at_utc"], "updated_at_utc"):
-        raise InvalidTransitionError("transition timestamp cannot precede project creation/update")
+    previous_updated = _utc(target["updated_at_utc"], "updated_at_utc")
+    if timestamp < created or timestamp <= previous_updated:
+        raise InvalidTransitionError(
+            "transition timestamp must advance beyond project creation/update"
+        )
     if timestamp > generated:
         updated["generated_at_utc"] = at_utc
 
