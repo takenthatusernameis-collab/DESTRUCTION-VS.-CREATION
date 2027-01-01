@@ -256,13 +256,19 @@ def _audit_partition(
     result["rejection_reason_records_total"] = int(reason_totals["records"])
 
     sample_rows = db.execute(
-        """SELECT page_number, item_index, raw_json,
+        """SELECT page_number, item_index,
+                  CASE WHEN typeof(raw_json)='text'
+                             AND length(CAST(raw_json AS BLOB)) <= ?
+                       THEN raw_json ELSE NULL END AS raw_json,
+                  typeof(raw_json) AS raw_json_type,
+                  length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
                   substr(reason, 1, ?) AS reason_prefix,
                   length(substr(reason, 1, ?)) > ? AS reason_truncated
            FROM gamma_rejected_records
            WHERE scan_id=? AND typeof(reason)='text'
            ORDER BY page_number, item_index LIMIT ?""",
         (
+            MAX_RAW_JSON_BYTES,
             MAX_REJECTION_REASON_PREFIX_CHARS,
             MAX_REJECTION_REASON_PREFIX_CHARS + 1,
             MAX_REJECTION_REASON_PREFIX_CHARS,
@@ -314,8 +320,15 @@ def _audit_partition(
     db.execute("DELETE FROM temp.gamma_audit_seen")
     db.execute("DELETE FROM temp.gamma_audit_expected_tokens")
 
+    # Read only scalar metadata for persisted rejected rows. Returning their
+    # raw JSON/reason TEXT directly would materialize attacker-sized values
+    # before the audit could reject them. Equality is checked inside SQLite.
     rejected_rows = db.execute(
-        """SELECT page_number, item_index, raw_json, reason
+        """SELECT page_number, item_index,
+                  typeof(raw_json) AS raw_json_type,
+                  length(CAST(raw_json AS BLOB)) AS raw_json_bytes,
+                  typeof(reason) AS reason_type,
+                  length(CAST(reason AS BLOB)) AS reason_bytes
            FROM gamma_rejected_records WHERE scan_id=?
            ORDER BY page_number, item_index""",
         (scan_id,),
@@ -467,7 +480,7 @@ def _audit_partition(
                     f"GammaDiscoveryError: duplicate {collection[:-1]} ID has conflicting raw payload: {record_id}",
                 )
 
-        persisted_by_index: dict[int, tuple[str, str]] = {}
+        persisted_indexes: set[int] = set()
         while pending_rejected is not None:
             rejected_page = pending_rejected["page_number"]
             if type(rejected_page) is not int or rejected_page < 1:
@@ -484,23 +497,53 @@ def _audit_partition(
                 break
 
             item_index = pending_rejected["item_index"]
-            raw_item = pending_rejected["raw_json"]
-            reason = pending_rejected["reason"]
             if type(item_index) is not int or item_index < 0:
                 errors.append(
                     "gamma_rejected_records item_index must be a nonnegative exact integer"
                 )
-            elif type(raw_item) is not str:
-                errors.append("gamma_rejected_records raw_json must be exact text")
-            elif type(reason) is not str:
-                errors.append("gamma_rejected_records reason must be exact text")
-            elif item_index in persisted_by_index:
+            elif item_index in persisted_indexes:
                 errors.append(f"page {page_number} has duplicate rejected item index {item_index}")
             else:
-                persisted_by_index[item_index] = (raw_item, reason)
+                persisted_indexes.add(item_index)
+                if pending_rejected["raw_json_type"] != "text":
+                    errors.append("gamma_rejected_records raw_json must be exact text")
+                elif (
+                    type(pending_rejected["raw_json_bytes"]) is not int
+                    or pending_rejected["raw_json_bytes"] > MAX_RAW_JSON_BYTES
+                ):
+                    errors.append(
+                        f"gamma_rejected_records raw_json exceeds the {MAX_RAW_JSON_BYTES}-byte safety ceiling"
+                    )
+                elif pending_rejected["reason_type"] != "text":
+                    errors.append("gamma_rejected_records reason must be exact text")
+                elif (
+                    type(pending_rejected["reason_bytes"]) is not int
+                    or pending_rejected["reason_bytes"] > MAX_RAW_JSON_BYTES
+                ):
+                    errors.append(
+                        f"gamma_rejected_records reason exceeds the {MAX_RAW_JSON_BYTES}-byte safety ceiling"
+                    )
+                else:
+                    expected = expected_rejected.get(item_index)
+                    if expected is None:
+                        errors.append(
+                            f"page {page_number} rejected-record rows do not match raw response validation"
+                        )
+                    else:
+                        matches = db.execute(
+                            """SELECT raw_json = ? AS raw_matches,
+                                      reason = ? AS reason_matches
+                               FROM gamma_rejected_records
+                               WHERE scan_id=? AND page_number=? AND item_index=?""",
+                            (expected[0], expected[1], scan_id, rejected_page, item_index),
+                        ).fetchone()
+                        if matches is None or not matches["raw_matches"] or not matches["reason_matches"]:
+                            errors.append(
+                                f"page {page_number} rejected-record row {item_index} does not match raw response validation"
+                            )
             pending_rejected = next(iter(rejected_rows), None)
 
-        if persisted_by_index != expected_rejected:
+        if persisted_indexes != set(expected_rejected):
             errors.append(f"page {page_number} rejected-record rows do not match raw response validation")
 
         page_rejected = len(expected_rejected)

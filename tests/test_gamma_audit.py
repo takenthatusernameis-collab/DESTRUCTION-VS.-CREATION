@@ -715,6 +715,43 @@ class GammaAuditTests(unittest.TestCase):
                     for error in partition["errors"]
                 ), result["errors"])
 
+    def test_oversized_persisted_rejection_text_is_rejected_before_materialization(self):
+        responses_override = {
+            ("events", "v1", False): {
+                "events": [{"slug": "missing-event-id"}],
+                "next_cursor": None,
+            }
+        }
+        scan_id = "events:v1:closed=0:limit=100"
+        for field in ("raw_json", "reason"):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as tmp:
+                snapshot, manifest = make_snapshot(
+                    Path(tmp),
+                    responses_override=responses_override,
+                    allow_rejections=True,
+                )
+                with closing(sqlite3.connect(snapshot)) as db, db:
+                    page_ceiling = db.execute(
+                        "SELECT MAX(length(CAST(raw_json AS BLOB))) FROM gamma_pages"
+                    ).fetchone()[0]
+                    ceiling = max(1024, int(page_ceiling or 0)) + 1
+                    cursor = db.execute(
+                        f"UPDATE gamma_rejected_records SET {field}=? WHERE scan_id=?",
+                        ("x" * (ceiling + 1), scan_id),
+                    )
+                    self.assertEqual(cursor.rowcount, 1)
+
+                with patch("paper_factory.gamma_audit.MAX_RAW_JSON_BYTES", ceiling):
+                    result = audit_gamma_database(snapshot, manifest_path=manifest)
+
+                self.assertFalse(result["accepted"])
+                self.assertTrue(any(
+                    f"gamma_rejected_records {field} exceeds" in error
+                    for partition in result["partitions"]
+                    for error in partition["errors"]
+                ), result["errors"])
+
+
     def test_page_hash_tampering_is_rejected_even_when_reconciliation_looks_complete(self):
         def mutate(db):
             db.execute(
