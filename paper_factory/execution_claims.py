@@ -198,6 +198,10 @@ class ExecutionLedger:
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
+            # Recheck after lock acquisition so a waiting lookup cannot expose
+            # identity/configuration through a reassigned runtime class.
+            if type(self) is not ExecutionLedger:
+                raise TypeError("ExecutionLedger does not support subclassing")
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][0]
             except KeyError as exc:
@@ -210,6 +214,10 @@ class ExecutionLedger:
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
+            # Recheck after lock acquisition so a waiting lookup cannot expose
+            # identity/configuration through a reassigned runtime class.
+            if type(self) is not ExecutionLedger:
+                raise TypeError("ExecutionLedger does not support subclassing")
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][1]
             except KeyError as exc:
@@ -222,6 +230,10 @@ class ExecutionLedger:
         if type(self) is not ExecutionLedger:
             raise TypeError("ExecutionLedger does not support subclassing")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
+            # Recheck after lock acquisition so a waiting lookup cannot expose
+            # identity/configuration through a reassigned runtime class.
+            if type(self) is not ExecutionLedger:
+                raise TypeError("ExecutionLedger does not support subclassing")
             try:
                 return _EXECUTION_LEDGER_CONFIGS[self][2]
             except KeyError as exc:
@@ -252,6 +264,10 @@ class ExecutionLedger:
         if type(max_active_tasks) is not int or max_active_tasks < 1:
             raise ValueError("max_active_tasks must be a positive integer")
         with _EXECUTION_LEDGER_IDENTITY_LOCK:
+            # Recheck after lock acquisition: __class__ may have changed while
+            # this constructor waited, and identity registration is a trust boundary.
+            if type(self) is not ExecutionLedger:
+                raise TypeError("ExecutionLedger does not support subclassing")
             if self in _EXECUTION_LEDGER_CONFIGS or self in _EXECUTION_LEDGER_INITIALIZING:
                 raise ExecutionClaimError(
                     "execution-ledger storage identity is already initialized"
