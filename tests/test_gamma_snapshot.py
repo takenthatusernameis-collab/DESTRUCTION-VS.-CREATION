@@ -80,12 +80,28 @@ class GammaSnapshotTests(unittest.TestCase):
                 )
 
             telemetry = root / "phases.jsonl"
-            with mock.patch(
-                "paper_factory.gamma_snapshot._backup_database",
-                side_effect=sqlite3.OperationalError("database or disk is full"),
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot._backup_database",
+                    side_effect=sqlite3.OperationalError("database or disk is full"),
+                ),
+                mock.patch.object(
+                    snapshot_module, "_sha256", wraps=snapshot_module._sha256
+                ) as hash_file,
+                mock.patch.object(
+                    snapshot_module, "_verify_sqlite_snapshot",
+                    wraps=snapshot_module._verify_sqlite_snapshot,
+                ) as verify_snapshot,
             ):
                 result = create_verified_snapshot(source, snapshot, manifest, telemetry)
 
+            # The DB and snapshot are the same hard-linked inode: one digest
+            # read and the already-completed full integrity check are sufficient.
+            self.assertEqual(hash_file.call_count, 1)
+            verify_snapshot.assert_called_once()
+            self.assertEqual(
+                verify_snapshot.call_args.kwargs["verified_integrity_rows"], ["ok"]
+            )
             verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
             self.assertTrue(result["snapshot"]["standalone"])
             self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
