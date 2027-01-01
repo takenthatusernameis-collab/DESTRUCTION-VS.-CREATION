@@ -342,6 +342,7 @@ class PaperAccountProjection:
         return self.cash + self.unrealized_pnl
 
     @property
+    @financial_precision
     def gross_notional(self) -> Decimal:
         if not self.mark_coverage_complete:
             raise AccountIntegrityError(
