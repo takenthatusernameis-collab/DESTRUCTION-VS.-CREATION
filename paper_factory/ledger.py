@@ -90,6 +90,10 @@ class AppendOnlyLedger:
         # operation. This prevents re-entrant PathLike callbacks and concurrent
         # constructor calls from replacing its storage identity.
         with _LEDGER_IDENTITY_LOCK:
+            # Recheck after lock acquisition: __class__ may have changed while
+            # this constructor waited, and identity registration is a trust boundary.
+            if type(self) is not AppendOnlyLedger:
+                raise TypeError("AppendOnlyLedger does not support subclassing")
             if self in _LEDGER_DATABASE_PATHS or self in _LEDGER_INITIALIZING:
                 raise LedgerIntegrityError("ledger storage identity is already initialized")
             _LEDGER_INITIALIZING.add(self)
