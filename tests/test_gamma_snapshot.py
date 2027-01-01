@@ -19,6 +19,57 @@ from paper_factory.gamma_snapshot import (
 
 
 class GammaSnapshotTests(unittest.TestCase):
+    def test_preflight_includes_wal_bytes_before_selecting_hard_link_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            db = sqlite3.connect(source)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA wal_autocheckpoint=0")
+            db.execute("CREATE TABLE sample (payload BLOB NOT NULL)")
+            db.executemany(
+                "INSERT INTO sample VALUES (?)",
+                [(b"x" * 4096,) for _ in range(128)],
+            )
+            db.commit()
+
+            wal = Path(str(source) + "-wal")
+            self.assertTrue(wal.is_file())
+            wal_bytes = wal.stat().st_size
+            source_bytes = source.stat().st_size
+            self.assertGreater(wal_bytes, 64 * 1024)
+
+            # Without the WAL bytes, free space appears sufficient for the
+            # 256 MiB reserve. Including the WAL correctly selects hard-link
+            # finalization before a second database-sized backup is allocated.
+            free_bytes = source_bytes + 256 * 1024 * 1024 + 64 * 1024
+            try:
+                with (
+                    mock.patch(
+                        "paper_factory.gamma_snapshot.shutil.disk_usage",
+                        return_value=mock.Mock(free=free_bytes),
+                    ),
+                    mock.patch(
+                        "paper_factory.gamma_snapshot._backup_database",
+                        side_effect=AssertionError("backup copy must not be attempted"),
+                    ) as backup,
+                    mock.patch(
+                        "paper_factory.gamma_snapshot._create_in_place_snapshot_after_disk_full",
+                        return_value={"selected": "in_place"},
+                    ) as in_place,
+                ):
+                    result = create_verified_snapshot(source, snapshot, manifest)
+
+                backup.assert_not_called()
+                in_place.assert_called_once_with(
+                    source.resolve(), snapshot.resolve(), manifest.resolve(), None
+                )
+                self.assertEqual(result, {"selected": "in_place"})
+            finally:
+                db.close()
+
     def test_preflight_low_space_uses_in_place_snapshot_without_backup_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
