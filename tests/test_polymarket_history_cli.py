@@ -36,7 +36,7 @@ class HistoryCliTests(unittest.TestCase):
                             "effective_page_size": 100,
                         }, separators=(",", ":"))
                         db.execute(
-                            "INSERT INTO gamma_scans VALUES(?,?,?,?,?,?,?)",
+                            "INSERT INTO gamma_scans (scan_id, collection, protocol_version, closed, page_size, checkpoint_json, updated_at) VALUES(?,?,?,?,?,?,?)",
                             (scan_id, collection, version, closed, 100, checkpoint, "now"),
                         )
             market = {
