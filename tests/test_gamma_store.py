@@ -7,9 +7,13 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from paper_factory.polymarket import GammaCheckpoint, GammaDiscoveryAdapter, GammaDiscoveryError
 from paper_factory.gamma_store import GammaDiscoveryStore, GammaStoreError
+from paper_factory.gamma_payload import (
+    _exceeds_utf8_byte_limit, decode_payload, encode_payload,
+)
 from paper_factory.public_http import PublicResponseSizeLimitError
 
 
@@ -212,7 +216,9 @@ class GammaStoreTests(unittest.TestCase):
             self.assertEqual(
                 set(metrics),
                 {"checkpoint_serialization_ms", "checkpoint_json_bytes",
-                 "receipt_serialization_ms", "receipt_json_bytes", "sqlite_transaction_ms"},
+                 "receipt_serialization_ms", "receipt_json_bytes", "sqlite_transaction_ms",
+                 "payload_compression_ms", "raw_payload_bytes",
+                 "stored_payload_bytes", "payload_compression_ratio"},
             )
             self.assertTrue(all(isinstance(value, (int, float)) and value >= 0
                                 for value in metrics.values()))
@@ -246,6 +252,138 @@ class GammaStoreTests(unittest.TestCase):
                 store.counts("markets", "v1", closed=False, page_size=100)["markets"],
                 2,
             )
+
+    def test_compact_restore_reclassifies_legacy_event_parser_rows_atomically(self):
+        raw_event = {
+            "id": "event-with-partial-market-summary",
+            "markets": [{"id": "embedded-market-without-version"}],
+        }
+        adapter = GammaDiscoveryAdapter(
+            FakeGammaClient({
+                ("events", "v1", False, None): {
+                    "events": [raw_event], "next_cursor": None,
+                },
+            }),
+            page_size=2,
+            clock=lambda: datetime(2026, 12, 23, tzinfo=timezone.utc),
+        )
+        # Compact mode requires an explicit page-persistence callback;
+        # this fixture persists the page immediately below to emulate the
+        # previous parser's durable state.
+        page = next(adapter.iter_keyset(
+            "events", "v1", closed=False, compact_checkpoint_storage=True,
+            on_page=lambda _: None,
+        ))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            database = Path(tmp) / "gamma.sqlite"
+            store = GammaDiscoveryStore(database)
+            store.save_page(page)
+            scan_id = store.scan_id("events", "v1", False, 2)
+            original_page_hash = page.receipt.page_sha256
+            rejected_raw = json.dumps(
+                raw_event, sort_keys=True, separators=(",", ":"),
+                ensure_ascii=False, allow_nan=False,
+            )
+            with closing(sqlite3.connect(database)) as db, db:
+                row = db.execute(
+                    "SELECT checkpoint_json FROM gamma_scans WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                legacy_head = json.loads(row[0])
+                legacy_head["records_seen"] = 0
+                legacy_head["rejected_records"] = 1
+                db.execute(
+                    """UPDATE gamma_scans SET parser_revision=1, checkpoint_json=?
+                       WHERE scan_id=?""",
+                    (json.dumps(legacy_head, sort_keys=True, separators=(",", ":")), scan_id),
+                )
+                receipt_row = db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE scan_id=? AND page_number=1",
+                    (scan_id,),
+                ).fetchone()
+                legacy_receipt = json.loads(receipt_row[0])
+                legacy_receipt.update({
+                    "parser_revision": 1, "unique_count": 0,
+                    "duplicate_count": 0, "rejected_count": 1,
+                })
+                db.execute(
+                    "UPDATE gamma_pages SET receipt_json=? WHERE scan_id=? AND page_number=1",
+                    (json.dumps(legacy_receipt, sort_keys=True, separators=(",", ":")), scan_id),
+                )
+                db.execute("DELETE FROM gamma_events WHERE scan_id=?", (scan_id,))
+                db.execute(
+                    """INSERT INTO gamma_rejected_records
+                       (scan_id,page_number,item_index,raw_json,reason)
+                       VALUES(?,1,0,?,?)""",
+                    (
+                        scan_id, rejected_raw,
+                        "GammaDiscoveryError: old parser required nested market version",
+                    ),
+                )
+
+            restored = store.load_checkpoint(
+                "events", "v1", closed=False, page_size=2
+            )
+            self.assertTrue(restored.complete)
+            self.assertEqual(
+                (restored.records_seen, restored.duplicate_records, restored.rejected_records),
+                (1, 0, 0),
+            )
+            self.assertEqual(restored.page_hashes, (original_page_hash,))
+            with closing(sqlite3.connect(database)) as db:
+                scan = db.execute(
+                    "SELECT parser_revision, checkpoint_json FROM gamma_scans WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                receipt = json.loads(db.execute(
+                    "SELECT receipt_json FROM gamma_pages WHERE scan_id=? AND page_number=1",
+                    (scan_id,),
+                ).fetchone()[0])
+                history = db.execute(
+                    """SELECT from_revision, to_revision, page_count,
+                              previous_records_seen, previous_rejected_records,
+                              current_records_seen, current_rejected_records,
+                              raw_page_hash_chain_sha256
+                       FROM gamma_parser_revision_history WHERE scan_id=?""",
+                    (scan_id,),
+                ).fetchone()
+                prior_receipt = json.loads(db.execute(
+                    """SELECT receipt_json FROM gamma_parser_receipt_history
+                       WHERE scan_id=? AND from_revision=1 AND page_number=1""",
+                    (scan_id,),
+                ).fetchone()[0])
+                prior_rejection = db.execute(
+                    """SELECT raw_json, reason FROM gamma_parser_rejection_history
+                       WHERE scan_id=? AND from_revision=1 AND page_number=1 AND item_index=0""",
+                    (scan_id,),
+                ).fetchone()
+                raw_page_hash = db.execute(
+                    "SELECT raw_sha256 FROM gamma_pages WHERE scan_id=? AND page_number=1",
+                    (scan_id,),
+                ).fetchone()[0]
+            self.assertEqual(scan[0], 2)
+            self.assertEqual(json.loads(scan[1])["records_seen"], 1)
+            self.assertEqual(receipt["parser_revision"], 2)
+            self.assertEqual((receipt["unique_count"], receipt["rejected_count"]), (1, 0))
+            self.assertEqual(prior_receipt["rejected_count"], 1)
+            self.assertEqual(prior_rejection[0], rejected_raw)
+            self.assertIn("old parser", prior_rejection[1])
+            self.assertEqual(tuple(history[:7]), (1, 2, 1, 0, 1, 1, 0))
+            self.assertEqual(len(history[7]), 64)
+            self.assertEqual(raw_page_hash, original_page_hash)
+
+            # A second restore is idempotent and does not add another migration.
+            again = store.load_checkpoint("events", "v1", closed=False, page_size=2)
+            self.assertEqual(again.records_seen, 1)
+            with closing(sqlite3.connect(database)) as db:
+                self.assertEqual(
+                    db.execute(
+                        "SELECT COUNT(*) FROM gamma_parser_revision_history WHERE scan_id=?",
+                        (scan_id,),
+                    ).fetchone()[0],
+                    1,
+                )
 
     def test_persists_rejected_raw_items_and_validation_reasons(self):
         client = FakeGammaClient({
@@ -772,7 +910,7 @@ class GammaStoreTests(unittest.TestCase):
                 db.commit()
             finally:
                 db.close()
-            with self.assertRaisesRegex(GammaStoreError, "raw pages do not reconcile with normalized identity ledger"):
+            with self.assertRaisesRegex(GammaStoreError, "compact checkpoint identity hash mismatch: m1"):
                 store.load_checkpoint("markets", "v1", closed=False, page_size=2)
 
     def test_compact_restore_rejects_rehashed_raw_page_detached_from_identity_ledger(self):
@@ -1235,6 +1373,306 @@ class GammaTypedIdentityMigrationTests(unittest.TestCase):
             self.assertEqual(row, ("missing-scan", "missing-market", "Yes", "orphan-token"))
             self.assertIsNone(legacy_table)
             self.assertEqual(integrity, "ok")
+
+
+
+class GammaLegacyPayloadCompactionTests(unittest.TestCase):
+    def test_compaction_marks_nonbeneficial_rows_complete_without_reprocessing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.sqlite"
+            store = GammaDiscoveryStore(path)
+            scan_id = "events:v1:closed=0:limit=2"
+            raw_json = json.dumps({"payload": "x" * 4096},
+                                  sort_keys=True, separators=(",", ":"))
+            digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(
+                    """INSERT INTO gamma_scans
+                       (scan_id, collection, protocol_version, closed, page_size,
+                        parser_revision, checkpoint_json, updated_at)
+                       VALUES (?, 'events', 'v1', 0, 2, 1, '{}', '2027-01-01T00:00:00Z')""",
+                    (scan_id,),
+                )
+                db.execute(
+                    """INSERT INTO gamma_events
+                       (scan_id, event_id, raw_json, raw_sha256)
+                       VALUES (?, 'event-1', ?, ?)""",
+                    (scan_id, raw_json, digest),
+                )
+                db.commit()
+
+            with patch("paper_factory.gamma_store.encode_payload",
+                       return_value=(raw_json, None)) as encoder:
+                first = store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
+                self.assertTrue(first["complete"], first)
+                self.assertEqual(first["rows_compressed"], 0)
+                self.assertEqual(encoder.call_count, 1)
+                second = store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
+                self.assertTrue(second["complete"], second)
+                self.assertEqual(second["rows_scanned"], 0)
+                self.assertEqual(encoder.call_count, 1)
+
+            with closing(sqlite3.connect(path)) as db:
+                row = db.execute(
+                    "SELECT raw_json, raw_json_zlib FROM gamma_events WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                self.assertEqual(row, (raw_json, None))
+
+    def test_compaction_preflights_utf8_byte_limit_before_encoding_legacy_text(self):
+        import tracemalloc
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "oversized-legacy.sqlite"
+            store = GammaDiscoveryStore(path)
+            scan_id = "events:v1:closed=0:limit=2"
+            raw_json = json.dumps({"payload": "€" * 100}, ensure_ascii=False,
+                                  sort_keys=True, separators=(",", ":"))
+            digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(
+                    """INSERT INTO gamma_scans
+                       (scan_id, collection, protocol_version, closed, page_size,
+                        parser_revision, checkpoint_json, updated_at)
+                       VALUES (?, 'events', 'v1', 0, 2, 1, '{}', '2027-01-01T00:00:00Z')""",
+                    (scan_id,),
+                )
+                db.execute(
+                    """INSERT INTO gamma_events
+                       (scan_id, event_id, raw_json, raw_sha256)
+                       VALUES (?, 'event-1', ?, ?)""",
+                    (scan_id, raw_json, digest),
+                )
+                db.commit()
+
+            measured = {}
+            def measured_preflight(value, limit):
+                tracemalloc.start()
+                try:
+                    rejected = _exceeds_utf8_byte_limit(value, limit)
+                    _current, peak = tracemalloc.get_traced_memory()
+                    measured["peak_bytes"] = peak
+                finally:
+                    tracemalloc.stop()
+                return rejected
+
+            with patch("paper_factory.gamma_store.MAX_RAW_JSON_BYTES", 256):
+                with patch(
+                    "paper_factory.gamma_store._exceeds_utf8_byte_limit",
+                    side_effect=measured_preflight,
+                ) as preflight:
+                    with self.assertRaisesRegex(
+                        GammaStoreError, "legacy payload exceeds the 50 MB safety ceiling"
+                    ):
+                        store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
+                    preflight.assert_called_once_with(raw_json, 256)
+                    self.assertLess(measured["peak_bytes"], 1024 * 1024)
+                    self.assertGreater(len(raw_json), 0)
+                    self.assertLess(len(raw_json), 256)
+                    self.assertGreater(len(raw_json.encode("utf-8")), 256)
+
+            with closing(sqlite3.connect(path)) as db:
+                progress = db.execute(
+                    """SELECT last_rowid, complete FROM gamma_payload_compaction
+                       WHERE table_name='gamma_events'"""
+                ).fetchone()
+                row = db.execute(
+                    "SELECT raw_json, raw_json_zlib FROM gamma_events WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                self.assertEqual(progress, (0, 0))
+                self.assertEqual(row, (raw_json, None))
+
+    def test_compaction_rejects_legacy_hash_mismatch_before_mutating_payload(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.sqlite"
+            store = GammaDiscoveryStore(path)
+            scan_id = "events:v1:closed=0:limit=2"
+            raw_json = json.dumps({"payload": "x" * 4096},
+                                  sort_keys=True, separators=(",", ":"))
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(
+                    """INSERT INTO gamma_scans
+                       (scan_id, collection, protocol_version, closed, page_size,
+                        parser_revision, checkpoint_json, updated_at)
+                       VALUES (?, 'events', 'v1', 0, 2, 1, '{}', '2027-01-01T00:00:00Z')""",
+                    (scan_id,),
+                )
+                db.execute(
+                    """INSERT INTO gamma_events
+                       (scan_id, event_id, raw_json, raw_sha256)
+                       VALUES (?, 'event-1', ?, ?)""",
+                    (scan_id, raw_json, "0" * 64),
+                )
+                db.commit()
+
+            with self.assertRaisesRegex(GammaStoreError, "SHA-256 mismatch"):
+                store.compact_legacy_payloads(max_seconds=30, batch_rows=1)
+
+            with closing(sqlite3.connect(path)) as db:
+                progress = db.execute(
+                    """SELECT last_rowid, complete FROM gamma_payload_compaction
+                       WHERE table_name='gamma_events'"""
+                ).fetchone()
+                row = db.execute(
+                    "SELECT raw_json, raw_json_zlib FROM gamma_events WHERE scan_id=?",
+                    (scan_id,),
+                ).fetchone()
+                self.assertEqual(progress, (0, 0))
+                self.assertEqual(row, (raw_json, None))
+
+    def test_compaction_is_bounded_restart_safe_and_preserves_all_payload_hashes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "legacy.sqlite"
+            store = GammaDiscoveryStore(path)
+            scan_id = "events:v1:closed=0:limit=2"
+            payloads = {
+                "gamma_pages": [
+                    json.dumps({"page": 1, "payload": "a" * 4096},
+                               sort_keys=True, separators=(",", ":")),
+                    json.dumps({"page": 2, "payload": "b" * 4096},
+                               sort_keys=True, separators=(",", ":")),
+                ],
+                "gamma_events": [
+                    json.dumps({"id": "event-1", "payload": "c" * 4096},
+                               sort_keys=True, separators=(",", ":")),
+                ],
+                "gamma_markets": [
+                    json.dumps({"id": "market-1", "payload": "d" * 4096},
+                               sort_keys=True, separators=(",", ":")),
+                ],
+            }
+            rowids = {}
+            with closing(sqlite3.connect(path)) as db:
+                db.execute(
+                    """INSERT INTO gamma_scans
+                       (scan_id, collection, protocol_version, closed, page_size,
+                        parser_revision, checkpoint_json, updated_at)
+                       VALUES (?, 'events', 'v1', 0, 2, 1, '{}', '2027-01-01T00:00:00Z')""",
+                    (scan_id,),
+                )
+                for table, values in payloads.items():
+                    ids = []
+                    for index, raw_json in enumerate(values):
+                        digest = hashlib.sha256(raw_json.encode("utf-8")).hexdigest()
+                        if table == "gamma_pages":
+                            db.execute(
+                                """INSERT INTO gamma_pages
+                                   (scan_id, page_number, request_cursor, next_cursor,
+                                    raw_json, raw_sha256, receipt_json, retrieved_at)
+                                   VALUES (?, ?, ?, ?, ?, ?, '{}', '2027-01-01T00:00:00Z')""",
+                                (scan_id, index + 1, None if index == 0 else "cursor-1",
+                                 "cursor-1" if index == 0 else None, raw_json, digest),
+                            )
+                            rowid = db.execute(
+                                "SELECT rowid FROM gamma_pages WHERE scan_id=? AND page_number=?",
+                                (scan_id, index + 1),
+                            ).fetchone()[0]
+                        elif table == "gamma_events":
+                            db.execute(
+                                """INSERT INTO gamma_events
+                                   (scan_id, event_id, raw_json, raw_sha256)
+                                   VALUES (?, 'event-1', ?, ?)""",
+                                (scan_id, raw_json, digest),
+                            )
+                            rowid = db.execute(
+                                "SELECT rowid FROM gamma_events WHERE scan_id=? AND event_id='event-1'",
+                                (scan_id,),
+                            ).fetchone()[0]
+                        else:
+                            db.execute(
+                                """INSERT INTO gamma_markets
+                                   (scan_id, market_id, protocol_version, condition_id,
+                                    raw_json, raw_sha256)
+                                   VALUES (?, 'market-1', 'v1', NULL, ?, ?)""",
+                                (scan_id, raw_json, digest),
+                            )
+                            rowid = db.execute(
+                                "SELECT rowid FROM gamma_markets WHERE scan_id=? AND market_id='market-1'",
+                                (scan_id,),
+                            ).fetchone()[0]
+                        ids.append(rowid)
+                    rowids[table] = ids
+                db.commit()
+
+            real_encoder = encode_payload
+
+            def interrupt_on_second_page(raw_json):
+                if raw_json == payloads["gamma_pages"][1]:
+                    raise RuntimeError("simulated process interruption")
+                return real_encoder(raw_json)
+
+            with patch("paper_factory.gamma_store.encode_payload",
+                       side_effect=interrupt_on_second_page):
+                with self.assertRaisesRegex(RuntimeError, "simulated process interruption"):
+                    store.compact_legacy_payloads(
+                        max_seconds=30, batch_bytes=1, batch_rows=1,
+                    )
+
+            with closing(sqlite3.connect(path)) as db:
+                progress = db.execute(
+                    """SELECT last_rowid, complete FROM gamma_payload_compaction
+                       WHERE table_name='gamma_pages'"""
+                ).fetchone()
+                self.assertEqual(progress, (rowids["gamma_pages"][0], 0))
+                first = db.execute(
+                    """SELECT raw_json, raw_json_zlib, raw_sha256 FROM gamma_pages
+                       WHERE scan_id=? AND page_number=1""",
+                    (scan_id,),
+                ).fetchone()
+                second = db.execute(
+                    """SELECT raw_json, raw_json_zlib, raw_sha256 FROM gamma_pages
+                       WHERE scan_id=? AND page_number=2""",
+                    (scan_id,),
+                ).fetchone()
+                self.assertEqual(first[0], "")
+                self.assertIsNotNone(first[1])
+                self.assertEqual(second[0], payloads["gamma_pages"][1])
+                self.assertIsNone(second[1])
+
+            # Reopening the writable store is the restart boundary. The saved
+            # cursor resumes at page 2 and then processes events and markets.
+            resumed = GammaDiscoveryStore(path)
+            result = resumed.compact_legacy_payloads(
+                max_seconds=30, batch_bytes=1, batch_rows=1,
+            )
+            self.assertTrue(result["complete"], result)
+            self.assertEqual(result["tables_completed"], 3)
+
+            with closing(sqlite3.connect(path)) as db:
+                for table, values in payloads.items():
+                    if table == "gamma_pages":
+                        rows = db.execute(
+                            """SELECT raw_json, raw_json_zlib, raw_sha256 FROM gamma_pages
+                               WHERE scan_id=? ORDER BY page_number""",
+                            (scan_id,),
+                        ).fetchall()
+                    elif table == "gamma_events":
+                        rows = db.execute(
+                            """SELECT raw_json, raw_json_zlib, raw_sha256 FROM gamma_events
+                               WHERE scan_id=?""",
+                            (scan_id,),
+                        ).fetchall()
+                    else:
+                        rows = db.execute(
+                            """SELECT raw_json, raw_json_zlib, raw_sha256 FROM gamma_markets
+                               WHERE scan_id=?""",
+                            (scan_id,),
+                        ).fetchall()
+                    self.assertEqual(len(rows), len(values))
+                    for row, expected in zip(rows, values):
+                        self.assertEqual(row[0], "")
+                        self.assertEqual(decode_payload(row[0], row[1]), expected)
+                        self.assertEqual(
+                            row[2], hashlib.sha256(expected.encode("utf-8")).hexdigest()
+                        )
+                self.assertTrue(all(
+                    row[1] == 1 for row in db.execute(
+                        "SELECT table_name, complete FROM gamma_payload_compaction"
+                    ).fetchall()
+                ))
+
+
 
 
 if __name__ == "__main__":

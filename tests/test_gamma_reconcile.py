@@ -2,6 +2,9 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from unittest import mock
+
+from _gamma_streaming_test_helpers import NoFetchAllConnection
 from pathlib import Path
 
 from paper_factory.gamma_store import GammaDiscoveryStore
@@ -39,7 +42,9 @@ class GammaReconciliationTests(unittest.TestCase):
         payload = {"id": event_id, "slug": slug, "title": "Event",
                    "markets": [{"id": x} for x in (markets or [])]}
         self.db.execute(
-            "INSERT INTO gamma_events VALUES (?, ?, ?, ?)",
+            """INSERT INTO gamma_events
+            (scan_id, event_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, ?, NULL, ?)""",
             (scan_id, event_id, json.dumps(payload), "a" * 64),
         )
 
@@ -54,9 +59,40 @@ class GammaReconciliationTests(unittest.TestCase):
         }
         self.db.execute(
             """INSERT INTO gamma_markets
-            VALUES (?, ?, 'v1', ?, ?, ?)""",
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, 'v1', ?, ?, NULL, ?)""",
             (scan_id, market_id, condition, json.dumps(payload), "b" * 64),
         )
+        for outcome, identifier_kind, identifier_value in _tokens_from_payload(payload, "v1"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    scan_id, market_id, outcome, identifier_kind, identifier_value,
+                    identifier_value if identifier_kind == "ctf_token_id" else None,
+                ),
+            )
+
+    def test_reconciliation_streams_event_and_market_rows(self):
+        self.add_event(0, markets=["m1"])
+        self.add_market(0, events=["e1"])
+        self.db.commit()
+
+        real_connect = sqlite3.connect
+        def guarded_connect(*args, **kwargs):
+            return NoFetchAllConnection(
+                real_connect(*args, **kwargs),
+                guarded_tables=("gamma_events", "gamma_markets"),
+            )
+
+        with mock.patch(
+            "paper_factory.gamma_reconcile.sqlite3.connect",
+            side_effect=guarded_connect,
+        ):
+            result = reconcile_gamma_catalogue(self.path)
+
+        self.assertTrue(result.ingestion_complete)
+        self.assertEqual(result.events, 1)
+        self.assertEqual(result.markets, 1)
 
     def test_reconciles_cross_partition_links_and_duplicate_observations(self):
         self.add_event(0, markets=["m1"])
@@ -81,7 +117,7 @@ class GammaReconciliationTests(unittest.TestCase):
     def test_detects_market_token_and_orphan_reference_conflicts(self):
         self.add_event(0, markets=["m1", "missing"])
         self.add_market(0, events=["unknown"])
-        self.add_market(1, condition="different-condition")
+        self.add_market(1, condition="different-condition", token="t2")
         self.add_market(1, market_id="m2", condition="c2", token="t1")
         self.db.commit()
 
@@ -114,7 +150,9 @@ class GammaReconciliationTests(unittest.TestCase):
         scan_id = "events:v1:closed=0:limit=2"
         self.db.execute(
             """INSERT INTO gamma_pages
-            VALUES (?, 1, NULL, NULL, '{}', ?, '{}', '2026-12-23T00:00:00+00:00')""",
+            (scan_id, page_number, request_cursor, next_cursor, raw_json,
+             raw_json_zlib, raw_sha256, receipt_json, retrieved_at)
+            VALUES (?, 1, NULL, NULL, '{}', NULL, ?, '{}', '2026-12-23T00:00:00+00:00')""",
             (scan_id, "a" * 64),
         )
         self.db.execute(
@@ -201,12 +239,24 @@ class GammaReconciliationTests(unittest.TestCase):
               "clobTokenIds": '["shared-value"]'}
         v2 = {"id": "v2-m", "conditionId": "v2-c", "version": "v2",
               "outcomes": '["Yes"]', "positionIds": ["shared-value"]}
-        self.db.execute("""INSERT INTO gamma_markets VALUES
-            ('markets:v1:closed=0:limit=2','ctf-m','v1','ctf-c',?,?)""",
+        self.db.execute("""INSERT INTO gamma_markets
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES ('markets:v1:closed=0:limit=2','ctf-m','v1','ctf-c',?,NULL,?)""",
             (json.dumps(v1), "f"*64))
-        self.db.execute("""INSERT INTO gamma_markets VALUES
-            ('markets:v2:closed=0:limit=2','v2-m','v2','v2-c',?,?)""",
+        for outcome, kind, value in _tokens_from_payload(v1, "v1"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                ("markets:v1:closed=0:limit=2", "ctf-m", outcome, kind, value, value),
+            )
+        self.db.execute("""INSERT INTO gamma_markets
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES ('markets:v2:closed=0:limit=2','v2-m','v2','v2-c',?,NULL,?)""",
             (json.dumps(v2), "g"*64))
+        for outcome, kind, value in _tokens_from_payload(v2, "v2"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                ("markets:v2:closed=0:limit=2", "v2-m", outcome, kind, value, None),
+            )
         self.db.commit()
         result = reconcile_gamma_catalogue(self.path)
         self.assertEqual(result.token_identity_conflicts, ())
@@ -214,6 +264,7 @@ class GammaReconciliationTests(unittest.TestCase):
 
     def test_reconciles_v2_tokens_and_detects_duplicate_token_identity(self):
         scan_id = "markets:v2:closed=0:limit=2"
+        other_scan_id = "markets:v2:closed=1:limit=2"
         payload = {
             "id": "v2-market",
             "conditionId": "v2-condition",
@@ -224,23 +275,37 @@ class GammaReconciliationTests(unittest.TestCase):
             },
         }
         self.db.execute(
-            "INSERT INTO gamma_events VALUES (?, ?, ?, ?)",
+            """INSERT INTO gamma_events
+            (scan_id, event_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, ?, NULL, ?)""",
             ("events:v2:closed=0:limit=2", "v2-event",
              json.dumps({"id": "v2-event", "slug": "v2", "title": "V2", "markets": []}),
              "c" * 64),
         )
         self.db.execute(
             """INSERT INTO gamma_markets
-            VALUES (?, ?, 'v2', ?, ?, ?)""",
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, 'v2', ?, ?, NULL, ?)""",
             (scan_id, "v2-market", "v2-condition", json.dumps(payload), "d" * 64),
         )
+        for outcome, kind, value in _tokens_from_payload(payload, "v2"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                (scan_id, "v2-market", outcome, kind, value, None),
+            )
         other = dict(payload, id="other-market", conditionId="other-condition",
                      outcomes={"YES": {"positionId": "shared-position", "tokenId": None}})
         self.db.execute(
             """INSERT INTO gamma_markets
-            VALUES (?, ?, 'v2', ?, ?, ?)""",
-            (scan_id, "other-market", "other-condition", json.dumps(other), "e" * 64),
+            (scan_id, market_id, protocol_version, condition_id, raw_json, raw_json_zlib, raw_sha256)
+            VALUES (?, ?, 'v2', ?, ?, NULL, ?)""",
+            (other_scan_id, "other-market", "other-condition", json.dumps(other), "e" * 64),
         )
+        for outcome, kind, value in _tokens_from_payload(other, "v2"):
+            self.db.execute(
+                "INSERT INTO gamma_tokens VALUES (?, ?, ?, ?, ?, ?)",
+                (other_scan_id, "other-market", outcome, kind, value, None),
+            )
         self.db.commit()
 
         result = reconcile_gamma_catalogue(self.path)

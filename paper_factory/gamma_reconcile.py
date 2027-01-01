@@ -14,6 +14,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from .gamma_payload import register_sqlite_raw_json_function
+
 
 @dataclass(frozen=True, slots=True)
 class CatalogueReconciliation:
@@ -63,23 +65,44 @@ class CatalogueReconciliation:
 
 
 def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliation:
-    """Reconcile all eight scans by canonical event/market/token IDs.
+    """Reconcile the eight catalogue partitions with SQL-backed bounded aggregation.
 
-    The report distinguishes full partition ingestion from a catalogue that
-    is safe to accept: any identity conflict or orphan relationship blocks
-    the complete state while remaining visible in diagnostic fields. Mutable
-    fields such as active/closed flags and raw payload hashes are not identity
-    keys. This function never mutates the database.
+    Raw event and market payloads remain on disk. Cross-partition identities,
+    typed tokens, link references, conflicts and orphan checks are computed by
+    SQLite aggregates instead of retaining every entity and relationship in
+    Python dictionaries.
     """
     path = Path(database_path)
     if not path.exists():
         raise FileNotFoundError(path)
 
-    # Reconciliation is a diagnostic read path. Open SQLite explicitly in
-    # read-only mode so auditing cannot create or alter catalogue state.
     uri = path.resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
+        register_sqlite_raw_json_function(db)
+        event_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(gamma_events)")
+        }
+        market_columns = {
+            row["name"] for row in db.execute("PRAGMA table_info(gamma_markets)")
+        }
+        event_raw_json_sql = (
+            "gamma_raw_json(raw_json, raw_json_zlib)"
+            if "raw_json_zlib" in event_columns else "raw_json"
+        )
+        event_raw_json_e_sql = (
+            "gamma_raw_json(e.raw_json, e.raw_json_zlib)"
+            if "raw_json_zlib" in event_columns else "e.raw_json"
+        )
+        market_raw_json_m_sql = (
+            "gamma_raw_json(m.raw_json, m.raw_json_zlib)"
+            if "raw_json_zlib" in market_columns else "m.raw_json"
+        )
+        # Keep SQLite's intermediate GROUP BY / DISTINCT work out of Python
+        # memory. The source database remains explicitly read-only.
+        db.execute("PRAGMA temp_store=FILE")
+        db.execute("PRAGMA cache_size=-8192")
+
         scans = db.execute(
             """SELECT scan_id, collection, protocol_version, closed, page_size,
                       checkpoint_json
@@ -90,126 +113,239 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
             """SELECT scan_id, COUNT(*) AS rejected_count
                FROM gamma_rejected_records GROUP BY scan_id"""
         ).fetchall()
-        event_rows = db.execute(
-            "SELECT event_id, raw_json FROM gamma_events ORDER BY scan_id, event_id"
-        ).fetchall()
-        market_rows = db.execute(
-            """SELECT market_id, protocol_version, condition_id, raw_json
-               FROM gamma_markets ORDER BY scan_id, market_id"""
-        ).fetchall()
 
-    rejected_by_scan = {
-        row["scan_id"]: row["rejected_count"] for row in rejected_rows
-    }
-    rejected_records = sum(rejected_by_scan.values())
-    rejection_count_conflicts = set()
-    for row in scans:
-        checkpoint_count = _checkpoint_rejected_count(row["checkpoint_json"])
-        persisted_count = rejected_by_scan.get(row["scan_id"], 0)
-        if checkpoint_count is None or checkpoint_count != persisted_count:
-            checkpoint_label = "invalid" if checkpoint_count is None else str(checkpoint_count)
-            rejection_count_conflicts.add(
-                f'{row["scan_id"]}:checkpoint={checkpoint_label},persisted={persisted_count}'
+        rejected_by_scan = {
+            row["scan_id"]: row["rejected_count"] for row in rejected_rows
+        }
+        rejected_records = sum(rejected_by_scan.values())
+        rejection_count_conflicts = set()
+        for row in scans:
+            checkpoint_count = _checkpoint_rejected_count(row["checkpoint_json"])
+            persisted_count = rejected_by_scan.get(row["scan_id"], 0)
+            if checkpoint_count is None or checkpoint_count != persisted_count:
+                checkpoint_label = "invalid" if checkpoint_count is None else str(checkpoint_count)
+                rejection_count_conflicts.add(
+                    f'{row["scan_id"]}:checkpoint={checkpoint_label},persisted={persisted_count}'
+                )
+        complete_keys = {
+            (row["collection"], row["protocol_version"], bool(row["closed"]))
+            for row in scans
+            if _checkpoint_ingestion_complete(row["checkpoint_json"])
+        }
+        expected_keys = {
+            (collection, version, closed)
+            for collection in ("events", "markets")
+            for version in ("v1", "v2")
+            for closed in (False, True)
+        }
+
+        event_observations = int(
+            db.execute("SELECT COUNT(*) FROM gamma_events").fetchone()[0]
+        )
+        events_count = int(
+            db.execute("SELECT COUNT(DISTINCT event_id) FROM gamma_events").fetchone()[0]
+        )
+        event_identity_conflicts = tuple(
+            row["event_id"]
+            for row in db.execute(
+                f"""SELECT event_id
+                   FROM (
+                       SELECT event_id,
+                              json_array(
+                                  json_extract({event_raw_json_sql}, '$.slug'),
+                                  json_extract({event_raw_json_sql}, '$.title')
+                              ) AS identity
+                       FROM gamma_events
+                   )
+                   GROUP BY event_id
+                   HAVING COUNT(DISTINCT identity) > 1
+                   ORDER BY event_id"""
             )
-    complete_keys = {
-        (row["collection"], row["protocol_version"], bool(row["closed"]))
-        for row in scans
-        if _checkpoint_ingestion_complete(row["checkpoint_json"])
-    }
-    expected_keys = {
-        (collection, version, closed)
-        for collection in ("events", "markets")
-        for version in ("v1", "v2")
-        for closed in (False, True)
-    }
+        )
 
-    events: dict[str, tuple[str | None, str | None]] = {}
-    event_market_refs: dict[str, set[str]] = defaultdict(set)
-    event_conflicts: set[str] = set()
-    event_observations = 0
-    for row in event_rows:
-        event_observations += 1
-        payload = json.loads(row["raw_json"])
-        event_id = row["event_id"]
-        identity = (payload.get("slug"), payload.get("title"))
-        prior = events.get(event_id)
-        if prior is not None and prior != identity:
-            event_conflicts.add(event_id)
-        else:
-            events[event_id] = identity
-        for market in payload.get("markets", []):
-            if isinstance(market, dict) and isinstance(market.get("id"), str):
-                event_market_refs[event_id].add(market["id"])
+        market_observations = int(
+            db.execute("SELECT COUNT(*) FROM gamma_markets").fetchone()[0]
+        )
+        markets_count = int(
+            db.execute("SELECT COUNT(DISTINCT market_id) FROM gamma_markets").fetchone()[0]
+        )
+        market_identity_conflicts = tuple(
+            row["market_id"]
+            for row in db.execute(
+                """WITH market_signatures AS (
+                       SELECT m.market_id,
+                              json_array(
+                                  m.protocol_version,
+                                  m.condition_id,
+                                  COALESCE((
+                                      SELECT json_group_array(
+                                          json_array(
+                                              ordered_tokens.outcome,
+                                              ordered_tokens.identifier_kind,
+                                              ordered_tokens.identifier_value
+                                          )
+                                      )
+                                      FROM (
+                                          SELECT outcome, identifier_kind, identifier_value
+                                          FROM gamma_tokens
+                                          WHERE scan_id=m.scan_id AND market_id=m.market_id
+                                          ORDER BY outcome
+                                      ) AS ordered_tokens
+                                  ), '[]')
+                              ) AS identity
+                       FROM gamma_markets AS m
+                   )
+                   SELECT market_id
+                   FROM market_signatures
+                   GROUP BY market_id
+                   HAVING COUNT(DISTINCT identity) > 1
+                   ORDER BY market_id"""
+            )
+        )
 
-    markets: dict[str, tuple[str, str | None, tuple[tuple[str, str, str], ...]]] = {}
-    market_conflicts: set[str] = set()
-    market_event_refs: dict[str, set[str]] = defaultdict(set)
-    condition_to_markets: dict[str, set[str]] = defaultdict(set)
-    token_to_identities: dict[str, set[tuple[str, str]]] = defaultdict(set)
-    market_observations = 0
-    for row in market_rows:
-        market_observations += 1
-        payload = json.loads(row["raw_json"])
-        market_id = row["market_id"]
-        condition_id = row["condition_id"]
-        token_map = _tokens_from_payload(payload, row["protocol_version"])
-        identity = (row["protocol_version"], condition_id, token_map)
-        prior = markets.get(market_id)
-        if prior is not None and prior != identity:
-            market_conflicts.add(market_id)
-        else:
-            markets[market_id] = identity
-        if condition_id:
-            condition_to_markets[condition_id].add(market_id)
-        for event in payload.get("events", []):
-            event_id = event.get("id") if isinstance(event, dict) else event
-            if isinstance(event_id, str) and event_id:
-                market_event_refs[market_id].add(event_id)
-        for outcome, identifier_kind, identifier_value in token_map:
-            token_to_identities[(identifier_kind, identifier_value)].add((market_id, outcome))
+        condition_conflicts = tuple(
+            f"{row['condition_id']}: {row['market_ids']}"
+            for row in db.execute(
+                """SELECT condition_id, group_concat(market_id, ',') AS market_ids
+                   FROM (
+                       SELECT DISTINCT condition_id, market_id
+                       FROM gamma_markets
+                       WHERE condition_id IS NOT NULL AND condition_id != ''
+                       ORDER BY condition_id, market_id
+                   )
+                   GROUP BY condition_id
+                   HAVING COUNT(*) > 1
+                   ORDER BY condition_id"""
+            )
+        )
 
-    condition_conflicts = {
-        f"{condition_id}: {','.join(sorted(market_ids))}"
-        for condition_id, market_ids in condition_to_markets.items()
-        if len(market_ids) > 1
-    }
-    token_conflicts = {
-        f"{identifier_kind}/{identifier_value}: {','.join(f'{market}/{outcome}' for market, outcome in sorted(identities))}"
-        for (identifier_kind, identifier_value), identities in token_to_identities.items()
-        if len(identities) > 1
-    }
+        token_conflicts_list = []
+        for row in db.execute(
+            """SELECT identifier_kind, identifier_value,
+                      json_group_array(json_array(market_id, outcome)) AS identities
+               FROM (
+                   SELECT DISTINCT identifier_kind, identifier_value, market_id, outcome
+                   FROM gamma_tokens
+                   ORDER BY identifier_kind, identifier_value, market_id, outcome
+               )
+               GROUP BY identifier_kind, identifier_value
+               HAVING COUNT(*) > 1
+               ORDER BY identifier_kind, identifier_value"""
+        ):
+            identities = json.loads(row["identities"])
+            rendered = ", ".join(f"{market}/{outcome}" for market, outcome in identities)
+            token_conflicts_list.append(
+                f"{row['identifier_kind']}/{row['identifier_value']}: {rendered}"
+            )
+        token_identity_conflicts = tuple(token_conflicts_list)
 
-    orphan_refs: set[str] = set()
-    for event_id, market_ids in event_market_refs.items():
-        for market_id in market_ids:
-            if market_id not in markets:
-                orphan_refs.add(f"event:{event_id}->market:{market_id}")
-    for market_id, event_ids in market_event_refs.items():
-        for event_id in event_ids:
-            if event_id not in events:
-                orphan_refs.add(f"market:{market_id}->event:{event_id}")
+        orphan_refs: set[str] = set()
+        # Event payloads embed referenced market objects. Check their IDs
+        # against the distinct market identity ledger without materializing
+        # the reference graph in Python.
+        for row in db.execute(
+            f"""SELECT DISTINCT e.event_id, json_extract(ref.value, '$.id') AS market_id
+               FROM gamma_events AS e,
+                    json_each({event_raw_json_e_sql}, '$.markets') AS ref
+               WHERE json_type(ref.value, '$.id')='text'
+                 AND json_extract(ref.value, '$.id') != ''
+                 AND NOT EXISTS (
+                     SELECT 1 FROM gamma_markets AS m
+                     WHERE m.market_id=json_extract(ref.value, '$.id')
+                 )
+               ORDER BY e.event_id, market_id"""
+        ):
+            orphan_refs.add(f"event:{row['event_id']}->market:{row['market_id']}")
+
+        # Market payloads embed event references. Use the value itself for
+        # string references and $.id for object references.
+        for row in db.execute(
+            f"""SELECT DISTINCT m.market_id,
+                      CASE
+                        WHEN json_type(ref.value)='object'
+                          THEN json_extract(ref.value, '$.id')
+                        ELSE ref.value
+                      END AS event_id
+               FROM gamma_markets AS m,
+                    json_each({market_raw_json_m_sql}, '$.events') AS ref
+               WHERE (
+                    (json_type(ref.value)='object'
+                     AND json_type(ref.value, '$.id')='text')
+                    OR json_type(ref.value)='text'
+               )
+                 AND CASE
+                        WHEN json_type(ref.value)='object'
+                          THEN json_extract(ref.value, '$.id')
+                        ELSE ref.value
+                     END != ''
+                 AND NOT EXISTS (
+                     SELECT 1 FROM gamma_events AS e
+                     WHERE e.event_id=CASE
+                        WHEN json_type(ref.value)='object'
+                          THEN json_extract(ref.value, '$.id')
+                        ELSE ref.value
+                     END
+                 )
+               ORDER BY m.market_id, event_id"""
+        ):
+            orphan_refs.add(f"market:{row['market_id']}->event:{row['event_id']}")
+
+        # Count distinct, valid market-to-event links (the same semantics as
+        # the prior in-memory set union across protocol partitions).
+        event_market_links = int(
+            db.execute(
+                f"""SELECT COUNT(*) FROM (
+                       SELECT DISTINCT m.market_id,
+                              CASE
+                                WHEN json_type(ref.value)='object'
+                                  THEN json_extract(ref.value, '$.id')
+                                ELSE ref.value
+                              END AS event_id
+                       FROM gamma_markets AS m,
+                            json_each({market_raw_json_m_sql}, '$.events') AS ref
+                       WHERE (
+                            (json_type(ref.value)='object'
+                             AND json_type(ref.value, '$.id')='text')
+                            OR json_type(ref.value)='text'
+                       )
+                         AND EXISTS (
+                             SELECT 1 FROM gamma_events AS e
+                             WHERE e.event_id=CASE
+                                WHEN json_type(ref.value)='object'
+                                  THEN json_extract(ref.value, '$.id')
+                                ELSE ref.value
+                             END
+                         )
+                   )"""
+            ).fetchone()[0]
+        )
+
+        outcome_tokens = int(
+            db.execute(
+                """SELECT COUNT(*) FROM (
+                       SELECT DISTINCT identifier_kind, identifier_value
+                       FROM gamma_tokens
+                   )"""
+            ).fetchone()[0]
+        )
 
     return CatalogueReconciliation(
         partitions_expected=len(expected_keys),
         partitions_complete=len(complete_keys & expected_keys),
         rejected_records=rejected_records,
         rejection_count_conflicts=tuple(sorted(rejection_count_conflicts)),
-        events=len(events),
-        markets=len(markets),
-        outcome_tokens=len(token_to_identities),
-        event_market_links=sum(
-            len(event_ids & set(events))
-            for event_ids in market_event_refs.values()
-        ),
+        events=events_count,
+        markets=markets_count,
+        outcome_tokens=outcome_tokens,
+        event_market_links=event_market_links,
         orphan_event_market_references=tuple(sorted(orphan_refs)),
-        event_identity_conflicts=tuple(sorted(event_conflicts)),
-        market_condition_conflicts=tuple(sorted(condition_conflicts)),
-        market_identity_conflicts=tuple(sorted(market_conflicts)),
-        token_identity_conflicts=tuple(sorted(token_conflicts)),
-        duplicate_event_observations=max(0, event_observations - len(events)),
-        duplicate_market_observations=max(0, market_observations - len(markets)),
+        event_identity_conflicts=event_identity_conflicts,
+        market_condition_conflicts=condition_conflicts,
+        market_identity_conflicts=market_identity_conflicts,
+        token_identity_conflicts=token_identity_conflicts,
+        duplicate_event_observations=max(0, event_observations - events_count),
+        duplicate_market_observations=max(0, market_observations - markets_count),
     )
-
 
 def _checkpoint_ingestion_complete(value: str) -> bool:
     try:
