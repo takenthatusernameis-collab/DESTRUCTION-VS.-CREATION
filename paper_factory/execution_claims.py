@@ -295,14 +295,16 @@ class ExecutionLedger:
                 _EXECUTION_LEDGER_INITIALIZING.discard(self)
 
     def _connect(self) -> sqlite3.Connection:
+        database_path = ExecutionLedger.database_path.fget(self)
+        timeout_seconds = ExecutionLedger.timeout_seconds.fget(self)
         connection = sqlite3.connect(
-            ExecutionLedger.database_path.fget(self),
-            timeout=ExecutionLedger.timeout_seconds.fget(self),
+            database_path,
+            timeout=timeout_seconds,
             isolation_level=None,
         )
         try:
             connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA busy_timeout = %d" % int(self.timeout_seconds * 1000))
+            connection.execute("PRAGMA busy_timeout = %d" % int(timeout_seconds * 1000))
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute("PRAGMA synchronous = FULL")
             return connection
