@@ -107,7 +107,7 @@ class AppendOnlyLedger:
             with _LEDGER_IDENTITY_LOCK:
                 _LEDGER_DATABASE_PATHS[self] = path
             path.parent.mkdir(parents=True, exist_ok=True)
-            self._initialize()
+            AppendOnlyLedger._initialize(self)
         except BaseException:
             with _LEDGER_IDENTITY_LOCK:
                 _LEDGER_DATABASE_PATHS.pop(self, None)
@@ -117,7 +117,9 @@ class AppendOnlyLedger:
                 _LEDGER_INITIALIZING.discard(self)
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path, timeout=30, isolation_level=None)
+        connection = sqlite3.connect(
+            AppendOnlyLedger.database_path.fget(self), timeout=30, isolation_level=None
+        )
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA busy_timeout = 30000")
@@ -264,7 +266,7 @@ class AppendOnlyLedger:
             raise LedgerIntegrityError("ledger SQLite WAL mode could not be enabled")
 
     def _initialize(self) -> None:
-        with closing(self._connect()) as connection:
+        with closing(AppendOnlyLedger._connect(self)) as connection:
             connection.execute("PRAGMA synchronous = FULL")
             # Reserve the writer before reading schema. This prevents a competing
             # schema writer from changing the objects between preflight and WAL.
@@ -276,8 +278,8 @@ class AppendOnlyLedger:
                 raise LedgerIntegrityError(
                     "ledger SQLite exclusive initialization lock unavailable"
                 )
-            self._preflight_existing_schema(connection)
-            self._verify_protection_triggers(connection, allow_missing=True)
+            AppendOnlyLedger._preflight_existing_schema(connection)
+            AppendOnlyLedger._verify_protection_triggers(connection, allow_missing=True)
             journal_mode = connection.execute(
                 "PRAGMA journal_mode"
             ).fetchone()[0]
@@ -285,7 +287,7 @@ class AppendOnlyLedger:
                 raise LedgerIntegrityError("ledger SQLite journal mode is invalid")
             if journal_mode.lower() == "wal":
                 # Keep the existing WAL write transaction open through bootstrap.
-                self._enable_wal(connection)
+                AppendOnlyLedger._enable_wal(connection)
             else:
                 # BEGIN IMMEDIATE holds only RESERVED in rollback-journal mode.
                 # A no-op user_version write forces EXCLUSIVE; exclusive locking
@@ -295,12 +297,12 @@ class AppendOnlyLedger:
                 ).fetchone()[0]
                 connection.execute(f"PRAGMA user_version = {user_version}")
                 connection.commit()
-                self._enable_wal(connection)
+                AppendOnlyLedger._enable_wal(connection)
                 connection.execute("BEGIN IMMEDIATE")
 
             # Revalidate under the post-transition write transaction before DDL.
-            self._preflight_existing_schema(connection)
-            self._verify_protection_triggers(connection, allow_missing=True)
+            AppendOnlyLedger._preflight_existing_schema(connection)
+            AppendOnlyLedger._verify_protection_triggers(connection, allow_missing=True)
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS ledger_events (
@@ -335,7 +337,7 @@ class AppendOnlyLedger:
                 END
                 """
             )
-            self._verify_protection_triggers(connection)
+            AppendOnlyLedger._verify_protection_triggers(connection)
             connection.commit()
 
     @staticmethod
