@@ -7363,3 +7363,14 @@ Gamma run [#53032708711](https://github.com/takenthatusernameis-collab/DESTRUCTI
 - **Next action:** follow only the existing audit job to terminal, then inspect the independent audit report and recovered database against all eight partitions, page/cursor provenance, rejection accounting, typed identities, relationships, conflict/orphan checks, SQLite integrity and foreign keys. Do not dispatch, rerun or cancel ingestion or edit scanner-watched paths while the run remains nonterminal.
 - **Safety:** public-read-only Polymarket and paper-only boundaries remain unchanged. No authenticated access, wallet/signing, order submission, trading, deposits, withdrawals, paper-position mutation, ingestion dispatch/rerun/cancellation, or external account mutation occurred.
 
+
+
+## 2027-01-01 — destruction: verify BacktestResult mapping lookup isolation
+
+- **Starting main:** `96554c541b2674b64715d0198b8bbf9767aa330841b9c2059fdb86873f8fda9a`.
+- **Concurrency reconciliation:** while the prior bounded-mapping branch was in flight, an independent repository worker landed the same production fix and iteration regressions directly on main as `873f629506184fb0a2ec0f0f38edd3b3d96521c82a04ad746992a72570022c91`; its follow-up handoff is `96554c541b2674b64715d0198b8bbf9767aa330841b9c2059fdb86873f8fda9a`. The duplicate PR #533 was closed rather than merged.
+- **Remaining distinct test gap:** the landed helper normalizes exceptions from Mapping value lookup, but the main tests exercise key-iteration failure only. Added a focused regression proving a hostile `__getitem__` exception is converted to the stable `BacktestError` without leaking the private exception or chained context.
+- **Changed path:** `tests/test_backtest.py` (plus this append-only handoff).
+- **Validation:** exact-head Foundation CI is pending; no source or workflow changes are proposed.
+- **Next action:** inspect exact PR-head CI and merge only if the new regression passes. Gamma run #53032708711 remains independently active; no scanner-watched paths or workflow controls are touched.
+- **Safety:** public-read-only Polymarket and paper-only boundaries unchanged; no ingestion dispatch/rerun/cancellation, wallet/signing, order submission, trading, paper-position mutation or external account mutation.
