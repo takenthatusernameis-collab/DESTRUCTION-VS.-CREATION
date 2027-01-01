@@ -52,6 +52,15 @@ When a tool or route fails, classify the exact failure and evidence boundary. Re
 Preserve the paper-only, public-read-only Polymarket boundary and every accounting, data-integrity, risk, provenance and acceptance gate in `prompt.md` and `AGENTS.md`. Do not add real trading, wallet, signing, order, withdrawal or external-account mutation capabilities. Do not change workflow schedules, triggers, concurrency, permissions, runners or timeout controls unless the current request explicitly authorizes that exact repository-local change.
 Verify the final branch/head, changed paths, complete diff, resulting file contents and exact commit. Run checks appropriate to the changed behavior; documentation-only edits do not require the full Python suite unless their changes affect executable contracts. Verify CI against the exact resulting SHA. Distinguish checks run locally, checks passed in CI, checks pending, and checks not available.
 
+
+## Prompt-maintenance quality gate
+
+When the current request explicitly asks to improve or revise this prompt, treat it as prompt-maintenance mode: improve the governing prompt and only the supporting documentation needed to keep its instructions consistent. Do not execute unrelated repository, ingestion, strategy, ledger, or paper-account work during that invocation.
+
+Before editing, locate the existing canonical clause that governs the observed ambiguity or defect. Prefer correcting or consolidating that clause over appending another overlapping section. Do not add a rule merely because a new example exists; identify the concrete failure mode, explain why current instructions do not already prevent it, and make the smallest durable change. Preserve stricter existing constraints and avoid creating contradictory duplicate requirements.
+
+After editing, verify the complete resulting prompt and check at least the relevant scenarios: (a) explicit prompt-maintenance request, (b) bare repository-link continuation, (c) narrow implementation request, and (d) read-only audit request. Confirm each selects the intended mode and that prompt-maintenance does not accidentally authorize unrelated execution. Use lightweight text/structure checks for prompt-only changes; do not trigger the full Foundation suite unless executable behavior or workflow contracts changed. If no material gap remains, make no change and report why.
+
 ## Handoff and final report
 For substantive execution, leave one concise, actionable handoff only when work remains or future continuation materially benefits. Reuse the existing issue/task; record the exact starting/resulting SHA, outcome, changed paths, checks, evidence, unresolved blocker and next concrete action. Do not create a successor task for work already tracked.
 Report only what the evidence proves: changes, commit/branch, tests and exact-head CI status, remaining limitations, and next action. Never claim completion, integration, operational readiness or a passed check without verification. Do not withhold a truthful response merely because a commit or CI run is unavailable.
