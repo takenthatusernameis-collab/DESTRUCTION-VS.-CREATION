@@ -639,10 +639,11 @@ class BacktestResult:
                 raise BacktestError(f"{field} must contain string keys and nonnegative finite Decimal values")
             return MappingProxyType(snapshot)
 
-        try:
-            supplied_fills = tuple(self.fills)
-        except TypeError as exc:
-            raise BacktestError("fills must be an iterable of BacktestFill values") from exc
+        supplied_fills = _bounded_input_snapshot(
+            self.fills,
+            "fills",
+            max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
+        )
         fill_snapshots = []
         for fill in supplied_fills:
             if type(fill) is not BacktestFill:
@@ -694,10 +695,9 @@ class BacktestResult:
                 quote_age_seconds = Decimal(str((fill.timestamp - quote.observed_at).total_seconds()))
                 if quote_age_seconds < _ZERO or quote_age_seconds > max_quote_age_seconds:
                     raise BacktestError("fill executable quote exceeds configured max age")
-        try:
-            supplied_settlements = tuple(self.settlements)
-        except TypeError as exc:
-            raise BacktestError("settlements must be an iterable of BacktestSettlement values") from exc
+        supplied_settlements = _bounded_input_snapshot(
+            self.settlements, "settlements"
+        )
         settlement_snapshots = []
         for settlement in supplied_settlements:
             if type(settlement) is not BacktestSettlement:
