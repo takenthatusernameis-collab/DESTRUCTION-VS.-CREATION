@@ -341,6 +341,64 @@ class ExecutionLedgerTests(unittest.TestCase):
                 connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
             )
 
+    def test_constructor_uses_base_bootstrap_after_post_reservation_class_reassignment(self):
+        ledger = ExecutionLedger.__new__(ExecutionLedger)
+        database = Path(self.temp.name) / "bootstrap-race-executions.sqlite3"
+        entered = threading.Event()
+        release = threading.Event()
+        outcomes = []
+        hostile_initializers = []
+        original_mkdir = execution_claims_module.Path.mkdir
+
+        def pausing_mkdir(path, *args, **kwargs):
+            if path == database.parent:
+                entered.set()
+                if not release.wait(timeout=2):
+                    raise AssertionError("constructor bootstrap was not released")
+            return original_mkdir(path, *args, **kwargs)
+
+        class HostileLayout:
+            def _initialize(self):
+                hostile_initializers.append(True)
+
+        def initialize():
+            try:
+                ledger.__init__(database)
+                outcomes.append("initialized")
+            except BaseException as exc:
+                outcomes.append(exc)
+
+        with patch.object(
+            execution_claims_module.Path, "mkdir", new=pausing_mkdir
+        ):
+            worker = threading.Thread(target=initialize)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(timeout=2))
+                ledger.__class__ = HostileLayout
+            finally:
+                release.set()
+                worker.join(timeout=2)
+
+        self.assertFalse(worker.is_alive())
+        ledger.__class__ = ExecutionLedger
+        self.assertEqual(len(outcomes), 1)
+        self.assertIsInstance(outcomes[0], TypeError)
+        self.assertIn("does not support subclassing", str(outcomes[0]))
+        self.assertEqual(hostile_initializers, [])
+        self.assertFalse(database.exists())
+        with self.assertRaisesRegex(
+            ExecutionClaimError, "identity is not initialized"
+        ):
+            _ = ledger.database_path
+
+        ledger.__init__(database)
+        self.assertEqual(ledger.database_path, database)
+        with closing(ledger._connect()) as connection:
+            self.assertEqual(
+                connection.execute("PRAGMA integrity_check").fetchone()[0], "ok"
+            )
+
     def test_execution_ledger_storage_identity_cannot_be_reinitialized(self):
         original_path = self.ledger.database_path
         alternate_path = Path(self.temp.name) / "alternate-executions.sqlite3"
