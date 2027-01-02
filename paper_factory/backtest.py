@@ -1246,6 +1246,17 @@ class BacktestResult:
                 raise mapping_error_type(
                     "fill runtime class changed during result validation"
                 )
+            # The captured descriptors make the evidence reads safe, but the
+            # dataclass constructor below assigns through the class attributes.
+            # Reject a class-level replacement before that constructor can
+            # dispatch to a hostile property setter or __post_init__ getter.
+            if any(
+                backtest_fill_type.__dict__.get(name) is not descriptor
+                for name, descriptor in fill_slot_descriptors
+            ):
+                raise mapping_error_type(
+                    "fill slot descriptors changed during result validation"
+                )
             (
                 timestamp, market_id, token_id, side, quantity, price, fee,
                 slippage_cost, notional, realized_pnl, execution_basis,
@@ -1321,6 +1332,15 @@ class BacktestResult:
             if type(settlement) is not backtest_settlement_type:
                 raise mapping_error_type(
                     "settlement runtime class changed during result validation"
+                )
+            # As with fills, descriptor-pinned reads do not make the generated
+            # dataclass constructor safe if a class slot was replaced meanwhile.
+            if any(
+                backtest_settlement_type.__dict__.get(name) is not descriptor
+                for name, descriptor in settlement_slot_descriptors
+            ):
+                raise mapping_error_type(
+                    "settlement slot descriptors changed during result validation"
                 )
             validated_settlement = backtest_settlement_type(*settlement_values)
             ensure_exact_result()
