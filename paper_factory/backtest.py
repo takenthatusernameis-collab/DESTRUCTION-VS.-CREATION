@@ -712,52 +712,76 @@ class BacktestFill:
 
     @_financial_precision
     def __post_init__(self) -> None:
-        _aware(self.timestamp, "fill timestamp")
-        object.__setattr__(self, "timestamp", _utc_instant(self.timestamp))
-        for name in ("market_id", "token_id"):
-            _validate_evidence_text(getattr(self, name), name)
-        if type(self.side) is not str or self.side not in {"buy", "sell"}:
+        # Pin every constructor input through the defining slot descriptors
+        # before validation invokes helpers that may run callbacks. A frozen,
+        # slotted instance can still be reassigned to a compatible subclass
+        # with object.__setattr__(instance, "__class__", ...).
+        try:
+            values = tuple(
+                BacktestFill.__dict__[name].__get__(self, BacktestFill)
+                for name in (
+                    "timestamp", "market_id", "token_id", "side", "quantity",
+                    "price", "fee", "slippage_cost", "notional", "realized_pnl",
+                    "execution_basis", "execution_quote",
+                )
+            )
+        except Exception:
+            raise BacktestError(
+                "fill fields violate the immutable execution evidence contract"
+            ) from None
+        (
+            timestamp, market_id, token_id, side, quantity, price, fee,
+            slippage_cost, notional, realized_pnl, execution_basis, execution_quote,
+        ) = values
+
+        _aware(timestamp, "fill timestamp")
+        timestamp = _utc_instant(timestamp)
+        for name, value in (("market_id", market_id), ("token_id", token_id)):
+            _validate_evidence_text(value, name)
+        if type(side) is not str or side not in {"buy", "sell"}:
             raise BacktestError("fill side must be buy or sell")
-        _decimal(self.quantity, "fill quantity", minimum=_ZERO)
-        if self.quantity == _ZERO:
+        _decimal(quantity, "fill quantity", minimum=_ZERO)
+        if quantity == _ZERO:
             raise BacktestError("fill quantity must be greater than zero")
-        _decimal(self.price, "fill price", minimum=_ZERO, maximum=_ONE)
-        _derived_decimal(self.fee, "fill fee", minimum=_ZERO)
-        _derived_decimal(self.slippage_cost, "fill slippage_cost", minimum=_ZERO)
-        _derived_decimal(self.notional, "fill notional", minimum=_ZERO)
-        if self.notional != self.quantity * self.price:
+        _decimal(price, "fill price", minimum=_ZERO, maximum=_ONE)
+        _derived_decimal(fee, "fill fee", minimum=_ZERO)
+        _derived_decimal(slippage_cost, "fill slippage_cost", minimum=_ZERO)
+        _derived_decimal(notional, "fill notional", minimum=_ZERO)
+        if notional != quantity * price:
             raise BacktestError("fill notional must equal quantity multiplied by price")
-        _derived_decimal(self.realized_pnl, "fill realized_pnl")
-        if abs(self.realized_pnl) > self.quantity:
+        _derived_decimal(realized_pnl, "fill realized_pnl")
+        if abs(realized_pnl) > quantity:
             raise BacktestError("fill realized_pnl must be within the binary per-token payoff bounds")
-        if self.side == "buy" and self.realized_pnl != _ZERO:
+        if side == "buy" and realized_pnl != _ZERO:
             raise BacktestError("buy fills cannot realize P&L")
-        if (type(self.execution_basis) is not str
-                or self.execution_basis not in {"ask_depth", "bid_depth", "chart_mark_with_slippage"}):
+        if (type(execution_basis) is not str
+                or execution_basis not in {"ask_depth", "bid_depth", "chart_mark_with_slippage"}):
             raise BacktestError("unsupported fill execution_basis")
-        if ((self.execution_basis == "ask_depth" and self.side != "buy")
-                or (self.execution_basis == "bid_depth" and self.side != "sell")):
+        if ((execution_basis == "ask_depth" and side != "buy")
+                or (execution_basis == "bid_depth" and side != "sell")):
             raise BacktestError("quote-backed execution_basis must match fill side")
-        if self.execution_basis != "chart_mark_with_slippage" and self.slippage_cost != _ZERO:
+        if execution_basis != "chart_mark_with_slippage" and slippage_cost != _ZERO:
             raise BacktestError("quote-backed fills cannot include modeled slippage")
-        if self.execution_basis == "chart_mark_with_slippage":
-            if self.execution_quote is not None:
+        if execution_basis == "chart_mark_with_slippage":
+            if execution_quote is not None:
                 raise BacktestError("chart-mark fills cannot carry executable quote evidence")
         else:
-            if type(self.execution_quote) is not ExecutionQuote:
+            if type(execution_quote) is not ExecutionQuote:
                 raise BacktestError("quote-backed fills require an exact executable quote snapshot")
-            quote = self.execution_quote._validated_copy()
+            quote = execution_quote._validated_copy()
             object.__setattr__(self, "execution_quote", quote)
-            if (quote.market_id, quote.token_id) != (self.market_id, self.token_id):
+            if (quote.market_id, quote.token_id) != (market_id, token_id):
                 raise BacktestError("fill identity does not match executable quote identity")
-            if self.timestamp < quote.available_at:
+            if timestamp < quote.available_at:
                 raise BacktestError("fill timestamp precedes quote availability")
-            expected_price = quote.ask if self.side == "buy" else quote.bid
-            visible_depth = quote.ask_size if self.side == "buy" else quote.bid_size
-            if self.price != expected_price:
+            expected_price = quote.ask if side == "buy" else quote.bid
+            visible_depth = quote.ask_size if side == "buy" else quote.bid_size
+            if price != expected_price:
                 raise BacktestError("fill price does not match executable quote side")
-            if self.quantity > visible_depth:
+            if quantity > visible_depth:
                 raise BacktestError("fill quantity exceeds executable quote visible depth")
+
+        object.__setattr__(self, "timestamp", timestamp)
 
     def _validated_copy(self) -> "BacktestFill":
         if type(self) is not BacktestFill:
