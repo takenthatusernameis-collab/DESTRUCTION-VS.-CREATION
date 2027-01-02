@@ -760,8 +760,14 @@ def run_walk_forward(
 
 def _validate_result_for_protocol(
     protocol: WalkForwardProtocol, result: WalkForwardResult
-) -> None:
-    """Reject incomplete or internally inconsistent results before persistence."""
+) -> WalkForwardResult:
+    """Reject incomplete or internally inconsistent results before persistence.
+
+    Reconstruct a detached, trusted result before reading any caller-owned
+    fields. The original frozen dataclass can still be runtime-class reassigned
+    concurrently; all validation and persistence must use this local snapshot.
+    """
+    result = WalkForwardResult._validated_copy(result)
     if type(result) is not WalkForwardResult:
         raise WalkForwardError("result must be a WalkForwardResult instance")
     if (
@@ -877,6 +883,7 @@ def _validate_result_for_protocol(
     )
     if result.execution_classification != expected_classification:
         raise WalkForwardError("result execution classification does not reconcile to its folds")
+    return result
 
 
 class ImmutableExperimentStore:
@@ -901,7 +908,7 @@ class ImmutableExperimentStore:
 
     def save(self, protocol: WalkForwardProtocol, result: WalkForwardResult) -> bool:
         protocol = _validated_protocol(protocol)
-        _validate_result_for_protocol(protocol, result)
+        result = _validate_result_for_protocol(protocol, result)
         if result.experiment_id != protocol.experiment_id:
             raise WalkForwardError("result/protocol experiment identity mismatch")
         pjson = json.dumps(protocol_dict(protocol), sort_keys=True, separators=(",", ":"))
