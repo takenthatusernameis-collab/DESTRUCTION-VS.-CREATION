@@ -990,10 +990,12 @@ class BacktestResult:
                 raise BacktestError("equity_curve entries must be timestamp/equity pairs")
             timestamp, equity = point
             _aware(timestamp, "equity_curve timestamp")
+            ensure_exact_result()
             # ZoneInfo datetimes sharing one timezone object compare by wall
             # time and ignore fold during a DST rollback. Canonicalize every
             # validated instant before chronology checks and persistence.
             timestamp = _utc_instant(timestamp)
+            ensure_exact_result()
             _derived_decimal(equity, "equity_curve equity", minimum=_ZERO)
             if previous_timestamp is not None and timestamp <= previous_timestamp:
                 raise BacktestError("equity_curve timestamps must be strictly increasing")
