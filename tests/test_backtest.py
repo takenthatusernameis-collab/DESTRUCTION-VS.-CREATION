@@ -4767,7 +4767,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         class ClosureMutatingStrategy:
             def decide(self, context):
                 # Python exposes closure cells on the decorated callable.
-                # A mutable Context retained there would poison later runs.
+                # Mutating a retained Context must not affect later runs.
                 for cell in backtest_module.run_backtest.__closure__ or ():
                     candidate = cell.cell_contents
                     if isinstance(candidate, Context):
@@ -4780,8 +4780,8 @@ class DeterministicBacktestTests(unittest.TestCase):
                         candidate.prec = 1
                         candidate.rounding = ROUND_DOWN
                         candidate.traps[Inexact] = True
-                # A hostile callback may rebind module-level factories used
-                # by later calls; the wrapper must retain private references.
+                # Also attempt to poison the module-level factories used by
+                # later invocations; the wrapper must have captured them.
                 backtest_module.Context = object
                 backtest_module.localcontext = lambda *a, **k: (_ for _ in ()).throw(
                     AssertionError("module-level localcontext was rebound")
@@ -4792,6 +4792,8 @@ class DeterministicBacktestTests(unittest.TestCase):
             first = run_backtest(
                 **arguments, strategy=ClosureMutatingStrategy(),
             )
+            self.assertIs(backtest_module.Context, original_context_type)
+            self.assertIs(backtest_module.localcontext, original_localcontext)
             subsequent = run_backtest(
                 **arguments, strategy=FixedTarget({"yes": D("1.2345")}),
             )
