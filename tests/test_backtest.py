@@ -4599,8 +4599,13 @@ class DeterministicBacktestTests(unittest.TestCase):
             ):
                 BacktestResult.__post_init__(result)
         finally:
+            observed_zero = backtest_module._ZERO
+            observed_one = backtest_module._ONE
+            # Keep the suite isolated even if the restoration assertion fails.
             backtest_module._ZERO = original_zero
             backtest_module._ONE = original_one
+        self.assertIs(observed_zero, original_zero)
+        self.assertIs(observed_one, original_one)
 
     def test_backtest_fill_pins_binary_price_bounds(self):
         with patch.object(backtest_module, "_ZERO", D("-1")), patch.object(
@@ -4662,14 +4667,29 @@ class DeterministicBacktestTests(unittest.TestCase):
                 strategy=RebindingStrategy(),
                 config=config(),
             )
+            # A hostile callback must not poison the next simulation.
+            self.assertIs(backtest_module._ZERO, original_zero)
+            self.assertIs(backtest_module._ONE, original_one)
+            subsequent = run_backtest(
+                manifest=manifest(),
+                observations=[observation(1)],
+                strategy=FixedTarget({"yes": D("0")}),
+                config=config(),
+            )
         finally:
+            observed_zero = backtest_module._ZERO
+            observed_one = backtest_module._ONE
+            # Keep the suite isolated even if the restoration assertion fails.
             backtest_module._ZERO = original_zero
             backtest_module._ONE = original_one
 
+        self.assertIs(observed_zero, original_zero)
+        self.assertIs(observed_one, original_one)
         self.assertEqual(len(result.fills), 1)
         self.assertEqual(result.fills[0].quantity, D("1"))
         self.assertEqual(result.fills[0].price, D("0.51"))
         self.assertEqual(result.ending_equity, D("99.98490"))
+        self.assertEqual(subsequent.ending_equity, D("100"))
 
 
 if __name__ == "__main__":
