@@ -1157,6 +1157,28 @@ class WalkForwardTests(unittest.TestCase):
                 protocol(folds=widening())
         self.assertEqual(consumed, ["first", "second"])
 
+    def test_protocol_fold_iterator_cannot_widen_scalar_budgets(self):
+        fold = WalkForwardFold("fold-1", dt(1), dt(2), dt(3))
+
+        def widening():
+            yield fold
+            # The callback runs when snapshotting asks for the terminal item.
+            walk_forward_module.MAX_RESEARCH_OBSERVATIONS = 100
+            walk_forward_module.MAX_WALK_FORWARD_HYPOTHESES = 100
+
+        cases = (
+            ("min_training_observations", 2, "observation budget"),
+            ("hypotheses_tested", 2, "hypothesis-family budget"),
+        )
+        for field, value, message in cases:
+            with self.subTest(field=field), patch(
+                "paper_factory.walk_forward.MAX_RESEARCH_OBSERVATIONS", 1
+            ), patch(
+                "paper_factory.walk_forward.MAX_WALK_FORWARD_HYPOTHESES", 1
+            ):
+                with self.assertRaisesRegex(WalkForwardError, message):
+                    protocol(folds=widening(), **{field: value})
+
     def test_protocol_fold_iterator_failures_are_normalized_without_context(self):
         class BrokenIterable:
             def __iter__(self):
