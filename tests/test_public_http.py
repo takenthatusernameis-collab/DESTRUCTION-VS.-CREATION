@@ -2,7 +2,8 @@ import gzip
 import hashlib
 import io
 import unittest
-from urllib.error import HTTPError
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from paper_factory.public_http import (
@@ -76,6 +77,67 @@ class PublicHttpTests(unittest.TestCase):
         self.assertEqual(opener.request.get_header("Accept"), "*/*")
         self.assertEqual(opener.request.get_header("User-agent"), "curl/8.5.0")
         self.assertEqual(opener.request.get_header("Accept-encoding"), "gzip")
+
+    def test_transient_connection_reset_retries_same_public_get_before_success(self):
+        calls = []
+        events = []
+        params = {
+            "version": "v1", "closed": True, "limit": 100,
+            "after_cursor": "opaque-cursor",
+        }
+
+        def retrying_opener(request, timeout):
+            calls.append((request.full_url, request.get_method(), timeout))
+            if len(calls) < 3:
+                raise URLError(ConnectionResetError(104, "Connection reset by peer"))
+            return FakeResponse()
+
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            opener=retrying_opener,
+            observer=events.append,
+        )
+        with patch("paper_factory.public_http.time.sleep") as sleep:
+            self.assertEqual(client.get_json("events", params), {"ok": True})
+
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([call[0] for call in calls], [calls[0][0]] * 3)
+        self.assertEqual([call[1] for call in calls], ["GET"] * 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.25, 0.5])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["attempt_count"], 3)
+        self.assertEqual(events[0]["outcome"], "success")
+
+    def test_transient_connection_reset_stops_after_bounded_attempts(self):
+        calls = []
+        events = []
+
+        def always_resetting_opener(request, timeout):
+            calls.append((request.full_url, request.get_method(), timeout))
+            raise URLError(ConnectionResetError(104, "Connection reset by peer"))
+
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            opener=always_resetting_opener,
+            observer=events.append,
+        )
+        with patch("paper_factory.public_http.time.sleep") as sleep:
+            with self.assertRaisesRegex(
+                PublicDataTransportError, "after 3 attempts"
+            ) as caught:
+                client.get_json(
+                    "events",
+                    {"version": "v1", "closed": True, "limit": 100},
+                )
+
+        self.assertIn("Connection reset by peer", str(caught.exception))
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.25, 0.5])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["attempt_count"], 3)
+        self.assertEqual(events[0]["outcome"], "error")
 
     def test_http_error_includes_safe_header_and_body_diagnostics(self):
         def rejecting_opener(request, timeout):
