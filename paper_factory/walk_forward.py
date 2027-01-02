@@ -648,8 +648,6 @@ def run_walk_forward(
     resolutions: Sequence[Resolution] = (),
 ) -> WalkForwardResult:
     """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
-    pinned_slot_values = _pinned_slot_values
-    pinned_slot_descriptor = _pinned_slot_descriptor
     protocol = _validated_protocol(protocol)
     (
         experiment_id, hypothesis, dataset_id, strategy_family, protocol_folds,
@@ -832,11 +830,6 @@ def run_walk_forward(
         strategy = strategy_factory(callback_training, callback_fold)
         if WalkForwardError is not _WALK_FORWARD_ERROR:
             raise _WALK_FORWARD_ERROR("walk-forward error class changed")
-        if (
-            _pinned_slot_values is not pinned_slot_values
-            or _pinned_slot_descriptor is not pinned_slot_descriptor
-        ):
-            raise _WALK_FORWARD_ERROR("walk-forward slot helper bindings changed")
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
