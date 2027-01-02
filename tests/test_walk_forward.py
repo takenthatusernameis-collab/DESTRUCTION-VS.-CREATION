@@ -2,6 +2,7 @@ import inspect
 import json
 import sys
 import inspect
+import paper_factory.walk_forward as walk_forward_module
 import sqlite3
 import tempfile
 import unittest
@@ -640,6 +641,37 @@ class WalkForwardTests(unittest.TestCase):
                 )
             self.assertEqual(getter_calls, [])
         finally:
+            FoldEvaluation.result_json = original_slot
+
+    def test_strategy_factory_cannot_rebind_descriptor_registry(self):
+        original_registry = walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS
+        original_slot = FoldEvaluation.__dict__["result_json"]
+        getter_calls = []
+
+        def replace_registry(_training, _fold):
+            hostile_slot = property(
+                lambda instance: getter_calls.append(instance) or "forged",
+                lambda instance, value: None,
+            )
+            fields = dict(original_registry[FoldEvaluation])
+            fields["result_json"] = hostile_slot
+            replacement = dict(original_registry)
+            replacement[FoldEvaluation] = fields
+            walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = replacement
+            FoldEvaluation.result_json = hostile_slot
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "FoldEvaluation slot descriptors changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=replace_registry,
+                )
+            self.assertEqual(getter_calls, [])
+        finally:
+            walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = original_registry
             FoldEvaluation.result_json = original_slot
 
     def test_strategy_factory_cannot_replace_walk_forward_result_slot_descriptors(self):
