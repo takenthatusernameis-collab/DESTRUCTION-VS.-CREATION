@@ -493,12 +493,22 @@ class DeterministicBacktestTests(unittest.TestCase):
         HostileQuote.armed = False
 
         valid_resolution = resolution(4)
-        hostile_resolution = HostileResolution(
-            valid_resolution.market_id, valid_resolution.token_id,
-            valid_resolution.resolved_at, valid_resolution.available_at,
-            valid_resolution.payout_per_token, valid_resolution.resolution_id,
-            valid_resolution.source, valid_resolution.source_hash,
-        )
+        # Subclasses are rejected before their attribute hooks can run during
+        # base-class construction; the simulation boundary independently
+        # rejects a manually materialized hostile subclass before field access.
+        with self.assertRaisesRegex(BacktestError, "exact Resolution"):
+            HostileResolution(
+                valid_resolution.market_id, valid_resolution.token_id,
+                valid_resolution.resolved_at, valid_resolution.available_at,
+                valid_resolution.payout_per_token, valid_resolution.resolution_id,
+                valid_resolution.source, valid_resolution.source_hash,
+            )
+        hostile_resolution = object.__new__(HostileResolution)
+        for name in (
+            "market_id", "token_id", "resolved_at", "available_at",
+            "payout_per_token", "resolution_id", "source", "source_hash",
+        ):
+            object.__setattr__(hostile_resolution, name, getattr(valid_resolution, name))
         HostileResolution.armed = True
         with self.assertRaisesRegex(BacktestError, "exact Resolution"):
             run_backtest(
