@@ -1655,7 +1655,7 @@ class BacktestResult:
         # reads through self/getattr would then dispatch to hostile overrides.
         try:
             values = tuple(
-                result_slot_descriptor_map[name].__get__(self, backtest_result_type)
+                BacktestResult.__dict__[name].__get__(self, BacktestResult)
                 for name in (
                     "experiment_id",
                     "strategy_version",
