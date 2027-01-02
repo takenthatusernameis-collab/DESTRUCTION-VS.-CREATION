@@ -748,7 +748,7 @@ class GammaAuditTests(unittest.TestCase):
                 def fetchall(self):
                     if self._guard_fetchall:
                         raise AssertionError(
-                            "independent audit must stream gamma_pages rows"
+                            "independent audit must stream unbounded Gamma ledger rows"
                         )
                     return self._cursor.fetchall()
 
@@ -766,12 +766,22 @@ class GammaAuditTests(unittest.TestCase):
 
                 def execute(self, sql, parameters=()):
                     cursor = self._connection.execute(sql, parameters)
+                    normalized_sql = sql.upper()
                     raw_tables = (
                         "FROM GAMMA_PAGES", "FROM GAMMA_EVENTS",
                         "FROM GAMMA_MARKETS", "FROM GAMMA_TOKENS",
+                        "FROM GAMMA_REJECTED_RECORDS",
+                    )
+                    # Reconciliation's grouped COUNT(*) is bounded by scan
+                    # count; the independent audit's raw rejection rows are not.
+                    bounded_rejection_aggregate = (
+                        "FROM GAMMA_REJECTED_RECORDS" in normalized_sql
+                        and "GROUP BY SCAN_ID" in normalized_sql
                     )
                     return GuardedCursor(
-                        cursor, any(table in sql.upper() for table in raw_tables)
+                        cursor,
+                        any(table in normalized_sql for table in raw_tables)
+                        and not bounded_rejection_aggregate,
                     )
 
                 def close(self):
