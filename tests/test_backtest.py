@@ -3239,7 +3239,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
         guard_line = first_line + next(
             index for index, line in enumerate(source_lines)
-            if "if type(fill) is not BacktestFill:" in line
+            if "if type(fill) is not backtest_fill_type:" in line
         )
         validator_code = BacktestResult.__post_init__.__wrapped__.__code__
         reassigned = {"value": False}
@@ -3294,7 +3294,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
         guard_line = first_line + next(
             index for index, line in enumerate(source_lines)
-            if "if type(settlement) is not BacktestSettlement:" in line
+            if "if type(settlement) is not backtest_settlement_type:" in line
         )
         validator_code = BacktestResult.__post_init__.__wrapped__.__code__
         reassigned = {"value": False}
@@ -3409,11 +3409,11 @@ class DeterministicBacktestTests(unittest.TestCase):
         source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
         guard_line = first_line + next(
             index for index, line in enumerate(source_lines)
-            if "if type(fill) is not BacktestFill:" in line
+            if "if type(fill) is not backtest_fill_type:" in line
         )
         recheck_line = first_line + [
             index for index, line in enumerate(source_lines)
-            if "if type(fill) is not BacktestFill:" in line
+            if "if type(fill) is not backtest_fill_type:" in line
         ][1]
         validator_code = BacktestResult.__post_init__.__wrapped__.__code__
         state = {"replaced": False, "restored": False}
@@ -3457,11 +3457,11 @@ class DeterministicBacktestTests(unittest.TestCase):
         source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
         guard_line = first_line + next(
             index for index, line in enumerate(source_lines)
-            if "if type(settlement) is not BacktestSettlement:" in line
+            if "if type(settlement) is not backtest_settlement_type:" in line
         )
         recheck_line = first_line + [
             index for index, line in enumerate(source_lines)
-            if "if type(settlement) is not BacktestSettlement:" in line
+            if "if type(settlement) is not backtest_settlement_type:" in line
         ][1]
         validator_code = BacktestResult.__post_init__.__wrapped__.__code__
         state = {"replaced": False, "restored": False}
