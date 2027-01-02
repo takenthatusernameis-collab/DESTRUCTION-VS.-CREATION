@@ -451,8 +451,11 @@ class ExecutionQuote:
     source_hash: str
 
     def __post_init__(self) -> None:
-        if type(self) is not ExecutionQuote:
-            raise BacktestError("execution quote must be an exact ExecutionQuote instance")
+        # Remember the entry class so a callback cannot replace it before the
+        # normalized fields are published. Subclasses remain constructible for
+        # downstream trust-boundary rejection, but their fields are never read
+        # or written through dynamically dispatched instance access.
+        original_type = type(self)
         # Capture every constructor input through the defining slot descriptors
         # before validation invokes any helper or user-observable callback. A
         # frozen slotted instance can still be reassigned to a compatible
@@ -489,12 +492,11 @@ class ExecutionQuote:
         _decimal(ask_size, "ask_size", minimum=_ZERO)
         if bid > ask:
             raise BacktestError("quote bid cannot exceed ask")
-        # Validation helpers may invoke caller-controlled callbacks. Pinned
-        # reads/writes prevent descriptor dispatch, but a class reassignment
-        # still violates the exact-type contract and must fail closed.
-        if type(self) is not ExecutionQuote:
+        # Validation helpers may invoke caller-controlled callbacks. Reject
+        # a runtime-class change before publishing normalized constructor state.
+        if type(self) is not original_type:
             raise BacktestError(
-                "execution quote must remain an exact ExecutionQuote instance"
+                "execution quote runtime class changed during validation"
             )
         # Publish normalized values through the defining slots, never through
         # object.__setattr__, which can dispatch to hostile subclass descriptors.
