@@ -216,7 +216,7 @@ _MARKET_DATA_SLOT_DESCRIPTORS = MappingProxyType({
 def _snapshot_market_data_item(
     item: object, expected_type: type,
     _slot_descriptors=_MARKET_DATA_SLOT_DESCRIPTORS,
-): object, expected_type: type):
+):
     """Detach adapter-owned records before validating or exposing them downstream.
 
     Frozen dataclasses can still be changed with object.__setattr__, and an
