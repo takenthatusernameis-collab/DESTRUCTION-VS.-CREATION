@@ -1014,13 +1014,13 @@ class BacktestResult:
 
         def ensure_exact_result() -> None:
             if type(self) is not BacktestResult:
-                raise BacktestError(
+                raise mapping_error_type(
                     "result runtime class changed during constructor validation"
                 )
             for name, expected in pinned_result_fields.items():
                 current = BacktestResult.__dict__[name].__get__(self, BacktestResult)
                 if current is not expected:
-                    raise BacktestError(
+                    raise mapping_error_type(
                         f"result {name} changed during constructor validation"
                     )
 
