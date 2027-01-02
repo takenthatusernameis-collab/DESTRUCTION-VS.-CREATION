@@ -295,6 +295,47 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         with self.assertRaises(PolymarketAccountIntegrityError):
             self.projection()
 
+    def test_outcome_token_identity_is_global_across_accounts(self):
+        self.initialize()
+        self.fill(
+            "buy", "1", "0.40", market_id="market-a",
+            token_id="token-shared", outcome="YES",
+        )
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": "1000", "account_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_fill", {
+            "market_id": "market-b", "token_id": "token-shared", "outcome": "NO",
+            "side": "buy", "quantity": "1", "price": "0.40", "fee": "0",
+            "fee_currency": "USDC",
+        }, account_id="pm-other")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError,
+            "token_id token-shared was reused for a different market or outcome",
+        ):
+            self.projection()
+
+        self.temp_dir.cleanup()
+        self.setUp()
+        self.initialize()
+        self.fill(
+            "buy", "1", "0.40", market_id="market-a",
+            token_id="token-a", outcome="YES",
+        )
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": "1000", "account_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_fill", {
+            "market_id": "market-a", "token_id": "token-b", "outcome": "YES",
+            "side": "buy", "quantity": "1", "price": "0.40", "fee": "0",
+            "fee_currency": "USDC",
+        }, account_id="pm-other")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError,
+            "market/outcome mapping changed token identity: market-a/YES",
+        ):
+            self.projection()
+
     def test_mark_requires_existing_inventory_and_valid_basis(self):
         self.initialize()
         self.mark("0.5")
