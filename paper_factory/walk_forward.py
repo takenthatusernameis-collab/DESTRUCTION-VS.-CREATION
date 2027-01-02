@@ -615,7 +615,9 @@ def _pinned_slot_descriptor(
     record_type, field_name,
     _registry=_WALK_FORWARD_RECORD_SLOT_DESCRIPTORS,
 ):
-    """Return the import-time descriptor, immune to registry-name rebinding."""
+    """Return the import-time descriptor, failing closed on registry rebinding."""
+    if _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS is not _registry:
+        raise WalkForwardError("walk-forward slot descriptor registry changed")
     descriptors = _registry.get(record_type)
     descriptor = descriptors.get(field_name) if descriptors is not None else None
     if descriptor is None or record_type.__dict__.get(field_name) is not descriptor:
