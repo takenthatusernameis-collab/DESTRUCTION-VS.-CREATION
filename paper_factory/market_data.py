@@ -491,7 +491,7 @@ class MarketDataGateway:
             )
         return candles
 
- 
+
 # Capture the defining slot descriptors once at module initialization. Looking
 # them up through MarketDataGateway.__dict__ during a request is unsafe because
 # adapter callbacks execute Python code and can replace class attributes,
