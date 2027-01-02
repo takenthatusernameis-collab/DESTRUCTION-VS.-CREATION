@@ -212,35 +212,38 @@ def _build_require_allowed(decision_type, snapshot_helper):
         subclassed or deliberately mutated after construction, and callers must
         not be able to turn a malformed or contradictory result into approval.
         """
-        if RiskDecision is not decision_type or _issued_decision_snapshot is not snapshot_helper:
+        if (
+            RiskDecision is not decision_type
+            or _issued_decision_snapshot is not snapshot_helper
+        ):
             raise PermissionError(
                 "risk evaluator trust bindings changed; proposal blocked"
             )
         if type(decision) is not decision_type:
             raise PermissionError("risk decision must be an exact RiskDecision instance")
         snapshot = snapshot_helper(decision)
-    if snapshot is None:
-        raise PermissionError("risk decision was not issued by the risk evaluator")
-    # Read the mutable slots exactly once. A caller can use object.__setattr__
-    # despite the frozen dataclass; re-reading the object after validation would
-    # leave a check/use race in which a blocked decision becomes an approval.
-    allowed = RiskDecision.__dict__["allowed"].__get__(decision, RiskDecision)
-    violations = RiskDecision.__dict__["violations"].__get__(decision, RiskDecision)
-    if (type(allowed) is not bool
-            or type(violations) is not tuple
-            or any(type(reason) is not str or not reason for reason in violations)):
-        raise PermissionError("risk decision is malformed; proposal blocked")
-    if allowed is not snapshot[0] or violations != snapshot[1]:
-        raise PermissionError(
-            "risk decision is inconsistent because it was modified after evaluation; proposal blocked"
-        )
-    if allowed:
-        if violations:
+        if snapshot is None:
+            raise PermissionError("risk decision was not issued by the risk evaluator")
+        # Read the mutable slots exactly once. A caller can use object.__setattr__
+        # despite the frozen dataclass; re-reading the object after validation would
+        # leave a check/use race in which a blocked decision becomes an approval.
+        allowed = RiskDecision.__dict__["allowed"].__get__(decision, RiskDecision)
+        violations = RiskDecision.__dict__["violations"].__get__(decision, RiskDecision)
+        if (type(allowed) is not bool
+                or type(violations) is not tuple
+                or any(type(reason) is not str or not reason for reason in violations)):
+            raise PermissionError("risk decision is malformed; proposal blocked")
+        if allowed is not snapshot[0] or violations != snapshot[1]:
+            raise PermissionError(
+                "risk decision is inconsistent because it was modified after evaluation; proposal blocked"
+            )
+        if allowed:
+            if violations:
+                raise PermissionError("risk decision is inconsistent; proposal blocked")
+            return
+        if not violations:
             raise PermissionError("risk decision is inconsistent; proposal blocked")
-        return
-    if not violations:
-        raise PermissionError("risk decision is inconsistent; proposal blocked")
-    raise PermissionError("paper order blocked by risk policy: " + "; ".join(violations))
+        raise PermissionError("paper order blocked by risk policy: " + "; ".join(violations))
 
     return require_allowed
 
