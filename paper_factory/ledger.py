@@ -401,13 +401,15 @@ class AppendOnlyLedger:
         if type(payload) is not dict:
             raise TypeError("payload must be an exact built-in dictionary")
 
-        # Preflight iteratively before JSON encoding. The payload is untrusted
-        # caller input: without explicit depth, node and serialized-byte budgets,
-        # deeply nested or very large objects can exhaust recursion or memory
-        # before SQLite has a chance to reject the write.
+        # Snapshot caller-owned containers while validating them. A preflight
+        # over the caller's mutable graph followed by json.dumps(payload) leaves
+        # a check/use gap: another thread can grow or deepen that graph after
+        # the budgets pass but before serialization allocates the JSON string.
+        # Build a detached exact-built-in tree and serialize only that tree.
         estimated_bytes = 0
         visited_nodes = 1  # root payload object
-        stack = [(payload, 0)]
+        snapshot: dict[str, Any] = {}
+        stack: list[tuple[Any, Any, int]] = [(payload, snapshot, 0)]
 
         def account_string(value: str) -> int:
             if len(value) > MAX_LEDGER_PAYLOAD_BYTES:
@@ -428,8 +430,41 @@ class AppendOnlyLedger:
                     escaped_size += 1 if codepoint in (8, 9, 10, 12, 13) else 5
             return escaped_size
 
+        def snapshot_child(value: Any, depth: int) -> Any:
+            nonlocal estimated_bytes
+            value_type = type(value)
+            if value_type is dict:
+                child_snapshot: dict[str, Any] = {}
+                stack.append((value, child_snapshot, depth))
+                return child_snapshot
+            if value_type is list or value_type is tuple:
+                child_snapshot_list: list[Any] = []
+                stack.append((value, child_snapshot_list, depth))
+                return child_snapshot_list
+            if value_type is str:
+                estimated_bytes += account_string(value)
+                return value
+            if value_type is int:
+                bits = value.bit_length()
+                digits = 1 if bits == 0 else (bits * 30_103 + 99_999) // 100_000
+                estimated_bytes += digits + (1 if value < 0 else 0)
+                return value
+            if value_type is bool:
+                estimated_bytes += 4 if value else 5
+                return value
+            if value_type is type(None):
+                estimated_bytes += 4
+                return None
+            if value_type is float:
+                raise ValueError(
+                    "payload contains a binary float; store exact financial values as decimal strings"
+                )
+            raise ValueError(
+                "payload contains an unsupported value; use exact built-in JSON types"
+            )
+
         while stack:
-            value, depth = stack.pop()
+            value, target, depth = stack.pop()
             if depth > MAX_LEDGER_PAYLOAD_DEPTH:
                 raise ValueError(
                     "payload exceeds supported nesting depth "
@@ -438,22 +473,36 @@ class AppendOnlyLedger:
             value_type = type(value)
             if value_type is dict:
                 estimated_bytes += 2  # braces
-                for index, (key, child) in enumerate(dict.items(value)):
-                    visited_nodes += 2  # object key and child value
-                    if visited_nodes > MAX_LEDGER_PAYLOAD_NODES:
-                        raise ValueError(
-                            "payload exceeds supported node budget "
-                            f"({MAX_LEDGER_PAYLOAD_NODES})"
-                        )
-                    if type(key) is not str:
-                        raise ValueError("payload contains a non-string JSON object key")
-                    estimated_bytes += account_string(key) + 1  # key and colon
-                    if index:
-                        estimated_bytes += 1  # comma
-                    stack.append((child, depth + 1))
+                try:
+                    for index, (key, child) in enumerate(dict.items(value)):
+                        visited_nodes += 2  # object key and child value
+                        if visited_nodes > MAX_LEDGER_PAYLOAD_NODES:
+                            raise ValueError(
+                                "payload exceeds supported node budget "
+                                f"({MAX_LEDGER_PAYLOAD_NODES})"
+                            )
+                        if type(key) is not str:
+                            raise ValueError("payload contains a non-string JSON object key")
+                        estimated_bytes += account_string(key) + 1  # key and colon
+                        if index:
+                            estimated_bytes += 1  # comma
+                        target[key] = snapshot_child(child, depth + 1)
+                        if estimated_bytes > MAX_LEDGER_PAYLOAD_BYTES:
+                            raise ValueError(
+                                "payload exceeds supported serialized byte budget "
+                                f"({MAX_LEDGER_PAYLOAD_BYTES})"
+                            )
+                except RuntimeError:
+                    # A size-changing concurrent dict mutation invalidates the
+                    # traversal. Fail closed rather than serialize a partial view.
+                    raise ValueError("payload changed during validation") from None
             elif value_type is list or value_type is tuple:
                 estimated_bytes += 2  # brackets
-                for index, child in enumerate(value):
+                iterator = (
+                    list.__iter__(value) if value_type is list
+                    else tuple.__iter__(value)
+                )
+                for index, child in enumerate(iterator):
                     visited_nodes += 1
                     if visited_nodes > MAX_LEDGER_PAYLOAD_NODES:
                         raise ValueError(
@@ -462,25 +511,15 @@ class AppendOnlyLedger:
                         )
                     if index:
                         estimated_bytes += 1  # comma
-                    stack.append((child, depth + 1))
-            elif value_type is str:
-                estimated_bytes += account_string(value)
-            elif value_type is int:
-                bits = value.bit_length()
-                digits = 1 if bits == 0 else (bits * 30_103 + 99_999) // 100_000
-                estimated_bytes += digits + (1 if value < 0 else 0)
-            elif value_type is bool:
-                estimated_bytes += 4 if value else 5
-            elif value_type is type(None):
-                estimated_bytes += 4
-            elif value_type is float:
-                raise ValueError(
-                    "payload contains a binary float; store exact financial values as decimal strings"
-                )
+                    target.append(snapshot_child(child, depth + 1))
+                    if estimated_bytes > MAX_LEDGER_PAYLOAD_BYTES:
+                        raise ValueError(
+                            "payload exceeds supported serialized byte budget "
+                            f"({MAX_LEDGER_PAYLOAD_BYTES})"
+                        )
             else:
-                raise ValueError(
-                    "payload contains an unsupported value; use exact built-in JSON types"
-                )
+                raise ValueError("payload snapshot contains an unsupported container")
+
             if estimated_bytes > MAX_LEDGER_PAYLOAD_BYTES:
                 raise ValueError(
                     "payload exceeds supported serialized byte budget "
@@ -489,7 +528,7 @@ class AppendOnlyLedger:
 
         try:
             canonical = json.dumps(
-                payload,
+                snapshot,
                 sort_keys=True,
                 separators=(",", ":"),
                 ensure_ascii=False,
