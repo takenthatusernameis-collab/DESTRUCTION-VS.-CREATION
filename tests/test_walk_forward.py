@@ -694,28 +694,32 @@ class WalkForwardTests(unittest.TestCase):
         finally:
             walk_forward_module.WalkForwardError = original_error
 
-    def test_strategy_factory_cannot_rebind_pinned_descriptor_lookup(self):
+    def test_strategy_factory_cannot_rebind_pinned_slot_helpers(self):
         original_lookup = walk_forward_module._pinned_slot_descriptor
+        original_values = walk_forward_module._pinned_slot_values
         hostile_calls = []
 
-        def hostile_lookup(*args, **kwargs):
+        def hostile_helper(*args, **kwargs):
             hostile_calls.append((args, kwargs))
-            raise AssertionError("hostile descriptor lookup must not execute")
+            raise AssertionError("hostile walk-forward helper must not execute")
 
-        def rebind_lookup(_training, _fold):
-            walk_forward_module._pinned_slot_descriptor = hostile_lookup
+        def rebind_helpers(_training, _fold):
+            walk_forward_module._pinned_slot_descriptor = hostile_helper
+            walk_forward_module._pinned_slot_values = hostile_helper
             return FixedStrategy()
 
         try:
-            result = run_walk_forward(
-                protocol=protocol(), observations=[obs(1), obs(2)],
-                strategy_factory=rebind_lookup,
-            )
-            self.assertEqual(len(result.folds), 1)
-            self.assertEqual(result.folds[0].fold_id, "fold-1")
+            with self.assertRaisesRegex(
+                WalkForwardError, "trust helper bindings changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=rebind_helpers,
+                )
             self.assertEqual(hostile_calls, [])
         finally:
             walk_forward_module._pinned_slot_descriptor = original_lookup
+            walk_forward_module._pinned_slot_values = original_values
 
     def test_strategy_factory_cannot_rebind_descriptor_registry(self):
         original_registry = walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS
