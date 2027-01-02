@@ -260,6 +260,12 @@ class MarketDataGateway:
     __slots__ = ("_adapter", "_quote_max_age_seconds")
 
     def __init__(self, adapter: MarketDataAdapter, quote_max_age_seconds: int):
+        try:
+            object.__getattribute__(self, "_adapter")
+        except AttributeError:
+            pass
+        else:
+            raise AttributeError("MarketDataGateway configuration cannot be reinitialized")
         if type(quote_max_age_seconds) is not int or quote_max_age_seconds <= 0:
             raise ValueError("quote_max_age_seconds must be a positive built-in integer")
         object.__setattr__(self, "_adapter", adapter)
