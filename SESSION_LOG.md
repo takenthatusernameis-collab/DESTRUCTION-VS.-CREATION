@@ -10722,3 +10722,12 @@ bound Gamma independent-audit memory amplification
 - **Safety:** no authenticated Polymarket access, wallet/signing, order submission, trading, funds movement, external account mutation or paper-position mutation. Public-read-only and paper-only boundaries remain intact.
 - **Disposition:** issue #11 remains the Gamma recovery owner; catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled. Verify exact PR-head CI and merge only through normal repository policy. Continue following the existing Gamma run independently.
 
+
+
+## 2027-01-02 19:50 UTC — Red-team correction: distinguish retry default from configurable maximum
+
+- Review of merged `paper_factory/public_http.py` found that `PublicJsonClient.max_transport_retries` defaults to 2 but constructor validation accepts explicit values 0 through 5. Therefore “at most two retries” is not a hard implementation guarantee; up to five retries (six total attempts) are possible when a caller overrides the default.
+- The effective value used by the production Gamma scan caller has not yet been evidenced. No caller override is inferred.
+- Corrected the merged PR #817 description and README wording to say two is the default, not the hard maximum. Added this qualification to issue #11 in comment `8315300260`. No source code or scanner-watched path was changed while Gamma run #53348256109 is active.
+- The current run remains in progress on step 7; its job-log route has not yielded retry-attempt telemetry. Do not claim that a retry has been exercised or that the production caller uses the default until evidence is available.
+- Next action: after run #53348256109 is terminal, inspect its exact attempt telemetry and verify the production client's effective `max_transport_retries` value. Decide from call-site evidence whether the hard cap should be 2 or whether configurable 0–5 is intentional; add regression coverage before any code change. Keep the eight-partition semantic acceptance gate unchanged.
