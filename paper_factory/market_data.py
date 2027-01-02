@@ -266,6 +266,7 @@ _MARKET_DATA_SLOT_DESCRIPTORS = MappingProxyType({
 def _snapshot_market_data_item(
     item: object, expected_type: type,
     _slot_descriptors=_MARKET_DATA_SLOT_DESCRIPTORS,
+    _error_type=MarketDataError,
 ):
     """Detach adapter-owned records before validating or exposing them downstream.
 
@@ -276,7 +277,7 @@ def _snapshot_market_data_item(
     """
     field_descriptors = _slot_descriptors.get(expected_type)
     if field_descriptors is None:
-        raise MarketDataError("unsupported market-data record type")
+        raise _error_type("unsupported market-data record type")
     # Fail closed if adapter code replaced a record class's slot descriptor.
     # Do this before invoking any replacement property/getter, and read only
     # through the descriptors captured from the original class definition.
@@ -284,7 +285,7 @@ def _snapshot_market_data_item(
         expected_type.__dict__.get(name) is not descriptor
         for name, descriptor in field_descriptors
     ):
-        raise MarketDataError(
+        raise _error_type(
             f"{expected_type.__name__} slot descriptors changed during adapter execution"
         )
     try:
@@ -294,7 +295,7 @@ def _snapshot_market_data_item(
         )
         return expected_type(*values)
     except Exception as exc:
-        raise MarketDataError(
+        raise _error_type(
             f"market-data adapter {expected_type.__name__} item could not be snapshotted "
             f"({type(exc).__name__})"
         ) from None
@@ -365,12 +366,15 @@ class MarketDataGateway:
     def quote_max_age_seconds(self) -> int:
         return _GATEWAY_QUOTE_MAX_AGE_SLOT.__get__(self, MarketDataGateway)
 
-    def _adapter_items(self, method_name: str, expected_type: type, *args) -> tuple:
+    def _adapter_items(
+        self, method_name: str, expected_type: type, *args,
+        _error_type=MarketDataError,
+    ) -> tuple:
         """Reject reentrant adapter calls before they can observe weakened policy."""
         gateway_id = id(self)
         with _ACTIVE_MARKET_DATA_GATEWAYS_LOCK:
             if gateway_id in _ACTIVE_MARKET_DATA_GATEWAYS:
-                raise MarketDataError(
+                raise _error_type(
                     "reentrant market-data adapter call is not permitted"
                 )
             _ACTIVE_MARKET_DATA_GATEWAYS.add(gateway_id)
