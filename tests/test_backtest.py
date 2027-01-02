@@ -3098,5 +3098,59 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(actual.to_json(), expected.to_json())
 
 
+    def test_execution_quote_constructor_pins_slot_reads_before_validation(self):
+        import paper_factory.backtest as backtest
+
+        values = (
+            "market-original", "token-original", dt(1), dt(1),
+            D("0.48"), D("0.52"), D("12"), D("13"),
+            "source-original", "hash-original",
+        )
+        instance = object.__new__(ExecutionQuote)
+        names = (
+            "market_id", "token_id", "observed_at", "available_at",
+            "bid", "ask", "bid_size", "ask_size", "source", "source_hash",
+        )
+        for name, value in zip(names, values):
+            ExecutionQuote.__dict__[name].__set__(instance, value)
+
+        hostile_reads = []
+
+        class HostileExecutionQuote(ExecutionQuote):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in names:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile quote attribute dispatch must not execute")
+                return object.__getattribute__(self, name)
+
+        original_validator = backtest._validate_evidence_text
+        reassigned = {"value": False}
+
+        def reassign_during_validation(value, name):
+            if not reassigned["value"]:
+                reassigned["value"] = True
+                object.__setattr__(instance, "__class__", HostileExecutionQuote)
+            return original_validator(value, name)
+
+        try:
+            with patch(
+                "paper_factory.backtest._validate_evidence_text",
+                side_effect=reassign_during_validation,
+            ):
+                ExecutionQuote.__post_init__(instance)
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+            actual = tuple(
+                ExecutionQuote.__dict__[name].__get__(instance, ExecutionQuote)
+                for name in names
+            )
+            expected = values[:2] + (dt(1), dt(1)) + values[4:]
+            self.assertEqual(actual, expected)
+        finally:
+            object.__setattr__(instance, "__class__", ExecutionQuote)
+
+
 if __name__ == "__main__":
     unittest.main()
