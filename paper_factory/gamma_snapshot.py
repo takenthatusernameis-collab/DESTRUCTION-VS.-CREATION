@@ -58,6 +58,17 @@ def _sha256(path: Path) -> str:
             digest.update(chunk)
     return digest.hexdigest()
 
+def _sha256_descriptor(fd: int) -> str:
+    """Hash bytes from an already-open file descriptor without reopening its path."""
+    digest = hashlib.sha256()
+    os.lseek(fd, 0, os.SEEK_SET)
+    while True:
+        chunk = os.read(fd, 8 * 1024 * 1024)
+        if not chunk:
+            break
+        digest.update(chunk)
+    return digest.hexdigest()
+
 
 def _data_version(connection: sqlite3.Connection) -> int:
     return int(connection.execute("PRAGMA data_version").fetchone()[0])
@@ -249,9 +260,36 @@ def _create_in_place_snapshot_after_disk_full(
                     "sha256": None,
                 })
                 continue
-            stat_before = component.stat()
-            component_hash = _sha256(component)
-            stat_after = component.stat()
+            if component == source_path:
+                # Hash the exact inode published by the hard link, not a path
+                # that may be replaced between the earlier inode check and
+                # this read. Keep the descriptor open through the final path
+                # identity check so same-size/same-mtime replacement is caught.
+                linked_stat = temporary_path.stat()
+                source_fd = os.open(component, os.O_RDONLY)
+                try:
+                    stat_before = os.fstat(source_fd)
+                    if (stat_before.st_dev, stat_before.st_ino) != (
+                        linked_stat.st_dev, linked_stat.st_ino
+                    ):
+                        raise GammaSnapshotError(
+                            "source pathname no longer identifies hard-linked snapshot inode"
+                        )
+                    component_hash = _sha256_descriptor(source_fd)
+                    stat_after = os.fstat(source_fd)
+                    path_after = component.stat()
+                    if (path_after.st_dev, path_after.st_ino) != (
+                        stat_after.st_dev, stat_after.st_ino
+                    ):
+                        raise GammaSnapshotError(
+                            "source pathname changed while in-place snapshot was hashed"
+                        )
+                finally:
+                    os.close(source_fd)
+            else:
+                stat_before = component.stat()
+                component_hash = _sha256(component)
+                stat_after = component.stat()
             observed_before = (stat_before.st_size, stat_before.st_mtime_ns)
             observed_after = (stat_after.st_size, stat_after.st_mtime_ns)
             if observed_before != observed_after or expected != observed_after:
@@ -275,6 +313,14 @@ def _create_in_place_snapshot_after_disk_full(
             raise GammaSnapshotError("source changed while in-place snapshot hashes were recorded")
         if _component_metadata(source_path) != source_metadata:
             raise GammaSnapshotError("source component set changed before in-place manifest publication")
+        source_path_stat = source_path.stat()
+        snapshot_path_stat = temporary_path.stat()
+        if (source_path_stat.st_dev, source_path_stat.st_ino) != (
+            snapshot_path_stat.st_dev, snapshot_path_stat.st_ino
+        ):
+            raise GammaSnapshotError(
+                "source pathname no longer identifies hard-linked snapshot inode"
+            )
         # Keep the read transaction open until the hard-link name and its
         # manifest are atomically published. In DELETE journal mode this
         # prevents a concurrent writer from committing after the final check.
