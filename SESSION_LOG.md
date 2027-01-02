@@ -9898,3 +9898,13 @@ bound Gamma independent-audit memory amplification
 - **Gamma state at inventory observation:** run #53229591329 remains `in_progress`, ingest job `164839278501`, scan step 7 active; artifact inventory empty. Latest retrievable page event remains `2027-01-02T02:23:39.5968434Z`, Events/V1 closed page **9,930**, **992,678 unique records**, **322 rejections**, **0 duplicates**, incomplete checkpoint. A later same-run log retrieval showed no newer event; this is a stale log window, not evidence of termination or catalogue acceptance.
 - **Safety gate:** the merged walk-forward change and session-log entries are outside the Gamma workflow's watched paths. No scan dispatch, rerun, cancellation, scanner-path edit, workflow-control change, source-data/checkpoint mutation, CLOB integration or paper exposure occurred.
 - **Disposition:** issue #11 remains open and authoritative. Catalogue acceptance remains `NOT_ESTABLISHED`; PRs #764, #695 and #650 remain gated until the active scan is terminal and its final immutable artifact and independent audit are reconciled.
+
+
+## 2027-01-02 — Destruction: preserve independent gateway concurrency under cross-thread reentrancy guard
+
+- Extended existing PR [#770](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/770) with a deterministic regression proving a callback on one active gateway can invoke a distinct gateway from a secondary thread without false reentrancy rejection or lock contention.
+- The regression asserts the worker terminates, no exception is raised, and the independent gateway returns its validated quote. This complements the existing same-gateway cross-thread rejection test and verifies the lock protects only active-identity bookkeeping rather than serializing adapter callbacks.
+- Changed paths in this increment: `tests/test_market_data.py`, `SESSION_LOG.md`. Both are outside the active Gamma workflow push filters.
+- Increment commit: `241b9117b369f9a8df3d76f2d933adab813007e3ddf7fb790ee9ac3d38c770df`. Exact-head Foundation CI has not yet been observed; no test pass is claimed.
+- Gamma run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains `in_progress`, ingest job `164839278501`, scan step active, snapshot/export pending. No dispatch, rerun, cancellation or scanner-path modification.
+- Next action: verify Foundation CI on the final PR head, review the complete PR diff, and reconcile PR base/current main before any merge. Continue the existing Gamma run non-invasively; catalogue acceptance remains `NOT_ESTABLISHED`.
