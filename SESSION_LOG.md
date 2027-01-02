@@ -10449,3 +10449,23 @@ bound Gamma independent-audit memory amplification
 - **Exact resulting-main Foundation CI:** run [#53339199865](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53339199865) passed source/test compilation and all **1,135 tests** on exact merge SHA `61f588b67e474fef0a5a1cb33a7cc527804151ffb19bea4e7ca07f026a88e0fd`.
 - **Gamma single-flight:** run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remains API-reported `in_progress`, ingest job `165159252860`. Scan step 7 concluded `failure`; standalone snapshot step 8 remains `in_progress`; no primary artifact is listed. The latest retrieved log window is stale and ends at `2027-01-02T18:12:31Z`: Events/V1/closed page **9,931**, **992,778 cumulative unique records**, **322 rejects**, **0 duplicates**. No terminal cause or later progress is inferred from this window. No dispatch, rerun or cancellation occurred.
 - **Disposition / next action:** the fill-snapshot resource ceiling is repaired and exact-main CI-verified. Gamma catalogue acceptance remains **NOT_ESTABLISHED**; continue non-invasive observation of the existing run and reconcile its immutable primary artifact plus independent eight-partition audit only after terminal completion. Keep scanner paths/workflow controls untouched while the run is active; no CLOB integration or paper exposure.
+
+
+## 2027-01-02 18:28 UTC — Destruction: pin backtest equity-curve and iterable budgets before callbacks
+
+- **Starting main:** 269c748431eaf0d5b7017723bcccb8c32cd52db6f56754136322b4d4a7cdef5d.
+- **Verified gap after mapping/fill budget hardening:** _bounded_equity_curve_snapshot still read mutable observation-count and serialized-text limits while consuming a caller-owned iterator. That iterator executes before later result ledgers are snapshotted, so it could widen the curve ceiling and the subsequent settlements iterable ceiling.
+- **Acceptance:** capture the observation and curve-text limits plus normalized error class before any result callback; use those pinned values for the equity-curve snapshot and the later fills/settlements/unfilled/provenance iterable snapshots; preserve existing overflow and serialization checks.
+- **Regression:** an adversarial curve iterator attempts to expand both observation and curve-text limits. The original observation ceiling must still reject an oversized settlements iterable, and the original curve-text ceiling must still reject an oversized curve row.
+- **Test harness correction:** the first PR-head run compiled but failed because an existing _bounded_input_snapshot mock did not accept the new optional error_type keyword. The full job log identified the exact incompatibility; the mock now accepts and forwards the pinned error class.
+- **Changed paths:** paper_factory/backtest.py, tests/test_backtest.py, and this append-only handoff. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers or paper positions are changed.
+- **Verification:** corrected exact PR-head Foundation CI is required; no test pass is claimed until GitHub reports success.
+- **Gamma single-flight:** run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remains the sole active Gamma scan. Do not dispatch, rerun, cancel or modify scanner-watched paths/workflow controls.
+- **Next action:** inspect the rebased diff, require exact-head compilation/full-suite CI, and merge only after successful checks and a fresh single-flight snapshot. Keep issue #11 open; catalogue acceptance remains NOT_ESTABLISHED, and CLOB/paper exposure remain disabled.
+
+
+## 2027-01-02 — Correction: preserve the BacktestResult error contract after an empty curve callback
+
+- **Residual edge found during red-team review:** an empty caller-owned equity-curve iterator could rebind the module-level BacktestError class; the subsequent empty-curve rejection still looked up that mutable global even though the result constructor had already captured its exception type.
+- **Repair:** the empty-curve guard now uses the constructor's captured mapping_error_type. Added an adversarial regression that rebinds the global to RuntimeError and still requires the original BacktestError contract.
+- **Verification:** this correction is included in the current PR head; exact-head Foundation CI remains required. No test pass is claimed until the run completes successfully.

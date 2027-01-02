@@ -2478,6 +2478,70 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
 
+    def test_equity_curve_callback_cannot_expand_curve_or_later_iterable_budgets(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+        original_curve = result.equity_curve
+
+        class ExpandingCurve:
+            def __iter__(self):
+                backtest_module.MAX_RESEARCH_OBSERVATIONS = 100
+                backtest_module.MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS = 100_000
+                return iter(original_curve)
+
+        class ExcessSettlements:
+            def __iter__(self):
+                yield object()
+                yield object()
+
+            def __len__(self):
+                raise AssertionError("settlement length must not be trusted")
+
+        with patch("paper_factory.backtest.MAX_RESEARCH_OBSERVATIONS", 1):
+            with self.assertRaisesRegex(
+                BacktestError, "settlements exceeds supported input budget"
+            ):
+                replace(
+                    result,
+                    equity_curve=ExpandingCurve(),
+                    settlements=ExcessSettlements(),
+                )
+
+        class ExpandingTextCurve:
+            def __iter__(self):
+                backtest_module.MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS = 100_000
+                return iter(original_curve)
+
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS", 10
+        ):
+            with self.assertRaisesRegex(
+                BacktestError,
+                "equity_curve exceeds supported serialized text budget",
+            ):
+                replace(result, equity_curve=ExpandingTextCurve())
+
+
+    def test_equity_curve_callback_cannot_replace_result_error_type(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class RebindingEmptyCurve:
+            def __iter__(self):
+                backtest_module.BacktestError = RuntimeError
+                return iter(())
+
+        with patch("paper_factory.backtest.BacktestError", BacktestError):
+            with self.assertRaisesRegex(
+                BacktestError, "equity_curve must not be empty"
+            ):
+                replace(result, equity_curve=RebindingEmptyCurve())
+
+
     def test_backtest_mapping_snapshot_pins_item_budget_across_result_mappings(self):
         result = run_backtest(
             manifest=manifest(),
@@ -2908,10 +2972,12 @@ class DeterministicBacktestTests(unittest.TestCase):
                     consumed.append(index)
                     yield {}
 
-            def bounded_snapshot(values, name, *, max_items=None):
+            def bounded_snapshot(values, name, *, max_items=None, error_type=None):
                 if name == field:
                     max_items = 2
-                return _bounded_input_snapshot(values, name, max_items=max_items)
+                return _bounded_input_snapshot(
+                    values, name, max_items=max_items, error_type=error_type
+                )
 
             with self.subTest(field=field), patch(
                 "paper_factory.backtest._bounded_input_snapshot",
