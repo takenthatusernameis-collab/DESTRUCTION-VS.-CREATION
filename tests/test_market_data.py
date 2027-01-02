@@ -1010,6 +1010,30 @@ class MarketDataTests(unittest.TestCase):
 
 
 
+    def test_adapter_cannot_expand_market_data_item_budget_during_callback(self):
+        original_limit = market_data_module.MAX_MARKET_DATA_ITEMS
+
+        class BudgetExpandingAdapter(Adapter):
+            def get_quotes(self, instrument_ids):
+                market_data_module.MAX_MARKET_DATA_ITEMS = 2
+                return [
+                    quote(observed=NOW),
+                    quote(observed=NOW),
+                ]
+
+        try:
+            # Keep the fixture bounded while proving the active request's
+            # original one-item limit survives adapter-controlled mutation.
+            market_data_module.MAX_MARKET_DATA_ITEMS = 1
+            with self.assertRaisesRegex(
+                MarketDataError, r"exceeds supported item budget \(1\)"
+            ):
+                MarketDataGateway(BudgetExpandingAdapter(), 30).quotes(
+                    ["BTC-USDT"], now=NOW
+                )
+        finally:
+            market_data_module.MAX_MARKET_DATA_ITEMS = original_limit
+
     def test_adapter_cannot_rebind_snapshot_helper_during_callback(self):
         original_snapshot = market_data_module._snapshot_market_data_item
 
