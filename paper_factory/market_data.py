@@ -6,7 +6,7 @@ module deliberately does not choose a venue or infer product semantics.
 from __future__ import annotations
 
 import re
-from contextvars import ContextVar
+from threading import Lock
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -21,9 +21,10 @@ class MarketDataError(RuntimeError):
 
 
 MAX_MARKET_DATA_ITEMS = 100_000
-_ACTIVE_MARKET_DATA_GATEWAYS: ContextVar[frozenset[int]] = ContextVar(
-    "active_market_data_gateways", default=frozenset()
-)
+# Context-local state does not propagate to newly-created threads. Adapter code is
+# untrusted, so guard reentrancy per gateway across all threads in this process.
+_ACTIVE_MARKET_DATA_GATEWAYS: set[int] = set()
+_ACTIVE_MARKET_DATA_GATEWAYS_LOCK = Lock()
 
 
 def _parse_decimal(value: Decimal | str, name: str) -> Decimal:
@@ -291,17 +292,18 @@ class MarketDataGateway:
 
     def _adapter_items(self, method_name: str, expected_type: type, *args) -> tuple:
         """Reject reentrant adapter calls before they can observe weakened policy."""
-        active = _ACTIVE_MARKET_DATA_GATEWAYS.get()
         gateway_id = id(self)
-        if gateway_id in active:
-            raise MarketDataError(
-                "reentrant market-data adapter call is not permitted"
-            )
-        token = _ACTIVE_MARKET_DATA_GATEWAYS.set(active | {gateway_id})
+        with _ACTIVE_MARKET_DATA_GATEWAYS_LOCK:
+            if gateway_id in _ACTIVE_MARKET_DATA_GATEWAYS:
+                raise MarketDataError(
+                    "reentrant market-data adapter call is not permitted"
+                )
+            _ACTIVE_MARKET_DATA_GATEWAYS.add(gateway_id)
         try:
             return self._collect_adapter_items(method_name, expected_type, *args)
         finally:
-            _ACTIVE_MARKET_DATA_GATEWAYS.reset(token)
+            with _ACTIVE_MARKET_DATA_GATEWAYS_LOCK:
+                _ACTIVE_MARKET_DATA_GATEWAYS.discard(gateway_id)
 
     def _collect_adapter_items(
         self, method_name: str, expected_type: type, *args

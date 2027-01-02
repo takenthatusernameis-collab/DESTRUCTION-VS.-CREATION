@@ -422,7 +422,22 @@ class WalkForwardResult:
 
     def __post_init__(self) -> None:
         """Snapshot caller-owned fold sequences at the immutable result boundary."""
-        folds = _bounded_input_snapshot(self.folds, "result folds")
+        if type(self) is not WalkForwardResult:
+            raise WalkForwardError("result must be an exact WalkForwardResult instance")
+        folds_slot = WalkForwardResult.__dict__["folds"]
+        supplied_folds = folds_slot.__get__(self, WalkForwardResult)
+        folds = _bounded_input_snapshot(supplied_folds, "result folds")
+        # Iterating caller-owned fold input is an untrusted callback boundary.
+        # It must not be able to replace the outer field or runtime class before
+        # the constructor publishes its detached snapshot.
+        if type(self) is not WalkForwardResult:
+            raise WalkForwardError(
+                "result runtime class changed during constructor validation"
+            )
+        if folds_slot.__get__(self, WalkForwardResult) is not supplied_folds:
+            raise WalkForwardError(
+                "result folds changed during constructor validation"
+            )
         if any(type(fold) is not FoldEvaluation for fold in folds):
             raise WalkForwardError("result folds must contain only FoldEvaluation values")
         # Pin the defining FoldEvaluation slot descriptors immediately after
@@ -442,7 +457,7 @@ class WalkForwardResult:
             for name, value in zip(fold_fields, values):
                 FoldEvaluation.__dict__[name].__set__(snapshot, value)
             frozen_folds.append(snapshot)
-        object.__setattr__(self, "folds", tuple(frozen_folds))
+        folds_slot.__set__(self, tuple(frozen_folds))
 
     def _validated_copy(self) -> "WalkForwardResult":
         """Revalidate a pinned immutable result snapshot before serialization."""
