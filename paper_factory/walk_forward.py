@@ -53,8 +53,15 @@ _WALK_FORWARD_RESULT_FIELDS = (
 )
 
 
-def _pinned_slot_values(instance, record_type, field_names):
+def _pinned_slot_values(
+    instance, record_type, field_names,
+    _descriptor=_pinned_slot_descriptor,
+):
     """Read immutable record fields through module-pinned defining descriptors.
+
+    Capture the descriptor resolver before strategy callbacks can rebind its
+    module-level name. The resolver itself verifies the immutable registry and
+    the defining class descriptor before any descriptor getter is invoked.
 
     Exact-type checks alone are not sufficient: a callback can replace a class
     slot descriptor before result validation. Pin descriptors at import time,
@@ -62,7 +69,7 @@ def _pinned_slot_values(instance, record_type, field_names):
     __getattribute__ dispatch when reading the original evidence.
     """
     descriptors = tuple(
-        _pinned_slot_descriptor(record_type, name) for name in field_names
+        _descriptor(record_type, name) for name in field_names
     )
     try:
         return tuple(
