@@ -844,6 +844,13 @@ def run_walk_forward(
         strategy = strategy_factory(callback_training, callback_fold)
         if WalkForwardError is not pinned_error or _WALK_FORWARD_ERROR is not pinned_error:
             raise pinned_error("walk-forward error class changed")
+        if (
+            _pinned_slot_values is not pinned_slot_values
+            or _pinned_slot_descriptor is not pinned_slot_descriptor
+            or pinned_slot_values.__defaults__ is not pinned_slot_values_defaults
+            or pinned_slot_descriptor.__defaults__ is not pinned_slot_descriptor_defaults
+        ):
+            raise pinned_error("walk-forward slot helper bindings changed")
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
