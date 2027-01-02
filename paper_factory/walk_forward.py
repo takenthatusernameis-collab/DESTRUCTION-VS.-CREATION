@@ -650,6 +650,11 @@ def run_walk_forward(
     resolutions: Sequence[Resolution] = (),
 ) -> WalkForwardResult:
     """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
+    # Strategy callbacks are untrusted and may rebind module-level helpers. Keep
+    # the original callable identities and reject any persistent rebinding at
+    # each callback boundary before post-callback validation uses those names.
+    pinned_slot_values = _pinned_slot_values
+    pinned_slot_descriptor = _pinned_slot_descriptor
     protocol = _validated_protocol(protocol)
     (
         experiment_id, hypothesis, dataset_id, strategy_family, protocol_folds,
@@ -830,6 +835,13 @@ def run_walk_forward(
         )
         # No OOS rows, quotes or resolutions are passed to the fitting callback.
         strategy = strategy_factory(callback_training, callback_fold)
+        if (
+            _pinned_slot_values is not pinned_slot_values
+            or _pinned_slot_descriptor is not pinned_slot_descriptor
+        ):
+            raise WalkForwardError(
+                "walk-forward slot helper bindings changed during strategy callback"
+            )
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
@@ -859,6 +871,13 @@ def run_walk_forward(
             manifest=manifest, observations=oos, strategy=strategy, config=config,
             quotes=fold_quotes, resolutions=fold_resolutions,
         )
+        if (
+            _pinned_slot_values is not pinned_slot_values
+            or _pinned_slot_descriptor is not pinned_slot_descriptor
+        ):
+            raise WalkForwardError(
+                "walk-forward slot helper bindings changed during strategy callback"
+            )
         evaluations.append(FoldEvaluation(
             fold_id=fold.fold_id, training_observations=len(training), oos_observations=len(oos),
             training_max_observed_at=max(r.observed_at for r in training),
