@@ -2428,6 +2428,9 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
 
         class ExpandingMapping(Mapping):
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
             def __iter__(self):
                 backtest_module.MAX_BACKTEST_CALLBACK_OBSERVATIONS = 100
                 return iter(("k0", "k1", "k2"))
@@ -2450,6 +2453,9 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
 
         class ExpandingMapping(Mapping):
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
             def __iter__(self):
                 backtest_module.MAX_BACKTEST_MAPPING_TEXT_CHARS = 1000
                 return iter(("oversized-key",))
@@ -2472,6 +2478,9 @@ class DeterministicBacktestTests(unittest.TestCase):
         )
 
         class BrokenMapping(Mapping):
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
             def __iter__(self):
                 backtest_module.BacktestError = RuntimeError
                 raise ValueError("private mapping failure")
