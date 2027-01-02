@@ -4514,5 +4514,77 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(hostile_calls, [])
 
 
+
+    def test_backtest_result_pins_financial_bounds_before_equity_curve_callback(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2)],
+            strategy=FixedTarget({"yes": D("0")}),
+            config=config(),
+        )
+        original_curve = result.equity_curve
+        self.assertGreaterEqual(len(original_curve), 2)
+        original_zero = backtest_module._ZERO
+        original_one = backtest_module._ONE
+
+        class RebindingCurve:
+            def __iter__(self):
+                backtest_module._ZERO = D("-1")
+                backtest_module._ONE = D("2")
+                return iter((
+                    (original_curve[0][0], D("-0.5")),
+                    (original_curve[-1][0], original_curve[-1][1]),
+                ))
+
+        object.__setattr__(result, "equity_curve", RebindingCurve())
+        try:
+            with self.assertRaisesRegex(
+                BacktestError, "equity_curve equity must be at least 0"
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            backtest_module._ZERO = original_zero
+            backtest_module._ONE = original_one
+
+    def test_backtest_fill_pins_binary_price_bounds(self):
+        with patch.object(backtest_module, "_ZERO", D("-1")), patch.object(
+            backtest_module, "_ONE", D("2")
+        ):
+            with self.assertRaisesRegex(BacktestError, "fill price must be at most 1"):
+                BacktestFill(
+                    timestamp=dt(2),
+                    market_id="m1",
+                    token_id="yes",
+                    side="buy",
+                    quantity=D("1"),
+                    price=D("2"),
+                    fee=D("0"),
+                    slippage_cost=D("0"),
+                    notional=D("2"),
+                    realized_pnl=D("0"),
+                    execution_basis="chart_mark_with_slippage",
+                )
+
+    def test_backtest_settlement_pins_binary_payout_bounds(self):
+        with patch.object(backtest_module, "_ZERO", D("-1")), patch.object(
+            backtest_module, "_ONE", D("2")
+        ):
+            with self.assertRaisesRegex(
+                BacktestError, "settlement payout_per_token must be at most 1"
+            ):
+                BacktestSettlement(
+                    market_id="m1",
+                    token_id="yes",
+                    resolved_at=dt(2),
+                    available_at=dt(2),
+                    settled_at=dt(2),
+                    payout_per_token=D("2"),
+                    quantity=D("1"),
+                    cost_basis=D("0.5"),
+                    resolution_id="resolution-1",
+                    source="fixture-resolution",
+                    source_hash="resolution-hash",
+                )
+
 if __name__ == "__main__":
     unittest.main()

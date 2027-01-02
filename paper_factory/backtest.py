@@ -30,12 +30,14 @@ from .decimal_safety import (
 
 def _validate_unfilled_order_evidence(
     record: Mapping[str, str], curve_timestamps: set[str], max_quote_age_seconds: Decimal,
-    *, error_type=None,
+    *, error_type=None, zero_value=None, one_value=None,
 ) -> None:
     """Validate the bounded, serialized shape of one unfilled-order evidence row."""
     # The caller pins this before consuming caller-owned iterables. Do not
     # resolve the mutable module global after those callbacks have run.
     error_type = BacktestError if error_type is None else error_type
+    zero_value = _ZERO if zero_value is None else zero_value
+    one_value = _ONE if one_value is None else one_value
     required = {"timestamp", "token_id", "side", "reason"}
     depth_fields = {"requested", "available"}
     quote_fields = {
@@ -95,12 +97,12 @@ def _validate_unfilled_order_evidence(
                 ) > max_quote_age_seconds * Decimal(1_000_000)):
             raise error_type("unfilled_orders quote timestamps are inconsistent")
         if (any(not is_supported_decimal(value) for value in (bid, ask, bid_size, ask_size))
-                or not _ZERO <= bid <= ask <= _ONE
-                or bid_size < _ZERO or ask_size < _ZERO):
+                or not zero_value <= bid <= ask <= one_value
+                or bid_size < zero_value or ask_size < zero_value):
             raise error_type("unfilled_orders quote prices or sizes are inconsistent")
         visible_depth = ask_size if record["side"] == "buy" else bid_size
         if reason == "zero_visible_depth":
-            if visible_depth != _ZERO or "requested" in keys:
+            if visible_depth != zero_value or "requested" in keys:
                 raise error_type("unfilled_orders zero-depth evidence is inconsistent")
         else:
             try:
@@ -109,7 +111,7 @@ def _validate_unfilled_order_evidence(
             except (TypeError, ValueError, InvalidOperation):
                 raise error_type("unfilled_orders depth quantities are invalid") from None
             if (not is_supported_decimal(requested) or not is_supported_decimal(available)
-                    or requested <= _ZERO or available <= _ZERO or available >= requested
+                    or requested <= zero_value or available <= zero_value or available >= requested
                     or available != visible_depth):
                 raise error_type("unfilled_orders depth quantities are inconsistent")
     else:
@@ -214,12 +216,13 @@ def _bounded_mapping_snapshot(
     return tuple(rows)
 
 def _bounded_equity_curve_snapshot(
-    values, *, max_items=None, max_text_chars=None, error_type=None
+    values, *, max_items=None, max_text_chars=None, error_type=None, zero_value=None
 ):
     """Stream-validate curve rows and enforce the serialized-text budget."""
     # Pin all mutable policy bindings before invoking the caller-owned iterator.
     if error_type is None:
         error_type = BacktestError
+    zero_value = _ZERO if zero_value is None else zero_value
     if max_items is None:
         max_items = 2 * MAX_RESEARCH_OBSERVATIONS + 1
     if max_text_chars is None:
@@ -268,7 +271,7 @@ def _bounded_equity_curve_snapshot(
         # cannot force an oversized intermediate tuple into memory.
         _aware(timestamp, "equity_curve timestamp", error_type=error_type)
         normalized_timestamp = _utc_instant(timestamp)
-        _derived_decimal(equity, "equity_curve equity", minimum=_ZERO, error_type=error_type)
+        _derived_decimal(equity, "equity_curve equity", minimum=zero_value, error_type=error_type)
         if snapshot:
             curve_text_chars += 1  # comma between JSON array elements
         curve_text_chars += (
@@ -671,7 +674,7 @@ class BacktestSettlement:
     source: str
     source_hash: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, *, zero_value=_ZERO, one_value=_ONE) -> None:
         # Match the exact-type contract enforced by _validated_copy. Capture
         # every constructor field through the defining slot descriptors before
         # validation can invoke callbacks or a hostile runtime-class reassignment.
@@ -716,11 +719,11 @@ class BacktestSettlement:
             raise BacktestError("settlement available_at cannot precede resolved_at")
         if settled_at != available_at:
             raise BacktestError("settlement must be recorded when its evidence becomes available")
-        _decimal(quantity, "settlement quantity", minimum=_ZERO)
-        _decimal(payout_per_token, "settlement payout_per_token", minimum=_ZERO, maximum=_ONE)
-        if payout_per_token not in {_ZERO, _ONE}:
+        _decimal(quantity, "settlement quantity", minimum=zero_value)
+        _decimal(payout_per_token, "settlement payout_per_token", minimum=zero_value, maximum=one_value)
+        if payout_per_token not in {zero_value, one_value}:
             raise BacktestError("settlement payout must be exactly zero or one")
-        _derived_decimal(cost_basis, "settlement cost_basis", minimum=_ZERO, maximum=quantity)
+        _derived_decimal(cost_basis, "settlement cost_basis", minimum=zero_value, maximum=quantity)
         # Validation helpers may invoke caller-controlled callbacks. Reject a
         # runtime-class change before publishing normalized constructor state;
         # pinned descriptors prevent dispatch but do not preserve exact type.
@@ -844,7 +847,7 @@ class BacktestFill:
     execution_quote: ExecutionQuote | None = None
 
     @_financial_precision
-    def __post_init__(self) -> None:
+    def __post_init__(self, *, zero_value=_ZERO, one_value=_ONE) -> None:
         # The downstream copy boundary accepts only exact BacktestFill values;
         # enforce the same invariant before reading or publishing constructor data.
         if type(self) is not BacktestFill:
@@ -877,19 +880,19 @@ class BacktestFill:
             _validate_evidence_text(value, name)
         if type(side) is not str or side not in {"buy", "sell"}:
             raise BacktestError("fill side must be buy or sell")
-        _decimal(quantity, "fill quantity", minimum=_ZERO)
-        if quantity == _ZERO:
+        _decimal(quantity, "fill quantity", minimum=zero_value)
+        if quantity == zero_value:
             raise BacktestError("fill quantity must be greater than zero")
-        _decimal(price, "fill price", minimum=_ZERO, maximum=_ONE)
-        _derived_decimal(fee, "fill fee", minimum=_ZERO)
-        _derived_decimal(slippage_cost, "fill slippage_cost", minimum=_ZERO)
-        _derived_decimal(notional, "fill notional", minimum=_ZERO)
+        _decimal(price, "fill price", minimum=zero_value, maximum=one_value)
+        _derived_decimal(fee, "fill fee", minimum=zero_value)
+        _derived_decimal(slippage_cost, "fill slippage_cost", minimum=zero_value)
+        _derived_decimal(notional, "fill notional", minimum=zero_value)
         if notional != quantity * price:
             raise BacktestError("fill notional must equal quantity multiplied by price")
         _derived_decimal(realized_pnl, "fill realized_pnl")
         if abs(realized_pnl) > quantity:
             raise BacktestError("fill realized_pnl must be within the binary per-token payoff bounds")
-        if side == "buy" and realized_pnl != _ZERO:
+        if side == "buy" and realized_pnl != zero_value:
             raise BacktestError("buy fills cannot realize P&L")
         if (type(execution_basis) is not str
                 or execution_basis not in {"ask_depth", "bid_depth", "chart_mark_with_slippage"}):
@@ -897,7 +900,7 @@ class BacktestFill:
         if ((execution_basis == "ask_depth" and side != "buy")
                 or (execution_basis == "bid_depth" and side != "sell")):
             raise BacktestError("quote-backed execution_basis must match fill side")
-        if execution_basis != "chart_mark_with_slippage" and slippage_cost != _ZERO:
+        if execution_basis != "chart_mark_with_slippage" and slippage_cost != zero_value:
             raise BacktestError("quote-backed fills cannot include modeled slippage")
         validated_execution_quote = None
         if execution_basis == "chart_mark_with_slippage":
@@ -1008,6 +1011,10 @@ class BacktestResult:
         mapping_item_limit = MAX_BACKTEST_CALLBACK_OBSERVATIONS
         mapping_text_limit = MAX_BACKTEST_MAPPING_TEXT_CHARS
         mapping_error_type = BacktestError
+        # Financial bounds are mutable module bindings; pin them before any
+        # caller-owned iterable or mapping can rebind the module namespace.
+        zero_value = _ZERO
+        one_value = _ONE
         # Capture result-slot descriptors before any caller-owned callback.
         result_slot_descriptors = _BACKTEST_RESULT_SLOT_DESCRIPTORS
         result_slot_descriptor_map = dict(result_slot_descriptors)
@@ -1096,15 +1103,15 @@ class BacktestResult:
         for name in decimal_fields:
             validator = _decimal if name == "initial_cash" else _derived_decimal
             validator(getattr(self, name), f"result {name}")
-        if self.initial_cash <= _ZERO:
+        if self.initial_cash <= zero_value:
             raise mapping_error_type("result initial_cash must be greater than zero")
         for name in (
             "ending_cash", "ending_equity", "settlement_cash", "turnover", "total_fees",
             "total_slippage_cost", "maximum_exposure", "average_exposure",
         ):
-            if getattr(self, name) < _ZERO:
+            if getattr(self, name) < zero_value:
                 raise mapping_error_type(f"result {name} cannot be negative")
-        if not _ZERO <= self.max_drawdown <= _ONE:
+        if not zero_value <= self.max_drawdown <= one_value:
             raise mapping_error_type("result max_drawdown must be between zero and one")
         if self.average_exposure > self.maximum_exposure:
             raise mapping_error_type("result average_exposure cannot exceed maximum_exposure")
@@ -1118,7 +1125,7 @@ class BacktestResult:
 
         # Prefer the more specific ledger reconciliations below before the
         # aggregate equity identity, so tampering is reported at its source.
-        expected_return = self.ending_equity / self.initial_cash - _ONE
+        expected_return = self.ending_equity / self.initial_cash - one_value
         if self.net_return != expected_return:
             raise mapping_error_type("result net_return does not match ending_equity and initial_cash")
 
@@ -1127,6 +1134,7 @@ class BacktestResult:
             max_items=2 * research_observation_limit + 1,
             max_text_chars=equity_curve_text_limit,
             error_type=mapping_error_type,
+            zero_value=zero_value,
         )
         ensure_exact_result()
         if not curve:
@@ -1136,7 +1144,7 @@ class BacktestResult:
         # Include the JSON array brackets, object keys/quotes and row separators.
         curve_text_chars = 2
         peak = self.initial_cash
-        expected_drawdown = _ZERO
+        expected_drawdown = zero_value
         for point in curve:
             if len(point) != 2:
                 raise mapping_error_type("equity_curve entries must be timestamp/equity pairs")
@@ -1148,7 +1156,7 @@ class BacktestResult:
             # validated instant before chronology checks and persistence.
             timestamp = _utc_instant(timestamp)
             ensure_exact_result()
-            _derived_decimal(equity, "equity_curve equity", minimum=_ZERO)
+            _derived_decimal(equity, "equity_curve equity", minimum=zero_value)
             if previous_timestamp is not None and timestamp <= previous_timestamp:
                 raise mapping_error_type("equity_curve timestamps must be strictly increasing")
             previous_timestamp = timestamp
@@ -1165,7 +1173,7 @@ class BacktestResult:
                     f"({equity_curve_text_limit} characters)"
                 )
             peak = max(peak, equity)
-            if peak > _ZERO:
+            if peak > zero_value:
                 expected_drawdown = max(expected_drawdown, (peak - equity) / peak)
         curve = tuple(normalized_curve)
         if curve[-1][1] != self.ending_equity:
@@ -1212,7 +1220,7 @@ class BacktestResult:
             ensure_exact_result()
             for key, item in entries:
                 if (type(item) is not Decimal or not item.is_finite()
-                        or item < _ZERO):
+                        or item < zero_value):
                     raise mapping_error_type(
                         f"{field} must contain string keys and nonnegative finite Decimal values"
                     )
@@ -1295,8 +1303,8 @@ class BacktestResult:
             max_quote_age_seconds = Decimal(assumptions_snapshot["max_quote_age_seconds"])
         except (KeyError, TypeError, ValueError, InvalidOperation):
             raise mapping_error_type("result assumptions lack valid fee and quote-age parameters") from None
-        if (not fee_rate.is_finite() or not _ZERO <= fee_rate < _ONE
-                or not max_quote_age_seconds.is_finite() or max_quote_age_seconds < _ZERO):
+        if (not fee_rate.is_finite() or not zero_value <= fee_rate < one_value
+                or not max_quote_age_seconds.is_finite() or max_quote_age_seconds < zero_value):
             raise mapping_error_type("result fee and quote-age assumptions are outside supported bounds")
         for fill in fill_snapshots:
             if fill.fee != fill.notional * fee_rate:
@@ -1308,7 +1316,7 @@ class BacktestResult:
             quote = fill.execution_quote
             if quote is not None:
                 quote_age_seconds = Decimal(str((fill.timestamp - quote.observed_at).total_seconds()))
-                if quote_age_seconds < _ZERO or quote_age_seconds > max_quote_age_seconds:
+                if quote_age_seconds < zero_value or quote_age_seconds > max_quote_age_seconds:
                     raise mapping_error_type("fill executable quote exceeds configured max age")
         supplied_settlements = _bounded_input_snapshot(
             self.settlements, "settlements",
@@ -1409,8 +1417,8 @@ class BacktestResult:
         locked_tokens: set[str] = set()
         settled_tokens: set[str] = set()
         evidenced_settled_inventory: dict[str, Decimal] = {}
-        settlement_cash_from_evidence = _ZERO
-        settlement_realized_from_evidence = _ZERO
+        settlement_cash_from_evidence = zero_value
+        settlement_realized_from_evidence = zero_value
 
         for _, _, token_id, event_type, record in sorted(
             ledger_events, key=lambda event: (event[0], event[1], event[2])
@@ -1422,15 +1430,15 @@ class BacktestResult:
                 if token_id in settled_tokens:
                     raise mapping_error_type("duplicate token settlement evidence")
                 token_lots = fifo_lots.get(token_id, [])
-                expected_quantity = sum((quantity for quantity, _ in token_lots), _ZERO)
+                expected_quantity = sum((quantity for quantity, _ in token_lots), zero_value)
                 expected_cost_basis = sum(
-                    (quantity * price for quantity, price in token_lots), _ZERO
+                    (quantity * price for quantity, price in token_lots), zero_value
                 )
                 if record.quantity != expected_quantity:
                     raise mapping_error_type("settlement quantity does not match FIFO inventory")
                 if record.cost_basis != expected_cost_basis:
                     raise mapping_error_type("settlement cost_basis does not match FIFO inventory")
-                if expected_quantity > _ZERO:
+                if expected_quantity > zero_value:
                     evidenced_settled_inventory[token_id] = expected_quantity
                 settlement_cash_from_evidence += record.settlement_cash
                 settlement_realized_from_evidence += record.realized_pnl
@@ -1446,16 +1454,16 @@ class BacktestResult:
                 token_lots.append([fill.quantity, fill.price])
                 continue
             remaining = fill.quantity
-            realized_from_lots = _ZERO
+            realized_from_lots = zero_value
             remaining_lots: list[list[Decimal]] = []
             for lot_quantity, lot_price in token_lots:
                 consumed = min(lot_quantity, remaining)
-                if consumed > _ZERO:
+                if consumed > zero_value:
                     realized_from_lots += consumed * (fill.price - lot_price)
                     remaining -= consumed
                 if lot_quantity > consumed:
                     remaining_lots.append([lot_quantity - consumed, lot_price])
-            if remaining != _ZERO:
+            if remaining != zero_value:
                 raise mapping_error_type("sell fill exceeds prior FIFO inventory")
             if fill.realized_pnl != realized_from_lots:
                 raise mapping_error_type("fill realized_pnl does not match FIFO lot accounting")
@@ -1473,34 +1481,34 @@ class BacktestResult:
             raise mapping_error_type("result settlement_realized_pnl does not match settlement evidence")
 
         def positive_entries(values: Mapping[str, Decimal]) -> dict[str, Decimal]:
-            return {key: value for key, value in values.items() if value > _ZERO}
+            return {key: value for key, value in values.items() if value > zero_value}
 
         expected_unresolved = {
-            token_id: sum((quantity for quantity, _ in token_lots), _ZERO)
+            token_id: sum((quantity for quantity, _ in token_lots), zero_value)
             for token_id, token_lots in fifo_lots.items()
-            if sum((quantity for quantity, _ in token_lots), _ZERO) > _ZERO
+            if sum((quantity for quantity, _ in token_lots), zero_value) > zero_value
         }
         if positive_entries(unresolved_inventory) != expected_unresolved:
             raise mapping_error_type("result unresolved and settled inventory do not reconcile to fill quantities or FIFO lots")
         if positive_entries(settled_inventory) != evidenced_settled_inventory:
             raise mapping_error_type("result settled inventory does not reconcile to settlement evidence; unresolved and settled inventory do not reconcile to fill quantities")
 
-        if sum((fill.fee for fill in fill_snapshots), _ZERO) != self.total_fees:
+        if sum((fill.fee for fill in fill_snapshots), zero_value) != self.total_fees:
             raise mapping_error_type("result total_fees does not match fills")
-        if sum((fill.slippage_cost for fill in fill_snapshots), _ZERO) != self.total_slippage_cost:
+        if sum((fill.slippage_cost for fill in fill_snapshots), zero_value) != self.total_slippage_cost:
             raise mapping_error_type("result total_slippage_cost does not match fills")
-        if sum((fill.notional for fill in fill_snapshots), _ZERO) != self.turnover:
+        if sum((fill.notional for fill in fill_snapshots), zero_value) != self.turnover:
             raise mapping_error_type("result turnover does not match fills")
         if self.ending_cash != (
             self.initial_cash
             + sum((fill.notional if fill.side == "sell" else -fill.notional
-                   for fill in fill_snapshots), _ZERO)
+                   for fill in fill_snapshots), zero_value)
             - self.total_fees
             + settlement_cash_from_evidence
         ):
             raise mapping_error_type("result ending_cash does not reconcile to fills and settlements")
         if self.realized_pnl != (
-            sum((fill.realized_pnl for fill in fill_snapshots), _ZERO)
+            sum((fill.realized_pnl for fill in fill_snapshots), zero_value)
             + settlement_realized_from_evidence
         ):
             raise mapping_error_type("result realized_pnl does not reconcile to fills and settlements")
@@ -1509,7 +1517,7 @@ class BacktestResult:
             self.ending_equity - self.initial_cash
             - (self.realized_pnl + self.unrealized_pnl - self.total_fees)
         )
-        if reconciliation_difference != _ZERO:
+        if reconciliation_difference != zero_value:
             raise mapping_error_type("result summary accounting does not reconcile")
         # The outer evidence ledgers are caller-owned iterables too. Bound
         # them before freezing individual mappings; tuple(generator) here
@@ -1541,6 +1549,8 @@ class BacktestResult:
             _validate_unfilled_order_evidence(
                 record, curve_timestamps, max_quote_age_seconds,
                 error_type=mapping_error_type,
+                zero_value=zero_value,
+                one_value=one_value,
             )
             ensure_exact_result()
         set_result_field("unfilled_orders", unfilled_snapshots)
