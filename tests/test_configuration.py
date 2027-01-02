@@ -80,6 +80,21 @@ class ConfigurationTests(unittest.TestCase):
         self.assertTrue(any("initial_capital" in item for item in caught.exception.blockers))
         self.assertTrue(any("venue_id" in item for item in caught.exception.blockers))
 
+    def test_execution_assumptions_reject_post_construction_mutation_and_resealing(self):
+        config = PaperAccountConfig.from_mapping(valid_config())
+        execution = config.execution
+        original_taker_fee = execution.taker_fee_rate
+        object.__setattr__(execution, "taker_fee_rate", Decimal("0"))
+        # Re-running the generated hook must not replace the original snapshot.
+        execution.__post_init__()
+        try:
+            with self.assertRaisesRegex(
+                ConfigurationError, "execution config was modified after construction"
+            ):
+                replace(config, execution=execution).validate()
+        finally:
+            object.__setattr__(execution, "taker_fee_rate", original_taker_fee)
+
     def test_risk_limits_are_mandatory(self):
         raw = valid_config()
         raw["risk"]["max_gross_leverage"] = ""

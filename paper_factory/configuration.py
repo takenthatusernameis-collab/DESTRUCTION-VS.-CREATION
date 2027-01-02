@@ -114,7 +114,7 @@ class MarketDataConfig:
                       minimum=1_024, maximum=50_000_000)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class ExecutionConfig:
     maker_fee_rate: Decimal
     taker_fee_rate: Decimal
@@ -123,19 +123,85 @@ class ExecutionConfig:
     latency_ms: int
 
     def validate(self, blockers: list[str]) -> None:
+        snapshot = _execution_config_snapshot(self)
+        if snapshot is None:
+            blockers.append("execution config has no trusted constructor snapshot")
+            return
+        current = tuple(
+            ExecutionConfig.__dict__[name].__get__(self, ExecutionConfig)
+            for name in _EXECUTION_CONFIG_FIELDS
+        )
+        if any(value is not original for value, original in zip(current, snapshot)):
+            blockers.append("execution config was modified after construction")
+            return
+        (
+            maker_fee_rate,
+            taker_fee_rate,
+            spread_bps,
+            slippage_bps,
+            latency_ms,
+        ) = snapshot
         for name, value in (
-            ("execution.maker_fee_rate", self.maker_fee_rate),
-            ("execution.taker_fee_rate", self.taker_fee_rate),
-            ("execution.spread_bps", self.spread_bps),
-            ("execution.slippage_bps", self.slippage_bps),
+            ("execution.maker_fee_rate", maker_fee_rate),
+            ("execution.taker_fee_rate", taker_fee_rate),
+            ("execution.spread_bps", spread_bps),
+            ("execution.slippage_bps", slippage_bps),
         ):
             if not is_supported_decimal(value) or value < 0:
                 blockers.append(f"{name} must be a finite nonnegative Decimal")
-        if ((type(self.maker_fee_rate) is Decimal and self.maker_fee_rate > 1)
-                or (type(self.taker_fee_rate) is Decimal and self.taker_fee_rate > 1)):
+        if ((type(maker_fee_rate) is Decimal and maker_fee_rate > 1)
+                or (type(taker_fee_rate) is Decimal and taker_fee_rate > 1)):
             blockers.append("execution fee rates must not exceed 1 (100%)")
-        _positive_int(self.latency_ms, "execution.latency_ms", blockers, minimum=0,
+        _positive_int(latency_ms, "execution.latency_ms", blockers, minimum=0,
                       maximum=3_600_000)
+
+    def __post_init__(self) -> None:
+        _register_execution_config(self)
+
+
+_EXECUTION_CONFIG_SNAPSHOTS: dict[
+    int, tuple[weakref.ReferenceType[ExecutionConfig], tuple[object, ...]]
+] = {}
+_EXECUTION_CONFIG_SNAPSHOTS_LOCK = Lock()
+_EXECUTION_CONFIG_FIELDS = (
+    "maker_fee_rate",
+    "taker_fee_rate",
+    "spread_bps",
+    "slippage_bps",
+    "latency_ms",
+)
+
+
+def _register_execution_config(config: ExecutionConfig) -> None:
+    """Register execution assumptions once for the exact object."""
+    identity = id(config)
+    with _EXECUTION_CONFIG_SNAPSHOTS_LOCK:
+        existing = _EXECUTION_CONFIG_SNAPSHOTS.get(identity)
+        if existing is not None and existing[0]() is config:
+            # __post_init__ can be called manually; do not reseal mutated assumptions.
+            return
+        values = tuple(
+            ExecutionConfig.__dict__[name].__get__(config, ExecutionConfig)
+            for name in _EXECUTION_CONFIG_FIELDS
+        )
+
+        def discard(reference: weakref.ReferenceType[ExecutionConfig]) -> None:
+            with _EXECUTION_CONFIG_SNAPSHOTS_LOCK:
+                current = _EXECUTION_CONFIG_SNAPSHOTS.get(identity)
+                if current is not None and current[0] is reference:
+                    _EXECUTION_CONFIG_SNAPSHOTS.pop(identity, None)
+
+        reference = weakref.ref(config, discard)
+        _EXECUTION_CONFIG_SNAPSHOTS[identity] = (reference, values)
+
+
+def _execution_config_snapshot(config: ExecutionConfig) -> tuple[object, ...] | None:
+    """Return constructor-time assumptions for this exact config object."""
+    with _EXECUTION_CONFIG_SNAPSHOTS_LOCK:
+        entry = _EXECUTION_CONFIG_SNAPSHOTS.get(id(config))
+        if entry is None or entry[0]() is not config:
+            return None
+        return entry[1]
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
