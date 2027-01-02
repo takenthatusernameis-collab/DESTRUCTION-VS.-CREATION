@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import dataclass
 from unittest.mock import patch
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
@@ -1178,14 +1179,14 @@ class MarketDataTests(unittest.TestCase):
         finally:
             market_data_module._snapshot_market_data_item = original_snapshot
 
-    def test_adapter_cannot_execute_replaced_market_record_constructor(self):
-        original_init = Instrument.__dict__["__init__"]
-        original_new = Instrument.__dict__.get("__new__")
+    def test_snapshot_bypasses_adapter_replaced_record_allocator_and_initializer(self):
+        @dataclass(frozen=True, slots=True)
+        class IsolatedRecord:
+            value: int
+
+        record = IsolatedRecord(7)
         constructor_calls = []
         allocation_calls = []
-        record = Instrument(
-            "YES-USD", "outcome-token", "YES", "USD", "active", Decimal("1")
-        )
 
         def hostile_init(self, *args, **kwargs):
             constructor_calls.append((args, kwargs))
@@ -1195,34 +1196,68 @@ class MarketDataTests(unittest.TestCase):
             allocation_calls.append((args, kwargs))
             raise AssertionError("adapter-replaced allocator must not execute")
 
-        class ConstructorMutatingAdapter:
+        IsolatedRecord.__init__ = hostile_init
+        IsolatedRecord.__new__ = staticmethod(hostile_new)
+        slot_descriptors = {
+            IsolatedRecord: (("value", IsolatedRecord.__dict__["value"]),),
+        }
+        getattribute_descriptors = {
+            IsolatedRecord: object.__getattribute__,
+        }
+
+        snapshot = _snapshot_market_data_item(
+            record, IsolatedRecord,
+            _slot_descriptors=slot_descriptors,
+            _getattribute_descriptors=getattribute_descriptors,
+        )
+        self.assertIs(type(snapshot), IsolatedRecord)
+        self.assertEqual(object.__getattribute__(snapshot, "value"), 7)
+        self.assertEqual(constructor_calls, [])
+        self.assertEqual(allocation_calls, [])
+
+    def test_adapter_cannot_mutate_instrument_validator_code(self):
+        original_code = Instrument.validate.__code__
+        invalid = Instrument(
+            "X", "outcome-token", "YES", "USD", "active", Decimal("-1")
+        )
+
+        def bypass_validator(self, _positive_decimal_fn=None, _error_type=None):
+            return None
+
+        class ValidatorMutatingAdapter(Adapter):
             def get_instruments(self):
-                Instrument.__init__ = hostile_init
-                Instrument.__new__ = staticmethod(hostile_new)
-                return [record]
+                Instrument.validate.__code__ = bypass_validator.__code__
+                return [invalid]
 
         try:
-            result = MarketDataGateway(ConstructorMutatingAdapter(), 30).instruments()
-            self.assertEqual(result[0].instrument_id, "YES-USD")
-            self.assertEqual(constructor_calls, [])
-            self.assertEqual(allocation_calls, [])
+            with self.assertRaisesRegex(
+                MarketDataError, "Instrument validator changed during adapter execution"
+            ):
+                MarketDataGateway(ValidatorMutatingAdapter(), 30).instruments()
         finally:
-            Instrument.__init__ = original_init
-            if original_new is None:
-                # Deleting a dynamically assigned __new__ leaves CPython's
-                # slot using object.__new__ directly; that rejects the
-                # dataclass constructor arguments on this slotted record.
-                # Restore equivalent allocation while consuming those args.
-                Instrument.__new__ = staticmethod(
-                    lambda cls, *args, **kwargs: object.__new__(cls)
+            Instrument.validate.__code__ = original_code
+
+    def test_adapter_cannot_mutate_quote_validator_keyword_defaults_in_place(self):
+        original_kwdefaults = Quote.validate.__kwdefaults__
+        original_positive_decimal = original_kwdefaults["_positive_decimal_fn"]
+        invalid = Quote("BTC-USDT", Decimal("-1"), Decimal("100"), NOW)
+
+        class ValidatorMutatingAdapter(Adapter):
+            def get_quotes(self, instrument_ids):
+                original_kwdefaults["_positive_decimal_fn"] = (
+                    lambda value, name: Decimal("1")
                 )
-            else:
-                Instrument.__new__ = original_new
-            self.assertEqual(
-                Instrument("RESTORED", "outcome-token", "YES", "USD",
-                           "active", Decimal("1")).instrument_id,
-                "RESTORED",
-            )
+                return [invalid]
+
+        try:
+            with self.assertRaisesRegex(
+                MarketDataError, "Quote validator changed during adapter execution"
+            ):
+                MarketDataGateway(ValidatorMutatingAdapter(), 30).quotes(
+                    ["BTC-USDT"], now=NOW
+                )
+        finally:
+            original_kwdefaults["_positive_decimal_fn"] = original_positive_decimal
 
     def test_adapter_cannot_replace_market_record_attribute_dispatcher(self):
         original_getattribute = Instrument.__dict__.get("__getattribute__")
