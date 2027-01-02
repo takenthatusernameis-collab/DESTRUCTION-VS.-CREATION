@@ -205,6 +205,9 @@ class ExecutionConfig:
     latency_ms: int
 
     def validate(self, blockers: list[str]) -> None:
+        if type(self) is not ExecutionConfig:
+            blockers.append("execution config must be an exact ExecutionConfig record")
+            return
         snapshot = _execution_config_snapshot(self)
         if snapshot is None:
             blockers.append("execution config has no trusted constructor snapshot")
@@ -236,6 +239,15 @@ class ExecutionConfig:
             blockers.append("execution fee rates must not exceed 1 (100%)")
         _positive_int(latency_ms, "execution.latency_ms", blockers, minimum=0,
                       maximum=3_600_000)
+        if type(self) is not ExecutionConfig:
+            blockers.append("execution config runtime type changed during validation")
+            return
+        current = tuple(
+            ExecutionConfig.__dict__[name].__get__(self, ExecutionConfig)
+            for name in _EXECUTION_CONFIG_FIELDS
+        )
+        if any(value is not original for value, original in zip(current, snapshot)):
+            blockers.append("execution config was modified during validation")
 
     def __post_init__(self) -> None:
         _register_execution_config(self)
@@ -296,6 +308,9 @@ class RiskPolicy:
     max_drawdown_fraction: Decimal
 
     def validate(self, blockers: list[str]) -> None:
+        if type(self) is not RiskPolicy:
+            blockers.append("risk policy must be an exact RiskPolicy record")
+            return
         snapshot = _risk_policy_snapshot(self)
         if snapshot is None:
             blockers.append("risk policy has no trusted constructor snapshot")
@@ -335,6 +350,15 @@ class RiskPolicy:
                 blockers.append(f"{name} must be a supported finite Decimal")
             elif not (Decimal("0") < value <= Decimal("1")):
                 blockers.append(f"{name} must be a Decimal greater than zero and at most one")
+        if type(self) is not RiskPolicy:
+            blockers.append("risk policy runtime type changed during validation")
+            return
+        current = tuple(
+            RiskPolicy.__dict__[name].__get__(self, RiskPolicy)
+            for name in _RISK_POLICY_FIELDS
+        )
+        if any(value is not original for value, original in zip(current, snapshot)):
+            blockers.append("risk policy was modified during validation")
 
     def __post_init__(self) -> None:
         _register_risk_policy(self)
@@ -462,15 +486,15 @@ class PaperAccountConfig:
         if type(market_data) is not MarketDataConfig:
             blockers.append("market_data must be an exact MarketDataConfig record")
         else:
-            market_data.validate(blockers)
+            MarketDataConfig.validate(market_data, blockers)
         if type(execution) is not ExecutionConfig:
             blockers.append("execution must be an exact ExecutionConfig record")
         else:
-            execution.validate(blockers)
+            ExecutionConfig.validate(execution, blockers)
         if type(risk) is not RiskPolicy:
             blockers.append("risk must be an exact RiskPolicy record")
         else:
-            risk.validate(blockers)
+            RiskPolicy.validate(risk, blockers)
         if type(self) is not PaperAccountConfig:
             raise ConfigurationError(["account config runtime type changed during validation"])
         if blockers:
