@@ -20,7 +20,7 @@ from paper_factory.walk_forward import MAX_WALK_FORWARD_HYPOTHESES
 from paper_factory.walk_forward import (
     FoldEvaluation, ImmutableExperimentStore, WalkForwardError, WalkForwardFold,
     WalkForwardProtocol, WalkForwardResult, _validate_result_for_protocol,
-    _validated_protocol, run_walk_forward,
+    _validated_protocol, run_walk_forward, _bounded_input_snapshot,
 )
 
 UTC = timezone.utc
@@ -222,6 +222,48 @@ class WalkForwardTests(unittest.TestCase):
                     WalkForwardFold("fold-1", **values)
         self.assertEqual(calls, [])
 
+    def test_protocol_rejects_outer_mutation_during_fold_snapshot(self):
+        class HostileProtocol(WalkForwardProtocol):
+            __slots__ = ()
+
+        fold = WalkForwardFold("fold-1", dt(1), dt(2), dt(3), timedelta(0))
+        slot = WalkForwardProtocol.__dict__["folds"]
+        validator_code = WalkForwardProtocol.__post_init__.__code__
+        snapshot_code = _bounded_input_snapshot.__code__
+
+        for mutation in ("runtime_class", "folds_slot"):
+            target = {}
+            replacement = (WalkForwardFold(
+                "replacement", dt(1), dt(2), dt(3), timedelta(0)
+            ),)
+
+            def mutate_during_snapshot(frame, event, _arg):
+                if frame.f_code is snapshot_code and event == "line":
+                    caller = frame.f_back
+                    if caller is not None and caller.f_code is validator_code:
+                        instance = caller.f_locals["self"]
+                        target["instance"] = instance
+                        if mutation == "runtime_class":
+                            object.__setattr__(instance, "__class__", HostileProtocol)
+                        else:
+                            slot.__set__(instance, replacement)
+                        sys.settrace(None)
+                        return None
+                return mutate_during_snapshot
+
+            sys.settrace(mutate_during_snapshot)
+            try:
+                with self.subTest(mutation=mutation), self.assertRaisesRegex(
+                    WalkForwardError, "protocol changed during folds snapshot"
+                ):
+                    protocol(folds=(fold,))
+            finally:
+                sys.settrace(None)
+                instance = target.get("instance")
+                if instance is not None:
+                    object.__setattr__(instance, "__class__", WalkForwardProtocol)
+                    slot.__set__(instance, (fold,))
+
     def test_protocol_rejects_hostile_fold_subclasses_before_attribute_access(self):
         class HostileFold(WalkForwardFold):
             armed = False
@@ -342,7 +384,7 @@ class WalkForwardTests(unittest.TestCase):
         self.assertEqual(hostile_reads, [])
         self.assertEqual(instance.fold_id, "fold-1")
 
-    def test_protocol_constructor_pins_own_slots_after_runtime_class_reassignment(self):
+    def test_protocol_constructor_rejects_runtime_class_reassignment_after_slot_snapshot(self):
         hostile_reads = []
 
         class HostileProtocol(WalkForwardProtocol):
@@ -362,34 +404,38 @@ class WalkForwardTests(unittest.TestCase):
                 return object.__getattribute__(self, name)
 
         source_lines, first_line = inspect.getsourcelines(WalkForwardProtocol.__post_init__)
-        pin_line = first_line + next(
+        snapshot_line = first_line + next(
             index for index, line in enumerate(source_lines)
-            if "protocol_values = _pinned_slot_values(" in line
+            if ") = protocol_values" in line
         )
         validator_code = WalkForwardProtocol.__post_init__.__code__
         reassigned = {"value": False}
-        instance = None
+        target = {}
 
         def reassign_after_snapshot(frame, event, _arg):
             if frame.f_code is validator_code and event == "line":
-                if frame.f_lineno > pin_line and not reassigned["value"]:
+                if frame.f_lineno > snapshot_line and not reassigned["value"]:
                     reassigned["value"] = True
+                    target["instance"] = frame.f_locals["self"]
                     sys.settrace(None)
-                    object.__setattr__(frame.f_locals["self"], "__class__", HostileProtocol)
+                    object.__setattr__(target["instance"], "__class__", HostileProtocol)
                     return None
             return reassign_after_snapshot
 
         sys.settrace(reassign_after_snapshot)
         try:
-            instance = protocol()
+            with self.assertRaisesRegex(
+                WalkForwardError, "protocol changed during folds snapshot"
+            ):
+                protocol()
         finally:
             sys.settrace(None)
+            instance = target.get("instance")
             if instance is not None:
                 object.__setattr__(instance, "__class__", WalkForwardProtocol)
 
         self.assertTrue(reassigned["value"])
         self.assertEqual(hostile_reads, [])
-        self.assertEqual(instance.experiment_id, "wf-001")
 
 
     def test_validated_protocol_pins_outer_slot_reads_after_runtime_class_reassignment(self):

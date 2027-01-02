@@ -177,6 +177,8 @@ class WalkForwardProtocol:
     hypotheses_tested: int = 1
 
     def __post_init__(self):
+        if type(self) is not WalkForwardProtocol:
+            raise WalkForwardError("protocol must be an exact WalkForwardProtocol instance")
         # Snapshot every constructor field through the defining slot
         # descriptors before validating any caller-controlled value. Keep
         # using these locals so runtime-class reassignment cannot redirect
@@ -194,7 +196,17 @@ class WalkForwardProtocol:
         # A frozen dataclass does not freeze a caller-owned list. Snapshot the
         # iterable before validation and hashing so later mutation cannot
         # silently change the experiment protocol.
-        supplied_folds = _bounded_input_snapshot(supplied_folds, "folds")
+        original_folds = supplied_folds
+        supplied_folds = _bounded_input_snapshot(original_folds, "folds")
+        if (
+            type(self) is not WalkForwardProtocol
+            or _WALK_FORWARD_PROTOCOL_FOLDS_SLOT.__get__(
+                self, WalkForwardProtocol
+            ) is not original_folds
+        ):
+            raise WalkForwardError(
+                "protocol changed during folds snapshot"
+            )
         if any(type(fold) is not WalkForwardFold for fold in supplied_folds):
             raise WalkForwardError("folds must contain only exact WalkForwardFold values")
         # Exact dataclass instances can still be mutated with object.__setattr__
@@ -206,7 +218,7 @@ class WalkForwardProtocol:
             ))
             for fold in supplied_folds
         )
-        object.__setattr__(self, "folds", frozen_folds)
+        _WALK_FORWARD_PROTOCOL_FOLDS_SLOT.__set__(self, frozen_folds)
         for name, value in (
             ("experiment_id", experiment_id), ("hypothesis", hypothesis),
             ("dataset_id", dataset_id), ("strategy_family", strategy_family),
@@ -249,6 +261,16 @@ class WalkForwardProtocol:
         if (type(insufficient_liquidity_policy) is not str
                 or insufficient_liquidity_policy not in {"reject", "partial"}):
             raise WalkForwardError("insufficient_liquidity_policy must be reject or partial")
+        if (
+            type(self) is not WalkForwardProtocol
+            or _WALK_FORWARD_PROTOCOL_FOLDS_SLOT.__get__(
+                self, WalkForwardProtocol
+            ) is not frozen_folds
+        ):
+            raise WalkForwardError("protocol changed during construction")
+
+
+_WALK_FORWARD_PROTOCOL_FOLDS_SLOT = WalkForwardProtocol.__dict__["folds"]
 
 
 def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
