@@ -650,6 +650,10 @@ def run_walk_forward(
     resolutions: Sequence[Resolution] = (),
 ) -> WalkForwardResult:
     """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
+    # Pin helper identities before any untrusted strategy callback. Rebinding
+    # either module global must fail closed before post-callback validation.
+    pinned_slot_values = _pinned_slot_values
+    pinned_slot_descriptor = _pinned_slot_descriptor
     protocol = _validated_protocol(protocol)
     (
         experiment_id, hypothesis, dataset_id, strategy_family, protocol_folds,
@@ -830,6 +834,13 @@ def run_walk_forward(
         )
         # No OOS rows, quotes or resolutions are passed to the fitting callback.
         strategy = strategy_factory(callback_training, callback_fold)
+        if (
+            _pinned_slot_values is not pinned_slot_values
+            or _pinned_slot_descriptor is not pinned_slot_descriptor
+        ):
+            raise WalkForwardError(
+                "walk-forward slot helper bindings changed during strategy callback"
+            )
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
