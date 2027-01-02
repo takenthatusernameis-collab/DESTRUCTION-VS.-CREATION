@@ -262,21 +262,68 @@ _MARKET_DATA_SLOT_DESCRIPTORS = MappingProxyType({
     for record_type, field_names in _MARKET_DATA_FIELDS.items()
 })
 
+# Adapter callbacks can replace a dataclass constructor or its attribute
+# dispatcher. Snapshot construction must not execute either replacement.
+_OBJECT_NEW = object.__new__
+_OBJECT_GETATTRIBUTE = object.__getattribute__
+_MARKET_DATA_GETATTRIBUTE = MappingProxyType({
+    record_type: record_type.__dict__.get("__getattribute__", _OBJECT_GETATTRIBUTE)
+    for record_type in _MARKET_DATA_FIELDS
+})
+_MARKET_DATA_MUTATION_HOOKS = MappingProxyType({
+    record_type: tuple(
+        (name, record_type.__dict__[name]) for name in ("__setattr__", "__delattr__")
+    )
+    for record_type in _MARKET_DATA_FIELDS
+})
+
 
 def _snapshot_market_data_item(
     item: object, expected_type: type,
     _slot_descriptors=_MARKET_DATA_SLOT_DESCRIPTORS,
+    _getattribute_descriptors=_MARKET_DATA_GETATTRIBUTE,
+    _mutation_hooks=_MARKET_DATA_MUTATION_HOOKS,
+    _object_new=_OBJECT_NEW,
+    _object_getattribute=_OBJECT_GETATTRIBUTE,
+    _error_type=MarketDataError,
 ):
-    """Detach adapter-owned records before validating or exposing them downstream.
+    """Detach adapter-owned records without invoking mutable class hooks.
 
     Frozen dataclasses can still be changed with object.__setattr__, and an
-    adapter may retain a reference after returning it. Read the defining
-    class's slot descriptors (not dynamic instance attributes), reconstruct
-    an exact built-in record, and validate only that detached snapshot.
+    adapter may retain a reference after returning it. Read the defining class's
+    original slot descriptors, reject a replaced attribute dispatcher, then
+    allocate and populate the detached record without calling its (mutable)
+    __new__ or __init__ hooks.
     """
+    # Subclass instances are intentionally accepted here: the original base
+    # slot descriptors safely read their storage without invoking subclass
+    # attribute dispatch. The gateway itself separately requires exact types.
     field_descriptors = _slot_descriptors.get(expected_type)
     if field_descriptors is None:
-        raise MarketDataError("unsupported market-data record type")
+        raise _error_type("unsupported market-data record type")
+    expected_getattribute = _getattribute_descriptors.get(expected_type)
+    if (
+        expected_getattribute is None
+        or expected_type.__dict__.get("__getattribute__", _object_getattribute)
+        is not expected_getattribute
+    ):
+        raise _error_type(
+            f"{expected_type.__name__} __getattribute__ changed during adapter execution"
+        )
+    # Frozen dataclasses rely on class-level mutation hooks as well as slots.
+    # An adapter can replace these hooks after returning its original record;
+    # reject that change so the detached snapshot remains immutable downstream.
+    expected_mutation_hooks = _mutation_hooks.get(expected_type)
+    if (
+        expected_mutation_hooks is None
+        or any(
+            expected_type.__dict__.get(name) is not descriptor
+            for name, descriptor in expected_mutation_hooks
+        )
+    ):
+        raise _error_type(
+            f"{expected_type.__name__} mutation hooks changed during adapter execution"
+        )
     # Fail closed if adapter code replaced a record class's slot descriptor.
     # Do this before invoking any replacement property/getter, and read only
     # through the descriptors captured from the original class definition.
@@ -284,7 +331,7 @@ def _snapshot_market_data_item(
         expected_type.__dict__.get(name) is not descriptor
         for name, descriptor in field_descriptors
     ):
-        raise MarketDataError(
+        raise _error_type(
             f"{expected_type.__name__} slot descriptors changed during adapter execution"
         )
     try:
@@ -292,9 +339,15 @@ def _snapshot_market_data_item(
             descriptor.__get__(item, expected_type)
             for _, descriptor in field_descriptors
         )
-        return expected_type(*values)
+        # Calling expected_type(*values) would execute adapter-replaced
+        # __new__/__init__. Direct allocation plus the original slot writers
+        # preserves the exact record layout without invoking class hooks.
+        snapshot = _object_new(expected_type)
+        for (_, descriptor), value in zip(field_descriptors, values):
+            descriptor.__set__(snapshot, value)
+        return snapshot
     except Exception as exc:
-        raise MarketDataError(
+        raise _error_type(
             f"market-data adapter {expected_type.__name__} item could not be snapshotted "
             f"({type(exc).__name__})"
         ) from None

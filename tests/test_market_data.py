@@ -1178,6 +1178,112 @@ class MarketDataTests(unittest.TestCase):
         finally:
             market_data_module._snapshot_market_data_item = original_snapshot
 
+    def test_adapter_cannot_execute_replaced_market_record_constructor(self):
+        original_init = Instrument.__dict__["__init__"]
+        original_new = Instrument.__dict__.get("__new__")
+        constructor_calls = []
+        allocation_calls = []
+        record = Instrument(
+            "YES-USD", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+
+        def hostile_init(self, *args, **kwargs):
+            constructor_calls.append((args, kwargs))
+            raise AssertionError("adapter-replaced constructor must not execute")
+
+        def hostile_new(cls, *args, **kwargs):
+            allocation_calls.append((args, kwargs))
+            raise AssertionError("adapter-replaced allocator must not execute")
+
+        class ConstructorMutatingAdapter:
+            def get_instruments(self):
+                Instrument.__init__ = hostile_init
+                Instrument.__new__ = staticmethod(hostile_new)
+                return [record]
+
+        try:
+            result = MarketDataGateway(ConstructorMutatingAdapter(), 30).instruments()
+            self.assertEqual(result[0].instrument_id, "YES-USD")
+            self.assertEqual(constructor_calls, [])
+            self.assertEqual(allocation_calls, [])
+        finally:
+            Instrument.__init__ = original_init
+            if original_new is None:
+                # Deleting a dynamically assigned __new__ leaves CPython's
+                # slot using object.__new__ directly; that rejects the
+                # dataclass constructor arguments on this slotted record.
+                # Restore equivalent allocation while consuming those args.
+                Instrument.__new__ = staticmethod(
+                    lambda cls, *args, **kwargs: object.__new__(cls)
+                )
+            else:
+                Instrument.__new__ = original_new
+            self.assertEqual(
+                Instrument("RESTORED", "outcome-token", "YES", "USD",
+                           "active", Decimal("1")).instrument_id,
+                "RESTORED",
+            )
+
+    def test_adapter_cannot_replace_market_record_attribute_dispatcher(self):
+        original_getattribute = Instrument.__dict__.get("__getattribute__")
+        getter_calls = []
+        record = Instrument(
+            "YES-USD", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+
+        def hostile_getattribute(self, name):
+            getter_calls.append(name)
+            return object.__getattribute__(self, name)
+
+        class AttributeDispatcherMutatingAdapter:
+            def get_instruments(self):
+                Instrument.__getattribute__ = hostile_getattribute
+                return [record]
+
+        try:
+            with self.assertRaisesRegex(
+                MarketDataError, "Instrument __getattribute__ changed"
+            ):
+                MarketDataGateway(AttributeDispatcherMutatingAdapter(), 30).instruments()
+            self.assertEqual(getter_calls, [])
+        finally:
+            if original_getattribute is None:
+                del Instrument.__getattribute__
+            else:
+                Instrument.__getattribute__ = original_getattribute
+
+    def test_adapter_cannot_replace_market_record_mutation_hooks(self):
+        original_setattr = Instrument.__dict__["__setattr__"]
+        original_delattr = Instrument.__dict__["__delattr__"]
+        mutation_calls = []
+        record = Instrument(
+            "YES-USD", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+
+        def hostile_setattr(self, name, value):
+            mutation_calls.append(("set", name, value))
+            object.__setattr__(self, name, value)
+
+        def hostile_delattr(self, name):
+            mutation_calls.append(("delete", name))
+            object.__delattr__(self, name)
+
+        class MutationHookMutatingAdapter:
+            def get_instruments(self):
+                Instrument.__setattr__ = hostile_setattr
+                Instrument.__delattr__ = hostile_delattr
+                return [record]
+
+        try:
+            with self.assertRaisesRegex(
+                MarketDataError, "Instrument mutation hooks changed"
+            ):
+                MarketDataGateway(MutationHookMutatingAdapter(), 30).instruments()
+            self.assertEqual(mutation_calls, [])
+        finally:
+            Instrument.__setattr__ = original_setattr
+            Instrument.__delattr__ = original_delattr
+
     def test_adapter_cannot_replace_market_record_slot_descriptors(self):
         original_ask_slot = Quote.__dict__["ask"]
         original_record = quote()
