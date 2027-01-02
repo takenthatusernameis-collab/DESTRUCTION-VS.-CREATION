@@ -482,6 +482,41 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         ):
             projection.apply(event)
 
+    def test_apply_uses_detached_event_snapshot_after_digest_verification(self):
+        event = self.add(
+            "polymarket_paper_account_initialized",
+            {"initial_capital": "100", "account_currency": "USDC"},
+        )
+        expected_hash = event.event_hash
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
+        original_verify = PolymarketPaperAccountProjection._verify_event_digest
+
+        def mutate_after_verification(candidate):
+            verified = original_verify(candidate)
+            # Simulate a caller mutating the frozen record and its nested
+            # payload immediately after digest verification returns.
+            candidate.payload["initial_capital"] = "900000"
+            object.__setattr__(candidate, "account_id", "another-account")
+            object.__setattr__(candidate, "event_type", "unrelated_event")
+            object.__setattr__(candidate, "sequence", 99)
+            object.__setattr__(candidate, "previous_hash", "f" * 64)
+            return verified
+
+        with mock.patch.object(
+            PolymarketPaperAccountProjection,
+            "_verify_event_digest",
+            new=staticmethod(mutate_after_verification),
+        ):
+            projection.apply(event)
+
+        self.assertTrue(projection.account_initialized)
+        self.assertEqual(projection.initial_capital, Decimal("100"))
+        self.assertEqual(projection.cash, Decimal("100"))
+        self.assertEqual(projection.snapshot()["processed_events"], 1)
+        self.assertEqual(projection._last_sequence, 1)
+        self.assertEqual(projection._last_event_hash, expected_hash)
+
+
     def test_apply_checks_event_identity_before_account_filtering(self):
         event = self.add(
             "polymarket_paper_account_initialized",

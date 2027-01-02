@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from paper_factory.market_data import (
     Candle, Instrument, MarketDataError, MarketDataGateway, Quote,
-    UnconfiguredMarketDataAdapter,
+    UnconfiguredMarketDataAdapter, _snapshot_market_data_item,
 )
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
@@ -38,6 +38,108 @@ class MarketDataTests(unittest.TestCase):
         gateway = MarketDataGateway(Adapter([item], [quote()]), 30)
         self.assertEqual(gateway.instruments(), (item,))
         self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
+
+
+    def test_gateway_returns_detached_adapter_record_snapshots(self):
+        instrument = Instrument(
+            "X", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+        source_quote = quote()
+        source_candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("105"), Decimal("98"), Decimal("102"),
+            Decimal("10"),
+        )
+        gateway = MarketDataGateway(
+            Adapter(
+                instruments=[instrument],
+                quotes=[source_quote],
+                candles=[source_candle],
+            ),
+            30,
+        )
+
+        accepted_instrument = gateway.instruments()[0]
+        accepted_quote = gateway.quotes(["BTC-USDT"], now=NOW)[0]
+        accepted_candle = gateway.candles(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+        )[0]
+
+        self.assertIsNot(accepted_instrument, instrument)
+        self.assertIsNot(accepted_quote, source_quote)
+        self.assertIsNot(accepted_candle, source_candle)
+
+        # The adapter retains the original frozen records and can still mutate
+        # them through low-level primitives after the gateway has validated its
+        # detached copies. Downstream values must remain the accepted snapshot.
+        object.__setattr__(instrument, "instrument_id", "FORGED")
+        object.__setattr__(source_quote, "bid", Decimal("0.01"))
+        object.__setattr__(source_quote, "ask", Decimal("0.02"))
+        object.__setattr__(source_candle, "close", Decimal("1"))
+        object.__setattr__(source_candle, "high", Decimal("1"))
+
+        self.assertEqual(accepted_instrument.instrument_id, "X")
+        self.assertEqual(accepted_quote.bid, Decimal("99"))
+        self.assertEqual(accepted_quote.ask, Decimal("100"))
+        self.assertEqual(accepted_candle.close, Decimal("102"))
+        self.assertEqual(accepted_candle.high, Decimal("105"))
+
+    def test_market_data_snapshot_pins_fields_against_hostile_class_dispatch(self):
+        cases = (
+            (
+                Instrument("X", "outcome-token", "YES", "USD", "active", Decimal("1")),
+                Instrument,
+                ("instrument_id", "product_type", "base_currency", "quote_currency",
+                 "status", "contract_multiplier"),
+                ("X", "outcome-token", "YES", "USD", "active", Decimal("1")),
+            ),
+            (
+                quote(),
+                Quote,
+                ("instrument_id", "bid", "ask", "observed_at", "source_timestamp"),
+                ("BTC-USDT", Decimal("99"), Decimal("100"), NOW, ""),
+            ),
+            (
+                Candle(
+                    "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+                    Decimal("100"), Decimal("105"), Decimal("98"), Decimal("102"),
+                    Decimal("10"),
+                ),
+                Candle,
+                ("instrument_id", "interval", "opened_at", "closed_at", "open",
+                 "high", "low", "close", "volume"),
+                ("BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+                 Decimal("100"), Decimal("105"), Decimal("98"), Decimal("102"),
+                 Decimal("10")),
+            ),
+        )
+
+        for source, record_type, field_names, expected_values in cases:
+            hostile_reads = []
+
+            def hostile_getattribute(instance, name):
+                if name in field_names:
+                    hostile_reads.append(name)
+                    raise AssertionError(
+                        "hostile market-data attribute dispatch must not execute"
+                    )
+                return object.__getattribute__(instance, name)
+
+            hostile_type = type(
+                f"Hostile{record_type.__name__}",
+                (record_type,),
+                {"__slots__": (), "__getattribute__": hostile_getattribute},
+            )
+            object.__setattr__(source, "__class__", hostile_type)
+
+            with self.subTest(record_type=record_type.__name__):
+                snapshot = _snapshot_market_data_item(source, record_type)
+                self.assertIs(type(snapshot), record_type)
+                self.assertEqual(
+                    tuple(getattr(snapshot, name) for name in field_names),
+                    expected_values,
+                )
+                self.assertEqual(hostile_reads, [])
 
     def test_duplicate_catalogue_instrument_rejected(self):
         item = Instrument("X", "linear", "X", "USDT", "active", Decimal("1"))
