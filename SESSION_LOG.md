@@ -10127,3 +10127,6 @@ bound Gamma independent-audit memory amplification
 - **Verification:** exact-head Foundation CI is required; no local test result is claimed. Do not merge until the updated PR head passes and the complete diff is reviewed.
 - **Gamma single-flight:** continue following run #53229591329 without dispatch, rerun or cancellation; the latest durable telemetry in the preceding handoff is partial and does not establish catalogue acceptance. Keep CLOB integration and paper exposure disabled.
 - **Next action:** verify the new PR-head CI and red-team the combined registry, descriptor-helper and exception-class binding defenses before normal integration.
+
+
+- **Additional red-team closure:** callbacks could also replace the outer `_pinned_slot_values` binding. The immutable record methods and protocol-result validator now capture their trusted slot reader/resolver in defaults; `run_walk_forward` snapshots helper/error identities before strategy execution and fails closed immediately after either callback if any binding changed. The regression rebinds both helpers and proves neither hostile replacement executes.
