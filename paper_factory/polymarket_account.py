@@ -175,6 +175,7 @@ class PolymarketPaperAccountProjection:
     _resolved_tokens: set[str] = field(default_factory=set)
     _market_resolution_ids: dict[str, str] = field(default_factory=dict, init=False, repr=False)
     _market_winning_tokens: dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    _market_token_payouts: dict[tuple[str, str], Decimal] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if type(self.account_id) is not str or not self.account_id.strip():
@@ -381,10 +382,20 @@ class PolymarketPaperAccountProjection:
                 raise PolymarketAccountIntegrityError(
                     "market has multiple winning outcome tokens"
                 )
+            prior_token_payout = self._market_token_payouts.get(
+                (global_market_id, global_token_id)
+            )
+            if prior_token_payout is not None and prior_token_payout != global_payout:
+                raise PolymarketAccountIntegrityError(
+                    "outcome-token settlement payout changed"
+                )
 
         if event.account_id != self.account_id:
             if event.event_type == "polymarket_token_settlement":
                 self._market_resolution_ids.setdefault(global_market_id, global_resolution_id)
+                self._market_token_payouts.setdefault(
+                    (global_market_id, global_token_id), global_payout
+                )
                 if global_payout == _ONE:
                     self._market_winning_tokens.setdefault(global_market_id, global_token_id)
             # Foreign-account events still contribute venue-global token
@@ -571,6 +582,7 @@ class PolymarketPaperAccountProjection:
             # settlement has passed every validation. A rejected event must not
             # poison later replay attempts with a phantom winner/resolution.
             self._market_resolution_ids.setdefault(market_id, resolution_id)
+            self._market_token_payouts.setdefault((market_id, token_id), payout)
             if payout == _ONE:
                 self._market_winning_tokens.setdefault(market_id, token_id)
             settled_quantity = position.quantity
