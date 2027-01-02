@@ -3126,6 +3126,117 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_result_constructor_pins_fill_slot_reads_after_runtime_class_reassignment(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        valid_fill = result.fills[0]
+        hostile_reads = []
+        fill_fields = (
+            "timestamp", "market_id", "token_id", "side", "quantity", "price",
+            "fee", "slippage_cost", "notional", "realized_pnl",
+            "execution_basis", "execution_quote",
+        )
+
+        class HostileBacktestFill(BacktestFill):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in fill_fields:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile fill getter must not execute")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(fill) is not BacktestFill:" in line
+        )
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        reassigned = {"value": False}
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(valid_fill, "__class__", HostileBacktestFill)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError, "fill runtime class changed during result validation"
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(valid_fill, "__class__", BacktestFill)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+
+
+    def test_backtest_result_constructor_pins_settlement_slot_reads_after_runtime_class_reassignment(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)], resolutions=[resolution(4)],
+        )
+        self.assertTrue(result.settlements)
+        valid_settlement = result.settlements[0]
+        hostile_reads = []
+        settlement_fields = (
+            "market_id", "token_id", "resolved_at", "available_at", "settled_at",
+            "payout_per_token", "quantity", "cost_basis", "resolution_id",
+            "source", "source_hash",
+        )
+
+        class HostileBacktestSettlement(BacktestSettlement):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in settlement_fields:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile settlement getter must not execute")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(settlement) is not BacktestSettlement:" in line
+        )
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        reassigned = {"value": False}
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(
+                        valid_settlement, "__class__", HostileBacktestSettlement
+                    )
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "settlement runtime class changed during result validation",
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(valid_settlement, "__class__", BacktestSettlement)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+
+
     def test_backtest_result_constructor_rejects_runtime_class_reassignment_during_input_snapshot(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
