@@ -10002,3 +10002,15 @@ bound Gamma independent-audit memory amplification
 - **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) was freshly checked and remains API-reported `in_progress` on immutable scan SHA `283b282faa2c8a012dadb9e5ca2e719b6f055897da9868421f9d6d6dd30346de`; ingest job `164839278501`, scan step 7 active, with no artifact listed. The latest previously recorded durable event remains `2027-01-02T02:33:29.528148Z`; no newer log evidence is claimed here. No dispatch, rerun or cancellation.
 - **Validation:** regression added; exact-head Foundation CI is required. No local test result is claimed.
 - **Disposition:** issue #11 remains the Gamma recovery owner; catalogue acceptance is `NOT_ESTABLISHED`. CLOB integration and paper exposure remain disabled.
+
+
+## 2027-01-02 — Destruction: pin market-data collection budget across adapter callbacks
+
+- **Starting main:** `568eb19b2ff11fa8c7e8448e2503c73e3758d30221d8aecc7feff2a04494f18b`, including the preceding snapshot-helper, slot-descriptor and validator pinning repairs.
+- **Verified defect:** `MarketDataGateway._collect_adapter_items` read the mutable module-global `MAX_MARKET_DATA_ITEMS` after invoking adapter-controlled code. An adapter could enlarge that global during its callback and bypass the per-response collection bound, creating an avoidable memory/CPU exhaustion path.
+- **Repair:** capture the configured item limit before any adapter callback and use only that pinned value for iteration and overflow rejection.
+- **Regression:** a deliberately one-item configured limit is raised to two by an adversarial adapter callback returning two quotes; the gateway must still reject the response against the original one-item limit. The module global is restored in `finally`, and the test does not allocate a production-sized collection.
+- **Validation:** focused and full Foundation checks are pending on the resulting branch head; no test pass is claimed until exact-head CI completes.
+- **Gamma single-flight observation (~2027-01-02 02:45 UTC):** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains `in_progress`, ingest job `164839278501`, scan step 7 active, and no artifact is listed. The newest retrieved durable event is `2027-01-02T02:44:23.431287Z`: Events/V1 closed page **12,411**, **1,240,778 cumulative unique records**, **322 rejections**, **0 duplicates**, cursor advancing, checkpoint incomplete. This is progress in one partition only and does not establish catalogue acceptance. No dispatch, rerun or cancellation.
+- **Safety:** changes are limited to market-data source/tests and this append-only handoff, outside Gamma's push filters. No scanner paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts are changed.
+- **Disposition:** issue #11 remains the Gamma recovery owner; catalogue acceptance remains `NOT_ESTABLISHED`. Keep CLOB integration and paper exposure disabled pending independent eight-partition acceptance.
