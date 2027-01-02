@@ -9558,3 +9558,13 @@ bound Gamma independent-audit memory amplification
 - **Catalogue disposition:** `NOT_ESTABLISHED`. Prior immutable artifact #18433517826 remains runner-digest-verified but lacks a completed independent audit report; this invocation's artifact-download connector route failed. Keep issue #11 open, CLOB integration disabled and paper exposure disabled.
 - **Validation boundary:** no local test suite or full-size memory benchmark was run. PR-head and merge-SHA Foundation CI results are distinguished above. No scanner code was changed after the active run began.
 - **Next action:** follow run #53229591329 non-invasively to terminal; inspect final logs, checkpoint, snapshot, immutable artifact and independent audit report. Only after terminal state, fix the remaining `gamma_rejected_records` streaming path and extend the no-`fetchall()` guard, run focused audit/reconciliation tests and exact-head Foundation CI, then re-evaluate catalogue acceptance without weakening any eight-partition or provenance gate.
+
+
+## 2027-01-02 01:33 UTC — Exact-main CI and active Gamma follow-up observation
+
+- **Latest main at observation:** `79c7c64ec0ae14f028d09948143850833b4445765649b1a21e27fc4e9e34bcf5`.
+- **PromotionEvidence exact-main correction:** Foundation run [#53229826926](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229826926) completed successfully on merge SHA `3bf6a3bb40c2c9cc653cb88405216ff30524e71e7adda4159fc865aa7be8093c`; source/test compilation and unit tests succeeded.
+- **Documentation exact-head CI:** Foundation run [#53229984681](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229984681) passed on exact main SHA `79c7c64ec0ae14f028d09948143850833b4445765649b1a21e27fc4e9e34bcf5`; compilation passed and **1,071 tests** passed in 24.062 seconds.
+- **Gamma observation:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains `in_progress`; ingest job `164839278501` still reports scan step 7 active, with finalization/cache/artifact steps pending and no artifacts listed. No newer durable log evidence was exposed in this observation. Do not dispatch, rerun, cancel, or edit scanner-watched paths while this run remains active.
+- **Remaining blocker:** `gamma_rejected_records` is still bulk-loaded with `.fetchall()` in the merged independent audit. Wait for the active Gamma run to become terminal before changing that watched path; then stream rejected rows in page/item order and extend the regression guard.
+- **Catalogue status:** `NOT_ESTABLISHED`; keep issue #11 open, CLOB integration disabled and paper exposure disabled.
