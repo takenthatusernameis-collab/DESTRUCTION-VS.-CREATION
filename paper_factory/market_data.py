@@ -181,6 +181,43 @@ class Candle:
             raise MarketDataError("OHLC invariants violated")
 
 
+def _snapshot_market_data_item(item: object, expected_type: type):
+    """Detach adapter-owned records before validating or exposing them downstream.
+
+    Frozen dataclasses can still be changed with object.__setattr__, and an
+    adapter may retain a reference after returning it. Read the defining
+    class's slot descriptors (not dynamic instance attributes), reconstruct
+    an exact built-in record, and validate only that detached snapshot.
+    """
+    fields_by_type = {
+        Instrument: (
+            "instrument_id", "product_type", "base_currency", "quote_currency",
+            "status", "contract_multiplier",
+        ),
+        Quote: (
+            "instrument_id", "bid", "ask", "observed_at", "source_timestamp",
+        ),
+        Candle: (
+            "instrument_id", "interval", "opened_at", "closed_at", "open",
+            "high", "low", "close", "volume",
+        ),
+    }
+    field_names = fields_by_type.get(expected_type)
+    if field_names is None:
+        raise MarketDataError("unsupported market-data record type")
+    try:
+        values = tuple(
+            expected_type.__dict__[name].__get__(item, expected_type)
+            for name in field_names
+        )
+        return expected_type(*values)
+    except Exception as exc:
+        raise MarketDataError(
+            f"market-data adapter {expected_type.__name__} item could not be snapshotted "
+            f"({type(exc).__name__})"
+        ) from None
+
+
 class MarketDataAdapter(Protocol):
     """Venue-specific implementation; methods must be public, read-only calls."""
 
@@ -257,13 +294,15 @@ class MarketDataGateway:
                 f"({MAX_MARKET_DATA_ITEMS})"
             )
         items = tuple(items_list)
+        snapshots = []
         for index, item in enumerate(items):
             if type(item) is not expected_type:
                 raise MarketDataError(
                     f"market-data adapter {method_name} item {index} must be "
                     f"{expected_type.__name__}"
                 )
-        return items
+            snapshots.append(_snapshot_market_data_item(item, expected_type))
+        return tuple(snapshots)
 
     def instruments(self) -> tuple[Instrument, ...]:
         items = self._adapter_items("get_instruments", Instrument)
