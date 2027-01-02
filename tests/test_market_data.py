@@ -33,6 +33,33 @@ def quote(symbol="BTC-USDT", observed=NOW):
 
 
 class MarketDataTests(unittest.TestCase):
+    def test_gateway_configuration_cannot_be_weakened_after_construction(self):
+        gateway = MarketDataGateway(Adapter(quotes=[quote()]), 30)
+
+        # Both public configuration values influence the trust boundary:
+        # replacing the adapter changes the data source, while increasing the
+        # age limit can admit quotes that the constructor rejected by policy.
+        with self.assertRaisesRegex(
+            AttributeError, "configuration is immutable"
+        ):
+            gateway.quote_max_age_seconds = 3600
+        with self.assertRaisesRegex(
+            AttributeError, "configuration is immutable"
+        ):
+            gateway.adapter = Adapter(quotes=[quote()])
+        with self.assertRaisesRegex(
+            AttributeError, "configuration is immutable"
+        ):
+            gateway._quote_max_age_seconds = 3600
+        with self.assertRaisesRegex(
+            AttributeError, "configuration is immutable"
+        ):
+            del gateway._adapter
+
+        self.assertEqual(gateway.quote_max_age_seconds, 30)
+        self.assertIsInstance(gateway.adapter, Adapter)
+        self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
+
     def test_valid_catalogue_and_quote(self):
         item = Instrument("BTC-USDT", "linear-perpetual", "BTC", "USDT", "active", Decimal("1"))
         gateway = MarketDataGateway(Adapter([item], [quote()]), 30)
