@@ -2976,7 +2976,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             if 'if type(config) is not BacktestConfig:' in line
         )
         reassigned = {"value": False}
-        validator_code = run_backtest.__code__
+        validator_code = run_backtest.__wrapped__.__code__
 
         def reassign_after_exact_type_guard(frame, event, _arg):
             if frame.f_code is validator_code and event == "line":
