@@ -1007,6 +1007,9 @@ class BacktestResult:
         mapping_item_limit = MAX_BACKTEST_CALLBACK_OBSERVATIONS
         mapping_text_limit = MAX_BACKTEST_MAPPING_TEXT_CHARS
         mapping_error_type = BacktestError
+        # Capture evidence classes before any caller-owned callback can rebind module globals.
+        backtest_fill_type = BacktestFill
+        backtest_settlement_type = BacktestSettlement
         # Bind the import-time descriptor registries before any caller-owned callback.
         fill_slot_descriptors = _BACKTEST_FILL_RESULT_SLOT_DESCRIPTORS
         settlement_slot_descriptors = _BACKTEST_SETTLEMENT_RESULT_SLOT_DESCRIPTORS
@@ -1216,21 +1219,21 @@ class BacktestResult:
         ensure_exact_result()
         fill_snapshots = []
         for fill in supplied_fills:
-            if type(fill) is not BacktestFill:
+            if type(fill) is not backtest_fill_type:
                 raise mapping_error_type("fills must contain only BacktestFill values")
             # Pin reads to the defining slots: the exact-type check above
             # is not atomic with Python attribute lookup, and a concurrent
             # __class__ replacement could otherwise dispatch hostile getters.
             try:
                 fill_values = tuple(
-                    descriptor.__get__(fill, BacktestFill)
+                    descriptor.__get__(fill, backtest_fill_type)
                     for _name, descriptor in fill_slot_descriptors
                 )
             except Exception:
                 raise mapping_error_type(
                     "fill fields do not satisfy the immutable result schema"
                 ) from None
-            if type(fill) is not BacktestFill:
+            if type(fill) is not backtest_fill_type:
                 raise mapping_error_type(
                     "fill runtime class changed during result validation"
                 )
@@ -1247,7 +1250,7 @@ class BacktestResult:
             if any(type(value) is not Decimal or not value.is_finite()
                    for value in (quantity, price, fee, slippage_cost, notional, realized_pnl)):
                 raise mapping_error_type("fill numeric fields must be finite Decimals")
-            validated_fill = BacktestFill(
+            validated_fill = backtest_fill_type(
                 timestamp=timestamp, market_id=market_id, token_id=token_id,
                 side=side, quantity=quantity, price=price, fee=fee,
                 slippage_cost=slippage_cost, notional=notional,
@@ -1295,22 +1298,22 @@ class BacktestResult:
         ensure_exact_result()
         settlement_snapshots = []
         for settlement in supplied_settlements:
-            if type(settlement) is not BacktestSettlement:
+            if type(settlement) is not backtest_settlement_type:
                 raise mapping_error_type("settlements must contain only BacktestSettlement values")
             try:
                 settlement_values = tuple(
-                    descriptor.__get__(settlement, BacktestSettlement)
+                    descriptor.__get__(settlement, backtest_settlement_type)
                     for _name, descriptor in settlement_slot_descriptors
                 )
             except Exception:
                 raise mapping_error_type(
                     "settlement fields do not satisfy the immutable result schema"
                 ) from None
-            if type(settlement) is not BacktestSettlement:
+            if type(settlement) is not backtest_settlement_type:
                 raise mapping_error_type(
                     "settlement runtime class changed during result validation"
                 )
-            validated_settlement = BacktestSettlement(*settlement_values)
+            validated_settlement = backtest_settlement_type(*settlement_values)
             ensure_exact_result()
             for field in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
                 account_result_text(getattr(validated_settlement, field), "settlements")
