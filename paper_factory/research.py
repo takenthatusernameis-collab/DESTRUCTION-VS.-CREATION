@@ -80,20 +80,24 @@ def _bounded_observation_snapshot(
     observations: Iterable[HistoricalObservation], name: str
 ) -> tuple[HistoricalObservation, ...]:
     """Consume at most the configured observation budget plus one sentinel row."""
+    # Iterator callbacks are caller-controlled and may mutate module globals.
+    # Pin both the resource ceiling and diagnostic type before invoking them.
+    observation_budget = MAX_RESEARCH_OBSERVATIONS
+    error_type = ResearchValidationError
     try:
         iterator = iter(observations)
     except Exception:
-        raise ResearchValidationError(f"{name} must be iterable") from None
+        raise error_type(f"{name} must be iterable") from None
     rows: list[HistoricalObservation] = []
-    while len(rows) <= MAX_RESEARCH_OBSERVATIONS:
+    while len(rows) <= observation_budget:
         try:
             rows.append(next(iterator))
         except StopIteration:
             return tuple(rows)
         except Exception:
-            raise ResearchValidationError(f"{name} iteration failed") from None
-    raise ResearchValidationError(
-        f"{name} exceeds supported observation budget ({MAX_RESEARCH_OBSERVATIONS})"
+            raise error_type(f"{name} iteration failed") from None
+    raise error_type(
+        f"{name} exceeds supported observation budget ({observation_budget})"
     )
 
 
