@@ -2419,6 +2419,72 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
 
+    def test_backtest_mapping_snapshot_pins_item_budget_before_mapping_callbacks(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class ExpandingMapping(Mapping):
+            def __iter__(self):
+                backtest_module.MAX_BACKTEST_CALLBACK_OBSERVATIONS = 100
+                return iter(("k0", "k1", "k2"))
+
+            def __getitem__(self, key):
+                return D("0")
+
+        with patch("paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 2):
+            with self.assertRaisesRegex(
+                BacktestError, "unresolved_inventory exceeds supported input budget"
+            ):
+                replace(result, unresolved_inventory=ExpandingMapping())
+
+    def test_backtest_mapping_snapshot_pins_text_budget_before_mapping_callbacks(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class ExpandingMapping(Mapping):
+            def __iter__(self):
+                backtest_module.MAX_BACKTEST_MAPPING_TEXT_CHARS = 1000
+                return iter(("oversized-key",))
+
+            def __getitem__(self, key):
+                return D("0")
+
+        with patch("paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS", 2):
+            with self.assertRaisesRegex(
+                BacktestError, "unresolved_inventory exceeds supported text budget"
+            ):
+                replace(result, unresolved_inventory=ExpandingMapping())
+
+    def test_backtest_mapping_snapshot_pins_error_type_before_mapping_callbacks(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class BrokenMapping(Mapping):
+            def __iter__(self):
+                backtest_module.BacktestError = RuntimeError
+                raise ValueError("private mapping failure")
+
+            def __getitem__(self, key):
+                raise AssertionError("lookup must not occur")
+
+        with patch("paper_factory.backtest.BacktestError", BacktestError):
+            with self.assertRaisesRegex(
+                BacktestError, "unresolved_inventory keys must be iterable"
+            ):
+                replace(result, unresolved_inventory=BrokenMapping())
+
     def test_backtest_result_bounds_untrusted_mapping_snapshots(self):
         result = run_backtest(
             manifest=manifest(),
