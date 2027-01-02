@@ -2361,6 +2361,37 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(len(strategy.contexts), 1)
         self.assertEqual(len(strategy.contexts[0].observations), 1)
 
+    def test_strategy_callback_cannot_replace_pinned_validation_error_type(self):
+        class RebindingStrategy:
+            def __init__(self, targets):
+                self.targets = targets
+
+            def decide(self, context):
+                backtest_module.BacktestError = RuntimeError
+                return self.targets
+
+        cases = (
+            (
+                {"unknown-token": D("1")},
+                "strategy requested a token without point-in-time observations",
+            ),
+            (
+                {"yes": object()},
+                "target quantity for yes must be an exact finite Decimal",
+            ),
+        )
+        for targets, message in cases:
+            with self.subTest(targets=tuple(targets)):
+                with patch("paper_factory.backtest.BacktestError", BacktestError):
+                    with self.assertRaisesRegex(BacktestError, message):
+                        run_backtest(
+                            manifest=manifest(),
+                            observations=[observation(1)],
+                            strategy=RebindingStrategy(targets),
+                            config=config(),
+                        )
+
+
     def test_backtest_result_serialization_revalidates_mutated_outer_fields(self):
         class HostileString(str):
             def strip(self, *args, **kwargs):
