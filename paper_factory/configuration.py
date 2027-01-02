@@ -306,7 +306,7 @@ def _risk_policy_snapshot(policy: RiskPolicy) -> tuple[object, ...] | None:
 
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class PaperAccountConfig:
     account_id: str
     initial_capital: Decimal
@@ -327,48 +327,77 @@ class PaperAccountConfig:
         paper order may be created.
         """
         try:
-            self.validate()
+            PaperAccountConfig.validate(self)
             return True
         except ConfigurationError:
             return False
 
+    def __post_init__(self) -> None:
+        _register_paper_account_config(self)
+
     def validate(self) -> None:
+        if type(self) is not PaperAccountConfig:
+            raise ConfigurationError(["account config must be an exact PaperAccountConfig record"])
+        snapshot = _paper_account_config_snapshot(self)
+        if snapshot is None:
+            raise ConfigurationError(["account config has no trusted constructor snapshot"])
+        current = tuple(
+            PaperAccountConfig.__dict__[name].__get__(self, PaperAccountConfig)
+            for name in _PAPER_ACCOUNT_CONFIG_FIELDS
+        )
+        if any(value is not original for value, original in zip(current, snapshot)):
+            raise ConfigurationError(["account config was modified after construction"])
+        (
+            mode,
+            account_id,
+            initial_capital,
+            account_currency,
+            venue_id,
+            product_scope,
+            market_data,
+            execution,
+            risk,
+        ) = snapshot
         blockers: list[str] = []
-        if type(self.mode) is not str or self.mode != "paper":
+        if type(mode) is not str or mode != "paper":
             blockers.append("account.mode must be exactly the built-in string 'paper'; live trading is prohibited")
-        if (type(self.account_id) is not str
-                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.account_id)):
+        if (type(account_id) is not str
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", account_id)):
             blockers.append("account.account_id must be an explicit stable identifier")
-        if not is_supported_decimal(self.initial_capital) or self.initial_capital <= 0:
+        if not is_supported_decimal(initial_capital) or initial_capital <= 0:
             blockers.append("account.initial_capital must be a finite Decimal greater than zero")
-        if (type(self.account_currency) is not str
-                or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{1,19}", self.account_currency)):
+        if (type(account_currency) is not str
+                or not re.fullmatch(r"[A-Z0-9][A-Z0-9._-]{1,19}", account_currency)):
             blockers.append("account.currency must be an explicit currency code")
-        if (type(self.venue_id) is not str
-                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", self.venue_id)):
+        if (type(venue_id) is not str
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", venue_id)):
             blockers.append("account.venue_id must be an explicit venue identifier")
-        if (type(self.product_scope) is not tuple or not self.product_scope
-                or any(type(item) is not str or not item.strip() for item in self.product_scope)):
+        if (type(product_scope) is not tuple or not product_scope
+                or any(type(item) is not str or not item.strip() for item in product_scope)):
             blockers.append("account.product_scope must be a tuple of non-empty built-in strings")
-        elif len(set(self.product_scope)) != len(self.product_scope):
+        elif len(set(product_scope)) != len(product_scope):
             blockers.append("account.product_scope must not contain duplicates")
-        if type(self.market_data) is not MarketDataConfig:
+        if type(market_data) is not MarketDataConfig:
             blockers.append("market_data must be an exact MarketDataConfig record")
         else:
-            self.market_data.validate(blockers)
-        if type(self.execution) is not ExecutionConfig:
+            market_data.validate(blockers)
+        if type(execution) is not ExecutionConfig:
             blockers.append("execution must be an exact ExecutionConfig record")
         else:
-            self.execution.validate(blockers)
-        if type(self.risk) is not RiskPolicy:
+            execution.validate(blockers)
+        if type(risk) is not RiskPolicy:
             blockers.append("risk must be an exact RiskPolicy record")
         else:
-            self.risk.validate(blockers)
+            risk.validate(blockers)
+        if type(self) is not PaperAccountConfig:
+            raise ConfigurationError(["account config runtime type changed during validation"])
         if blockers:
             raise ConfigurationError(blockers)
 
     @classmethod
     def from_mapping(cls, raw: dict[str, Any]) -> "PaperAccountConfig":
+        if cls is not PaperAccountConfig:
+            raise ConfigurationError(["configuration factory requires exact PaperAccountConfig class"])
         blockers: list[str] = []
         if type(raw) is not dict:
             raise ConfigurationError(["configuration root must be a built-in table"])
@@ -473,11 +502,13 @@ class PaperAccountConfig:
             risk=rp,
             mode=mode,
         )
-        config.validate()
+        PaperAccountConfig.validate(config)
         return config
 
     @classmethod
     def load(cls, path: str | Path) -> "PaperAccountConfig":
+        if cls is not PaperAccountConfig:
+            raise ConfigurationError(["configuration loader requires exact PaperAccountConfig class"])
         config_path = Path(path)
         try:
             with config_path.open("rb") as stream:
@@ -486,4 +517,55 @@ class PaperAccountConfig:
             raise ConfigurationError([f"configuration file not found: {config_path}"]) from exc
         except tomllib.TOMLDecodeError as exc:
             raise ConfigurationError([f"invalid TOML configuration: {exc}"]) from exc
-        return cls.from_mapping(raw)
+        return PaperAccountConfig.from_mapping(raw)
+
+_PAPER_ACCOUNT_CONFIG_FIELDS = (
+    "account_id",
+    "initial_capital",
+    "account_currency",
+    "venue_id",
+    "product_scope",
+    "market_data",
+    "execution",
+    "risk",
+    "mode",
+)
+_PAPER_ACCOUNT_CONFIG_SNAPSHOTS: dict[
+    int, tuple[weakref.ReferenceType[PaperAccountConfig], tuple[object, ...]]
+] = {}
+_PAPER_ACCOUNT_CONFIG_SNAPSHOTS_LOCK = Lock()
+
+
+def _register_paper_account_config(config: PaperAccountConfig) -> None:
+    """Seal the exact account configuration's constructor-time field identities."""
+    identity = id(config)
+    with _PAPER_ACCOUNT_CONFIG_SNAPSHOTS_LOCK:
+        existing = _PAPER_ACCOUNT_CONFIG_SNAPSHOTS.get(identity)
+        if existing is not None and existing[0]() is config:
+            # __post_init__ is callable manually; never reseal a mutated object.
+            return
+        values = tuple(
+            PaperAccountConfig.__dict__[name].__get__(config, PaperAccountConfig)
+            for name in _PAPER_ACCOUNT_CONFIG_FIELDS
+        )
+
+        def discard(reference: weakref.ReferenceType[PaperAccountConfig]) -> None:
+            with _PAPER_ACCOUNT_CONFIG_SNAPSHOTS_LOCK:
+                current = _PAPER_ACCOUNT_CONFIG_SNAPSHOTS.get(identity)
+                if current is not None and current[0] is reference:
+                    _PAPER_ACCOUNT_CONFIG_SNAPSHOTS.pop(identity, None)
+
+        reference = weakref.ref(config, discard)
+        _PAPER_ACCOUNT_CONFIG_SNAPSHOTS[identity] = (reference, values)
+
+
+def _paper_account_config_snapshot(
+    config: PaperAccountConfig,
+) -> tuple[object, ...] | None:
+    """Return constructor-time values for this exact configuration object."""
+    with _PAPER_ACCOUNT_CONFIG_SNAPSHOTS_LOCK:
+        entry = _PAPER_ACCOUNT_CONFIG_SNAPSHOTS.get(id(config))
+        if entry is None or entry[0]() is not config:
+            return None
+        return entry[1]
+
