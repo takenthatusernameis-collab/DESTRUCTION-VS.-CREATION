@@ -431,6 +431,10 @@ class PromotionEvidence:
             )
         except ResearchValidationError:
             return False
+        # Slot-pinned reads prevent hostile subclass dispatch, but a concurrent
+        # class reassignment during that snapshot must still invalidate the gate.
+        if type(self) is not PromotionEvidence:
+            return False
         (manifest_id, training_complete, oos_complete, costs_included,
          leakage_checks_passed, robustness_checks_passed,
          multiple_testing_accounted_for, oos_observations,
