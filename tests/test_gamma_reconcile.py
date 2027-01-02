@@ -96,6 +96,34 @@ class GammaReconciliationTests(unittest.TestCase):
         self.assertTrue(result.to_dict()["ingestion_complete"])
         self.assertFalse(result.to_dict()["complete"])
 
+    def test_orphan_reference_diagnostics_are_bounded_but_conflict_count_is_exact(self):
+        for index in range(150):
+            self.add_event(
+                0, event_id=f"e{index:03d}",
+                markets=[f"missing-{index:03d}"],
+            )
+        self.db.commit()
+
+        result = reconcile_gamma_catalogue(self.path)
+        report = result.to_dict()
+        self.assertEqual(result.orphan_event_market_reference_count, 150)
+        self.assertEqual(result.conflict_count, 150)
+        self.assertEqual(len(result.orphan_event_market_references), 100)
+        self.assertEqual(
+            result.orphan_event_market_references,
+            tuple(sorted(result.orphan_event_market_references)),
+        )
+        self.assertEqual(
+            result.orphan_event_market_references[0],
+            "event:e000->market:missing-000",
+        )
+        self.assertEqual(
+            result.orphan_event_market_references[-1],
+            "event:e099->market:missing-099",
+        )
+        self.assertTrue(report["orphan_event_market_references_truncated"])
+        self.assertFalse(result.complete)
+
     def test_malformed_rejection_count_fails_closed(self):
         scan_id = "events:v1:closed=0:limit=2"
         self.db.execute(
