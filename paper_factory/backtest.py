@@ -378,16 +378,18 @@ def _financial_precision(function):
     )
     zero_value = _ZERO
     one_value = _ONE
+    financial_precision = _FINANCIAL_PRECISION
 
     @wraps(function)
     def wrapped(*args, **kwargs):
-        global _ZERO, _ONE, Context, localcontext
+        global _ZERO, _ONE, Context, localcontext, _FINANCIAL_PRECISION
         # A previous hostile callback may have left these module bindings
         # poisoned. Reset before execution and again after any callback runs.
         _ZERO = zero_value
         _ONE = one_value
         Context = context_type
         localcontext = localcontext_factory
+        _FINANCIAL_PRECISION = financial_precision
         try:
             # Build a fresh context per invocation. No mutable Context object
             # survives in the wrapper closure for a callback to poison.
@@ -407,6 +409,7 @@ def _financial_precision(function):
             _ONE = one_value
             Context = context_type
             localcontext = localcontext_factory
+            _FINANCIAL_PRECISION = financial_precision
     return wrapped
 
 
@@ -1930,9 +1933,12 @@ def run_backtest(
     executable quotes either fail closed (require_executable=True) or use
     clearly classified chart-mark execution with configured slippage.
     """
+    global _FINANCIAL_PRECISION
     # Strategy implementations are untrusted callbacks. Pin the aggregate
-    # materialization ceiling and its error type before any caller-controlled
-    # validation or strategy code can mutate module-level bindings.
+    # materialization ceiling, derived-value precision budget and error type
+    # before any caller-controlled validation or strategy code can mutate
+    # module-level bindings.
+    financial_precision = _FINANCIAL_PRECISION
     max_callback_observations = MAX_BACKTEST_CALLBACK_OBSERVATIONS
     backtest_error_type = BacktestError
     zero_value = _ZERO
@@ -2347,10 +2353,16 @@ def run_backtest(
             # its Decimal context mutations so they cannot affect subsequent
             # internal cash, fee, inventory or settlement arithmetic.
             with localcontext():
-                targets = strategy.decide(context)
-                strategy_targets = _snapshot_strategy_targets(
-                    targets, visible_latest, error_type=backtest_error_type
-                )
+                try:
+                    targets = strategy.decide(context)
+                    strategy_targets = _snapshot_strategy_targets(
+                        targets, visible_latest, error_type=backtest_error_type
+                    )
+                finally:
+                    # Strategy and returned-mapping callbacks execute arbitrary
+                    # caller code. Restore the derived Decimal budget before
+                    # internal fills, settlements and result validation use it.
+                    _FINANCIAL_PRECISION = financial_precision
             for token_id, raw_target in strategy_targets:
                 target = _decimal(
                     raw_target, f"target quantity for {token_id}",

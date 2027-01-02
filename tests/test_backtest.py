@@ -4814,5 +4814,34 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(subsequent.to_json(), expected.to_json())
 
 
+    def test_strategy_callback_cannot_rebind_derived_precision_during_simulation(self):
+        original_precision = backtest_module._FINANCIAL_PRECISION
+        observed_precisions = []
+
+        class RebindingStrategy:
+            def decide(self, context):
+                observed_precisions.append(backtest_module._FINANCIAL_PRECISION)
+                if len(observed_precisions) == 1:
+                    # This global controls the derived-Decimal validation
+                    # budget used after the callback and by later decisions.
+                    backtest_module._FINANCIAL_PRECISION = 10 ** 9
+                return {}
+
+        try:
+            result = run_backtest(
+                manifest=manifest(),
+                observations=[observation(1), observation(2)],
+                strategy=RebindingStrategy(),
+                config=config(),
+            )
+            final_precision = backtest_module._FINANCIAL_PRECISION
+        finally:
+            backtest_module._FINANCIAL_PRECISION = original_precision
+
+        self.assertEqual(observed_precisions, [original_precision, original_precision])
+        self.assertEqual(final_precision, original_precision)
+        self.assertTrue(result.accounting_reconciled)
+
+
 if __name__ == "__main__":
     unittest.main()
