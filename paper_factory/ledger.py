@@ -432,6 +432,11 @@ class AppendOnlyLedger:
 
         def snapshot_child(value: Any, depth: int) -> Any:
             nonlocal estimated_bytes
+            if depth > MAX_LEDGER_PAYLOAD_DEPTH:
+                raise ValueError(
+                    "payload exceeds supported nesting depth "
+                    f"({MAX_LEDGER_PAYLOAD_DEPTH})"
+                )
             value_type = type(value)
             if value_type is dict:
                 child_snapshot: dict[str, Any] = {}
