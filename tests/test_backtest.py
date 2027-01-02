@@ -493,12 +493,22 @@ class DeterministicBacktestTests(unittest.TestCase):
         HostileQuote.armed = False
 
         valid_resolution = resolution(4)
-        hostile_resolution = HostileResolution(
-            valid_resolution.market_id, valid_resolution.token_id,
-            valid_resolution.resolved_at, valid_resolution.available_at,
-            valid_resolution.payout_per_token, valid_resolution.resolution_id,
-            valid_resolution.source, valid_resolution.source_hash,
-        )
+        # Subclasses are rejected before their attribute hooks can run during
+        # base-class construction; the simulation boundary independently
+        # rejects a manually materialized hostile subclass before field access.
+        with self.assertRaisesRegex(BacktestError, "exact Resolution"):
+            HostileResolution(
+                valid_resolution.market_id, valid_resolution.token_id,
+                valid_resolution.resolved_at, valid_resolution.available_at,
+                valid_resolution.payout_per_token, valid_resolution.resolution_id,
+                valid_resolution.source, valid_resolution.source_hash,
+            )
+        hostile_resolution = object.__new__(HostileResolution)
+        for name in (
+            "market_id", "token_id", "resolved_at", "available_at",
+            "payout_per_token", "resolution_id", "source", "source_hash",
+        ):
+            object.__setattr__(hostile_resolution, name, getattr(valid_resolution, name))
         HostileResolution.armed = True
         with self.assertRaisesRegex(BacktestError, "exact Resolution"):
             run_backtest(
@@ -3150,6 +3160,76 @@ class DeterministicBacktestTests(unittest.TestCase):
             self.assertEqual(actual, expected)
         finally:
             object.__setattr__(instance, "__class__", ExecutionQuote)
+
+
+    def test_resolution_constructor_pins_slot_reads_before_validation(self):
+        import paper_factory.backtest as backtest
+
+        values = (
+            "market-original", "token-original", dt(1), dt(1),
+            D("1"), "resolution-original", "source-original", "hash-original",
+        )
+        instance = object.__new__(Resolution)
+        names = (
+            "market_id", "token_id", "resolved_at", "available_at",
+            "payout_per_token", "resolution_id", "source", "source_hash",
+        )
+        for name, value in zip(names, values):
+            Resolution.__dict__[name].__set__(instance, value)
+
+        hostile_reads = []
+        hostile_writes = []
+
+        class HostileResolution(Resolution):
+            __slots__ = ()
+
+            @property
+            def resolved_at(self):
+                raise AssertionError("hostile resolved_at getter must not execute")
+
+            @resolved_at.setter
+            def resolved_at(self, value):
+                hostile_writes.append(("resolved_at", value))
+
+            @property
+            def available_at(self):
+                raise AssertionError("hostile available_at getter must not execute")
+
+            @available_at.setter
+            def available_at(self, value):
+                hostile_writes.append(("available_at", value))
+
+            def __getattribute__(self, name):
+                if name in names:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile resolution attribute dispatch must not execute")
+                return object.__getattribute__(self, name)
+
+        original_validator = backtest._validate_evidence_text
+        reassigned = {"value": False}
+
+        def reassign_during_validation(value, name):
+            if not reassigned["value"]:
+                reassigned["value"] = True
+                object.__setattr__(instance, "__class__", HostileResolution)
+            return original_validator(value, name)
+
+        try:
+            with patch(
+                "paper_factory.backtest._validate_evidence_text",
+                side_effect=reassign_during_validation,
+            ):
+                Resolution.__post_init__(instance)
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+            self.assertEqual(hostile_writes, [])
+            actual = tuple(
+                Resolution.__dict__[name].__get__(instance, Resolution)
+                for name in names
+            )
+            self.assertEqual(actual, values)
+        finally:
+            object.__setattr__(instance, "__class__", Resolution)
 
 
     def test_backtest_fill_constructor_pins_slot_reads_before_validation(self):
