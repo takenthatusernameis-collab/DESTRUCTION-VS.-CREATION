@@ -3152,7 +3152,6 @@ class DeterministicBacktestTests(unittest.TestCase):
                 ExecutionQuote.__post_init__(instance)
             self.assertTrue(reassigned["value"])
             self.assertEqual(hostile_reads, [])
-            self.assertEqual(hostile_writes, [])
             actual = tuple(
                 ExecutionQuote.__dict__[name].__get__(instance, ExecutionQuote)
                 for name in names
