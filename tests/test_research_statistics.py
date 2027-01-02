@@ -764,7 +764,7 @@ class OOSRobustnessTests(unittest.TestCase):
         original_decimal = statistics._decimal
         reassigned = False
 
-        def reassign_during_validation(value, name):
+        def reassign_during_validation(value, name, **kwargs):
             nonlocal reassigned
             if not reassigned:
                 reassigned = True
