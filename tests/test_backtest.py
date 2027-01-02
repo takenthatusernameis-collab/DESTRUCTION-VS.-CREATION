@@ -85,6 +85,65 @@ def resolution(day, payout="1", token="yes", available_day=None):
 
 
 class DeterministicBacktestTests(unittest.TestCase):
+    def test_result_constructor_rejects_field_reassignment_during_fills_iteration(self):
+        for field in ("experiment_id", "strategy_version", "dataset_id"):
+            with self.subTest(field=field):
+                result = run_backtest(
+                    manifest=manifest(), observations=[observation(1)],
+                    strategy=FixedTarget({"yes": D("1")}), config=config(),
+                )
+                original_fills = result.fills
+
+                class MutatingFills:
+                    def __iter__(self):
+                        object.__setattr__(result, field, "tampered-" + field)
+                        return iter(original_fills)
+
+                object.__setattr__(result, "fills", MutatingFills())
+                with self.assertRaisesRegex(
+                    BacktestError,
+                    f"result {field} changed during constructor validation",
+                ):
+                    BacktestResult.__post_init__(result)
+
+    def test_result_constructor_rejects_field_reassignment_during_equity_curve_iteration(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_curve = result.equity_curve
+
+        class MutatingCurve:
+            def __iter__(self):
+                object.__setattr__(result, "dataset_id", "tampered-dataset")
+                return iter(original_curve)
+
+        object.__setattr__(result, "equity_curve", MutatingCurve())
+        with self.assertRaisesRegex(
+            BacktestError,
+            "result dataset_id changed during constructor validation",
+        ):
+            BacktestResult.__post_init__(result)
+
+    def test_result_constructor_rejects_financial_field_reassignment_during_fills_iteration(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_fills = result.fills
+
+        class MutatingFills:
+            def __iter__(self):
+                object.__setattr__(result, "ending_cash", D("999999"))
+                return iter(original_fills)
+
+        object.__setattr__(result, "fills", MutatingFills())
+        with self.assertRaisesRegex(
+            BacktestError,
+            "result ending_cash changed during constructor validation",
+        ):
+            BacktestResult.__post_init__(result)
+
     def test_persisted_evidence_text_is_utf8_valid_and_byte_bounded(self):
         limit = MAX_BACKTEST_EVIDENCE_TEXT_BYTES
 
