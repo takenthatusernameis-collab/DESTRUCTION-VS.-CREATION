@@ -9443,3 +9443,13 @@ The two immediately preceding research-slot handoff entries describe **one** imp
 - **Validation:** read-only inspection of run jobs, steps and audit logs; artifact inventory and audit-runner digest evidence checked. No local test suite was run and no catalogue acceptance is claimed. README section replacement was bounded by its existing headings and the complete updated file was submitted through the GitHub contents API.
 - **Current state:** issue #11 remains open; catalogue acceptance **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled. No ingestion dispatch, rerun or cancellation was performed.
 - **Next action:** obtain an authorized complete Actions inventory before any scanner-path changes; independently materialize/audit the preserved artifact through a genuinely different authorized route if available. Keep PR #742 separate from Gamma recovery and do not merge without rebasing/compatibility review and exact-head CI.
+
+
+## 2027-01-02 — Destruction: rebase BacktestResult constructor integrity repair onto current main
+
+- **Starting main:** `9976143066f96526431b246f562b5cafc62f4dca6a9b27406390e36b6a4bad9f`.
+- **Selected defect:** `BacktestResult.__post_init__` traverses caller-controlled iterables, mappings and datetime implementations while validating an immutable result. A callback can reassign the instance runtime class during construction, redirecting subsequent attribute access or generic publication through hostile subclass descriptors.
+- **Implementation:** transplant the reviewed constructor guard and adversarial regression tests from superseded PR #743 onto a fresh branch rooted at current main. Require exact type at entry, recheck after caller-controlled callbacks before further dynamic access/publication, and pin normalized writes to defining slot descriptors.
+- **Acceptance:** both class-reassignment regressions pass; source/test compilation and the complete Foundation unit suite pass on the final PR merge candidate based on the current main SHA. No local test result is claimed unless executed locally.
+- **Changed paths:** `paper_factory/backtest.py`, `tests/test_backtest.py`, and this append-only handoff. No Gamma scanner-watched paths, workflow controls, README status, source data, checkpoints, ledgers, paper positions or external accounts changed.
+- **Verification at branch preparation:** prior PR-head run #53228201489 passed 1,069 tests against its older base, but is not current-main integration evidence. Fresh exact-current-main PR CI is required before merge. No ingestion dispatch, rerun or cancellation; Gamma catalogue acceptance remains NOT_ESTABLISHED and CLOB/paper exposure remain disabled.
