@@ -385,10 +385,13 @@ class MarketDataGateway:
         return tuple(snapshots)
 
     def instruments(self) -> tuple[Instrument, ...]:
+        # Adapter callbacks can mutate model classes as well as gateway slots.
+        # Pin the validator before invoking untrusted adapter code.
+        validate_instrument = Instrument.validate
         items = self._adapter_items("get_instruments", Instrument)
         seen: set[str] = set()
         for item in items:
-            item.validate()
+            validate_instrument(item)
             if item.instrument_id in seen:
                 raise MarketDataError(f"duplicate instrument in catalogue: {item.instrument_id}")
             seen.add(item.instrument_id)
@@ -415,6 +418,7 @@ class MarketDataGateway:
         # the freshness limit applied to this response.
         age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         max_age_seconds = age_descriptor.__get__(self, MarketDataGateway)
+        validate_quote = Quote.validate
         quotes = self._adapter_items("get_quotes", Quote, requested)
         if age_descriptor.__get__(self, MarketDataGateway) is not max_age_seconds:
             raise MarketDataError(
@@ -422,7 +426,7 @@ class MarketDataGateway:
             )
         by_id: dict[str, Quote] = {}
         for quote in quotes:
-            quote.validate(now=now, max_age_seconds=max_age_seconds)
+            validate_quote(quote, now=now, max_age_seconds=max_age_seconds)
             if quote.instrument_id in by_id:
                 raise MarketDataError(f"duplicate quote: {quote.instrument_id}")
             if quote.instrument_id not in requested:
@@ -453,6 +457,9 @@ class MarketDataGateway:
             raise MarketDataError(
                 f"candle query exceeds supported item budget ({MAX_MARKET_DATA_ITEMS})"
             )
+        # Preserve the built-in validator across the adapter callback; a
+        # mutable class method must not be able to disable OHLC/time checks.
+        validate_candle = Candle.validate
         candles = self._adapter_items("get_candles", Candle, instrument_id, interval, start_utc, end_utc)
         if not candles:
             raise MarketDataError("no candles returned for requested time window")
@@ -466,7 +473,7 @@ class MarketDataGateway:
         for candle in candles:
             if candle.instrument_id != instrument_id or candle.interval != interval:
                 raise MarketDataError("adapter returned a candle for an unexpected instrument or interval")
-            candle.validate(now=now)
+            validate_candle(candle, now=now)
             opened = candle.opened_at.astimezone(timezone.utc)
             closed = candle.closed_at.astimezone(timezone.utc)
             if opened < start_utc or closed > end_utc:
