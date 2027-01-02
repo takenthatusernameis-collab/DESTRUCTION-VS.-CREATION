@@ -3223,6 +3223,7 @@ class DeterministicBacktestTests(unittest.TestCase):
                 Resolution.__post_init__(instance)
             self.assertTrue(reassigned["value"])
             self.assertEqual(hostile_reads, [])
+            self.assertEqual(hostile_writes, [])
             actual = tuple(
                 Resolution.__dict__[name].__get__(instance, Resolution)
                 for name in names
