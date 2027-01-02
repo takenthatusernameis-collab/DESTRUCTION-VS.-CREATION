@@ -645,34 +645,35 @@ class WalkForwardTests(unittest.TestCase):
 
     def test_strategy_factory_cannot_rebind_descriptor_registry(self):
         original_registry = walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS
-        original_slot = FoldEvaluation.__dict__["result_json"]
-        getter_calls = []
+        descriptor_calls = []
+
+        class HostileDescriptor:
+            def __get__(self, instance, owner):
+                descriptor_calls.append(("get", owner))
+                return "forged"
+
+            def __set__(self, instance, value):
+                descriptor_calls.append(("set", value))
+
+        hostile_descriptor = HostileDescriptor()
 
         def replace_registry(_training, _fold):
-            hostile_slot = property(
-                lambda instance: getter_calls.append(instance) or "forged",
-                lambda instance, value: None,
-            )
-            fields = dict(original_registry[FoldEvaluation])
-            fields["result_json"] = hostile_slot
-            replacement = dict(original_registry)
-            replacement[FoldEvaluation] = fields
-            walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = replacement
-            FoldEvaluation.result_json = hostile_slot
+            walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = {
+                FoldEvaluation: {"result_json": hostile_descriptor},
+            }
             return FixedStrategy()
 
         try:
             with self.assertRaisesRegex(
-                WalkForwardError, "FoldEvaluation slot descriptors changed"
+                WalkForwardError, "slot descriptor registry changed"
             ):
                 run_walk_forward(
                     protocol=protocol(), observations=[obs(1), obs(2)],
                     strategy_factory=replace_registry,
                 )
-            self.assertEqual(getter_calls, [])
+            self.assertEqual(descriptor_calls, [])
         finally:
             walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = original_registry
-            FoldEvaluation.result_json = original_slot
 
     def test_strategy_factory_cannot_replace_walk_forward_result_slot_descriptors(self):
         original_slot = WalkForwardResult.__dict__["folds"]
