@@ -1278,6 +1278,80 @@ class BacktestResult:
         if type(self) is not BacktestResult:
             raise BacktestError("result must be an exact BacktestResult instance")
 
+        # Pin every field to the defining dataclass's slot descriptor immediately
+        # after the exact-type guard. Frozen slotted instances can be reassigned
+        # to layout-compatible subclasses with object.__setattr__; subsequent
+        # reads through self/getattr would then dispatch to hostile overrides.
+        try:
+            values = tuple(
+                BacktestResult.__dict__[name].__get__(self, BacktestResult)
+                for name in (
+                    "experiment_id",
+                    "strategy_version",
+                    "dataset_id",
+                    "initial_cash",
+                    "ending_cash",
+                    "ending_equity",
+                    "net_return",
+                    "realized_pnl",
+                    "unrealized_pnl",
+                    "accounting_reconciled",
+                    "max_drawdown",
+                    "turnover",
+                    "total_fees",
+                    "total_slippage_cost",
+                    "maximum_exposure",
+                    "average_exposure",
+                    "fills",
+                    "equity_curve",
+                    "unresolved_inventory",
+                    "settled_inventory",
+                    "settlement_cash",
+                    "settlement_realized_pnl",
+                    "unfilled_orders",
+                    "execution_classification",
+                    "provenance",
+                    "assumptions",
+                    "settlements"
+                )
+            )
+        except Exception:
+            raise BacktestError(
+                "result fields violate the immutable backtest result contract"
+            ) from None
+        fields = dict(zip(
+            (
+                "experiment_id",
+                "strategy_version",
+                "dataset_id",
+                "initial_cash",
+                "ending_cash",
+                "ending_equity",
+                "net_return",
+                "realized_pnl",
+                "unrealized_pnl",
+                "accounting_reconciled",
+                "max_drawdown",
+                "turnover",
+                "total_fees",
+                "total_slippage_cost",
+                "maximum_exposure",
+                "average_exposure",
+                "fills",
+                "equity_curve",
+                "unresolved_inventory",
+                "settled_inventory",
+                "settlement_cash",
+                "settlement_realized_pnl",
+                "unfilled_orders",
+                "execution_classification",
+                "provenance",
+                "assumptions",
+                "settlements"
+            ),
+            values,
+        ))
+
         # Validate container types before reconstructing anything. Calling
         # tuple(), dict(), or iter() on a caller-replaced frozen field could
         # execute an overridden method before the constructor gets a chance
@@ -1285,15 +1359,15 @@ class BacktestResult:
         tuple_fields = (
             "fills", "equity_curve", "settlements", "unfilled_orders", "provenance",
         )
-        if any(type(getattr(self, name)) is not tuple for name in tuple_fields):
+        if any(type(fields[name]) is not tuple for name in tuple_fields):
             raise BacktestError("result collections must remain immutable built-in tuples")
-        if any(type(point) is not tuple or len(point) != 2 for point in self.equity_curve):
+        if any(type(point) is not tuple or len(point) != 2 for point in fields["equity_curve"]):
             raise BacktestError(
                 "result equity_curve must contain immutable timestamp/equity pairs"
             )
-        if any(type(fill) is not BacktestFill for fill in self.fills):
+        if any(type(fill) is not BacktestFill for fill in fields["fills"]):
             raise BacktestError("result fills must contain only BacktestFill values")
-        if any(type(item) is not BacktestSettlement for item in self.settlements):
+        if any(type(item) is not BacktestSettlement for item in fields["settlements"]):
             raise BacktestError("result settlements must contain only BacktestSettlement values")
 
         mapping_proxy_type = type(MappingProxyType({}))
@@ -1308,46 +1382,18 @@ class BacktestResult:
             return len(referents) == 1 and type(referents[0]) is dict
 
         for name in ("unresolved_inventory", "settled_inventory", "assumptions"):
-            if not has_builtin_mapping_backing(getattr(self, name)):
+            if not has_builtin_mapping_backing(fields[name]):
                 raise BacktestError(
                     f"result {name} must remain an immutable mapping snapshot"
                 )
         for name in ("unfilled_orders", "provenance"):
-            if any(not has_builtin_mapping_backing(item) for item in getattr(self, name)):
+            if any(not has_builtin_mapping_backing(item) for item in fields[name]):
                 raise BacktestError(
                     f"result {name} entries must remain immutable mapping snapshots"
                 )
 
         try:
-            return BacktestResult(
-                experiment_id=self.experiment_id,
-                strategy_version=self.strategy_version,
-                dataset_id=self.dataset_id,
-                initial_cash=self.initial_cash,
-                ending_cash=self.ending_cash,
-                ending_equity=self.ending_equity,
-                net_return=self.net_return,
-                realized_pnl=self.realized_pnl,
-                unrealized_pnl=self.unrealized_pnl,
-                accounting_reconciled=self.accounting_reconciled,
-                max_drawdown=self.max_drawdown,
-                turnover=self.turnover,
-                total_fees=self.total_fees,
-                total_slippage_cost=self.total_slippage_cost,
-                maximum_exposure=self.maximum_exposure,
-                average_exposure=self.average_exposure,
-                fills=self.fills,
-                equity_curve=self.equity_curve,
-                unresolved_inventory=self.unresolved_inventory,
-                settled_inventory=self.settled_inventory,
-                settlement_cash=self.settlement_cash,
-                settlement_realized_pnl=self.settlement_realized_pnl,
-                unfilled_orders=self.unfilled_orders,
-                execution_classification=self.execution_classification,
-                provenance=self.provenance,
-                assumptions=self.assumptions,
-                settlements=self.settlements,
-            )
+            return BacktestResult(**fields)
         except BacktestError:
             raise
         except Exception:
