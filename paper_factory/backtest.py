@@ -924,8 +924,31 @@ class BacktestResult:
     @_financial_precision
     def __post_init__(self) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
+        original_type = type(self)
+        _field_names = ["experiment_id","strategy_version","dataset_id","initial_cash","ending_cash","ending_equity","net_return","realized_pnl","unrealized_pnl","accounting_reconciled","max_drawdown","turnover","total_fees","total_slippage_cost","maximum_exposure","average_exposure","fills","equity_curve","unresolved_inventory","settled_inventory","settlement_cash","settlement_realized_pnl","unfilled_orders","execution_classification","provenance","assumptions","settlements"]
+        try:
+            _input_values = tuple(
+                BacktestResult.__dict__[name].__get__(self, BacktestResult)
+                for name in _field_names
+            )
+        except Exception:
+            raise BacktestError(
+                "result fields violate the immutable backtest result contract"
+            ) from None
+        _input_fields = dict(zip(_field_names, _input_values))
+
+        def _publish(name: str, value: object) -> None:
+            # Validation may invoke callbacks. A callback that changes the
+            # runtime class must not redirect a later object.__setattr__ write
+            # through a hostile subclass descriptor.
+            if type(self) is not original_type:
+                raise BacktestError(
+                    "result runtime class changed during validation"
+                )
+            BacktestResult.__dict__[name].__set__(self, value)
+
         for name in ("experiment_id", "strategy_version", "dataset_id"):
-            _validate_evidence_text(getattr(self, name), name)
+            _validate_evidence_text(_input_fields[name], name)
 
         decimal_fields = (
             "initial_cash", "ending_cash", "ending_equity", "net_return",
@@ -936,22 +959,22 @@ class BacktestResult:
         )
         for name in decimal_fields:
             validator = _decimal if name == "initial_cash" else _derived_decimal
-            validator(getattr(self, name), f"result {name}")
-        if self.initial_cash <= _ZERO:
+            validator(_input_fields[name], f"result {name}")
+        if _input_fields["initial_cash"] <= _ZERO:
             raise BacktestError("result initial_cash must be greater than zero")
         for name in (
             "ending_cash", "ending_equity", "settlement_cash", "turnover", "total_fees",
             "total_slippage_cost", "maximum_exposure", "average_exposure",
         ):
-            if getattr(self, name) < _ZERO:
+            if _input_fields[name] < _ZERO:
                 raise BacktestError(f"result {name} cannot be negative")
-        if not _ZERO <= self.max_drawdown <= _ONE:
+        if not _ZERO <= _input_fields["max_drawdown"] <= _ONE:
             raise BacktestError("result max_drawdown must be between zero and one")
-        if self.average_exposure > self.maximum_exposure:
+        if _input_fields["average_exposure"] > _input_fields["maximum_exposure"]:
             raise BacktestError("result average_exposure cannot exceed maximum_exposure")
-        if type(self.accounting_reconciled) is not bool or not self.accounting_reconciled:
+        if type(_input_fields["accounting_reconciled"]) is not bool or not _input_fields["accounting_reconciled"]:
             raise BacktestError("result accounting_reconciled must be true")
-        if type(self.execution_classification) is not str or self.execution_classification not in {
+        if type(_input_fields["execution_classification"]) is not str or _input_fields["execution_classification"] not in {
             "mark_based_exploratory", "executable_quote_backed",
             "executable_quote_backed_with_unfilled_orders",
         }:
@@ -959,18 +982,18 @@ class BacktestResult:
 
         # Prefer the more specific ledger reconciliations below before the
         # aggregate equity identity, so tampering is reported at its source.
-        expected_return = self.ending_equity / self.initial_cash - _ONE
-        if self.net_return != expected_return:
+        expected_return = _input_fields["ending_equity"] / _input_fields["initial_cash"] - _ONE
+        if _input_fields["net_return"] != expected_return:
             raise BacktestError("result net_return does not match ending_equity and initial_cash")
 
-        curve = _bounded_equity_curve_snapshot(self.equity_curve)
+        curve = _bounded_equity_curve_snapshot(_input_fields["equity_curve"])
         if not curve:
             raise BacktestError("equity_curve must not be empty")
         normalized_curve = []
         previous_timestamp = None
         # Include the JSON array brackets, object keys/quotes and row separators.
         curve_text_chars = 2
-        peak = self.initial_cash
+        peak = _input_fields["initial_cash"]
         expected_drawdown = _ZERO
         for point in curve:
             if len(point) != 2:
@@ -1001,9 +1024,9 @@ class BacktestResult:
             if peak > _ZERO:
                 expected_drawdown = max(expected_drawdown, (peak - equity) / peak)
         curve = tuple(normalized_curve)
-        if curve[-1][1] != self.ending_equity:
+        if curve[-1][1] != _input_fields["ending_equity"]:
             raise BacktestError("equity_curve final value must equal ending_equity")
-        if self.max_drawdown != expected_drawdown:
+        if _input_fields["max_drawdown"] != expected_drawdown:
             raise BacktestError("result max_drawdown does not match equity_curve")
 
         # One aggregate budget covers all text retained by this result:
@@ -1045,7 +1068,7 @@ class BacktestResult:
             return MappingProxyType(snapshot)
 
         supplied_fills = _bounded_input_snapshot(
-            self.fills,
+            _input_fields["fills"],
             "fills",
             max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
         )
@@ -1091,8 +1114,8 @@ class BacktestResult:
                         "fill execution_quote",
                     )
             fill_snapshots.append(validated_fill)
-        object.__setattr__(self, "fills", tuple(fill_snapshots))
-        assumptions_snapshot = freeze_string_mapping(self.assumptions, "assumptions")
+        _publish("fills", tuple(fill_snapshots))
+        assumptions_snapshot = freeze_string_mapping(_input_fields["assumptions"], "assumptions")
         try:
             fee_rate = Decimal(assumptions_snapshot["fee_rate"])
             max_quote_age_seconds = Decimal(assumptions_snapshot["max_quote_age_seconds"])
@@ -1110,7 +1133,7 @@ class BacktestResult:
                 if quote_age_seconds < _ZERO or quote_age_seconds > max_quote_age_seconds:
                     raise BacktestError("fill executable quote exceeds configured max age")
         supplied_settlements = _bounded_input_snapshot(
-            self.settlements, "settlements"
+            _input_fields["settlements"], "settlements"
         )
         settlement_snapshots = []
         for settlement in supplied_settlements:
@@ -1133,7 +1156,7 @@ class BacktestResult:
                 account_result_text(getattr(validated_settlement, field), "settlements")
             settlement_snapshots.append(validated_settlement)
         settlement_snapshots.sort(key=lambda item: (item.settled_at, item.token_id))
-        object.__setattr__(self, "settlements", tuple(settlement_snapshots))
+        _publish("settlements", tuple(settlement_snapshots))
         if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
             raise BacktestError("fills must be chronologically ordered")
 
@@ -1152,10 +1175,10 @@ class BacktestResult:
             fill_events.add(event_key)
 
         unresolved_inventory = freeze_decimal_mapping(
-            self.unresolved_inventory, "unresolved_inventory"
+            _input_fields["unresolved_inventory"], "unresolved_inventory"
         )
         settled_inventory = freeze_decimal_mapping(
-            self.settled_inventory, "settled_inventory"
+            _input_fields["settled_inventory"], "settled_inventory"
         )
         token_markets: dict[str, str] = {}
         for fill in fill_snapshots:
@@ -1250,9 +1273,9 @@ class BacktestResult:
         if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
             raise BacktestError("fill timestamps must be represented in equity_curve")
 
-        if self.settlement_cash != settlement_cash_from_evidence:
+        if _input_fields["settlement_cash"] != settlement_cash_from_evidence:
             raise BacktestError("result settlement_cash does not match settlement evidence")
-        if self.settlement_realized_pnl != settlement_realized_from_evidence:
+        if _input_fields["settlement_realized_pnl"] != settlement_realized_from_evidence:
             raise BacktestError("result settlement_realized_pnl does not match settlement evidence")
 
         def positive_entries(values: Mapping[str, Decimal]) -> dict[str, Decimal]:
@@ -1268,29 +1291,29 @@ class BacktestResult:
         if positive_entries(settled_inventory) != evidenced_settled_inventory:
             raise BacktestError("result settled inventory does not reconcile to settlement evidence; unresolved and settled inventory do not reconcile to fill quantities")
 
-        if sum((fill.fee for fill in fill_snapshots), _ZERO) != self.total_fees:
+        if sum((fill.fee for fill in fill_snapshots), _ZERO) != _input_fields["total_fees"]:
             raise BacktestError("result total_fees does not match fills")
-        if sum((fill.slippage_cost for fill in fill_snapshots), _ZERO) != self.total_slippage_cost:
+        if sum((fill.slippage_cost for fill in fill_snapshots), _ZERO) != _input_fields["total_slippage_cost"]:
             raise BacktestError("result total_slippage_cost does not match fills")
-        if sum((fill.notional for fill in fill_snapshots), _ZERO) != self.turnover:
+        if sum((fill.notional for fill in fill_snapshots), _ZERO) != _input_fields["turnover"]:
             raise BacktestError("result turnover does not match fills")
-        if self.ending_cash != (
-            self.initial_cash
+        if _input_fields["ending_cash"] != (
+            _input_fields["initial_cash"]
             + sum((fill.notional if fill.side == "sell" else -fill.notional
                    for fill in fill_snapshots), _ZERO)
-            - self.total_fees
+            - _input_fields["total_fees"]
             + settlement_cash_from_evidence
         ):
             raise BacktestError("result ending_cash does not reconcile to fills and settlements")
-        if self.realized_pnl != (
+        if _input_fields["realized_pnl"] != (
             sum((fill.realized_pnl for fill in fill_snapshots), _ZERO)
             + settlement_realized_from_evidence
         ):
             raise BacktestError("result realized_pnl does not reconcile to fills and settlements")
 
         reconciliation_difference = (
-            self.ending_equity - self.initial_cash
-            - (self.realized_pnl + self.unrealized_pnl - self.total_fees)
+            _input_fields["ending_equity"] - _input_fields["initial_cash"]
+            - (_input_fields["realized_pnl"] + _input_fields["unrealized_pnl"] - _input_fields["total_fees"])
         )
         if reconciliation_difference != _ZERO:
             raise BacktestError("result summary accounting does not reconcile")
@@ -1298,18 +1321,18 @@ class BacktestResult:
         # them before freezing individual mappings; tuple(generator) here
         # would otherwise permit an unbounded iterator to exhaust memory.
         supplied_unfilled_orders = _bounded_input_snapshot(
-            self.unfilled_orders,
+            _input_fields["unfilled_orders"],
             "unfilled_orders",
             max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
         )
         supplied_provenance = _bounded_input_snapshot(
-            self.provenance,
+            _input_fields["provenance"],
             "provenance",
             max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
         )
-        object.__setattr__(self, "equity_curve", curve)
-        object.__setattr__(self, "unresolved_inventory", unresolved_inventory)
-        object.__setattr__(self, "settled_inventory", settled_inventory)
+        _publish("equity_curve", curve)
+        _publish("unresolved_inventory", unresolved_inventory)
+        _publish("settled_inventory", settled_inventory)
         unfilled_snapshots = tuple(
             freeze_string_mapping(item, "unfilled_orders")
             for item in supplied_unfilled_orders
@@ -1317,7 +1340,7 @@ class BacktestResult:
         curve_timestamps = {timestamp.isoformat() for timestamp, _ in curve}
         for record in unfilled_snapshots:
             _validate_unfilled_order_evidence(record, curve_timestamps, max_quote_age_seconds)
-        object.__setattr__(self, "unfilled_orders", unfilled_snapshots)
+        _publish("unfilled_orders", unfilled_snapshots)
         all_fills_quote_backed = bool(fill_snapshots) and all(
             fill.execution_quote is not None for fill in fill_snapshots
         )
@@ -1328,7 +1351,7 @@ class BacktestResult:
             if all_fills_quote_backed
             else "mark_based_exploratory"
         )
-        if self.execution_classification != expected_execution_classification:
+        if _input_fields["execution_classification"] != expected_execution_classification:
             raise BacktestError(
                 "result execution_classification does not match fill and unfilled-order evidence"
             )
@@ -1398,9 +1421,9 @@ class BacktestResult:
                     raise BacktestError(
                         "unfilled-order executable quote is missing or differs from result provenance"
                     )
-        object.__setattr__(self, "provenance", provenance_snapshots)
-        object.__setattr__(self, "assumptions", assumptions_snapshot)
-        object.__setattr__(self, "settlements", tuple(settlement_snapshots))
+        _publish("provenance", provenance_snapshots)
+        _publish("assumptions", assumptions_snapshot)
+        _publish("settlements", tuple(settlement_snapshots))
 
     experiment_id: str
     strategy_version: str
