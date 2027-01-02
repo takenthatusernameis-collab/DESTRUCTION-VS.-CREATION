@@ -9408,3 +9408,14 @@ The two immediately preceding research-slot handoff entries describe **one** imp
 - **Verification status at handoff:** focused and Foundation CI are pending on the resulting branch head; no test pass is claimed yet.
 - **Gamma single-flight:** run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584), attempt 2, remains API-reported `in_progress`. Ingest job `164824401944` is terminal failure; independent audit job `164824400149` remains active at “Independently audit standalone Gamma snapshot.” Immutable primary artifact [#18433517826](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584/artifacts/18433517826) remains listed at **5,519,123,195 bytes**, SHA-256 `96b05dd310847e494a8d86e7be8a37d9abe7f5ef4240a7ec4e47f9afa9525b59`. Catalogue acceptance remains **NOT_ESTABLISHED**.
 - **Next action:** run focused `tests.test_backtest`, then exact-head Foundation CI; review the complete diff and merge only through normal repository policy. Continue the existing Gamma audit without dispatch, rerun, cancellation or scanner-path edits.
+
+
+
+## 2027-01-02 — Destruction: reject Resolution constructor class reassignment
+
+- **Starting main:** `03876cdfa1a1b621b9008b05758412420016fc770352b031cd00277558eb60cf`.
+- **Verified gap:** `Resolution.__post_init__` already snapshots fields through defining-class slot descriptors and rejects non-exact instances at entry, but it did not recheck the runtime class after validation callbacks. Its existing regression explicitly reassigned the instance to a hostile subclass and expected construction to succeed. The constructor could therefore return an object violating its own exact-type invariant.
+- **Repair:** reject a runtime-class change after validation and before publishing normalized timestamps. Retain defining-slot writes so hostile subclass getters/setters are never dispatched.
+- **Regression:** reject ordinary subclass construction; simulate class reassignment during validation; require fail-closed error, unchanged original slot evidence, and zero hostile getter/setter calls.
+- **Changed paths:** `paper_factory/backtest.py`, `tests/test_backtest.py`, and this handoff only. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts changed.
+- **Verification boundary:** exact PR-head Foundation CI is required; no local test result is claimed. Gamma run `#53198828584`, attempt 2, remains the single active independent audit and is not modified. Catalogue acceptance remains NOT_ESTABLISHED; CLOB integration and paper exposure remain disabled.
