@@ -1109,10 +1109,10 @@ class BacktestResult:
                 _BACKTEST_EQUITY_CURVE_JSON_ROW_OVERHEAD
                 + len(timestamp.isoformat()) + len(str(equity))
             )
-            if curve_text_chars > MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS:
-                raise BacktestError(
+            if curve_text_chars > equity_curve_text_limit:
+                raise mapping_error_type(
                     "equity_curve exceeds supported serialized text budget "
-                    f"({MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS} characters)"
+                    f"({equity_curve_text_limit} characters)"
                 )
             peak = max(peak, equity)
             if peak > _ZERO:
