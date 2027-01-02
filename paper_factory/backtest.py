@@ -383,8 +383,7 @@ def _financial_precision(function):
     def wrapped(*args, **kwargs):
         global _ZERO, _ONE, Context, localcontext
         # A previous hostile callback may have left these module bindings
-        # poisoned. Restore the private factories before execution and again
-        # after any callback runs, alongside the binary financial bounds.
+        # poisoned. Reset before execution and again after any callback runs.
         _ZERO = zero_value
         _ONE = one_value
         Context = context_type
@@ -1936,9 +1935,6 @@ def run_backtest(
     # validation or strategy code can mutate module-level bindings.
     max_callback_observations = MAX_BACKTEST_CALLBACK_OBSERVATIONS
     backtest_error_type = BacktestError
-    # Pin the local-context factory before any strategy callback can rebind
-    # the module-level import used by later decisions in this simulation.
-    financial_localcontext = localcontext
     zero_value = _ZERO
     one_value = _ONE
 
@@ -2350,7 +2346,7 @@ def run_backtest(
             # Strategy code is an untrusted extension callback. Isolate
             # its Decimal context mutations so they cannot affect subsequent
             # internal cash, fee, inventory or settlement arithmetic.
-            with financial_localcontext():
+            with localcontext():
                 targets = strategy.decide(context)
                 strategy_targets = _snapshot_strategy_targets(
                     targets, visible_latest, error_type=backtest_error_type
