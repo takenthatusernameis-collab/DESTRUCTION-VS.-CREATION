@@ -1206,3 +1206,14 @@ PR [#808](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION
 - Exact resulting-main Foundation run [#53341106311](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53341106311) passed compilation and all **1,140 tests** on merge SHA `74fbde04de29433f4d639d36d3eabc118271ed181a7ee7b284040eaf4bee7c53`.
 - Overlapping draft PRs #809 and #810 were closed as superseded to avoid duplicate implementation; PR #808 carried the broader repair and passed exact-head CI.
 - Gamma run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remains independently API-reported `in_progress`; scan step 7 failed, snapshot step 8 remains in progress, and no artifact is listed. No scanner paths or workflow controls were changed. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
+
+
+## Current verified status — 2027-01-02 19:34 UTC
+
+### Gamma catalogue recovery: ingestion failed; independent audit remains active
+
+- Workflow run #53330364009 (workflow ID 465198063, .github/workflows/gamma-ingestion.yml) remains run-level in_progress on immutable scan head db65752a4ad032f4ae4286e798418c4d5cc8a86cbff954374976a22d89719865.
+- Ingest job 165159252860 is terminal failure. The scan failed in events/v1/closed after 11,036 pages, 1,103,278 unique records, 322 rejects and zero duplicates. The recorded cause is a public-data GET transport failure: PublicDataTransportError / request_failed, [Errno 104] Connection reset by peer. The durable progress summary reports 1/8 complete partitions and 2/8 started; catalogue ingestion is incomplete.
+- Snapshot finalization, SQLite integrity check, foreign-key check, checkpoint save and primary artifact upload succeeded. The standalone database is 40,484,532,224 bytes with SHA-256 c009f930d589c87f95184414b96f54aa4b82d1cc967ee27024d859384c8e219c; integrity_check returned ok and there are zero foreign-key violations. Primary artifact 18482264861 is 3,790,991,679 bytes, SHA-256 da2c0450e2d6e8e293ed415b7ada276ade753728a6328e992c12603bec1074a, and expires 2027-02-01.
+- Independent audit job 165197050267 has successfully downloaded that immutable artifact and recovered its standalone snapshot. Its independent audit step remains in_progress; report preservation is pending and no final audit report is listed. The authorized job-log route returned HTTP 404 / BlobNotFound at 2027-01-02 19:23:33 UTC; this is an observability failure, not an audit result.
+- Catalogue acceptance remains NOT_ESTABLISHED. Do not dispatch, rerun or cancel ingestion, or modify scanner-watched paths/workflow controls while the independent audit and enclosing run remain nonterminal. Keep CLOB integration and paper exposure disabled.
