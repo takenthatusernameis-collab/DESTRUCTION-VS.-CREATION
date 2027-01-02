@@ -235,6 +235,10 @@ class WalkForwardProtocol:
         # A frozen dataclass does not freeze a caller-owned list. Snapshot the
         # iterable before validation and hashing so later mutation cannot
         # silently change the experiment protocol.
+        # Fold iteration is caller-controlled. Pin both independent limits before
+        # invoking it so a generator cannot widen later scalar validation either.
+        max_observations = MAX_RESEARCH_OBSERVATIONS
+        max_hypotheses = MAX_WALK_FORWARD_HYPOTHESES
         original_folds = supplied_folds
         supplied_folds = _bounded_input_snapshot(original_folds, "folds")
         if (
@@ -288,8 +292,8 @@ class WalkForwardProtocol:
             if type(value) is not int or value < 1:
                 raise WalkForwardError(f"{name} must be a positive integer")
             maximum = (
-                MAX_WALK_FORWARD_HYPOTHESES if name == "hypotheses_tested"
-                else MAX_RESEARCH_OBSERVATIONS
+                max_hypotheses if name == "hypotheses_tested"
+                else max_observations
             )
             if value > maximum:
                 budget = "hypothesis-family" if name == "hypotheses_tested" else "observation"
