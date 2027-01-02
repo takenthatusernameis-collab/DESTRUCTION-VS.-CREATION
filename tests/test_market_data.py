@@ -85,29 +85,61 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(accepted_candle.high, Decimal("105"))
 
     def test_market_data_snapshot_pins_fields_against_hostile_class_dispatch(self):
-        hostile_reads = []
+        cases = (
+            (
+                Instrument("X", "outcome-token", "YES", "USD", "active", Decimal("1")),
+                Instrument,
+                ("instrument_id", "product_type", "base_currency", "quote_currency",
+                 "status", "contract_multiplier"),
+                ("X", "outcome-token", "YES", "USD", "active", Decimal("1")),
+            ),
+            (
+                quote(),
+                Quote,
+                ("instrument_id", "bid", "ask", "observed_at", "source_timestamp"),
+                ("BTC-USDT", Decimal("99"), Decimal("100"), NOW, ""),
+            ),
+            (
+                Candle(
+                    "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+                    Decimal("100"), Decimal("105"), Decimal("98"), Decimal("102"),
+                    Decimal("10"),
+                ),
+                Candle,
+                ("instrument_id", "interval", "opened_at", "closed_at", "open",
+                 "high", "low", "close", "volume"),
+                ("BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+                 Decimal("100"), Decimal("105"), Decimal("98"), Decimal("102"),
+                 Decimal("10")),
+            ),
+        )
 
-        class HostileQuote(Quote):
-            __slots__ = ()
+        for source, record_type, field_names, expected_values in cases:
+            hostile_reads = []
 
-            def __getattribute__(self, name):
-                if name in {
-                    "instrument_id", "bid", "ask", "observed_at", "source_timestamp",
-                }:
+            def hostile_getattribute(instance, name):
+                if name in field_names:
                     hostile_reads.append(name)
-                    raise AssertionError("hostile quote attribute dispatch must not execute")
-                return object.__getattribute__(self, name)
+                    raise AssertionError(
+                        "hostile market-data attribute dispatch must not execute"
+                    )
+                return object.__getattribute__(instance, name)
 
-        source = quote()
-        object.__setattr__(source, "__class__", HostileQuote)
+            hostile_type = type(
+                f"Hostile{record_type.__name__}",
+                (record_type,),
+                {"__slots__": (), "__getattribute__": hostile_getattribute},
+            )
+            object.__setattr__(source, "__class__", hostile_type)
 
-        snapshot = _snapshot_market_data_item(source, Quote)
-
-        self.assertIs(type(snapshot), Quote)
-        self.assertEqual(snapshot.instrument_id, "BTC-USDT")
-        self.assertEqual(snapshot.bid, Decimal("99"))
-        self.assertEqual(snapshot.ask, Decimal("100"))
-        self.assertEqual(hostile_reads, [])
+            with self.subTest(record_type=record_type.__name__):
+                snapshot = _snapshot_market_data_item(source, record_type)
+                self.assertIs(type(snapshot), record_type)
+                self.assertEqual(
+                    tuple(getattr(snapshot, name) for name in field_names),
+                    expected_values,
+                )
+                self.assertEqual(hostile_reads, [])
 
     def test_duplicate_catalogue_instrument_rejected(self):
         item = Instrument("X", "linear", "X", "USDT", "active", Decimal("1"))
