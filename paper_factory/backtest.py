@@ -805,6 +805,10 @@ class BacktestFill:
 
     @_financial_precision
     def __post_init__(self) -> None:
+        # The downstream copy boundary accepts only exact BacktestFill values;
+        # enforce the same invariant before reading or publishing constructor data.
+        if type(self) is not BacktestFill:
+            raise BacktestError("fill must be an exact BacktestFill instance")
         # Pin every constructor input through the defining slot descriptors
         # before validation invokes helpers that may run callbacks. A frozen,
         # slotted instance can still be reassigned to a compatible subclass
@@ -855,6 +859,7 @@ class BacktestFill:
             raise BacktestError("quote-backed execution_basis must match fill side")
         if execution_basis != "chart_mark_with_slippage" and slippage_cost != _ZERO:
             raise BacktestError("quote-backed fills cannot include modeled slippage")
+        validated_execution_quote = None
         if execution_basis == "chart_mark_with_slippage":
             if execution_quote is not None:
                 raise BacktestError("chart-mark fills cannot carry executable quote evidence")
@@ -862,7 +867,6 @@ class BacktestFill:
             if type(execution_quote) is not ExecutionQuote:
                 raise BacktestError("quote-backed fills require an exact executable quote snapshot")
             quote = execution_quote._validated_copy()
-            BacktestFill.__dict__["execution_quote"].__set__(self, quote)
             if (quote.market_id, quote.token_id) != (market_id, token_id):
                 raise BacktestError("fill identity does not match executable quote identity")
             if timestamp < quote.available_at:
@@ -873,7 +877,16 @@ class BacktestFill:
                 raise BacktestError("fill price does not match executable quote side")
             if quantity > visible_depth:
                 raise BacktestError("fill quantity exceeds executable quote visible depth")
+            validated_execution_quote = quote
 
+        # Nested quote validation can invoke callbacks too. Do not publish even
+        # normalized slots until the fill is still the exact trusted runtime type.
+        if type(self) is not BacktestFill:
+            raise BacktestError("fill must remain an exact BacktestFill instance")
+        if validated_execution_quote is not None:
+            BacktestFill.__dict__["execution_quote"].__set__(
+                self, validated_execution_quote
+            )
         BacktestFill.__dict__["timestamp"].__set__(self, timestamp)
 
     def _validated_copy(self) -> "BacktestFill":
