@@ -181,6 +181,21 @@ class Candle:
             raise MarketDataError("OHLC invariants violated")
 
 
+_MARKET_DATA_FIELDS = {
+    Instrument: (
+        "instrument_id", "product_type", "base_currency", "quote_currency",
+        "status", "contract_multiplier",
+    ),
+    Quote: (
+        "instrument_id", "bid", "ask", "observed_at", "source_timestamp",
+    ),
+    Candle: (
+        "instrument_id", "interval", "opened_at", "closed_at", "open",
+        "high", "low", "close", "volume",
+    ),
+}
+
+
 def _snapshot_market_data_item(item: object, expected_type: type):
     """Detach adapter-owned records before validating or exposing them downstream.
 
@@ -189,20 +204,7 @@ def _snapshot_market_data_item(item: object, expected_type: type):
     class's slot descriptors (not dynamic instance attributes), reconstruct
     an exact built-in record, and validate only that detached snapshot.
     """
-    fields_by_type = {
-        Instrument: (
-            "instrument_id", "product_type", "base_currency", "quote_currency",
-            "status", "contract_multiplier",
-        ),
-        Quote: (
-            "instrument_id", "bid", "ask", "observed_at", "source_timestamp",
-        ),
-        Candle: (
-            "instrument_id", "interval", "opened_at", "closed_at", "open",
-            "high", "low", "close", "volume",
-        ),
-    }
-    field_names = fields_by_type.get(expected_type)
+    field_names = _MARKET_DATA_FIELDS.get(expected_type)
     if field_names is None:
         raise MarketDataError("unsupported market-data record type")
     try:
