@@ -1986,6 +1986,44 @@ class LedgerTests(unittest.TestCase):
                 )
         self.assertEqual(self.ledger.events(), [])
 
+    def test_append_serializes_detached_payload_snapshot_after_concurrent_mutation(self):
+        payload = {"nested": {"value": "safe"}}
+        original_dumps = ledger_module.json.dumps
+        serialized_inputs = []
+
+        def mutate_original_before_serialization(value, *args, **kwargs):
+            serialized_inputs.append(value)
+            if len(serialized_inputs) == 1:
+                # Model a concurrent caller mutation in the exact gap between
+                # resource preflight and JSON serialization.
+                payload["nested"]["value"] = "x" * 512
+                payload["added"] = "y" * 512
+            return original_dumps(value, *args, **kwargs)
+
+        with mock.patch("paper_factory.ledger.MAX_LEDGER_PAYLOAD_BYTES", 128):
+            with mock.patch(
+                "paper_factory.ledger.json.dumps",
+                side_effect=mutate_original_before_serialization,
+            ):
+                event = self.ledger.append(
+                    event_id="evt-detached-payload-snapshot",
+                    account_id="paper-1",
+                    event_type="observation",
+                    payload=payload,
+                )
+
+        self.assertIsNot(serialized_inputs[0], payload)
+        self.assertIsNot(serialized_inputs[0]["nested"], payload["nested"])
+        self.assertEqual(
+            event.payload,
+            {"nested": {"value": "safe"}},
+        )
+        self.assertEqual(payload["nested"]["value"], "x" * 512)
+        self.assertEqual(payload["added"], "y" * 512)
+        self.assertEqual(self.ledger.events(), [event])
+        self.assertTrue(self.ledger.verify_integrity())
+
+
     def test_integrity_rechecks_persisted_payload_resource_budget(self):
         from unittest.mock import patch
 
