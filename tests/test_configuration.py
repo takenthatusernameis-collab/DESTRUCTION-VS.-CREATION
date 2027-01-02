@@ -80,6 +80,44 @@ class ConfigurationTests(unittest.TestCase):
         self.assertTrue(any("initial_capital" in item for item in caught.exception.blockers))
         self.assertTrue(any("venue_id" in item for item in caught.exception.blockers))
 
+    def test_market_data_config_rejects_every_post_construction_field_mutation(self):
+        config = PaperAccountConfig.from_mapping(valid_config())
+        market_data = config.market_data
+        fields = (
+            "provider_id", "base_url", "instruments_path", "quotes_path",
+            "candles_path", "quote_max_age_seconds", "request_timeout_seconds",
+            "max_response_bytes",
+        )
+        replacements = {
+            "provider_id": "changed-provider",
+            "base_url": "https://attacker.example",
+            "instruments_path": "/changed/instruments",
+            "quotes_path": "/changed/quotes",
+            "candles_path": "/changed/candles",
+            "quote_max_age_seconds": 31,
+            "request_timeout_seconds": 11,
+            "max_response_bytes": 2_000_001,
+        }
+        originals = {
+            field: MarketDataConfig.__dict__[field].__get__(market_data, MarketDataConfig)
+            for field in fields
+        }
+        for field in fields:
+            with self.subTest(field=field):
+                object.__setattr__(market_data, field, replacements[field])
+                with self.assertRaisesRegex(
+                    ConfigurationError, "market data config was modified after construction"
+                ):
+                    config.validate()
+                # A manual constructor hook must not bless changed endpoints or limits.
+                market_data.__post_init__()
+                with self.assertRaisesRegex(
+                    ConfigurationError, "market data config was modified after construction"
+                ):
+                    config.validate()
+                object.__setattr__(market_data, field, originals[field])
+                config.validate()
+
     def test_execution_assumptions_reject_post_construction_mutation_and_resealing(self):
         config = PaperAccountConfig.from_mapping(valid_config())
         execution = config.execution

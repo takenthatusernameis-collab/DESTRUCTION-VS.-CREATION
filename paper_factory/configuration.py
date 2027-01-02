@@ -73,7 +73,7 @@ def _positive_int(value: Any, name: str, blockers: list[str], *, minimum: int = 
     return value
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class MarketDataConfig:
     provider_id: str
     base_url: str
@@ -84,9 +84,30 @@ class MarketDataConfig:
     request_timeout_seconds: int
     max_response_bytes: int
 
+    def __post_init__(self) -> None:
+        _register_market_data_config(self)
+
     def validate(self, blockers: list[str]) -> None:
-        provider_id = _required_text(self.provider_id, "market_data.provider_id", blockers)
-        base_url = _required_text(self.base_url, "market_data.base_url", blockers)
+        if type(self) is not MarketDataConfig:
+            blockers.append("market data config must be an exact MarketDataConfig record")
+            return
+        snapshot = _market_data_config_snapshot(self)
+        if snapshot is None:
+            blockers.append("market data config has no trusted constructor snapshot")
+            return
+        current = tuple(
+            MarketDataConfig.__dict__[name].__get__(self, MarketDataConfig)
+            for name in _MARKET_DATA_CONFIG_FIELDS
+        )
+        if any(value is not original for value, original in zip(current, snapshot)):
+            blockers.append("market data config was modified after construction")
+            return
+        (
+            provider_id, base_url, instruments_path, quotes_path, candles_path,
+            quote_max_age_seconds, request_timeout_seconds, max_response_bytes,
+        ) = snapshot
+        _required_text(provider_id, "market_data.provider_id", blockers)
+        base_url = _required_text(base_url, "market_data.base_url", blockers)
         if base_url:
             parsed = urlsplit(base_url)
             if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -96,9 +117,9 @@ class MarketDataConfig:
             if parsed.query or parsed.fragment:
                 blockers.append("market_data.base_url must not contain a query or fragment")
         for field_name, path in (
-            ("instruments_path", self.instruments_path),
-            ("quotes_path", self.quotes_path),
-            ("candles_path", self.candles_path),
+            ("instruments_path", instruments_path),
+            ("quotes_path", quotes_path),
+            ("candles_path", candles_path),
         ):
             value = _required_text(path, f"market_data.{field_name}", blockers)
             decoded = unquote(value) if value else ""
@@ -107,11 +128,72 @@ class MarketDataConfig:
                           or "\\" in decoded or any(ord(char) < 32 for char in decoded)
                           or "?" in value or "#" in value):
                 blockers.append(f"market_data.{field_name} must be an absolute-path route without query, fragment or traversal")
-        _positive_int(self.quote_max_age_seconds, "market_data.quote_max_age_seconds", blockers)
-        _positive_int(self.request_timeout_seconds, "market_data.request_timeout_seconds", blockers,
+        _positive_int(quote_max_age_seconds, "market_data.quote_max_age_seconds", blockers)
+        _positive_int(request_timeout_seconds, "market_data.request_timeout_seconds", blockers,
                       maximum=120)
-        _positive_int(self.max_response_bytes, "market_data.max_response_bytes", blockers,
+        _positive_int(max_response_bytes, "market_data.max_response_bytes", blockers,
                       minimum=1_024, maximum=50_000_000)
+        # Validation consumes only the constructor snapshot. Recheck the live
+        # object so concurrent mutation or runtime-class reassignment fails closed.
+        if type(self) is not MarketDataConfig:
+            blockers.append("market data config runtime type changed during validation")
+            return
+        current = tuple(
+            MarketDataConfig.__dict__[name].__get__(self, MarketDataConfig)
+            for name in _MARKET_DATA_CONFIG_FIELDS
+        )
+        if any(value is not original for value, original in zip(current, snapshot)):
+            blockers.append("market data config was modified during validation")
+
+
+_MARKET_DATA_CONFIG_FIELDS = (
+    "provider_id",
+    "base_url",
+    "instruments_path",
+    "quotes_path",
+    "candles_path",
+    "quote_max_age_seconds",
+    "request_timeout_seconds",
+    "max_response_bytes",
+)
+_MARKET_DATA_CONFIG_SNAPSHOTS: dict[
+    int, tuple[weakref.ReferenceType[MarketDataConfig], tuple[object, ...]]
+] = {}
+_MARKET_DATA_CONFIG_SNAPSHOTS_LOCK = Lock()
+
+
+def _register_market_data_config(config: MarketDataConfig) -> None:
+    """Seal the exact market-data endpoint and resource-budget assumptions."""
+    identity = id(config)
+    with _MARKET_DATA_CONFIG_SNAPSHOTS_LOCK:
+        existing = _MARKET_DATA_CONFIG_SNAPSHOTS.get(identity)
+        if existing is not None and existing[0]() is config:
+            # __post_init__ is callable manually; never reseal mutated fields.
+            return
+        values = tuple(
+            MarketDataConfig.__dict__[name].__get__(config, MarketDataConfig)
+            for name in _MARKET_DATA_CONFIG_FIELDS
+        )
+
+        def discard(reference: weakref.ReferenceType[MarketDataConfig]) -> None:
+            with _MARKET_DATA_CONFIG_SNAPSHOTS_LOCK:
+                current = _MARKET_DATA_CONFIG_SNAPSHOTS.get(identity)
+                if current is not None and current[0] is reference:
+                    _MARKET_DATA_CONFIG_SNAPSHOTS.pop(identity, None)
+
+        reference = weakref.ref(config, discard)
+        _MARKET_DATA_CONFIG_SNAPSHOTS[identity] = (reference, values)
+
+
+def _market_data_config_snapshot(
+    config: MarketDataConfig,
+) -> tuple[object, ...] | None:
+    """Return constructor-time assumptions for this exact market-data object."""
+    with _MARKET_DATA_CONFIG_SNAPSHOTS_LOCK:
+        entry = _MARKET_DATA_CONFIG_SNAPSHOTS.get(id(config))
+        if entry is None or entry[0]() is not config:
+            return None
+        return entry[1]
 
 
 @dataclass(frozen=True, slots=True, weakref_slot=True)
