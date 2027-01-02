@@ -200,6 +200,27 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         ):
             self.projection()
 
+    def test_invalid_settlement_does_not_commit_market_resolution_metadata(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40")
+        self.settlement("1", token_id="missing-token", outcome="MISSING")
+
+        events = self.ledger.events("pm-paper")
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
+        projection.apply(events[0])
+        projection.apply(events[1])
+        cash_before = projection.cash
+
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "settlement references no open"
+        ):
+            projection.apply(events[2])
+
+        self.assertEqual(projection.cash, cash_before)
+        self.assertEqual(projection._market_resolution_ids, {})
+        self.assertEqual(projection._market_winning_tokens, {})
+        self.assertEqual(projection._last_sequence, 2)
+
     def test_market_settlement_rejects_cross_account_resolution_id_conflict(self):
         self.initialize()
         self.fill("buy", "1", "0.40", token_id="token-yes", outcome="Yes")
