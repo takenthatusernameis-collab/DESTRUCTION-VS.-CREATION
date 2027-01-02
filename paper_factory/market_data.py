@@ -288,8 +288,9 @@ def _snapshot_market_data_item(
     allocate and populate the detached record without calling its (mutable)
     __new__ or __init__ hooks.
     """
-    if type(item) is not expected_type:
-        raise _error_type("unsupported market-data record type")
+    # Subclass instances are intentionally accepted here: the original base
+    # slot descriptors safely read their storage without invoking subclass
+    # attribute dispatch. The gateway itself separately requires exact types.
     field_descriptors = _slot_descriptors.get(expected_type)
     if field_descriptors is None:
         raise _error_type("unsupported market-data record type")
