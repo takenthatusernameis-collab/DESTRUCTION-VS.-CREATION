@@ -31,6 +31,7 @@ _EXPERIMENT_MANIFEST_FIELDS = (
     "decision_cutoff", "oos_start", "oos_end", "embargo",
     "fee_rate", "slippage_rate",
 )
+_RESEARCH_SPLIT_FIELDS = ("training", "out_of_sample")
 _PROMOTION_EVIDENCE_FIELDS = (
     "manifest_id", "training_complete", "oos_complete", "costs_included",
     "leakage_checks_passed", "robustness_checks_passed",
@@ -108,25 +109,38 @@ class HistoricalObservation:
     resolved: bool = False
 
     def __post_init__(self) -> None:
+        # Pin every constructor input before validation. A frozen/slotted
+        # instance can still be reassigned to a compatible subclass while
+        # __post_init__ is running; subsequent reads must use this snapshot.
+        values = _pinned_slot_values(
+            self, HistoricalObservation, _HISTORICAL_OBSERVATION_FIELDS
+        )
+        (
+            market_id, token_id, observed_at, available_at,
+            price, source, source_hash, resolved,
+        ) = values
         for field_name, value in (
-            ("market_id", self.market_id), ("token_id", self.token_id),
-            ("source", self.source), ("source_hash", self.source_hash),
+            ("market_id", market_id), ("token_id", token_id),
+            ("source", source), ("source_hash", source_hash),
         ):
             if type(value) is not str or not value.strip():
                 raise ResearchValidationError(f"{field_name} must be a non-empty string")
-        for field_name, value in (("observed_at", self.observed_at), ("available_at", self.available_at)):
+        for field_name, value in (("observed_at", observed_at), ("available_at", available_at)):
             if not _trusted_aware_datetime(value):
                 raise ResearchValidationError(f"{field_name} must be a timezone-aware datetime")
-            object.__setattr__(self, field_name, _utc_instant(value))
-        if self.available_at < self.observed_at:
+        observed_at = _utc_instant(observed_at)
+        available_at = _utc_instant(available_at)
+        object.__setattr__(self, "observed_at", observed_at)
+        object.__setattr__(self, "available_at", available_at)
+        if available_at < observed_at:
             raise ResearchValidationError("observation availability precedes observation")
-        if type(self.resolved) is not bool:
+        if type(resolved) is not bool:
             raise ResearchValidationError("resolved must be a boolean")
-        if not is_supported_decimal(self.price):
+        if not is_supported_decimal(price):
             raise ResearchValidationError(
                 "outcome-token price must be an exact finite Decimal within the precision/exponent budget"
             )
-        if not Decimal("0") <= self.price <= Decimal("1"):
+        if not Decimal("0") <= price <= Decimal("1"):
             raise ResearchValidationError("outcome-token price must be finite and within [0, 1]")
 
 
@@ -144,21 +158,40 @@ class ExperimentManifest:
     slippage_rate: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
-        for name in ("experiment_id", "hypothesis", "strategy_version", "dataset_id"):
-            value = getattr(self, name)
+        # Pin every constructor input before validation so runtime-class
+        # reassignment cannot redirect reads through a hostile subclass.
+        values = _pinned_slot_values(
+            self, ExperimentManifest, _EXPERIMENT_MANIFEST_FIELDS
+        )
+        (
+            experiment_id, hypothesis, strategy_version, dataset_id,
+            decision_cutoff, oos_start, oos_end, embargo, fee_rate, slippage_rate,
+        ) = values
+        for name, value in (
+            ("experiment_id", experiment_id), ("hypothesis", hypothesis),
+            ("strategy_version", strategy_version), ("dataset_id", dataset_id),
+        ):
             if type(value) is not str or not value.strip():
                 raise ResearchValidationError(f"{name} must be a non-empty string")
-        for name, value in (("decision_cutoff", self.decision_cutoff), ("oos_start", self.oos_start), ("oos_end", self.oos_end)):
+        for name, value in (
+            ("decision_cutoff", decision_cutoff), ("oos_start", oos_start),
+            ("oos_end", oos_end),
+        ):
             if not _trusted_aware_datetime(value):
                 raise ResearchValidationError(f"{name} must be a timezone-aware datetime")
-            object.__setattr__(self, name, _utc_instant(value))
-        if self.oos_start <= self.decision_cutoff:
+        decision_cutoff = _utc_instant(decision_cutoff)
+        oos_start = _utc_instant(oos_start)
+        oos_end = _utc_instant(oos_end)
+        object.__setattr__(self, "decision_cutoff", decision_cutoff)
+        object.__setattr__(self, "oos_start", oos_start)
+        object.__setattr__(self, "oos_end", oos_end)
+        if oos_start <= decision_cutoff:
             raise ResearchValidationError("OOS must begin strictly after the training cutoff")
-        if self.oos_end <= self.oos_start:
+        if oos_end <= oos_start:
             raise ResearchValidationError("OOS end must be after OOS start")
-        if type(self.embargo) is not timedelta or self.embargo < timedelta(0):
+        if type(embargo) is not timedelta or embargo < timedelta(0):
             raise ResearchValidationError("embargo must be a nonnegative timedelta")
-        for name, value in (("fee_rate", self.fee_rate), ("slippage_rate", self.slippage_rate)):
+        for name, value in (("fee_rate", fee_rate), ("slippage_rate", slippage_rate)):
             if not is_supported_decimal(value):
                 raise ResearchValidationError(
                     f"{name} must be an exact finite Decimal within the precision/exponent budget"
@@ -178,11 +211,17 @@ class ResearchSplit:
     out_of_sample: tuple[HistoricalObservation, ...]
 
     def __post_init__(self) -> None:
-        for field_name in ("training", "out_of_sample"):
+        # Snapshot both partition inputs before any validation. Frozen/slotted
+        # instances remain vulnerable to runtime-class reassignment during
+        # construction, so never read these fields through self afterward.
+        split_values = _pinned_slot_values(
+            self, ResearchSplit, _RESEARCH_SPLIT_FIELDS
+        )
+        supplied_partitions = zip(_RESEARCH_SPLIT_FIELDS, split_values)
+        detached_partitions: dict[str, tuple[HistoricalObservation, ...]] = {}
+        for field_name, supplied_values in supplied_partitions:
             try:
-                supplied = _bounded_observation_snapshot(
-                    getattr(self, field_name), field_name
-                )
+                supplied = _bounded_observation_snapshot(supplied_values, field_name)
             except TypeError as exc:
                 raise ResearchValidationError(
                     f"{field_name} must be an iterable of historical observations"
@@ -228,10 +267,12 @@ class ResearchSplit:
                         f"{field_name} observations must be chronologically ordered"
                     )
                 previous = row.observed_at
-            object.__setattr__(self, field_name, tuple(detached))
+            partition = tuple(detached)
+            detached_partitions[field_name] = partition
+            object.__setattr__(self, field_name, partition)
 
-        training = self.training
-        out_of_sample = self.out_of_sample
+        training = detached_partitions["training"]
+        out_of_sample = detached_partitions["out_of_sample"]
         training_keys = {
             (row.market_id, row.token_id, row.observed_at) for row in training
         }
