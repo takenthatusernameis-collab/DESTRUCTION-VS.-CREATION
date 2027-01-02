@@ -466,6 +466,25 @@ class ConfigurationTests(unittest.TestCase):
             HostileAccountConfig.load("unused.toml")
 
 
+    def test_paper_account_config_rechecks_snapshot_after_nested_validation(self):
+        config = PaperAccountConfig.from_mapping(valid_config())
+        original_validate = ExecutionConfig.validate
+
+        def mutate_account_after_nested_validation(execution, blockers):
+            original_validate(execution, blockers)
+            object.__setattr__(config, "mode", "live")
+
+        try:
+            ExecutionConfig.validate = staticmethod(mutate_account_after_nested_validation)
+            with self.assertRaisesRegex(ConfigurationError, "modified during validation"):
+                config.validate()
+        finally:
+            ExecutionConfig.validate = original_validate
+            object.__setattr__(config, "mode", "paper")
+
+        config.validate()
+
+
     def test_execution_and_risk_validators_reject_runtime_class_reassignment(self):
         class HostileExecutionConfig(ExecutionConfig):
             __slots__ = ()
