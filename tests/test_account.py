@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest import mock
 from decimal import Decimal, localcontext
 from pathlib import Path
 
@@ -153,6 +154,51 @@ class PaperAccountProjectionTests(unittest.TestCase):
                         AccountIntegrityError, "exceeds supported Decimal resource bounds"
                     ):
                         PaperAccountProjection.from_ledger("paper-1", "USDT", ledger)
+
+    def test_apply_uses_the_exact_payload_snapshot_that_was_digest_verified(self):
+        event = self.add(
+            "paper_account_initialized",
+            {"initial_capital": "1000", "account_currency": "USDT"},
+        )
+        projection = PaperAccountProjection("paper-1", "USDT")
+        original_canonicalizer = AppendOnlyLedger._canonical_payload
+
+        def canonicalize_then_mutate(payload):
+            canonical = original_canonicalizer(payload)
+            # Deterministically model a concurrent mutation after digest input
+            # has been snapshotted but before the accounting fields are read.
+            payload["initial_capital"] = "9000000"
+            payload["account_currency"] = "EVIL"
+            return canonical
+
+        with mock.patch.object(
+            AppendOnlyLedger,
+            "_canonical_payload",
+            side_effect=canonicalize_then_mutate,
+        ):
+            projection.apply(event)
+
+        self.assertEqual(projection.initial_capital, Decimal("1000"))
+        self.assertEqual(projection.cash, Decimal("1000"))
+        self.assertTrue(projection.account_initialized)
+
+    def test_apply_rejects_non_builtin_payload_graphs_before_projection(self):
+        class HostileDict(dict):
+            def get(self, key, default=None):
+                raise AssertionError("caller-controlled payload getter must not run")
+
+        event = self.add(
+            "paper_account_initialized",
+            {"initial_capital": "1000", "account_currency": "USDT"},
+        )
+        object.__setattr__(event, "payload", HostileDict(event.payload))
+        projection = PaperAccountProjection("paper-1", "USDT")
+        with self.assertRaisesRegex(
+            AccountIntegrityError, "cannot be integrity-validated"
+        ):
+            projection.apply(event)
+        self.assertEqual(projection.cash, Decimal("0"))
+        self.assertFalse(projection.account_initialized)
 
     def test_long_fill_mark_fee_and_unrealized_pnl(self):
         self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
