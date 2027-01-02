@@ -598,6 +598,27 @@ class WalkForwardTests(unittest.TestCase):
                 self.assertEqual(store.load(frozen.experiment_id)["result"], expected.as_dict())
                 self.assertTrue(store.integrity_check())
 
+    def test_strategy_factory_cannot_replace_protocol_slot_descriptors(self):
+        original_hypothesis_slot = WalkForwardProtocol.__dict__["hypothesis"]
+        getter_calls = []
+
+        def replace_protocol_descriptor(_training, _fold):
+            WalkForwardProtocol.hypothesis = property(
+                lambda instance: getter_calls.append(instance) or "forged hypothesis"
+            )
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(WalkForwardError, "protocol slot descriptors changed"):
+                run_walk_forward(
+                    protocol=protocol(),
+                    observations=[obs(1), obs(2)],
+                    strategy_factory=replace_protocol_descriptor,
+                )
+            self.assertEqual(getter_calls, [])
+        finally:
+            WalkForwardProtocol.hypothesis = original_hypothesis_slot
+
     def test_strategy_factory_cannot_mutate_validated_protocol_fold(self):
         frozen = protocol()
         expected = run_walk_forward(
