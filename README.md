@@ -1208,3 +1208,8 @@ PR [#808](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION
 - Exact resulting-main Foundation run [#53341106311](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53341106311) passed compilation and all **1,140 tests** on merge SHA `74fbde04de29433f4d639d36d3eabc118271ed181a7ee7b284040eaf4bee7c53`.
 - Overlapping draft PRs #809 and #810 were closed as superseded to avoid duplicate implementation; PR #808 carried the broader repair and passed exact-head CI.
 - Gamma run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remains independently API-reported `in_progress`; scan step 7 failed, snapshot step 8 remains in progress, and no artifact is listed. No scanner paths or workflow controls were changed. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
+
+
+### Backtest result constructor slot-read integrity — 2027-01-02
+
+`BacktestResult.__post_init__` pins `BacktestFill` and `BacktestSettlement` fields through their defining dataclass slot descriptors before rechecking exact runtime type and reconstructing validated copies. This closes the check/read race in which concurrent `__class__` reassignment could redirect ordinary attribute access through hostile subclass overrides. Dedicated adversarial regressions cover both evidence types. Accounting semantics, strategy behavior and the paper-only boundary are unchanged.
