@@ -2340,7 +2340,25 @@ class DeterministicBacktestTests(unittest.TestCase):
                 # decorated result/fill validations.
                 backtest_module._FINANCIAL_CONTEXT.prec = 1
                 backtest_module._FINANCIAL_CONTEXT.traps[Inexact] = True
-                return {"yes": D("1.2345")}
+                class ContextMutatingTargets(Mapping):
+                    def __iter__(self):
+                        active = getcontext()
+                        active.prec = 2
+                        active.traps[Inexact] = True
+                        return iter(("yes",))
+
+                    def __len__(self):
+                        return 1
+
+                    def __getitem__(self, key):
+                        active = getcontext()
+                        active.prec = 3
+                        active.traps[Inexact] = True
+                        if key != "yes":
+                            raise KeyError(key)
+                        return D("1.2345")
+
+                return ContextMutatingTargets()
 
         with patch.object(backtest_module, "_FINANCIAL_CONTEXT", hostile_template):
             actual = run_backtest(**arguments, strategy=ContextMutatingStrategy())
