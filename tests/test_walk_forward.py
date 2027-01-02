@@ -694,6 +694,38 @@ class WalkForwardTests(unittest.TestCase):
         finally:
             walk_forward_module.WalkForwardError = original_error
 
+    def test_strategy_factory_cannot_rebind_descriptor_registry(self):
+        original_registry = walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS
+        descriptor_calls = []
+
+        class HostileDescriptor:
+            def __get__(self, instance, owner):
+                descriptor_calls.append(("get", owner))
+                return "forged"
+
+            def __set__(self, instance, value):
+                descriptor_calls.append(("set", value))
+
+        hostile_descriptor = HostileDescriptor()
+
+        def replace_registry(_training, _fold):
+            walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = {
+                FoldEvaluation: {"result_json": hostile_descriptor},
+            }
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot descriptor registry changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=replace_registry,
+                )
+            self.assertEqual(descriptor_calls, [])
+        finally:
+            walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = original_registry
+
     def test_strategy_factory_cannot_replace_walk_forward_result_slot_descriptors(self):
         original_slot = WalkForwardResult.__dict__["folds"]
         getter_calls = []
