@@ -425,19 +425,22 @@ class WalkForwardResult:
         folds = _bounded_input_snapshot(self.folds, "result folds")
         if any(type(fold) is not FoldEvaluation for fold in folds):
             raise WalkForwardError("result folds must contain only FoldEvaluation values")
-        # Detach nested records without interpreting their fields here.
-        # The store's validation boundary owns semantic rejection, while
-        # serialization revalidates before invoking datetime/string methods.
+        # Pin the defining FoldEvaluation slot descriptors immediately after
+        # the exact-type guard. object.__getattribute__ still performs subclass
+        # descriptor lookup, so a runtime-class reassignment could otherwise
+        # execute a hostile property while this constructor snapshots the fold.
+        fold_fields = (
+            "fold_id", "training_observations", "oos_observations",
+            "training_max_observed_at", "training_max_available_at",
+            "oos_min_observed_at", "oos_max_observed_at",
+            "oos_late_arrivals", "result_json",
+        )
         frozen_folds = []
         for fold in folds:
+            values = _pinned_slot_values(fold, FoldEvaluation, fold_fields)
             snapshot = object.__new__(FoldEvaluation)
-            for name in (
-                "fold_id", "training_observations", "oos_observations",
-                "training_max_observed_at", "training_max_available_at",
-                "oos_min_observed_at", "oos_max_observed_at",
-                "oos_late_arrivals", "result_json",
-            ):
-                object.__setattr__(snapshot, name, object.__getattribute__(fold, name))
+            for name, value in zip(fold_fields, values):
+                FoldEvaluation.__dict__[name].__set__(snapshot, value)
             frozen_folds.append(snapshot)
         object.__setattr__(self, "folds", tuple(frozen_folds))
 

@@ -2329,5 +2329,59 @@ class WalkForwardTests(unittest.TestCase):
             self.assertIsNotNone(store.load(p.experiment_id))
 
 
+    def test_result_constructor_pins_fold_slots_after_runtime_class_reassignment(self):
+        result = run_walk_forward(
+            protocol=protocol(), observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        fold = result.folds[0]
+        hostile_reads = []
+
+        class HostileFoldEvaluation(FoldEvaluation):
+            __slots__ = ()
+
+            @property
+            def fold_id(self):
+                hostile_reads.append("fold_id")
+                return "forged-fold"
+
+        source_lines, first_line = inspect.getsourcelines(
+            WalkForwardResult.__post_init__
+        )
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if any(type(fold) is not FoldEvaluation for fold in folds):" in line
+        )
+        constructor_code = WalkForwardResult.__post_init__.__code__
+        reassigned = {"value": False}
+        replacement = None
+
+        def reassign_fold_after_exact_type_guard(frame, event, _arg):
+            if (
+                frame.f_code is constructor_code
+                and event == "line"
+                and frame.f_lineno > guard_line
+                and not reassigned["value"]
+            ):
+                reassigned["value"] = True
+                sys.settrace(None)
+                object.__setattr__(fold, "__class__", HostileFoldEvaluation)
+                return None
+            return reassign_fold_after_exact_type_guard
+
+        sys.settrace(reassign_fold_after_exact_type_guard)
+        try:
+            replacement = replace(result)
+        finally:
+            sys.settrace(None)
+            if reassigned["value"]:
+                object.__setattr__(fold, "__class__", FoldEvaluation)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(replacement.folds[0].fold_id, "fold-1")
+        self.assertIs(type(replacement.folds[0]), FoldEvaluation)
+
+
 if __name__ == "__main__":
     unittest.main()
