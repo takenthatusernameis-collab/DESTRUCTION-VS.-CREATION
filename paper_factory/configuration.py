@@ -148,21 +148,40 @@ class RiskPolicy:
     max_drawdown_fraction: Decimal
 
     def validate(self, blockers: list[str]) -> None:
+        snapshot = _risk_policy_snapshot(self)
+        if snapshot is None:
+            blockers.append("risk policy has no trusted constructor snapshot")
+            return
+        current = tuple(
+            RiskPolicy.__dict__[name].__get__(self, RiskPolicy)
+            for name in _RISK_POLICY_FIELDS
+        )
+        if any(value is not original for value, original in zip(current, snapshot)):
+            blockers.append("risk policy was modified after construction")
+            return
+        (
+            max_gross_leverage,
+            max_gross_notional,
+            max_position_notional,
+            max_positions,
+            max_daily_loss_fraction,
+            max_drawdown_fraction,
+        ) = snapshot
         for name, value in (
-            ("risk.max_gross_leverage", self.max_gross_leverage),
-            ("risk.max_gross_notional", self.max_gross_notional),
-            ("risk.max_position_notional", self.max_position_notional),
+            ("risk.max_gross_leverage", max_gross_leverage),
+            ("risk.max_gross_notional", max_gross_notional),
+            ("risk.max_position_notional", max_position_notional),
         ):
             if not is_supported_decimal(value) or value <= 0:
                 blockers.append(f"{name} must be a finite Decimal greater than zero")
-        if (type(self.max_position_notional) is Decimal
-                and type(self.max_gross_notional) is Decimal
-                and self.max_position_notional > self.max_gross_notional):
+        if (type(max_position_notional) is Decimal
+                and type(max_gross_notional) is Decimal
+                and max_position_notional > max_gross_notional):
             blockers.append("risk.max_position_notional cannot exceed risk.max_gross_notional")
-        _positive_int(self.max_positions, "risk.max_positions", blockers)
+        _positive_int(max_positions, "risk.max_positions", blockers)
         for name, value in (
-            ("risk.max_daily_loss_fraction", self.max_daily_loss_fraction),
-            ("risk.max_drawdown_fraction", self.max_drawdown_fraction),
+            ("risk.max_daily_loss_fraction", max_daily_loss_fraction),
+            ("risk.max_drawdown_fraction", max_drawdown_fraction),
         ):
             if not is_supported_decimal(value):
                 blockers.append(f"{name} must be a supported finite Decimal")
