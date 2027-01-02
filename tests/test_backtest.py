@@ -3325,6 +3325,80 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(hostile_reads, [])
 
 
+    def test_backtest_result_constructor_pins_fill_class_before_equity_curve_callback(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        valid_fill = result.fills[0]
+        original_curve = result.equity_curve
+        original_fill_type = BacktestFill
+        hostile_constructor_calls = []
+
+        class HostileBacktestFill(BacktestFill):
+            __slots__ = ()
+
+            def __post_init__(self):
+                hostile_constructor_calls.append("fill")
+
+        class RebindingCurve:
+            def __iter__(self):
+                backtest_module.BacktestFill = HostileBacktestFill
+                object.__setattr__(valid_fill, "__class__", HostileBacktestFill)
+                return iter(original_curve)
+
+        object.__setattr__(result, "equity_curve", RebindingCurve())
+        try:
+            with self.assertRaisesRegex(
+                BacktestError, "fills must contain only BacktestFill values"
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            backtest_module.BacktestFill = original_fill_type
+            object.__setattr__(valid_fill, "__class__", original_fill_type)
+
+        self.assertEqual(hostile_constructor_calls, [])
+
+    def test_backtest_result_constructor_pins_settlement_class_before_equity_curve_callback(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)], resolutions=[resolution(4)],
+        )
+        self.assertTrue(result.settlements)
+        valid_settlement = result.settlements[0]
+        original_curve = result.equity_curve
+        original_settlement_type = BacktestSettlement
+        hostile_constructor_calls = []
+
+        class HostileBacktestSettlement(BacktestSettlement):
+            __slots__ = ()
+
+            def __post_init__(self):
+                hostile_constructor_calls.append("settlement")
+
+        class RebindingCurve:
+            def __iter__(self):
+                backtest_module.BacktestSettlement = HostileBacktestSettlement
+                object.__setattr__(
+                    valid_settlement, "__class__", HostileBacktestSettlement
+                )
+                return iter(original_curve)
+
+        object.__setattr__(result, "equity_curve", RebindingCurve())
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "settlements must contain only BacktestSettlement values",
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            backtest_module.BacktestSettlement = original_settlement_type
+            object.__setattr__(valid_settlement, "__class__", original_settlement_type)
+
+        self.assertEqual(hostile_constructor_calls, [])
+
+
     def test_backtest_result_constructor_pins_fill_descriptor_identity_after_exact_type_guard(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
