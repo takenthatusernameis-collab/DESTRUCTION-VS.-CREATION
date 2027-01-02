@@ -133,20 +133,29 @@ class WalkForwardFold:
     embargo: timedelta = timedelta(0)
 
     def __post_init__(self):
-        if type(self.fold_id) is not str or not self.fold_id.strip():
+        # Pin every constructor input before validation. A frozen/slotted
+        # instance can still be reassigned to a compatible subclass while
+        # __post_init__ is running; subsequent reads must not dispatch through
+        # that subclass's __getattribute__.
+        values = _pinned_slot_values(self, WalkForwardFold, _WALK_FORWARD_FOLD_FIELDS)
+        fold_id, training_cutoff, oos_start, oos_end, embargo = values
+        if type(fold_id) is not str or not fold_id.strip():
             raise WalkForwardError("fold_id must be non-empty")
-        for name in ("training_cutoff", "oos_start", "oos_end"):
-            value = getattr(self, name)
+        for name, value in (
+            ("training_cutoff", training_cutoff),
+            ("oos_start", oos_start),
+            ("oos_end", oos_end),
+        ):
             if not _trusted_aware_datetime(value):
                 raise WalkForwardError(
                     f"{name} must be timezone-aware with a trusted timezone"
                 )
             object.__setattr__(self, name, _utc_instant(value))
-        if self.oos_start <= self.training_cutoff or self.oos_end <= self.oos_start:
+        if oos_start <= training_cutoff or oos_end <= oos_start:
             raise WalkForwardError("fold windows must be strictly chronological")
-        if type(self.embargo) is not timedelta or self.embargo < timedelta(0):
+        if type(embargo) is not timedelta or embargo < timedelta(0):
             raise WalkForwardError("embargo must be a nonnegative timedelta")
-        if self.oos_start < self.training_cutoff + self.embargo:
+        if oos_start < training_cutoff + embargo:
             raise WalkForwardError("OOS begins inside the required embargo")
 
 
@@ -168,16 +177,29 @@ class WalkForwardProtocol:
     hypotheses_tested: int = 1
 
     def __post_init__(self):
+        # Snapshot every constructor field through the defining slot
+        # descriptors before validating any caller-controlled value. Keep
+        # using these locals so runtime-class reassignment cannot redirect
+        # later reads through a hostile subclass.
+        protocol_values = _pinned_slot_values(
+            self, WalkForwardProtocol, _WALK_FORWARD_PROTOCOL_FIELDS
+        )
+        (
+            experiment_id, hypothesis, dataset_id, strategy_family, supplied_folds,
+            initial_cash, fee_rate, slippage_rate, min_training_observations,
+            min_oos_observations, max_quote_age, require_executable,
+            insufficient_liquidity_policy, hypotheses_tested,
+        ) = protocol_values
+
         # A frozen dataclass does not freeze a caller-owned list. Snapshot the
         # iterable before validation and hashing so later mutation cannot
         # silently change the experiment protocol.
-        supplied_folds = _bounded_input_snapshot(self.folds, "folds")
+        supplied_folds = _bounded_input_snapshot(supplied_folds, "folds")
         if any(type(fold) is not WalkForwardFold for fold in supplied_folds):
             raise WalkForwardError("folds must contain only exact WalkForwardFold values")
         # Exact dataclass instances can still be mutated with object.__setattr__
         # after their own constructor has run. Reconstruct each nested fold
-        # before reading IDs, sorting timestamps, or comparing fold windows so
-        # corrupted fields fail their exact-type/value checks at this boundary.
+        # from its pinned fields before using IDs or timestamps.
         frozen_folds = tuple(
             WalkForwardFold(*_pinned_slot_values(
                 fold, WalkForwardFold, _WALK_FORWARD_FOLD_FIELDS
@@ -185,28 +207,32 @@ class WalkForwardProtocol:
             for fold in supplied_folds
         )
         object.__setattr__(self, "folds", frozen_folds)
-        for name in ("experiment_id", "hypothesis", "dataset_id", "strategy_family"):
-            value = getattr(self, name)
+        for name, value in (
+            ("experiment_id", experiment_id), ("hypothesis", hypothesis),
+            ("dataset_id", dataset_id), ("strategy_family", strategy_family),
+        ):
             if type(value) is not str or not value.strip():
                 raise WalkForwardError(f"{name} must be non-empty")
-        if not self.folds:
+        if not frozen_folds:
             raise WalkForwardError("at least one fold is required")
-        if len({f.fold_id for f in self.folds}) != len(self.folds):
+        if len({f.fold_id for f in frozen_folds}) != len(frozen_folds):
             raise WalkForwardError("fold IDs must be unique")
-        ordered = tuple(sorted(self.folds, key=lambda f: f.oos_start))
-        if ordered != self.folds:
+        ordered = tuple(sorted(frozen_folds, key=lambda f: f.oos_start))
+        if ordered != frozen_folds:
             raise WalkForwardError("folds must be ordered by OOS start")
         for previous, current in zip(ordered, ordered[1:]):
             if current.oos_start <= previous.oos_end:
                 raise WalkForwardError("OOS folds overlap")
-        if type(self.initial_cash) is not Decimal or not self.initial_cash.is_finite() or self.initial_cash <= 0:
+        if type(initial_cash) is not Decimal or not initial_cash.is_finite() or initial_cash <= 0:
             raise WalkForwardError("initial_cash must be a positive exact Decimal")
-        for name in ("fee_rate", "slippage_rate"):
-            value = getattr(self, name)
+        for name, value in (("fee_rate", fee_rate), ("slippage_rate", slippage_rate)):
             if type(value) is not Decimal or not value.is_finite() or not Decimal(0) <= value < Decimal(1):
                 raise WalkForwardError(f"{name} must be an exact Decimal in [0, 1)")
-        for name in ("min_training_observations", "min_oos_observations", "hypotheses_tested"):
-            value = getattr(self, name)
+        for name, value in (
+            ("min_training_observations", min_training_observations),
+            ("min_oos_observations", min_oos_observations),
+            ("hypotheses_tested", hypotheses_tested),
+        ):
             if type(value) is not int or value < 1:
                 raise WalkForwardError(f"{name} must be a positive integer")
             maximum = (
@@ -216,12 +242,12 @@ class WalkForwardProtocol:
             if value > maximum:
                 budget = "hypothesis-family" if name == "hypotheses_tested" else "observation"
                 raise WalkForwardError(f"{name} exceeds the supported {budget} budget")
-        if type(self.max_quote_age) is not timedelta or self.max_quote_age < timedelta(0):
+        if type(max_quote_age) is not timedelta or max_quote_age < timedelta(0):
             raise WalkForwardError("max_quote_age must be nonnegative")
-        if type(self.require_executable) is not bool:
+        if type(require_executable) is not bool:
             raise WalkForwardError("require_executable must be boolean")
-        if (type(self.insufficient_liquidity_policy) is not str
-                or self.insufficient_liquidity_policy not in {"reject", "partial"}):
+        if (type(insufficient_liquidity_policy) is not str
+                or insufficient_liquidity_policy not in {"reject", "partial"}):
             raise WalkForwardError("insufficient_liquidity_policy must be reject or partial")
 
 
@@ -309,62 +335,43 @@ class FoldEvaluation:
     def _validated_copy(self) -> "FoldEvaluation":
         if type(self) is not FoldEvaluation:
             raise WalkForwardError("result folds must contain only FoldEvaluation values")
-        # Pin slotted fields through the defining class immediately after the
-        # exact-type guard; runtime-class reassignment cannot redirect reads.
-        values = tuple(
-            FoldEvaluation.__dict__[name].__get__(self, FoldEvaluation)
-            for name in (
-                "fold_id", "training_observations", "oos_observations",
-                "training_max_observed_at", "training_max_available_at",
-                "oos_min_observed_at", "oos_max_observed_at",
-                "oos_late_arrivals", "result_json",
-            )
-        )
-        (
-            fold_id, training_observations, oos_observations,
-            training_max_observed_at, training_max_available_at,
-            oos_min_observed_at, oos_max_observed_at,
-            oos_late_arrivals, result_json,
-        ) = values
-        if type(fold_id) is not str or not fold_id.strip():
+        if type(self.fold_id) is not str or not self.fold_id.strip():
             raise WalkForwardError("result fold_id must be non-empty")
-        for name, value in (
-            ("training_observations", training_observations),
-            ("oos_observations", oos_observations),
-            ("oos_late_arrivals", oos_late_arrivals),
-        ):
+        for name in ("training_observations", "oos_observations", "oos_late_arrivals"):
+            value = getattr(self, name)
             if type(value) is not int or not 0 <= value <= MAX_RESEARCH_OBSERVATIONS:
                 raise WalkForwardError(
                     f"result {name} must be a nonnegative integer within the observation budget"
                 )
-        if oos_late_arrivals > oos_observations:
+        if self.oos_late_arrivals > self.oos_observations:
             raise WalkForwardError("result late-arrival count exceeds OOS observations")
-        for stamp in (
-            training_max_observed_at, training_max_available_at,
-            oos_min_observed_at, oos_max_observed_at,
+        for name in (
+            "training_max_observed_at", "training_max_available_at",
+            "oos_min_observed_at", "oos_max_observed_at",
         ):
+            stamp = getattr(self, name)
             if not _trusted_aware_datetime(stamp):
                 raise WalkForwardError(
                     "result timestamps must be timezone-aware with a trusted timezone"
                 )
-        training_max_observed_at = _utc_instant(training_max_observed_at)
-        training_max_available_at = _utc_instant(training_max_available_at)
-        oos_min_observed_at = _utc_instant(oos_min_observed_at)
-        oos_max_observed_at = _utc_instant(oos_max_observed_at)
+        training_max_observed_at = _utc_instant(self.training_max_observed_at)
+        training_max_available_at = _utc_instant(self.training_max_available_at)
+        oos_min_observed_at = _utc_instant(self.oos_min_observed_at)
+        oos_max_observed_at = _utc_instant(self.oos_max_observed_at)
         if training_max_available_at < training_max_observed_at:
             raise WalkForwardError("training availability precedes observations")
         if oos_max_observed_at < oos_min_observed_at:
             raise WalkForwardError("OOS summary timestamps are reversed")
         return FoldEvaluation(
-            fold_id=fold_id,
-            training_observations=training_observations,
-            oos_observations=oos_observations,
+            fold_id=self.fold_id,
+            training_observations=self.training_observations,
+            oos_observations=self.oos_observations,
             training_max_observed_at=training_max_observed_at,
             training_max_available_at=training_max_available_at,
             oos_min_observed_at=oos_min_observed_at,
             oos_max_observed_at=oos_max_observed_at,
-            oos_late_arrivals=oos_late_arrivals,
-            result_json=result_json,
+            oos_late_arrivals=self.oos_late_arrivals,
+            result_json=self.result_json,
         )
 
     def as_dict(self) -> dict:
@@ -416,66 +423,58 @@ class WalkForwardResult:
         object.__setattr__(self, "folds", tuple(frozen_folds))
 
     def _validated_copy(self) -> "WalkForwardResult":
-        """Revalidate a pinned immutable result snapshot before serialization."""
+        """Revalidate every outer field before serialization can invoke methods.
+
+        Frozen dataclasses can be deliberately altered with object.__setattr__.
+        Nested FoldEvaluation values already revalidate themselves; the outer
+        summary must provide the same fail-closed boundary for direct to_json()
+        callers that do not pass through ImmutableExperimentStore.save().
+        """
         if type(self) is not WalkForwardResult:
             raise WalkForwardError("result must be a WalkForwardResult instance")
-        values = tuple(
-            WalkForwardResult.__dict__[name].__get__(self, WalkForwardResult)
-            for name in (
-                "experiment_id", "protocol_sha256", "folds", "hypotheses_tested",
-                "compounded_oos_return", "mean_fold_return",
-                "execution_classification", "promotion_eligible",
-            )
-        )
-        (
-            experiment_id, digest, folds, hypotheses_tested,
-            compounded_oos_return, mean_fold_return,
-            execution_classification, promotion_eligible,
-        ) = values
-        if type(experiment_id) is not str or not experiment_id.strip():
+        if type(self.experiment_id) is not str or not self.experiment_id.strip():
             raise WalkForwardError("result experiment_id must be a non-empty built-in string")
+        digest = self.protocol_sha256
         if (
             type(digest) is not str or len(digest) != 64
             or any(character not in "0123456789abcdef" for character in digest)
         ):
             raise WalkForwardError("result protocol_sha256 must be a lowercase SHA-256 digest")
-        if type(hypotheses_tested) is not int or hypotheses_tested < 1:
+        if type(self.hypotheses_tested) is not int or self.hypotheses_tested < 1:
             raise WalkForwardError("result hypotheses_tested must be a positive built-in integer")
-        if hypotheses_tested > MAX_WALK_FORWARD_HYPOTHESES:
+        if self.hypotheses_tested > MAX_WALK_FORWARD_HYPOTHESES:
             raise WalkForwardError(
                 "result hypotheses_tested exceeds the supported hypothesis-family budget"
             )
-        for name, value in (
-            ("compounded_oos_return", compounded_oos_return),
-            ("mean_fold_return", mean_fold_return),
-        ):
+        for name in ("compounded_oos_return", "mean_fold_return"):
+            value = getattr(self, name)
             if not is_supported_decimal(value):
                 raise WalkForwardError(
                     f"result {name} must be a finite exact Decimal within the precision/exponent budget"
                 )
         if (
-            type(execution_classification) is not str
-            or not execution_classification.strip()
+            type(self.execution_classification) is not str
+            or not self.execution_classification.strip()
         ):
             raise WalkForwardError(
                 "result execution_classification must be a non-empty built-in string"
             )
-        if promotion_eligible is not False:
+        if self.promotion_eligible is not False:
             raise WalkForwardError("walk-forward results cannot assert promotion eligibility")
         if (
-            type(folds) is not tuple or not folds
-            or len(folds) > MAX_RESEARCH_OBSERVATIONS
-            or any(type(fold) is not FoldEvaluation for fold in folds)
+            type(self.folds) is not tuple or not self.folds
+            or len(self.folds) > MAX_RESEARCH_OBSERVATIONS
+            or any(type(fold) is not FoldEvaluation for fold in self.folds)
         ):
             raise WalkForwardError("result folds must be a non-empty bounded tuple of FoldEvaluation values")
         return WalkForwardResult(
-            experiment_id=experiment_id,
+            experiment_id=self.experiment_id,
             protocol_sha256=digest,
-            folds=folds,
-            hypotheses_tested=hypotheses_tested,
-            compounded_oos_return=compounded_oos_return,
-            mean_fold_return=mean_fold_return,
-            execution_classification=execution_classification,
+            folds=self.folds,
+            hypotheses_tested=self.hypotheses_tested,
+            compounded_oos_return=self.compounded_oos_return,
+            mean_fold_return=self.mean_fold_return,
+            execution_classification=self.execution_classification,
             promotion_eligible=False,
         )
 
