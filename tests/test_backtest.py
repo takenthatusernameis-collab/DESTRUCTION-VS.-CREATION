@@ -2542,6 +2542,27 @@ class DeterministicBacktestTests(unittest.TestCase):
                 replace(result, equity_curve=RebindingEmptyCurve())
 
 
+    def test_equity_curve_callback_cannot_rebind_error_type_before_field_integrity_check(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+        original_curve = result.equity_curve
+
+        class RebindingMutatingCurve:
+            def __iter__(self):
+                object.__setattr__(result, "dataset_id", "mutated-during-curve")
+                backtest_module.BacktestError = RuntimeError
+                return iter(original_curve)
+
+        object.__setattr__(result, "equity_curve", RebindingMutatingCurve())
+        with patch("paper_factory.backtest.BacktestError", BacktestError):
+            with self.assertRaisesRegex(
+                BacktestError, "result dataset_id changed during constructor validation"
+            ):
+                BacktestResult.__post_init__(result)
+
+
     def test_backtest_mapping_snapshot_pins_item_budget_across_result_mappings(self):
         result = run_backtest(
             manifest=manifest(),
