@@ -4643,6 +4643,59 @@ class DeterministicBacktestTests(unittest.TestCase):
                 )
 
 
+    def test_outcome_data_models_pin_binary_bounds_before_global_rebinding(self):
+        # These constructors are public trust boundaries and may be called
+        # after an untrusted strategy has rebound the module-level constants.
+        with patch.object(backtest_module, "_ZERO", D("-1")), patch.object(
+            backtest_module, "_ONE", D("2")
+        ):
+            with self.assertRaisesRegex(BacktestError, "bid must be at least 0"):
+                ExecutionQuote(
+                    market_id="m1",
+                    token_id="yes",
+                    observed_at=dt(1),
+                    available_at=dt(1),
+                    bid=D("-0.5"),
+                    ask=D("0.5"),
+                    bid_size=D("1"),
+                    ask_size=D("1"),
+                    source="fixture-l2",
+                    source_hash="quote-hash",
+                )
+
+            with self.assertRaisesRegex(
+                BacktestError, "payout_per_token must be at most 1"
+            ):
+                Resolution(
+                    market_id="m1",
+                    token_id="yes",
+                    resolved_at=dt(2),
+                    available_at=dt(2),
+                    payout_per_token=D("2"),
+                    resolution_id="resolution-1",
+                    source="fixture-resolution",
+                    source_hash="resolution-hash",
+                )
+
+            with self.assertRaisesRegex(
+                BacktestError, "initial_cash must be greater than zero"
+            ):
+                BacktestConfig(
+                    initial_cash=D("-0.5"),
+                    fee_rate=D("0"),
+                    slippage_rate=D("0"),
+                )
+
+            with self.assertRaisesRegex(
+                BacktestError, "fee_rate and slippage_rate must be below one"
+            ):
+                BacktestConfig(
+                    initial_cash=D("100"),
+                    fee_rate=D("1.5"),
+                    slippage_rate=D("0"),
+                )
+
+
     def test_run_backtest_pins_binary_financial_bounds_before_strategy_callback(self):
         original_zero = backtest_module._ZERO
         original_one = backtest_module._ONE

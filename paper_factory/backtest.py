@@ -494,7 +494,7 @@ class ExecutionQuote:
     source: str
     source_hash: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, *, zero_value=_ZERO, one_value=_ONE) -> None:
         # Remember the entry class so a callback cannot replace it before the
         # normalized fields are published. Subclasses remain constructible for
         # downstream trust-boundary rejection, but their fields are never read
@@ -530,10 +530,10 @@ class ExecutionQuote:
         available_at = _utc_instant(available_at)
         if available_at < observed_at:
             raise BacktestError("quote available_at cannot precede observed_at")
-        _decimal(bid, "bid", minimum=_ZERO, maximum=_ONE)
-        _decimal(ask, "ask", minimum=_ZERO, maximum=_ONE)
-        _decimal(bid_size, "bid_size", minimum=_ZERO)
-        _decimal(ask_size, "ask_size", minimum=_ZERO)
+        _decimal(bid, "bid", minimum=zero_value, maximum=one_value)
+        _decimal(ask, "ask", minimum=zero_value, maximum=one_value)
+        _decimal(bid_size, "bid_size", minimum=zero_value)
+        _decimal(ask_size, "ask_size", minimum=zero_value)
         if bid > ask:
             raise BacktestError("quote bid cannot exceed ask")
         # Validation helpers may invoke caller-controlled callbacks. Reject
@@ -592,7 +592,7 @@ class Resolution:
     source: str
     source_hash: str
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, *, zero_value=_ZERO, one_value=_ONE) -> None:
         # Resolution subclasses are rejected at the constructor boundary, just
         # as they are at the simulation boundary. Read the exact slot values
         # once so later validation never dispatches through a mutable runtime
@@ -627,8 +627,8 @@ class Resolution:
         available_at = _utc_instant(available_at)
         if available_at < resolved_at:
             raise BacktestError("resolution available_at cannot precede resolved_at")
-        _decimal(payout_per_token, "payout_per_token", minimum=_ZERO, maximum=_ONE)
-        if payout_per_token not in {_ZERO, _ONE}:
+        _decimal(payout_per_token, "payout_per_token", minimum=zero_value, maximum=one_value)
+        if payout_per_token not in {zero_value, one_value}:
             raise BacktestError("resolved outcome-token payout must be exactly zero or one")
         # Pinned writes avoid hostile descriptor dispatch, but the object must
         # not escape construction after a validation callback changes its class.
@@ -804,13 +804,13 @@ class BacktestConfig:
     insufficient_liquidity_policy: str = "reject"
     require_executable: bool = False
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, *, zero_value=_ZERO, one_value=_ONE) -> None:
         _decimal(self.initial_cash, "initial_cash")
-        if self.initial_cash <= _ZERO:
+        if self.initial_cash <= zero_value:
             raise BacktestError("initial_cash must be greater than zero")
-        _decimal(self.fee_rate, "fee_rate", minimum=_ZERO)
-        _decimal(self.slippage_rate, "slippage_rate", minimum=_ZERO)
-        if self.fee_rate >= _ONE or self.slippage_rate >= _ONE:
+        _decimal(self.fee_rate, "fee_rate", minimum=zero_value)
+        _decimal(self.slippage_rate, "slippage_rate", minimum=zero_value)
+        if self.fee_rate >= one_value or self.slippage_rate >= one_value:
             raise BacktestError("fee_rate and slippage_rate must be below one")
         if type(self.max_quote_age) is not timedelta or self.max_quote_age < timedelta(0):
             raise BacktestError("max_quote_age must be a nonnegative timedelta")
