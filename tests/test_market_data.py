@@ -1106,6 +1106,58 @@ class MarketDataTests(unittest.TestCase):
 
 
 
+    def test_adapter_cannot_rebind_gateway_error_class_after_callback(self):
+        original_error = market_data_module.MarketDataError
+        instrument = Instrument(
+            "DUP", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+
+        class DuplicateInstrumentAdapter:
+            def get_instruments(self):
+                market_data_module.MarketDataError = RuntimeError
+                return [instrument, instrument]
+
+        class DuplicateQuoteAdapter:
+            def get_quotes(self, instrument_ids):
+                market_data_module.MarketDataError = RuntimeError
+                return [quote(), quote()]
+
+        class MissingLeadingCandleAdapter:
+            def get_candles(self, instrument_id, interval, start, end):
+                market_data_module.MarketDataError = RuntimeError
+                opened = start + timedelta(minutes=1)
+                return [Candle(
+                    instrument_id, interval, opened, end,
+                    Decimal("100"), Decimal("100"), Decimal("100"),
+                    Decimal("100"), Decimal("1"),
+                )]
+
+        cases = (
+            (
+                lambda: MarketDataGateway(DuplicateInstrumentAdapter(), 30).instruments(),
+                "duplicate instrument",
+            ),
+            (
+                lambda: MarketDataGateway(DuplicateQuoteAdapter(), 30).quotes(
+                    ["BTC-USDT"], now=NOW
+                ),
+                "duplicate quote",
+            ),
+            (
+                lambda: MarketDataGateway(MissingLeadingCandleAdapter(), 30).candles(
+                    "BTC-USDT", "1m", NOW - timedelta(minutes=2), NOW, now=NOW
+                ),
+                "missing the leading requested interval",
+            ),
+        )
+        for operation, expected in cases:
+            with self.subTest(expected=expected):
+                with patch.object(
+                    market_data_module, "MarketDataError", original_error
+                ):
+                    with self.assertRaisesRegex(original_error, expected):
+                        operation()
+
     def test_adapter_cannot_rebind_snapshot_helper_during_callback(self):
         original_snapshot = market_data_module._snapshot_market_data_item
 
