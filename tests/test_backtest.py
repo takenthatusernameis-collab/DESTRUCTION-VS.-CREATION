@@ -3152,6 +3152,7 @@ class DeterministicBacktestTests(unittest.TestCase):
                 ExecutionQuote.__post_init__(instance)
             self.assertTrue(reassigned["value"])
             self.assertEqual(hostile_reads, [])
+            self.assertEqual(hostile_writes, [])
             actual = tuple(
                 ExecutionQuote.__dict__[name].__get__(instance, ExecutionQuote)
                 for name in names
@@ -3178,6 +3179,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             Resolution.__dict__[name].__set__(instance, value)
 
         hostile_reads = []
+        hostile_writes = []
 
         class HostileResolution(Resolution):
             __slots__ = ()
@@ -3187,6 +3189,26 @@ class DeterministicBacktestTests(unittest.TestCase):
                     hostile_reads.append(name)
                     raise AssertionError("hostile resolution attribute dispatch must not execute")
                 return object.__getattribute__(self, name)
+
+            @property
+            def resolved_at(self):
+                hostile_reads.append("resolved_at-property")
+                raise AssertionError("hostile resolution property read must not execute")
+
+            @resolved_at.setter
+            def resolved_at(self, value):
+                hostile_writes.append("resolved_at")
+                raise AssertionError("hostile resolution property write must not execute")
+
+            @property
+            def available_at(self):
+                hostile_reads.append("available_at-property")
+                raise AssertionError("hostile resolution property read must not execute")
+
+            @available_at.setter
+            def available_at(self, value):
+                hostile_writes.append("available_at")
+                raise AssertionError("hostile resolution property write must not execute")
 
         original_validator = backtest._validate_evidence_text
         reassigned = {"value": False}
