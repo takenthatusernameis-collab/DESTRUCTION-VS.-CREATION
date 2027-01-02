@@ -1,5 +1,6 @@
 import inspect
 import json
+import paper_factory.walk_forward as walk_forward_module
 import sys
 import inspect
 import sqlite3
@@ -641,6 +642,57 @@ class WalkForwardTests(unittest.TestCase):
             self.assertEqual(getter_calls, [])
         finally:
             FoldEvaluation.result_json = original_slot
+
+    def test_strategy_factory_cannot_rebind_walk_forward_error_class(self):
+        original_error = walk_forward_module.WalkForwardError
+        hostile_error_calls = []
+
+        class HostileWalkForwardError(Exception):
+            def __init__(self, *args, **kwargs):
+                hostile_error_calls.append(args)
+                super().__init__(*args, **kwargs)
+
+        def rebind_error_class(_training, _fold):
+            walk_forward_module.WalkForwardError = HostileWalkForwardError
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "walk-forward error class changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=rebind_error_class,
+                )
+            self.assertEqual(hostile_error_calls, [])
+        finally:
+            walk_forward_module.WalkForwardError = original_error
+
+    def test_strategy_decision_cannot_rebind_walk_forward_error_class(self):
+        original_error = walk_forward_module.WalkForwardError
+        hostile_error_calls = []
+
+        class HostileWalkForwardError(Exception):
+            def __init__(self, *args, **kwargs):
+                hostile_error_calls.append(args)
+                super().__init__(*args, **kwargs)
+
+        class RebindingStrategy:
+            def decide(self, context):
+                walk_forward_module.WalkForwardError = HostileWalkForwardError
+                return {"yes": D("1")}
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "walk-forward error class changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=lambda _training, _fold: RebindingStrategy(),
+                )
+            self.assertEqual(hostile_error_calls, [])
+        finally:
+            walk_forward_module.WalkForwardError = original_error
 
     def test_strategy_factory_cannot_replace_walk_forward_result_slot_descriptors(self):
         original_slot = WalkForwardResult.__dict__["folds"]
