@@ -35,6 +35,59 @@ def quote(symbol="BTC-USDT", observed=NOW):
 
 
 class MarketDataTests(unittest.TestCase):
+    def test_adapter_cannot_rebind_quote_validation_helpers(self):
+        stale = quote(observed=NOW - timedelta(seconds=31))
+        invalid = Quote("BTC-USDT", Decimal("-1"), Decimal("100"), NOW)
+
+        class HelperRebindingAdapter(Adapter):
+            def __init__(self, item):
+                super().__init__()
+                self.item = item
+
+            def get_quotes(self, instrument_ids):
+                # The adapter runs before the detached record is validated.
+                # Rebinding helpers must not change the pinned validator chain.
+                market_data_module._positive_decimal = lambda value, name: Decimal("1")
+                market_data_module._aware = lambda value, name: NOW
+                market_data_module._parse_decimal = lambda value, name: Decimal("1")
+                market_data_module.is_supported_decimal = lambda value: True
+                return [self.item]
+
+        for item, expected in (
+            (stale, "stale quote rejected"),
+            (invalid, "bid must be finite and greater than zero"),
+        ):
+            with self.subTest(expected=expected):
+                with patch.multiple(
+                    market_data_module,
+                    _positive_decimal=lambda value, name: Decimal("1"),
+                    _aware=lambda value, name: NOW,
+                    _parse_decimal=lambda value, name: Decimal("1"),
+                    is_supported_decimal=lambda value: True,
+                ):
+                    with self.assertRaisesRegex(MarketDataError, expected):
+                        MarketDataGateway(HelperRebindingAdapter(item), 30).quotes(
+                            ["BTC-USDT"], now=NOW
+                        )
+
+    def test_adapter_cannot_raise_market_data_item_budget_during_callback(self):
+        first = Instrument(
+            "A", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+        second = Instrument(
+            "B", "outcome-token", "NO", "USD", "active", Decimal("1")
+        )
+
+        class BudgetRebindingAdapter(Adapter):
+            def get_instruments(self):
+                market_data_module.MAX_MARKET_DATA_ITEMS = 2
+                return [first, second]
+
+        with patch.object(market_data_module, "MAX_MARKET_DATA_ITEMS", 1):
+            with self.assertRaisesRegex(MarketDataError, "exceeds supported item budget"):
+                MarketDataGateway(BudgetRebindingAdapter(), 30).instruments()
+
+
     def test_gateway_configuration_cannot_be_weakened_after_construction(self):
         gateway = MarketDataGateway(Adapter(quotes=[quote()]), 30)
 
