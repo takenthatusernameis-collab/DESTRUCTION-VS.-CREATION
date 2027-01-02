@@ -30,8 +30,12 @@ from .decimal_safety import (
 
 def _validate_unfilled_order_evidence(
     record: Mapping[str, str], curve_timestamps: set[str], max_quote_age_seconds: Decimal,
+    *, error_type=None,
 ) -> None:
     """Validate the bounded, serialized shape of one unfilled-order evidence row."""
+    # The caller pins this before consuming caller-owned iterables. Do not
+    # resolve the mutable module global after those callbacks have run.
+    error_type = BacktestError if error_type is None else error_type
     required = {"timestamp", "token_id", "side", "reason"}
     depth_fields = {"requested", "available"}
     quote_fields = {
@@ -41,20 +45,20 @@ def _validate_unfilled_order_evidence(
     }
     keys = set(record)
     if not required.issubset(keys) or not keys.issubset(required | depth_fields | quote_fields):
-        raise BacktestError("unfilled_orders record fields are invalid")
+        raise error_type("unfilled_orders record fields are invalid")
     if keys.intersection(quote_fields) and not quote_fields.issubset(keys):
-        raise BacktestError("unfilled_orders quote evidence is incomplete")
-    _validate_evidence_text(record["token_id"], "unfilled_orders token_id")
+        raise error_type("unfilled_orders quote evidence is incomplete")
+    _validate_evidence_text(record["token_id"], "unfilled_orders token_id", error_type=error_type)
     if record["side"] not in {"buy", "sell"}:
-        raise BacktestError("unfilled_orders side is invalid")
+        raise error_type("unfilled_orders side is invalid")
     try:
         timestamp = datetime.fromisoformat(record["timestamp"])
     except (TypeError, ValueError):
-        raise BacktestError("unfilled_orders timestamp is invalid") from None
+        raise error_type("unfilled_orders timestamp is invalid") from None
     if (timestamp.tzinfo is None or timestamp.utcoffset() is None
             or timestamp.isoformat() != record["timestamp"]
             or record["timestamp"] not in curve_timestamps):
-        raise BacktestError(
+        raise error_type(
             "unfilled_orders timestamp must match a timezone-aware equity-curve instant"
         )
 
@@ -66,10 +70,10 @@ def _validate_unfilled_order_evidence(
         if reason in depth_reasons:
             expected |= depth_fields
         if keys != expected:
-            raise BacktestError("unfilled_orders quote/depth evidence is incomplete")
-        _validate_evidence_text(record["quote_market_id"], "unfilled_orders quote_market_id")
-        _validate_evidence_text(record["quote_source"], "unfilled_orders quote_source")
-        _validate_evidence_text(record["quote_source_hash"], "unfilled_orders quote_source_hash")
+            raise error_type("unfilled_orders quote/depth evidence is incomplete")
+        _validate_evidence_text(record["quote_market_id"], "unfilled_orders quote_market_id", error_type=error_type)
+        _validate_evidence_text(record["quote_source"], "unfilled_orders quote_source", error_type=error_type)
+        _validate_evidence_text(record["quote_source_hash"], "unfilled_orders quote_source_hash", error_type=error_type)
         try:
             observed_at = datetime.fromisoformat(record["quote_observed_at"])
             available_at = datetime.fromisoformat(record["quote_available_at"])
@@ -78,7 +82,7 @@ def _validate_unfilled_order_evidence(
             bid_size = Decimal(record["quote_bid_size"])
             ask_size = Decimal(record["quote_ask_size"])
         except (TypeError, ValueError, InvalidOperation):
-            raise BacktestError("unfilled_orders executable quote evidence is invalid") from None
+            raise error_type("unfilled_orders executable quote evidence is invalid") from None
         if (observed_at.tzinfo is None or observed_at.utcoffset() is None
                 or available_at.tzinfo is None or available_at.utcoffset() is None
                 or observed_at.isoformat() != record["quote_observed_at"]
@@ -89,27 +93,27 @@ def _validate_unfilled_order_evidence(
                     + (timestamp - observed_at).seconds * 1_000_000
                     + (timestamp - observed_at).microseconds
                 ) > max_quote_age_seconds * Decimal(1_000_000)):
-            raise BacktestError("unfilled_orders quote timestamps are inconsistent")
+            raise error_type("unfilled_orders quote timestamps are inconsistent")
         if (any(not is_supported_decimal(value) for value in (bid, ask, bid_size, ask_size))
                 or not _ZERO <= bid <= ask <= _ONE
                 or bid_size < _ZERO or ask_size < _ZERO):
-            raise BacktestError("unfilled_orders quote prices or sizes are inconsistent")
+            raise error_type("unfilled_orders quote prices or sizes are inconsistent")
         visible_depth = ask_size if record["side"] == "buy" else bid_size
         if reason == "zero_visible_depth":
             if visible_depth != _ZERO or "requested" in keys:
-                raise BacktestError("unfilled_orders zero-depth evidence is inconsistent")
+                raise error_type("unfilled_orders zero-depth evidence is inconsistent")
         else:
             try:
                 requested = Decimal(record["requested"])
                 available = Decimal(record["available"])
             except (TypeError, ValueError, InvalidOperation):
-                raise BacktestError("unfilled_orders depth quantities are invalid") from None
+                raise error_type("unfilled_orders depth quantities are invalid") from None
             if (not is_supported_decimal(requested) or not is_supported_decimal(available)
                     or requested <= _ZERO or available <= _ZERO or available >= requested
                     or available != visible_depth):
-                raise BacktestError("unfilled_orders depth quantities are inconsistent")
+                raise error_type("unfilled_orders depth quantities are inconsistent")
     else:
-        raise BacktestError("unfilled_orders reason is unsupported")
+        raise error_type("unfilled_orders reason is unsupported")
 
 
 def _bounded_input_snapshot(
@@ -316,25 +320,26 @@ _BACKTEST_EQUITY_CURVE_JSON_ROW_OVERHEAD = len('{"equity":"","timestamp":""}')
 MAX_BACKTEST_EVIDENCE_TEXT_BYTES = 4096
 
 
-def _validate_evidence_text(value: object, field_name: str) -> str:
+def _validate_evidence_text(value: object, field_name: str, *, error_type=None) -> str:
     """Require bounded, UTF-8-serializable text for persisted evidence fields."""
+    error_type = BacktestError if error_type is None else error_type
     if type(value) is not str:
-        raise BacktestError(f"{field_name} must be a non-empty string")
+        raise error_type(f"{field_name} must be a non-empty string")
     # Check length before strip() or encode(), either of which can copy a huge string.
     # Any string with more code points than the byte ceiling must exceed it.
     if len(value) > MAX_BACKTEST_EVIDENCE_TEXT_BYTES:
-        raise BacktestError(
+        raise error_type(
             f"{field_name} exceeds supported UTF-8 byte budget "
             f"({MAX_BACKTEST_EVIDENCE_TEXT_BYTES})"
         )
     if not value.strip():
-        raise BacktestError(f"{field_name} must be a non-empty string")
+        raise error_type(f"{field_name} must be a non-empty string")
     try:
         encoded_size = len(value.encode("utf-8"))
     except UnicodeEncodeError:
-        raise BacktestError(f"{field_name} must be valid UTF-8 text") from None
+        raise error_type(f"{field_name} must be valid UTF-8 text") from None
     if encoded_size > MAX_BACKTEST_EVIDENCE_TEXT_BYTES:
-        raise BacktestError(
+        raise error_type(
             f"{field_name} exceeds supported UTF-8 byte budget "
             f"({MAX_BACKTEST_EVIDENCE_TEXT_BYTES})"
         )
@@ -1462,7 +1467,10 @@ class BacktestResult:
         ensure_exact_result()
         curve_timestamps = {timestamp.isoformat() for timestamp, _ in curve}
         for record in unfilled_snapshots:
-            _validate_unfilled_order_evidence(record, curve_timestamps, max_quote_age_seconds)
+            _validate_unfilled_order_evidence(
+                record, curve_timestamps, max_quote_age_seconds,
+                error_type=mapping_error_type,
+            )
             ensure_exact_result()
         set_result_field("unfilled_orders", unfilled_snapshots)
         all_fills_quote_backed = bool(fill_snapshots) and all(

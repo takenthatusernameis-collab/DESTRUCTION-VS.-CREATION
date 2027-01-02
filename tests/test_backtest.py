@@ -1474,6 +1474,63 @@ class DeterministicBacktestTests(unittest.TestCase):
                     )
 
 
+    def test_unfilled_order_validation_pins_error_type_before_curve_callback(self):
+        original_error_type = backtest_module.BacktestError
+
+        class ReboundBacktestError(Exception):
+            pass
+
+        cases = (
+            (
+                {
+                    "timestamp": dt(1).isoformat(),
+                    "token_id": "yes",
+                    "side": "buy",
+                    "reason": "fabricated",
+                },
+                "unfilled_orders reason is unsupported",
+            ),
+            (
+                {
+                    "timestamp": dt(1).isoformat(),
+                    "token_id": "x" * (MAX_BACKTEST_EVIDENCE_TEXT_BYTES + 1),
+                    "side": "buy",
+                    "reason": "fabricated",
+                },
+                "unfilled_orders token_id exceeds supported UTF-8 byte budget",
+            ),
+        )
+        for invalid_record, message in cases:
+            with self.subTest(message=message):
+                result = run_backtest(
+                    manifest=manifest(),
+                    observations=[observation(1)],
+                    strategy=FixedTarget({"yes": D("1")}),
+                    config=config(),
+                    quotes=[quote(1)],
+                )
+                original_curve = result.equity_curve
+
+                class RebindingCurve:
+                    def __iter__(self):
+                        # Rebind only after BacktestResult.__post_init__ has
+                        # captured its trusted domain exception class.
+                        backtest_module.BacktestError = ReboundBacktestError
+                        return iter(original_curve)
+
+                object.__setattr__(result, "equity_curve", RebindingCurve())
+                object.__setattr__(result, "unfilled_orders", (invalid_record,))
+                object.__setattr__(
+                    result, "execution_classification",
+                    "executable_quote_backed_with_unfilled_orders",
+                )
+                try:
+                    with self.assertRaisesRegex(original_error_type, message):
+                        BacktestResult.__post_init__(result)
+                finally:
+                    backtest_module.BacktestError = original_error_type
+
+
     def test_unfilled_order_token_identity_obeys_per_field_utf8_budget(self):
         token_id = "é" * 2048
         observed = replace(
