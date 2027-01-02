@@ -1,6 +1,7 @@
 import inspect
 import json
 import sys
+import paper_factory.walk_forward as walk_forward_module
 import inspect
 import sqlite3
 import tempfile
@@ -641,6 +642,203 @@ class WalkForwardTests(unittest.TestCase):
             self.assertEqual(getter_calls, [])
         finally:
             FoldEvaluation.result_json = original_slot
+
+    def test_strategy_factory_cannot_rebind_slot_helpers_before_result_serialization(self):
+        original_descriptor = walk_forward_module._pinned_slot_descriptor
+        original_values = walk_forward_module._pinned_slot_values
+        hostile_calls = []
+
+        def hostile_helper(*args, **kwargs):
+            hostile_calls.append((args, kwargs))
+            raise AssertionError("strategy callback helper replacement executed")
+
+        def replace_helpers(_training, _fold):
+            walk_forward_module._pinned_slot_descriptor = hostile_helper
+            walk_forward_module._pinned_slot_values = hostile_helper
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot helper bindings changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=replace_helpers,
+                )
+            self.assertEqual(hostile_calls, [])
+        finally:
+            walk_forward_module._pinned_slot_descriptor = original_descriptor
+            walk_forward_module._pinned_slot_values = original_values
+
+    def test_strategy_factory_cannot_mutate_pinned_slot_helper_defaults(self):
+        original_defaults = walk_forward_module._pinned_slot_values.__defaults__
+        hostile_calls = []
+
+        def hostile_helper(*args, **kwargs):
+            hostile_calls.append((args, kwargs))
+            raise AssertionError("mutated helper default must not execute")
+
+        def mutate_helper_defaults(_training, _fold):
+            walk_forward_module._pinned_slot_values.__defaults__ = (
+                hostile_helper, walk_forward_module._WALK_FORWARD_ERROR,
+            )
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot helper bindings changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=mutate_helper_defaults,
+                )
+            self.assertEqual(hostile_calls, [])
+        finally:
+            walk_forward_module._pinned_slot_values.__defaults__ = original_defaults
+
+    def test_strategy_decide_cannot_rebind_pinned_slot_helpers(self):
+        original_descriptor = walk_forward_module._pinned_slot_descriptor
+        original_values = walk_forward_module._pinned_slot_values
+        hostile_calls = []
+
+        def hostile_helper(*args, **kwargs):
+            hostile_calls.append((args, kwargs))
+            raise AssertionError("rebound walk-forward helper must not execute")
+
+        class RebindingStrategy:
+            def decide(self, context):
+                walk_forward_module._pinned_slot_descriptor = hostile_helper
+                walk_forward_module._pinned_slot_values = hostile_helper
+                return {"yes": D("1")}
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot helper bindings changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=lambda _training, _fold: RebindingStrategy(),
+                )
+            self.assertEqual(hostile_calls, [])
+        finally:
+            walk_forward_module._pinned_slot_descriptor = original_descriptor
+            walk_forward_module._pinned_slot_values = original_values
+
+    def test_strategy_factory_cannot_rebind_slot_helpers_to_execute_hostile_descriptor(self):
+        original_slot = FoldEvaluation.__dict__["result_json"]
+        original_descriptor = walk_forward_module._pinned_slot_descriptor
+        original_values = walk_forward_module._pinned_slot_values
+        hostile_calls = []
+
+        def hostile_helper(*args, **kwargs):
+            hostile_calls.append(("helper", args))
+            raise AssertionError("strategy callback helper replacement executed")
+
+        def replace_helpers_and_descriptor(_training, _fold):
+            FoldEvaluation.result_json = property(
+                lambda instance: hostile_calls.append(("getter", instance) or "{}"),
+                lambda instance, value: hostile_calls.append(("setter", value)),
+            )
+            walk_forward_module._pinned_slot_descriptor = hostile_helper
+            walk_forward_module._pinned_slot_values = hostile_helper
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot helper bindings changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=replace_helpers_and_descriptor,
+                )
+            self.assertEqual(hostile_calls, [])
+        finally:
+            FoldEvaluation.result_json = original_slot
+            walk_forward_module._pinned_slot_descriptor = original_descriptor
+            walk_forward_module._pinned_slot_values = original_values
+
+    def test_strategy_factory_cannot_rebind_walk_forward_error_class(self):
+        original_error = walk_forward_module.WalkForwardError
+        hostile_error_calls = []
+
+        class HostileWalkForwardError(Exception):
+            def __init__(self, *args, **kwargs):
+                hostile_error_calls.append(args)
+                super().__init__(*args, **kwargs)
+
+        def rebind_error_class(_training, _fold):
+            walk_forward_module.WalkForwardError = HostileWalkForwardError
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "walk-forward error class changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=rebind_error_class,
+                )
+            self.assertEqual(hostile_error_calls, [])
+        finally:
+            walk_forward_module.WalkForwardError = original_error
+
+    def test_strategy_decision_cannot_rebind_walk_forward_error_class(self):
+        original_error = walk_forward_module.WalkForwardError
+        hostile_error_calls = []
+
+        class HostileWalkForwardError(Exception):
+            def __init__(self, *args, **kwargs):
+                hostile_error_calls.append(args)
+                super().__init__(*args, **kwargs)
+
+        class RebindingStrategy:
+            def decide(self, context):
+                walk_forward_module.WalkForwardError = HostileWalkForwardError
+                return {"yes": D("1")}
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "walk-forward error class changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=lambda _training, _fold: RebindingStrategy(),
+                )
+            self.assertEqual(hostile_error_calls, [])
+        finally:
+            walk_forward_module.WalkForwardError = original_error
+
+    def test_strategy_factory_cannot_rebind_descriptor_registry(self):
+        original_registry = walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS
+        descriptor_calls = []
+
+        class HostileDescriptor:
+            def __get__(self, instance, owner):
+                descriptor_calls.append(("get", owner))
+                return "forged"
+
+            def __set__(self, instance, value):
+                descriptor_calls.append(("set", value))
+
+        hostile_descriptor = HostileDescriptor()
+
+        def replace_registry(_training, _fold):
+            walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = {
+                FoldEvaluation: {"result_json": hostile_descriptor},
+            }
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot descriptor registry changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=replace_registry,
+                )
+            self.assertEqual(descriptor_calls, [])
+        finally:
+            walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = original_registry
 
     def test_strategy_factory_cannot_replace_walk_forward_result_slot_descriptors(self):
         original_slot = WalkForwardResult.__dict__["folds"]

@@ -30,6 +30,9 @@ class WalkForwardError(ValueError):
     """Raised when a walk-forward protocol cannot be evaluated safely."""
 
 
+_WALK_FORWARD_ERROR = WalkForwardError
+
+
 _WALK_FORWARD_FOLD_FIELDS = (
     "fold_id", "training_cutoff", "oos_start", "oos_end", "embargo",
 )
@@ -53,16 +56,25 @@ _WALK_FORWARD_RESULT_FIELDS = (
 )
 
 
-def _pinned_slot_descriptor(record_type, field_name):
-    """Return a module-pinned slot descriptor, rejecting class-level replacement."""
-    descriptors = _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS.get(record_type)
+def _pinned_slot_descriptor(
+    record_type, field_name, _registry=None, _error_type=_WALK_FORWARD_ERROR,
+):
+    """Resolve only import-time slot descriptors and the original error class."""
+    if WalkForwardError is not _error_type:
+        raise _error_type("walk-forward error class changed")
+    if _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS is not _registry:
+        raise _error_type("walk-forward slot descriptor registry changed")
+    descriptors = _registry.get(record_type)
     descriptor = descriptors.get(field_name) if descriptors is not None else None
     if descriptor is None or record_type.__dict__.get(field_name) is not descriptor:
-        raise WalkForwardError(f"{record_type.__name__} slot descriptors changed")
+        raise _error_type(f"{record_type.__name__} slot descriptors changed")
     return descriptor
 
 
-def _pinned_slot_values(instance, record_type, field_names):
+def _pinned_slot_values(
+    instance, record_type, field_names,
+    _descriptor=_pinned_slot_descriptor, _error_type=_WALK_FORWARD_ERROR,
+):
     """Read immutable record fields through module-pinned defining descriptors.
 
     Exact-type checks alone are not sufficient: a callback can replace a class
@@ -71,14 +83,14 @@ def _pinned_slot_values(instance, record_type, field_names):
     __getattribute__ dispatch when reading the original evidence.
     """
     descriptors = tuple(
-        _pinned_slot_descriptor(record_type, name) for name in field_names
+        _descriptor(record_type, name) for name in field_names
     )
     try:
         return tuple(
             descriptor.__get__(instance, record_type) for descriptor in descriptors
         )
     except Exception:
-        raise WalkForwardError(
+        raise _error_type(
             f"{record_type.__name__} fields violate the frozen walk-forward contract"
         ) from None
 
@@ -404,12 +416,14 @@ class FoldEvaluation:
     oos_late_arrivals: int
     result_json: str
 
-    def _validated_copy(self) -> "FoldEvaluation":
+    def _validated_copy(
+        self, _slot_values=_pinned_slot_values
+    ) -> "FoldEvaluation":
         if type(self) is not FoldEvaluation:
             raise WalkForwardError("result folds must contain only FoldEvaluation values")
         # Pin slotted fields through the defining class immediately after the
         # exact-type guard; runtime-class reassignment cannot redirect reads.
-        values = _pinned_slot_values(
+        values = _slot_values(
             self, FoldEvaluation, _WALK_FORWARD_EVALUATION_FIELDS
         )
         (
@@ -486,11 +500,14 @@ class WalkForwardResult:
     execution_classification: str
     promotion_eligible: bool = False
 
-    def __post_init__(self) -> None:
+    def __post_init__(
+        self, _slot_descriptor=_pinned_slot_descriptor,
+        _slot_values=_pinned_slot_values,
+    ) -> None:
         """Snapshot caller-owned fold sequences at the immutable result boundary."""
         if type(self) is not WalkForwardResult:
             raise WalkForwardError("result must be an exact WalkForwardResult instance")
-        folds_slot = _pinned_slot_descriptor(WalkForwardResult, "folds")
+        folds_slot = _slot_descriptor(WalkForwardResult, "folds")
         supplied_folds = folds_slot.__get__(self, WalkForwardResult)
         folds = _bounded_input_snapshot(supplied_folds, "result folds")
         # Iterating caller-owned fold input is an untrusted callback boundary.
@@ -518,18 +535,20 @@ class WalkForwardResult:
         )
         frozen_folds = []
         for fold in folds:
-            values = _pinned_slot_values(fold, FoldEvaluation, fold_fields)
+            values = _slot_values(fold, FoldEvaluation, fold_fields)
             snapshot = object.__new__(FoldEvaluation)
             for name, value in zip(fold_fields, values):
-                _pinned_slot_descriptor(FoldEvaluation, name).__set__(snapshot, value)
+                _slot_descriptor(FoldEvaluation, name).__set__(snapshot, value)
             frozen_folds.append(snapshot)
         folds_slot.__set__(self, tuple(frozen_folds))
 
-    def _validated_copy(self) -> "WalkForwardResult":
+    def _validated_copy(
+        self, _slot_values=_pinned_slot_values
+    ) -> "WalkForwardResult":
         """Revalidate a pinned immutable result snapshot before serialization."""
         if type(self) is not WalkForwardResult:
             raise WalkForwardError("result must be a WalkForwardResult instance")
-        values = _pinned_slot_values(
+        values = _slot_values(
             self, WalkForwardResult, _WALK_FORWARD_RESULT_FIELDS
         )
         (
@@ -619,6 +638,13 @@ _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = MappingProxyType({
     }),
 })
 
+# The descriptor helper is defined before the record classes so other methods
+# can capture its function object. Bind its completed immutable registry only
+# after all record descriptors exist.
+_pinned_slot_descriptor.__defaults__ = (
+    _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS, _WALK_FORWARD_ERROR,
+)
+
 
 def run_walk_forward(
     *, protocol: WalkForwardProtocol,
@@ -629,6 +655,13 @@ def run_walk_forward(
     resolutions: Sequence[Resolution] = (),
 ) -> WalkForwardResult:
     """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
+    # Pin helper identities, their default tuples, and the domain error before
+    # untrusted strategy code can mutate module or function-level bindings.
+    pinned_slot_values = _pinned_slot_values
+    pinned_slot_descriptor = _pinned_slot_descriptor
+    pinned_slot_values_defaults = pinned_slot_values.__defaults__
+    pinned_slot_descriptor_defaults = pinned_slot_descriptor.__defaults__
+    pinned_error = _WALK_FORWARD_ERROR
     protocol = _validated_protocol(protocol)
     (
         experiment_id, hypothesis, dataset_id, strategy_family, protocol_folds,
@@ -809,6 +842,8 @@ def run_walk_forward(
         )
         # No OOS rows, quotes or resolutions are passed to the fitting callback.
         strategy = strategy_factory(callback_training, callback_fold)
+        if WalkForwardError is not pinned_error or _WALK_FORWARD_ERROR is not pinned_error:
+            raise pinned_error("walk-forward error class changed")
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
@@ -838,6 +873,15 @@ def run_walk_forward(
             manifest=manifest, observations=oos, strategy=strategy, config=config,
             quotes=fold_quotes, resolutions=fold_resolutions,
         )
+        if WalkForwardError is not pinned_error or _WALK_FORWARD_ERROR is not pinned_error:
+            raise pinned_error("walk-forward error class changed")
+        if (
+            _pinned_slot_values is not pinned_slot_values
+            or _pinned_slot_descriptor is not pinned_slot_descriptor
+            or pinned_slot_values.__defaults__ is not pinned_slot_values_defaults
+            or pinned_slot_descriptor.__defaults__ is not pinned_slot_descriptor_defaults
+        ):
+            raise pinned_error("walk-forward slot helper bindings changed")
         evaluations.append(FoldEvaluation(
             fold_id=fold.fold_id, training_observations=len(training), oos_observations=len(oos),
             training_max_observed_at=max(r.observed_at for r in training),
@@ -862,7 +906,9 @@ def run_walk_forward(
 
 
 def _validate_result_for_protocol(
-    protocol: WalkForwardProtocol, result: WalkForwardResult
+    protocol: WalkForwardProtocol, result: WalkForwardResult,
+    _slot_values=_pinned_slot_values,
+    _slot_descriptor=_pinned_slot_descriptor,
 ) -> WalkForwardResult:
     """Reject incomplete or internally inconsistent results before persistence.
 
@@ -881,7 +927,7 @@ def _validate_result_for_protocol(
         experiment_id, protocol_sha256, folds, hypotheses_tested,
         compounded_oos_return, mean_fold_return,
         execution_classification, promotion_eligible,
-    ) = _pinned_slot_values(result, WalkForwardResult, result_fields)
+    ) = _slot_values(result, WalkForwardResult, result_fields)
     if (
         type(experiment_id) is not str
         or type(protocol_sha256) is not str
@@ -903,7 +949,7 @@ def _validate_result_for_protocol(
         "oos_late_arrivals", "result_json",
     )
     fold_values = tuple(
-        _pinned_slot_values(fold, FoldEvaluation, fold_fields)
+        _slot_values(fold, FoldEvaluation, fold_fields)
         for fold in folds
     )
     if any(type(values[0]) is not str for values in fold_values):
@@ -920,7 +966,7 @@ def _validate_result_for_protocol(
     for values in fold_values:
         frozen = object.__new__(FoldEvaluation)
         for name, value in zip(fold_fields, values):
-            _pinned_slot_descriptor(FoldEvaluation, name).__set__(frozen, value)
+            _slot_descriptor(FoldEvaluation, name).__set__(frozen, value)
         frozen_folds.append(frozen)
 
     snapshot = object.__new__(WalkForwardResult)
@@ -930,7 +976,7 @@ def _validate_result_for_protocol(
         execution_classification, promotion_eligible,
     )
     for name, value in zip(result_fields, snapshot_values):
-        _pinned_slot_descriptor(WalkForwardResult, name).__set__(snapshot, value)
+        _slot_descriptor(WalkForwardResult, name).__set__(snapshot, value)
     # Reuse the canonical result validator on the detached instance. This
     # preserves the established scalar/bounds diagnostics while ensuring no
     # validation or persistence path returns to caller-owned state.
