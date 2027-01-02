@@ -3423,5 +3423,54 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
 
+
+    def test_backtest_result_constructor_rejects_runtime_class_reassignment_before_slot_publication(self):
+        from paper_factory import backtest as backtest_module
+
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}),
+            config=config(),
+        )
+        hostile_writes = []
+
+        class HostileBacktestResult(BacktestResult):
+            __slots__ = ()
+
+            @property
+            def fills(self):
+                raise AssertionError("hostile fills getter must not execute")
+
+            @fills.setter
+            def fills(self, value):
+                hostile_writes.append(value)
+
+        original_validate = backtest_module._validate_evidence_text
+        reassigned = False
+
+        def reassign_during_validation(value, field):
+            nonlocal reassigned
+            validated = original_validate(value, field)
+            if not reassigned:
+                reassigned = True
+                object.__setattr__(result, "__class__", HostileBacktestResult)
+            return validated
+
+        try:
+            with patch(
+                "paper_factory.backtest._validate_evidence_text",
+                side_effect=reassign_during_validation,
+            ):
+                with self.assertRaisesRegex(
+                    BacktestError, "result runtime class changed during validation"
+                ):
+                    BacktestResult.__post_init__(result)
+            self.assertTrue(reassigned)
+            self.assertEqual(hostile_writes, [])
+        finally:
+            object.__setattr__(result, "__class__", BacktestResult)
+
+
 if __name__ == "__main__":
     unittest.main()
