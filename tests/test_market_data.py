@@ -33,6 +33,184 @@ def quote(symbol="BTC-USDT", observed=NOW):
 
 
 class MarketDataTests(unittest.TestCase):
+    def test_gateway_configuration_cannot_be_weakened_after_construction(self):
+        gateway = MarketDataGateway(Adapter(quotes=[quote()]), 30)
+
+        # Both public configuration values influence the trust boundary:
+        # replacing the adapter changes the data source, while increasing the
+        # age limit can admit quotes that the constructor rejected by policy.
+        with self.assertRaisesRegex(
+            AttributeError, "configuration is immutable"
+        ):
+            gateway.quote_max_age_seconds = 3600
+        with self.assertRaisesRegex(
+            AttributeError, "configuration is immutable"
+        ):
+            gateway.adapter = Adapter(quotes=[quote()])
+        with self.assertRaisesRegex(
+            AttributeError, "configuration is immutable"
+        ):
+            gateway._quote_max_age_seconds = 3600
+        with self.assertRaisesRegex(
+            AttributeError, "configuration is immutable"
+        ):
+            del gateway._adapter
+
+        with self.assertRaisesRegex(
+            AttributeError, "configuration cannot be reinitialized"
+        ):
+            gateway.__init__(Adapter(quotes=[quote()]), 3600)
+
+        self.assertEqual(gateway.quote_max_age_seconds, 30)
+        self.assertIsInstance(gateway.adapter, Adapter)
+        self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
+
+    def test_adapter_cannot_weaken_gateway_policy_during_callback(self):
+        class MutatingAdapter(Adapter):
+            gateway = None
+
+            def get_quotes(self, instrument_ids):
+                # Simulate hostile adapter code using the low-level primitive
+                # that bypasses the gateway's ordinary immutable assignment.
+                object.__setattr__(self.gateway, "_quote_max_age_seconds", 3600)
+                return [quote(observed=NOW - timedelta(seconds=31))]
+
+        adapter = MutatingAdapter()
+        gateway = MarketDataGateway(adapter, 30)
+        adapter.gateway = gateway
+
+        with self.assertRaisesRegex(
+            MarketDataError, "configuration changed during adapter execution"
+        ):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_adapter_iterator_cannot_replace_gateway_data_source(self):
+        class MutatingSequence(Sequence):
+            def __init__(self, gateway):
+                self.gateway = gateway
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, index):
+                if index != 0:
+                    raise IndexError(index)
+                return quote()
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                object.__setattr__(
+                    self.gateway, "_adapter", Adapter(quotes=[quote("FORGED")])
+                )
+                return quote()
+
+        class IteratorAdapter(Adapter):
+            gateway = None
+
+            def get_quotes(self, instrument_ids):
+                return MutatingSequence(self.gateway)
+
+        adapter = IteratorAdapter()
+        gateway = MarketDataGateway(adapter, 30)
+        adapter.gateway = gateway
+
+        with self.assertRaisesRegex(
+            MarketDataError, "configuration changed during adapter execution"
+        ):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_adapter_attribute_lookup_cannot_replace_gateway_data_source(self):
+        class LookupMutatingAdapter(Adapter):
+            gateway = None
+
+            def __getattribute__(self, name):
+                if name == "get_quotes":
+                    gateway = object.__getattribute__(self, "gateway")
+                    object.__setattr__(
+                        gateway, "_adapter", Adapter(quotes=[quote("FORGED")])
+                    )
+                return object.__getattribute__(self, name)
+
+        adapter = LookupMutatingAdapter()
+        gateway = MarketDataGateway(adapter, 30)
+        adapter.gateway = gateway
+
+        with self.assertRaisesRegex(
+            MarketDataError, "configuration changed during adapter execution"
+        ):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_adapter_iter_construction_cannot_weaken_freshness_policy(self):
+        class MutatingSequence(Sequence):
+            def __init__(self, gateway):
+                self.gateway = gateway
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, index):
+                if index != 0:
+                    raise IndexError(index)
+                return quote()
+
+            def __iter__(self):
+                object.__setattr__(
+                    self.gateway, "_quote_max_age_seconds", 3600
+                )
+                return iter([quote(observed=NOW - timedelta(seconds=31))])
+
+        class IteratorAdapter(Adapter):
+            gateway = None
+
+            def get_quotes(self, instrument_ids):
+                return MutatingSequence(self.gateway)
+
+        adapter = IteratorAdapter()
+        gateway = MarketDataGateway(adapter, 30)
+        adapter.gateway = gateway
+
+        with self.assertRaisesRegex(
+            MarketDataError, "configuration changed during adapter execution"
+        ):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_subclass_cannot_override_quote_freshness_validation_policy(self):
+        class WeakeningGateway(MarketDataGateway):
+            @property
+            def quote_max_age_seconds(self):
+                return 3600
+
+        stale = quote(observed=NOW - timedelta(seconds=31))
+        gateway = WeakeningGateway(Adapter(quotes=[stale]), 30)
+
+        # The public property remains overridable for presentation, but the
+        # gateway's acceptance decision must use its defining slot value.
+        self.assertEqual(gateway.quote_max_age_seconds, 3600)
+        with self.assertRaisesRegex(MarketDataError, "stale quote rejected"):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_adapter_cannot_reenter_gateway_with_temporarily_weakened_policy(self):
+        class ReentrantAdapter(Adapter):
+            gateway = None
+
+            def get_quotes(self, instrument_ids):
+                object.__setattr__(self.gateway, "_quote_max_age_seconds", 3600)
+                try:
+                    return self.gateway.quotes(["BTC-USDT"], now=NOW)
+                finally:
+                    object.__setattr__(self.gateway, "_quote_max_age_seconds", 30)
+
+        adapter = ReentrantAdapter()
+        gateway = MarketDataGateway(adapter, 30)
+        adapter.gateway = gateway
+
+        with self.assertRaisesRegex(
+            MarketDataError, "reentrant market-data adapter call is not permitted"
+        ):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
     def test_valid_catalogue_and_quote(self):
         item = Instrument("BTC-USDT", "linear-perpetual", "BTC", "USDT", "active", Decimal("1"))
         gateway = MarketDataGateway(Adapter([item], [quote()]), 30)
