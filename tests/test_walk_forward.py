@@ -670,6 +670,32 @@ class WalkForwardTests(unittest.TestCase):
             walk_forward_module._pinned_slot_descriptor = original_descriptor
             walk_forward_module._pinned_slot_values = original_values
 
+    def test_strategy_factory_cannot_mutate_pinned_slot_helper_defaults(self):
+        original_defaults = walk_forward_module._pinned_slot_values.__defaults__
+        hostile_calls = []
+
+        def hostile_helper(*args, **kwargs):
+            hostile_calls.append((args, kwargs))
+            raise AssertionError("mutated helper default must not execute")
+
+        def mutate_helper_defaults(_training, _fold):
+            walk_forward_module._pinned_slot_values.__defaults__ = (
+                hostile_helper, walk_forward_module._WALK_FORWARD_ERROR,
+            )
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot helper bindings changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=mutate_helper_defaults,
+                )
+            self.assertEqual(hostile_calls, [])
+        finally:
+            walk_forward_module._pinned_slot_values.__defaults__ = original_defaults
+
     def test_strategy_decide_cannot_rebind_pinned_slot_helpers(self):
         original_descriptor = walk_forward_module._pinned_slot_descriptor
         original_values = walk_forward_module._pinned_slot_values
@@ -719,7 +745,7 @@ class WalkForwardTests(unittest.TestCase):
 
         try:
             with self.assertRaisesRegex(
-                WalkForwardError, "FoldEvaluation slot descriptors changed"
+                WalkForwardError, "slot helper bindings changed"
             ):
                 run_walk_forward(
                     protocol=protocol(), observations=[obs(1), obs(2)],
