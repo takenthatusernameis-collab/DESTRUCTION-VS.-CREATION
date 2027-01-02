@@ -3,8 +3,10 @@
 This projection is deliberately separate from the linear-derivatives account.
 It models long-only contingent outcome-token inventory, collateral cash, fees,
 conservative marks supplied by a separately validated market-data layer, and
-binary resolution settlement. It does not submit orders or establish that a
-market-data mark is fresh, executable, or sufficiently deep.
+binary resolution settlement. All token settlements for one market must share
+one resolution ID, and at most one outcome token may receive a winning payout.
+It does not submit orders or establish that a market-data mark is fresh,
+executable, or sufficiently deep.
 """
 
 from __future__ import annotations
@@ -170,6 +172,8 @@ class PolymarketPaperAccountProjection:
     _token_identity: dict[str, tuple[str, str]] = field(default_factory=dict)
     _outcome_token: dict[tuple[str, str], str] = field(default_factory=dict)
     _resolved_tokens: set[str] = field(default_factory=set)
+    _market_resolution_ids: dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    _market_winning_tokens: dict[str, str] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if type(self.account_id) is not str or not self.account_id.strip():
@@ -460,6 +464,16 @@ class PolymarketPaperAccountProjection:
                     "resolved outcome-token payout must be exactly zero or one"
                 )
             self._check_identity(market_id, token_id, outcome)
+            prior_resolution_id = self._market_resolution_ids.get(market_id)
+            if prior_resolution_id is not None and prior_resolution_id != resolution_id:
+                raise PolymarketAccountIntegrityError(
+                    "market settlement resolution_id changed"
+                )
+            prior_winner = self._market_winning_tokens.get(market_id)
+            if payout == _ONE and prior_winner is not None and prior_winner != token_id:
+                raise PolymarketAccountIntegrityError(
+                    "market has multiple winning outcome tokens"
+                )
             position = self.positions.get(token_id)
             if position is None or position.quantity <= _ZERO:
                 raise PolymarketAccountIntegrityError(
@@ -483,6 +497,9 @@ class PolymarketPaperAccountProjection:
             position.mark_basis = None
             self._record_identity(market_id, token_id, outcome)
             self._resolved_tokens.add(token_id)
+            self._market_resolution_ids.setdefault(market_id, resolution_id)
+            if payout == _ONE:
+                self._market_winning_tokens.setdefault(market_id, token_id)
 
         else:
             raise PolymarketAccountIntegrityError(
