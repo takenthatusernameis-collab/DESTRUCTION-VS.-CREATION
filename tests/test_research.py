@@ -1,5 +1,6 @@
 from itertools import count
 import inspect
+import paper_factory.research as research_module
 import sys
 import unittest
 from unittest.mock import patch
@@ -114,6 +115,41 @@ class HistoricalResearchContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ResearchValidationError, "observation budget"):
                 validate_observations(endless(), dataset_as_of=dt(8))
         self.assertEqual(consumed, [0, 1, 2, 3])
+
+    def test_observation_iterator_cannot_expand_pinned_budget(self):
+        consumed = []
+
+        def adversarial_iterator():
+            for index in count():
+                consumed.append(index)
+                if index == 1:
+                    research_module.MAX_RESEARCH_OBSERVATIONS = 100
+                yield obs(1, token=f"token-{index}")
+
+        with patch("paper_factory.research.MAX_RESEARCH_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchValidationError, "observation budget"):
+                validate_observations(adversarial_iterator(), dataset_as_of=dt(8))
+        self.assertEqual(consumed, [0, 1, 2, 3])
+
+    def test_observation_iterable_cannot_replace_pinned_error_type(self):
+        original_error = research_module.ResearchValidationError
+
+        class ReplacementError(RuntimeError):
+            pass
+
+        class AdversarialIterable:
+            def __iter__(self):
+                research_module.ResearchValidationError = ReplacementError
+                return self
+
+            def __next__(self):
+                raise RuntimeError("private iterator failure")
+
+        try:
+            with self.assertRaisesRegex(ResearchValidationError, "observations iteration failed"):
+                validate_observations(AdversarialIterable(), dataset_as_of=dt(8))
+        finally:
+            research_module.ResearchValidationError = original_error
 
     def test_direct_research_split_bounds_each_partition_during_consumption(self):
         consumed = []
