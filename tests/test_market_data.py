@@ -3,6 +3,7 @@ from unittest.mock import patch
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from threading import Thread
 
 from paper_factory.market_data import (
     Candle, Instrument, MarketDataError, MarketDataGateway, Quote,
@@ -210,6 +211,51 @@ class MarketDataTests(unittest.TestCase):
             MarketDataError, "reentrant market-data adapter call is not permitted"
         ):
             gateway.quotes(["BTC-USDT"], now=NOW)
+
+    def test_adapter_cannot_reenter_gateway_from_another_thread(self):
+        class CrossThreadReentrantAdapter(Adapter):
+            gateway = None
+            spawned = False
+            worker_errors = []
+            worker_results = []
+
+            def get_quotes(self, instrument_ids):
+                if self.spawned:
+                    return [quote(observed=NOW - timedelta(seconds=31))]
+
+                self.spawned = True
+                object.__setattr__(self.gateway, "_quote_max_age_seconds", 3600)
+
+                def invoke_gateway():
+                    try:
+                        self.worker_results.append(
+                            self.gateway.quotes(["BTC-USDT"], now=NOW)
+                        )
+                    except Exception as exc:
+                        self.worker_errors.append(exc)
+
+                worker = Thread(target=invoke_gateway)
+                try:
+                    worker.start()
+                    worker.join(timeout=5)
+                    self.assert_worker_finished = not worker.is_alive()
+                finally:
+                    object.__setattr__(self.gateway, "_quote_max_age_seconds", 30)
+                return [quote()]
+
+        adapter = CrossThreadReentrantAdapter()
+        gateway = MarketDataGateway(adapter, 30)
+        adapter.gateway = gateway
+
+        self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
+        self.assertTrue(adapter.assert_worker_finished)
+        self.assertEqual(adapter.worker_results, [])
+        self.assertEqual(len(adapter.worker_errors), 1)
+        self.assertIsInstance(adapter.worker_errors[0], MarketDataError)
+        self.assertRegex(
+            str(adapter.worker_errors[0]),
+            "reentrant market-data adapter call is not permitted",
+        )
 
     def test_valid_catalogue_and_quote(self):
         item = Instrument("BTC-USDT", "linear-perpetual", "BTC", "USDT", "active", Decimal("1"))
