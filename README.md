@@ -1221,7 +1221,7 @@ PR [#808](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION
 - Catalogue acceptance remains NOT_ESTABLISHED. Do not dispatch, rerun or cancel ingestion, or modify scanner-watched paths/workflow controls while the independent audit and enclosing run remain nonterminal. Keep CLOB integration and paper exposure disabled.
 
 
-## Current verified status — 2027-01-02 20:05 UTC
+## Current verified status — 2027-01-02 20:07 UTC
 
 ### Venue-global Polymarket settlement integrity
 
@@ -1231,6 +1231,6 @@ PR [#808](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION
 ### Gamma recovery remains single-flight and unaccepted
 
 - Gamma run [#53348256109](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53348256109), workflow ID `465198063`, remains run-level and ingest-job `in_progress` on immutable scan head `72b9d36e3a027fa95b96ca314a844d04f747682937e9ee11335760b9b1a653b5`. Scan step 7 is active; snapshot finalization, progress summary, cache save and artifact upload remain pending. The artifact inventory is empty at this observation.
-- Latest retrievable log events end at `2027-01-02T19:57:19Z`: events/V1/closed page **2,424**, **242,256 cumulative unique records in this run**, **144 rejects**, **0 duplicates**. All observed requests in that window succeeded on one transport attempt; no retry exercise is established.
+- Latest retrievable log events end at `2027-01-02T20:04:09Z`: events/V1/closed page **3,653**, **365,067 cumulative unique records in this run**, **233 rejects**, **0 duplicates**. The latest request succeeded on one transport attempt; no retry exercise is established.
 - Repository-wide status-filtered Actions observations show two in-progress runs: this Gamma run and Foundation PR run #53350988460; queued, waiting, pending, requested and action-required counts are all zero. The exact workflow-scoped listing route was rejected with HTTP 400, so this is a repository-wide snapshot filtered by exact workflow ID/path, not a workflow-scoped inventory.
 - Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains the sole Gamma recovery owner. Catalogue acceptance is **NOT_ESTABLISHED** until all eight partitions, cursor/page provenance, typed identity, rejection accounting, zero unresolved conflicts/orphans, SQLite integrity/foreign keys and explicit completion flags pass independent audit. Do not dispatch, rerun or cancel the scan; do not modify scanner-watched paths/workflow controls while it remains active. CLOB integration and paper exposure remain disabled.
