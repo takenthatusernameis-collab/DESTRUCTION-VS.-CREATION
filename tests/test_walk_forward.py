@@ -1135,6 +1135,28 @@ class WalkForwardTests(unittest.TestCase):
                 protocol(folds=unbounded())
         self.assertEqual(len(consumed), 3)
 
+    def test_protocol_fold_iterator_cannot_widen_snapshot_budget(self):
+        consumed = []
+        fold = WalkForwardFold("fold-1", dt(1), dt(2), dt(3))
+
+        def widening():
+            consumed.append("first")
+            yield fold
+            # This is untrusted iterator code executing between next() calls.
+            walk_forward_module.MAX_RESEARCH_OBSERVATIONS = 100
+            consumed.append("second")
+            yield fold
+            consumed.append("third")
+            yield fold
+
+        with patch("paper_factory.walk_forward.MAX_RESEARCH_OBSERVATIONS", 1):
+            with self.assertRaisesRegex(
+                WalkForwardError,
+                r"folds exceeds supported input budget \(1\)",
+            ):
+                protocol(folds=widening())
+        self.assertEqual(consumed, ["first", "second"])
+
     def test_protocol_fold_iterator_failures_are_normalized_without_context(self):
         class BrokenIterable:
             def __iter__(self):

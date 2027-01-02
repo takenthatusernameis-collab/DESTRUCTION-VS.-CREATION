@@ -142,21 +142,26 @@ def _aggregate_fold_returns(values: Sequence[Decimal]) -> tuple[Decimal, Decimal
 
 
 def _bounded_input_snapshot(values, name: str):
-    """Snapshot untrusted iterables with one-row overflow detection."""
+    """Snapshot untrusted iterables under a budget pinned before callbacks."""
+    # __iter__ and __next__ are caller-controlled callbacks. Capture both the
+    # resource ceiling and domain error class before invoking either so an
+    # iterable cannot widen its own consumption budget mid-snapshot.
+    max_rows = MAX_RESEARCH_OBSERVATIONS
+    error_type = WalkForwardError
     try:
         iterator = iter(values)
     except Exception:
-        raise WalkForwardError(f"{name} must be iterable") from None
+        raise error_type(f"{name} must be iterable") from None
     rows = []
-    while len(rows) <= MAX_RESEARCH_OBSERVATIONS:
+    while len(rows) <= max_rows:
         try:
             rows.append(next(iterator))
         except StopIteration:
             return tuple(rows)
         except Exception:
-            raise WalkForwardError(f"{name} iteration failed") from None
-    raise WalkForwardError(
-        f"{name} exceeds supported input budget ({MAX_RESEARCH_OBSERVATIONS})"
+            raise error_type(f"{name} iteration failed") from None
+    raise error_type(
+        f"{name} exceeds supported input budget ({max_rows})"
     )
 
 
