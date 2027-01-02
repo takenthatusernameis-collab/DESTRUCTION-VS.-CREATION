@@ -10,6 +10,15 @@ For current single-flight decisions, supplement historical pagination with separ
 
 Before every new session's decision to report a blocker, re-discover the available read-only connected actions and materially different authorized retrieval routes. A prior session's connector limitation is historical evidence, not a permanent capability constraint. Do not retry an identical failed action repeatedly; test a genuinely different supported route once, record the exact outcome, and then choose the next evidence-backed action.
 
+
+### Scheduled-run absence and schedule-health classification
+
+When an expected scheduled workflow run is not present, do not equate absence from the run list with a disabled workflow, a failed schedule, or a missed execution. First read the live default-branch workflow file and workflow metadata: verify the exact workflow ID/path, enabled state, default branch, current cron expression and timezone. Calculate the expected occurrence in UTC (unless the workflow explicitly configures a timezone), then query the exact workflow's run collection with `event=schedule` and reconcile the latest scheduled run's creation time, head SHA, attempt and conclusion. Separately query all supported nonterminal statuses for that exact workflow; do not infer a single-flight-safe state from a repository-wide snapshot alone when the workflow-scoped route is available.
+
+Classify the result precisely as `scheduled_run_observed`, `not_yet_observed_within_grace_window`, or `expected_occurrence_not_observed_after_grace_window`. A missing run after the expected time is an observation gap, not proof of why GitHub did not create it. GitHub documents that schedule events may be delayed during high load and, under sufficiently high load, queued jobs may be dropped; scheduled workflows also run only from the default branch and public-repository schedules can be disabled after 60 days without repository activity. Record these as possible platform conditions only when the evidence fits; do not claim one as the cause without authoritative evidence. Use a bounded grace window appropriate to the workflow's duration and platform behavior, and preserve the exact observation time and API query result.
+
+Never compensate for an absent scheduled run by dispatching, rerunning, changing cron, touching the workflow file, or creating a replacement trigger unless the current user explicitly authorizes that exact action. Continue safe independent work and wait for the next naturally scheduled occurrence. If the workflow is reported disabled, report the exact state and the minimum authorized reactivation path; do not enable it yourself absent explicit authorization. A schedule-health finding does not establish anything about catalogue completeness or acceptance.
+
 # ChatGPT Workflow Prompt — Autonomous, Evidence-Driven Repository Work
 
 ## Purpose
