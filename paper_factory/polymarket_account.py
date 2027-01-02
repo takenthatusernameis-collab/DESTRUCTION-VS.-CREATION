@@ -11,6 +11,7 @@ executable, or sufficiently deep.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
@@ -252,50 +253,63 @@ class PolymarketPaperAccountProjection:
         self._outcome_token[(market_id, outcome)] = token_id
 
     @staticmethod
-    def _verify_event_digest(event: LedgerEvent) -> None:
-        """Reject caller-mutated or malformed event snapshots before projection."""
+    def _verify_event_digest(event: LedgerEvent) -> LedgerEvent:
+        """Return one detached, digest-verified event for all subsequent replay."""
         if type(event) is not LedgerEvent:
             raise PolymarketAccountIntegrityError(
                 "Polymarket account projection requires exact LedgerEvent records"
             )
-        if (
-            type(event.sequence) is not int
-            or event.sequence < 1
-        ):
-            raise PolymarketAccountIntegrityError(
-                "ledger event sequence must be a positive integer"
-            )
-        if any(type(value) is not str for value in (
-            event.event_id, event.account_id, event.event_type,
-            event.occurred_at, event.previous_hash, event.event_hash,
-        )):
-            raise PolymarketAccountIntegrityError(
-                "ledger event text fields must be exact built-in strings"
-            )
         try:
+            # Snapshot every slot through the defining class before validation.
+            # A frozen dataclass still contains a mutable payload dict, and
+            # object.__setattr__ can also replace its metadata. Reading the
+            # original event again after hashing would reopen a check/use race.
+            names = (
+                "sequence", "event_id", "account_id", "event_type",
+                "occurred_at", "payload", "previous_hash", "event_hash",
+            )
+            values = tuple(
+                LedgerEvent.__dict__[name].__get__(event, LedgerEvent)
+                for name in names
+            )
+            (
+                sequence, event_id, account_id, event_type, occurred_at,
+                payload, previous_hash, event_hash,
+            ) = values
+            if type(sequence) is not int or sequence < 1:
+                raise ValueError("ledger event sequence must be a positive integer")
+            if any(type(value) is not str for value in (
+                event_id, account_id, event_type, occurred_at,
+                previous_hash, event_hash,
+            )):
+                raise TypeError("ledger event text fields must be exact built-in strings")
             AppendOnlyLedger._validate_event_metadata(
-                event.event_id, event.account_id, event.event_type, event.occurred_at
+                event_id, account_id, event_type, occurred_at
             )
-            payload_json = AppendOnlyLedger._canonical_payload(event.payload)
+            payload_json = AppendOnlyLedger._canonical_payload(payload)
+            # Decode the exact bytes that were hashed. This makes later replay
+            # independent of caller-owned dictionaries and nested containers.
+            payload_snapshot = json.loads(payload_json)
+            if type(payload_snapshot) is not dict:
+                raise TypeError("ledger event payload must be an object")
             expected_hash = AppendOnlyLedger._hash_event(
-                event.sequence,
-                event.event_id,
-                event.account_id,
-                event.event_type,
-                event.occurred_at,
-                payload_json,
-                event.previous_hash,
+                sequence, event_id, account_id, event_type, occurred_at,
+                payload_json, previous_hash,
             )
-        except (AttributeError, TypeError, ValueError) as exc:
+        except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
             raise PolymarketAccountIntegrityError(
                 "ledger event cannot be integrity-validated"
             ) from exc
-        if expected_hash != event.event_hash:
+        if expected_hash != event_hash:
             raise PolymarketAccountIntegrityError("ledger event digest mismatch")
+        return LedgerEvent(
+            sequence, event_id, account_id, event_type, occurred_at,
+            payload_snapshot, previous_hash, event_hash,
+        )
 
     @financial_precision
     def apply(self, event: LedgerEvent) -> None:
-        self._verify_event_digest(event)
+        event = self._verify_event_digest(event)
         expected_sequence = self._last_sequence + 1
         if event.sequence != expected_sequence:
             raise PolymarketAccountIntegrityError(
