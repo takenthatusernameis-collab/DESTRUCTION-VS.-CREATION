@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from paper_factory.market_data import (
     Candle, Instrument, MarketDataError, MarketDataGateway, Quote,
-    UnconfiguredMarketDataAdapter,
+    UnconfiguredMarketDataAdapter, _snapshot_market_data_item,
 )
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
@@ -83,6 +83,31 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(accepted_quote.ask, Decimal("100"))
         self.assertEqual(accepted_candle.close, Decimal("102"))
         self.assertEqual(accepted_candle.high, Decimal("105"))
+
+    def test_market_data_snapshot_pins_fields_against_hostile_class_dispatch(self):
+        hostile_reads = []
+
+        class HostileQuote(Quote):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {
+                    "instrument_id", "bid", "ask", "observed_at", "source_timestamp",
+                }:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile quote attribute dispatch must not execute")
+                return object.__getattribute__(self, name)
+
+        source = quote()
+        object.__setattr__(source, "__class__", HostileQuote)
+
+        snapshot = _snapshot_market_data_item(source, Quote)
+
+        self.assertIs(type(snapshot), Quote)
+        self.assertEqual(snapshot.instrument_id, "BTC-USDT")
+        self.assertEqual(snapshot.bid, Decimal("99"))
+        self.assertEqual(snapshot.ask, Decimal("100"))
+        self.assertEqual(hostile_reads, [])
 
     def test_duplicate_catalogue_instrument_rejected(self):
         item = Instrument("X", "linear", "X", "USDT", "active", Decimal("1"))
