@@ -6,6 +6,8 @@ from pathlib import Path
 
 from paper_factory.gamma_store import GammaDiscoveryStore
 from paper_factory.gamma_reconcile import (
+    ORPHAN_REFERENCE_SAMPLE_LIMIT,
+    _sample_orphan_reference,
     _tokens_from_payload,
     reconcile_gamma_catalogue,
 )
@@ -125,6 +127,18 @@ class GammaReconciliationTests(unittest.TestCase):
         )
         self.assertTrue(report["orphan_event_market_references_truncated"])
         self.assertFalse(result.complete)
+
+    def test_orphan_sample_heap_preserves_prefix_ordering(self):
+        values = ["a", "aa", "aaa", "a\x00", "b", "é", "Ω"]
+        values.extend(f"z{index:03d}" for index in range(120))
+        heap = []
+        for value in reversed(values):
+            _sample_orphan_reference(heap, value)
+
+        expected = tuple(sorted(set(values))[:ORPHAN_REFERENCE_SAMPLE_LIMIT])
+        actual = tuple(sorted(value for _key, value in heap))
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(actual), ORPHAN_REFERENCE_SAMPLE_LIMIT)
 
     def test_malformed_rejection_count_fails_closed(self):
         scan_id = "events:v1:closed=0:limit=2"
