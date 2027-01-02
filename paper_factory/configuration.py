@@ -520,6 +520,7 @@ class PaperAccountConfig:
         return PaperAccountConfig.from_mapping(raw)
 
 _PAPER_ACCOUNT_CONFIG_FIELDS = (
+    "mode",
     "account_id",
     "initial_capital",
     "account_currency",
@@ -528,7 +529,6 @@ _PAPER_ACCOUNT_CONFIG_FIELDS = (
     "market_data",
     "execution",
     "risk",
-    "mode",
 )
 _PAPER_ACCOUNT_CONFIG_SNAPSHOTS: dict[
     int, tuple[weakref.ReferenceType[PaperAccountConfig], tuple[object, ...]]
