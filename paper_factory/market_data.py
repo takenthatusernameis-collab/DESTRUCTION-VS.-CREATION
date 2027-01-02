@@ -270,8 +270,6 @@ class MarketDataGateway:
             raise ValueError("quote_max_age_seconds must be a positive built-in integer")
         object.__setattr__(self, "_adapter", adapter)
         object.__setattr__(self, "_quote_max_age_seconds", quote_max_age_seconds)
-        object.__setattr__(self, "_adapter_pin", adapter)
-        object.__setattr__(self, "_quote_max_age_pin", quote_max_age_seconds)
 
     def __setattr__(self, name, value):
         raise AttributeError("MarketDataGateway configuration is immutable")
@@ -287,35 +285,34 @@ class MarketDataGateway:
     def quote_max_age_seconds(self) -> int:
         return self._quote_max_age_seconds
 
-    def _assert_configuration(self) -> None:
-        """Fail closed if low-level mutation changed constructor-pinned trust config."""
+    def _adapter_items(self, method_name: str, expected_type: type, *args) -> tuple:
+        """Normalize adapter output and pin trust configuration across callbacks."""
         adapter_descriptor = MarketDataGateway.__dict__["_adapter"]
         age_descriptor = MarketDataGateway.__dict__["_quote_max_age_seconds"]
-        if (
-            adapter_descriptor.__get__(self, MarketDataGateway) is not self._adapter_pin
-            or age_descriptor.__get__(self, MarketDataGateway) is not self._quote_max_age_pin
-        ):
-            raise MarketDataError(
-                "market-data gateway configuration changed during adapter execution"
-            )
+        pinned_adapter = adapter_descriptor.__get__(self, MarketDataGateway)
+        pinned_age = age_descriptor.__get__(self, MarketDataGateway)
 
-    def _call_adapter_callback(self, callback, *args):
-        """Run one adapter-controlled callback and recheck pinned policy afterward."""
-        try:
-            result = callback(*args)
-        except Exception:
-            self._assert_configuration()
-            raise
-        self._assert_configuration()
-        return result
+        def assert_configuration() -> None:
+            if (
+                adapter_descriptor.__get__(self, MarketDataGateway) is not pinned_adapter
+                or age_descriptor.__get__(self, MarketDataGateway) is not pinned_age
+            ):
+                raise MarketDataError(
+                    "market-data gateway configuration changed during adapter execution"
+                )
 
-    def _adapter_items(self, method_name: str, expected_type: type, *args) -> tuple:
-        """Normalize adapter failures and reject malformed collection contracts."""
-        self._assert_configuration()
+        def invoke(callback, *callback_args):
+            try:
+                value = callback(*callback_args)
+            except Exception:
+                assert_configuration()
+                raise
+            assert_configuration()
+            return value
+
         try:
-            adapter = self._adapter
-            method = self._call_adapter_callback(getattr, adapter, method_name)
-            result = self._call_adapter_callback(method, *args)
+            method = invoke(getattr, pinned_adapter, method_name)
+            result = invoke(method, *args)
         except Exception as exc:
             if isinstance(exc, MarketDataError):
                 raise
@@ -327,7 +324,7 @@ class MarketDataGateway:
                 f"market-data adapter {method_name} must return a sequence"
             )
         try:
-            iterator = self._call_adapter_callback(iter, result)
+            iterator = invoke(iter, result)
         except Exception as exc:
             if isinstance(exc, MarketDataError):
                 raise
@@ -338,7 +335,7 @@ class MarketDataGateway:
         items_list = []
         while len(items_list) <= MAX_MARKET_DATA_ITEMS:
             try:
-                item = self._call_adapter_callback(next, iterator)
+                item = invoke(next, iterator)
             except StopIteration:
                 break
             except Exception as exc:
