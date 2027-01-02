@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from decimal import Decimal
 from pathlib import Path
+from types import MappingProxyType
 from typing import Callable, Mapping, Sequence
 
 from .backtest import BacktestConfig, BacktestError, BacktestFill, BacktestResult, BacktestSettlement, ExecutionQuote, Resolution, run_backtest
@@ -603,20 +604,20 @@ class WalkForwardResult:
 
 # Every immutable record that crosses or is validated after strategy callbacks
 # uses a descriptor registry captured before any caller-controlled code runs.
-_WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = {
-    WalkForwardFold: {
+_WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = MappingProxyType({
+    WalkForwardFold: MappingProxyType({
         name: WalkForwardFold.__dict__[name] for name in _WALK_FORWARD_FOLD_FIELDS
-    },
-    WalkForwardProtocol: {
+    }),
+    WalkForwardProtocol: MappingProxyType({
         name: WalkForwardProtocol.__dict__[name] for name in _WALK_FORWARD_PROTOCOL_FIELDS
-    },
-    FoldEvaluation: {
+    }),
+    FoldEvaluation: MappingProxyType({
         name: FoldEvaluation.__dict__[name] for name in _WALK_FORWARD_EVALUATION_FIELDS
-    },
-    WalkForwardResult: {
+    }),
+    WalkForwardResult: MappingProxyType({
         name: WalkForwardResult.__dict__[name] for name in _WALK_FORWARD_RESULT_FIELDS
-    },
-}
+    }),
+})
 
 
 def run_walk_forward(
