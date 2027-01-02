@@ -336,6 +336,22 @@ class PolymarketPaperAccountProjection:
             raise PolymarketAccountIntegrityError(
                 f"ledger previous hash mismatch at sequence {event.sequence}"
             )
+        # Outcome-token identity belongs to the venue, not to an individual
+        # paper account. Validate every account's fill, mark and settlement
+        # against the same token<->market/outcome mapping before account filtering.
+        global_identity = None
+        if event.event_type in {
+            "polymarket_token_fill",
+            "polymarket_token_mark",
+            "polymarket_token_settlement",
+        }:
+            global_identity = (
+                _required_text(event.payload, "market_id"),
+                _required_text(event.payload, "token_id"),
+                _required_text(event.payload, "outcome"),
+            )
+            self._check_identity(*global_identity)
+
         # Settlement truth is market-global, not account-local. Validate every
         # account's settlement before filtering the hash-chained ledger stream.
         if event.event_type == "polymarket_token_settlement":
@@ -370,6 +386,10 @@ class PolymarketPaperAccountProjection:
                 self._market_winning_tokens.setdefault(global_market_id, global_token_id)
 
         if event.account_id != self.account_id:
+            # Foreign-account events still contribute venue-global token
+            # identity, even though their cash and inventory are not projected.
+            if global_identity is not None:
+                self._record_identity(*global_identity)
             self._last_sequence = event.sequence
             self._last_event_hash = event.event_hash
             return
