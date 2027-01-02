@@ -1819,7 +1819,10 @@ class WalkForwardTests(unittest.TestCase):
         incomplete = replace(result, folds=())
         with tempfile.TemporaryDirectory() as directory:
             store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
-            with self.assertRaisesRegex(WalkForwardError, "every protocol fold"):
+            with self.assertRaisesRegex(
+                WalkForwardError,
+                "result folds must be a non-empty bounded tuple of FoldEvaluation values",
+            ):
                 store.save(p, incomplete)
             self.assertIsNone(store.load(p.experiment_id))
 
@@ -2115,20 +2118,28 @@ class WalkForwardTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
-            for field in ("hypotheses_tested",):
+            for field, message in (
+                ("hypotheses_tested", "positive built-in integer"),
+            ):
                 with self.subTest(field=field):
-                    with self.assertRaisesRegex(WalkForwardError, "built-in types"):
+                    with self.assertRaisesRegex(WalkForwardError, message):
                         store.save(p, replace(result, **{field: HostileInt(1)}))
             hostile_fold = replace(result.folds[0], training_observations=HostileInt(2))
             with self.assertRaisesRegex(WalkForwardError, "nonnegative integer"):
                 store.save(p, replace(result, folds=(hostile_fold,)))
             for field in ("compounded_oos_return", "mean_fold_return"):
                 with self.subTest(field=field):
-                    with self.assertRaisesRegex(WalkForwardError, "does not reconcile"):
+                    with self.assertRaisesRegex(
+                        WalkForwardError, "finite exact Decimal"
+                    ):
                         store.save(p, replace(result, **{field: HostileDecimal("0")}))
-            for field in ("experiment_id", "protocol_sha256", "execution_classification"):
+            for field, message in (
+                ("experiment_id", "non-empty built-in string"),
+                ("protocol_sha256", "lowercase SHA-256 digest"),
+                ("execution_classification", "non-empty built-in string"),
+            ):
                 with self.subTest(field=field):
-                    with self.assertRaisesRegex(WalkForwardError, "built-in types"):
+                    with self.assertRaisesRegex(WalkForwardError, message):
                         store.save(p, replace(result, **{field: HostileString("hostile")}))
             hostile_fold_id = replace(result.folds[0], fold_id=HostileString("fold-1"))
             with self.assertRaisesRegex(WalkForwardError, "result fold IDs"):
