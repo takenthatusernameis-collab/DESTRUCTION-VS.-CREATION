@@ -146,6 +146,37 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.equity, Decimal("1001.80"))
         self.assertEqual(account.net_pnl, Decimal("1.80"))
 
+    def test_market_settlement_allows_one_winner_with_shared_resolution(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-yes", outcome="Yes")
+        self.fill("buy", "1", "0.40", token_id="token-no", outcome="No")
+        self.settlement("0", token_id="token-yes", outcome="Yes")
+        self.settlement("1", token_id="token-no", outcome="No")
+        account = self.projection()
+        self.assertEqual(account.cash, Decimal("1000.20"))
+
+    def test_market_settlement_rejects_multiple_winners(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-yes", outcome="Yes")
+        self.fill("buy", "1", "0.40", token_id="token-no", outcome="No")
+        self.settlement("1", token_id="token-yes", outcome="Yes")
+        self.settlement("1", token_id="token-no", outcome="No")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "multiple winning outcome tokens"
+        ):
+            self.projection()
+
+    def test_market_settlement_rejects_conflicting_resolution_ids(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-yes", outcome="Yes")
+        self.fill("buy", "1", "0.40", token_id="token-no", outcome="No")
+        self.settlement("0", token_id="token-yes", outcome="Yes", resolution_id="resolution-a")
+        self.settlement("1", token_id="token-no", outcome="No", resolution_id="resolution-b")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "resolution_id changed"
+        ):
+            self.projection()
+
     def test_settlement_cannot_be_repeated_or_followed_by_another_fill(self):
         self.initialize()
         self.fill("buy", "1", "0.30")
