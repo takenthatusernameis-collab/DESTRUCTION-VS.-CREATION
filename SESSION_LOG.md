@@ -9720,3 +9720,14 @@ bound Gamma independent-audit memory amplification
 - **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) was still reported active at the last observation; no dispatch, rerun or cancellation. The changed paths remain outside the actual Gamma push filters.
 - **Validation:** implementation and regression are committed on `agent/destruction-account-config-final-validation-20270102-r2`; exact-head Foundation CI is pending. No local test result is claimed.
 - **Next action:** inspect exact-head Foundation CI and the complete diff; merge normally only if checks pass, then verify exact resulting-main CI. Continue non-invasive Gamma observation and preserve the eight-partition/provenance acceptance gates.
+
+
+## 2027-01-02 — Destruction: stream Gamma rejection evidence during independent audit
+
+- **Starting main:** `21b4e14ff747a108aefe68195775c675376185d1a798c8929adbfba85f255527`. Gamma ingestion run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) was verified active (workflow ID 465198063, ingest job 164839278501, scan step 7); no artifact was listed. No scanner-watched change will be merged or pushed to main until that run is terminal and reconciled.
+- **Verified defect:** `paper_factory/gamma_audit.py` streamed raw pages/events/markets/tokens but materialized every `gamma_rejected_records` row with `fetchall()`, then retained all rejection payloads in a cross-page dictionary. This created unbounded extra Python memory during independent verification.
+- **Implementation:** replace the rejection-table bulk load with an ordered cursor and one-page-at-a-time reconciliation. Preserve exact scalar type checks, duplicate item-index detection, page matching, and orphan-page rejection. Add the rejection ledger to the guarded streaming regression while explicitly permitting the bounded grouped rejection-count query used by reconciliation.
+- **Changed paths:** `paper_factory/gamma_audit.py`, `tests/test_gamma_audit.py`, and this append-only handoff.
+- **Validation:** isolated branch `agent/destruction-stream-gamma-rejections-20270102`; Foundation PR CI is required. No local test result or exact-head CI pass is claimed yet.
+- **Safety:** branch-only changes; no workflow dispatch/rerun/cancellation, no main update, no active-run interference, no live trading or account mutation. Catalogue acceptance remains `NOT_ESTABLISHED`; CLOB and paper exposure remain disabled.
+- **Next action:** inspect the exact PR-head Foundation run, fix any regression, and merge only after the active Gamma run is terminal, its artifact/audit is reconciled, and the scanner single-flight gate is rechecked.

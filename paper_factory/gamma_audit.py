@@ -137,33 +137,55 @@ def _audit_partition(
     if page_count == 0:
         errors.append("partition has no persisted source pages")
 
-    rejected_rows = db.execute(
+    # Rejections are ordered by page and item so the audit can reconcile
+    # them with the corresponding raw page using constant cross-page memory.
+    # Never fetchall() this ledger: a damaged or adversarial catalogue can
+    # contain enough rejected payload bytes to exhaust the independent runner.
+    rejected_rows = iter(db.execute(
         """SELECT page_number, item_index, raw_json, reason
            FROM gamma_rejected_records WHERE scan_id=?
            ORDER BY page_number, item_index""",
         (scan_id,),
-    ).fetchall()
-    rejected_by_page: dict[int, list[sqlite3.Row]] = defaultdict(list)
-    for rejected in rejected_rows:
-        rejected_page = rejected["page_number"]
-        if type(rejected_page) is not int or rejected_page < 1:
-            errors.append(
-                "gamma_rejected_records page_number must be a positive exact integer"
-            )
-            continue
-        rejected_index = rejected["item_index"]
-        if type(rejected_index) is not int or rejected_index < 0:
-            errors.append(
-                "gamma_rejected_records item_index must be a nonnegative exact integer"
-            )
-            continue
-        if type(rejected["raw_json"]) is not str:
-            errors.append("gamma_rejected_records raw_json must be exact text")
-            continue
-        if type(rejected["reason"]) is not str:
-            errors.append("gamma_rejected_records reason must be exact text")
-            continue
-        rejected_by_page[rejected_page].append(rejected)
+    ))
+    pending_rejected = next(rejected_rows, None)
+
+    def rejected_for_page(page_number: int) -> dict[int, tuple[str, str]]:
+        nonlocal pending_rejected
+        persisted_by_index: dict[int, tuple[str, str]] = {}
+        while pending_rejected is not None:
+            rejected_page = pending_rejected["page_number"]
+            if type(rejected_page) is not int or rejected_page < 1:
+                errors.append(
+                    "gamma_rejected_records page_number must be a positive exact integer"
+                )
+                pending_rejected = next(rejected_rows, None)
+                continue
+            if rejected_page < page_number:
+                errors.append("rejected records reference pages absent from gamma_pages")
+                pending_rejected = next(rejected_rows, None)
+                continue
+            if rejected_page > page_number:
+                break
+
+            rejected_index = pending_rejected["item_index"]
+            if type(rejected_index) is not int or rejected_index < 0:
+                errors.append(
+                    "gamma_rejected_records item_index must be a nonnegative exact integer"
+                )
+            elif type(pending_rejected["raw_json"]) is not str:
+                errors.append("gamma_rejected_records raw_json must be exact text")
+            elif type(pending_rejected["reason"]) is not str:
+                errors.append("gamma_rejected_records reason must be exact text")
+            else:
+                if rejected_index in persisted_by_index:
+                    errors.append(
+                        f"page {page_number} has duplicate rejected item index {rejected_index}"
+                    )
+                persisted_by_index[rejected_index] = (
+                    pending_rejected["raw_json"], pending_rejected["reason"]
+                )
+            pending_rejected = next(rejected_rows, None)
+        return persisted_by_index
 
     seen: dict[str, str] = {}
     page_hashes: list[str] = []
@@ -283,15 +305,7 @@ def _audit_partition(
                         token.identifier_value, token.token_id,
                     ))
 
-        persisted_rejected = rejected_by_page.pop(page_number, [])
-        persisted_by_index: dict[int, tuple[str, str]] = {}
-        for item in persisted_rejected:
-            # Scalar types were checked before rows entered rejected_by_page.
-            # Preserve those exact SQLite values; do not normalize evidence here.
-            item_index = item["item_index"]
-            if item_index in persisted_by_index:
-                errors.append(f"page {page_number} has duplicate rejected item index {item_index}")
-            persisted_by_index[item_index] = (item["raw_json"], item["reason"])
+        persisted_by_index = rejected_for_page(page_number)
         if persisted_by_index != expected_rejected:
             errors.append(f"page {page_number} rejected-record rows do not match raw response validation")
 
@@ -403,8 +417,15 @@ def _audit_partition(
 
         request_cursor = next_cursor
 
-    if rejected_by_page:
-        errors.append("rejected records reference pages absent from gamma_pages")
+    while pending_rejected is not None:
+        rejected_page = pending_rejected["page_number"]
+        if type(rejected_page) is not int or rejected_page < 1:
+            errors.append(
+                "gamma_rejected_records page_number must be a positive exact integer"
+            )
+        else:
+            errors.append("rejected records reference pages absent from gamma_pages")
+        pending_rejected = next(rejected_rows, None)
     if checkpoint.compact_storage:
         # Independent audit reconstruction: schema-v4 stores only scalar heads;
         # raw pages and typed identity rows above are re-parsed independently.
