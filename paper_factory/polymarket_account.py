@@ -280,6 +280,13 @@ class PolymarketPaperAccountProjection:
             raise PolymarketAccountIntegrityError(
                 "ledger event cannot be integrity-validated"
             ) from exc
+        # A compatible __class__ reassignment can occur after the initial
+        # exact-type guard while the pinned slot descriptors are being read.
+        # Reject that race before using the captured values for verification.
+        if type(event) is not LedgerEvent:
+            raise PolymarketAccountIntegrityError(
+                "ledger event runtime class changed during integrity validation"
+            )
         if type(sequence) is not int or sequence < 1:
             raise PolymarketAccountIntegrityError(
                 "ledger event sequence must be a positive integer"
