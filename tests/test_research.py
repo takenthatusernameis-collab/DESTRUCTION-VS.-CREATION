@@ -869,5 +869,54 @@ class HistoricalResearchContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ResearchValidationError, "exact ResearchSplit instance"):
             SplitSubclass(training=[obs(1)], out_of_sample=[obs(5)])
 
+
+    def test_research_split_rejects_class_reassignment_from_caller_iterator(self):
+        hostile_reads = []
+        hostile_writes = []
+
+        class HostileSplit(ResearchSplit):
+            __slots__ = ()
+
+            @property
+            def training(self):
+                hostile_reads.append("training")
+                return ()
+
+            @training.setter
+            def training(self, value):
+                hostile_writes.append("training")
+
+            @property
+            def out_of_sample(self):
+                hostile_reads.append("out_of_sample")
+                return ()
+
+            @out_of_sample.setter
+            def out_of_sample(self, value):
+                hostile_writes.append("out_of_sample")
+
+        split = object.__new__(ResearchSplit)
+
+        def hostile_rows():
+            # This callback runs inside _bounded_observation_snapshot while
+            # consuming caller-controlled input, not after the snapshot returns.
+            object.__setattr__(split, "__class__", HostileSplit)
+            yield obs(1)
+
+        ResearchSplit.__dict__["training"].__set__(split, hostile_rows())
+        ResearchSplit.__dict__["out_of_sample"].__set__(split, (obs(5),))
+
+        try:
+            with self.assertRaisesRegex(
+                ResearchValidationError,
+                "split runtime class changed during constructor validation",
+            ):
+                ResearchSplit.__post_init__(split)
+            self.assertEqual(hostile_reads, [])
+            self.assertEqual(hostile_writes, [])
+        finally:
+            object.__setattr__(split, "__class__", ResearchSplit)
+
+
 if __name__ == "__main__":
     unittest.main()
