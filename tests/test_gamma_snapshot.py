@@ -728,7 +728,7 @@ if __name__ == "__main__":
             def replace_before_read_only_open(*args, **kwargs):
                 nonlocal calls
                 calls += 1
-                if calls == 2:
+                if calls == 4:
                     os.replace(replacement, source)
                 return real_connect(*args, **kwargs)
 
@@ -749,7 +749,7 @@ if __name__ == "__main__":
 
             self.assertFalse(snapshot.exists())
             self.assertFalse(manifest.exists())
-            self.assertEqual(calls, 2)
+            self.assertEqual(calls, 4)
 
     def test_in_place_snapshot_rejects_replacement_before_hard_link(self):
         with tempfile.TemporaryDirectory() as tmp:
