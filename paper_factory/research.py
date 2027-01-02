@@ -451,9 +451,12 @@ class PromotionEvidence:
         if (not is_supported_decimal(oos_net_return)
                 or not is_supported_decimal(oos_max_drawdown)):
             return False
-        return all((
+        eligible = all((
             *flags,
             oos_observations > 0,
             oos_net_return > Decimal("0"),
             Decimal("0") <= oos_max_drawdown <= Decimal("1"),
         ))
+        # Recheck at the decision boundary as well: the exact-type contract is
+        # part of promotion eligibility, not merely a guard on attribute reads.
+        return type(self) is PromotionEvidence and eligible
