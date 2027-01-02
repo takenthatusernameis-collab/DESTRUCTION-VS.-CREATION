@@ -1477,18 +1477,22 @@ def run_backtest(
     if type(config) is not BacktestConfig:
         raise BacktestError("config must be a BacktestConfig instance")
     try:
-        config = BacktestConfig(
-            initial_cash=config.initial_cash,
-            fee_rate=config.fee_rate,
-            slippage_rate=config.slippage_rate,
-            max_quote_age=config.max_quote_age,
-            insufficient_liquidity_policy=config.insufficient_liquidity_policy,
-            require_executable=config.require_executable,
+        # Pin fields to the defining dataclass's slot descriptors immediately
+        # after the exact-type guard. A compatible runtime-class reassignment
+        # must not redirect configuration reads through hostile subclass
+        # __getattribute__ implementations.
+        config_values = tuple(
+            BacktestConfig.__dict__[name].__get__(config, BacktestConfig)
+            for name in (
+                "initial_cash", "fee_rate", "slippage_rate", "max_quote_age",
+                "insufficient_liquidity_policy", "require_executable",
+            )
         )
+        config = BacktestConfig(*config_values)
     except BacktestError:
         raise
-    except (AttributeError, TypeError, ValueError) as exc:
-        raise BacktestError("config fields must satisfy BacktestConfig validation") from exc
+    except Exception:
+        raise BacktestError("config fields must satisfy BacktestConfig validation") from None
 
     try:
         manifest = validate_manifest(manifest)
