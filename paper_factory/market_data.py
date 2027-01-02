@@ -334,6 +334,9 @@ class MarketDataGateway:
         self, method_name: str, expected_type: type, *args
     ) -> tuple:
         """Normalize adapter output and pin trust configuration across callbacks."""
+        # Pin the trusted snapshot function before any adapter callback. The
+        # adapter can rebind the module global while producing its response.
+        snapshot_item = _snapshot_market_data_item
         adapter_descriptor = _GATEWAY_ADAPTER_SLOT
         age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         pinned_adapter = adapter_descriptor.__get__(self, MarketDataGateway)
@@ -406,7 +409,7 @@ class MarketDataGateway:
                     f"market-data adapter {method_name} item {index} must be "
                     f"{expected_type.__name__}"
                 )
-            snapshots.append(_snapshot_market_data_item(item, expected_type))
+            snapshots.append(snapshot_item(item, expected_type))
         return tuple(snapshots)
 
     def instruments(self) -> tuple[Instrument, ...]:
