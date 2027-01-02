@@ -1479,7 +1479,7 @@ class BacktestResult:
         ensure_exact_result()
         set_result_field("provenance", provenance_snapshots)
         set_result_field("assumptions", assumptions_snapshot)
-        BacktestResult.__dict__["settlements"].__set__(self, tuple(settlement_snapshots))
+        set_result_field("settlements", tuple(settlement_snapshots))
 
     experiment_id: str
     strategy_version: str
