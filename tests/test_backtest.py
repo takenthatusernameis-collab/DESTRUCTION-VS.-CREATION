@@ -2853,6 +2853,54 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(serialized["ending_cash"], str(original_ending_cash))
 
 
+    def test_run_backtest_quote_ingestion_pins_slot_reads_after_runtime_class_reassignment(self):
+        valid_quote = quote(1, ask="0.62")
+        hostile_reads = []
+
+        class HostileExecutionQuote(ExecutionQuote):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name == "ask":
+                    hostile_reads.append(name)
+                    return D("0.70")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(ExecutionQuote._validated_copy)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(self) is not ExecutionQuote:" in line
+        )
+        reassigned = {"value": False}
+        validator_code = ExecutionQuote._validated_copy.__code__
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(valid_quote, "__class__", HostileExecutionQuote)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            result = run_backtest(
+                manifest=manifest(),
+                observations=[observation(1)],
+                strategy=FixedTarget({"yes": D("10")}),
+                config=config(),
+                quotes=[valid_quote],
+            )
+        finally:
+            sys.settrace(None)
+            object.__setattr__(valid_quote, "__class__", ExecutionQuote)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(result.fills[0].price, D("0.62"))
+
+
     def test_resolution_copy_pins_slot_reads_after_runtime_class_reassignment(self):
         valid_resolution = resolution(4, payout="1")
         hostile_reads = []
