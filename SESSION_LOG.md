@@ -10469,3 +10469,13 @@ bound Gamma independent-audit memory amplification
 - **Residual edge found during red-team review:** an empty caller-owned equity-curve iterator could rebind the module-level BacktestError class; the subsequent empty-curve rejection still looked up that mutable global even though the result constructor had already captured its exception type.
 - **Repair:** the empty-curve guard now uses the constructor's captured mapping_error_type. Added an adversarial regression that rebinds the global to RuntimeError and still requires the original BacktestError contract.
 - **Verification:** this correction is included in the current PR head; exact-head Foundation CI remains required. No test pass is claimed until the run completes successfully.
+
+
+## 2027-01-02 — Correction: PR #806 exact-main verification and merge
+
+- PR [#806](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/806) was normally squash-merged as `1dd435a779839b0182b9c6d14786dbd7a1e519e531ce051bef24ab0463fdcd8f`. The complete merge diff contains only `paper_factory/backtest.py`, `tests/test_backtest.py` and this append-only session handoff (136 additions, 25 deletions); no Gamma scanner-watched paths or workflow controls changed.
+- Exact PR-head Foundation run [#53339838005](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53339838005) passed source/test compilation and all **1,137 tests** on exact head `e76d85a6b45889f140a891a156f5b8a9aa0e3ec11bd2d0d6ede092f1108308e2`.
+- Exact resulting-main Foundation run [#53340001182](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53340001182) passed source/test compilation and all **1,137 tests** on exact main SHA above; the retrieved job log confirms `Ran 1137 tests in 15.865s`.
+- This supersedes the preceding PR #806 handoff's statement that exact-head CI remained required. The backtest callback-budget defect is merged and exact-main verified.
+- Gamma run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remains API-reported `in_progress`; ingest job `165159252860` reports scan step 7 `failure` and snapshot step 8 `in_progress`. Its last retrievable log event remains 2027-01-02 18:12:31 UTC (Events/V1/closed page 9,931; 992,778 cumulative unique records; 322 rejects; zero duplicates). No terminal cause, subsequent progress or artifact is inferred. No dispatch, rerun or cancellation occurred.
+- Issue #11 remains the Gamma recovery owner; catalogue acceptance remains `NOT_ESTABLISHED`. Do not modify scanner-watched paths or workflow controls while the run is active. CLOB integration and paper exposure remain disabled.
