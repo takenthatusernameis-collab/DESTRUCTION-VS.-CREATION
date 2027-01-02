@@ -620,6 +620,36 @@ class WalkForwardTests(unittest.TestCase):
         finally:
             WalkForwardProtocol.hypothesis = original_hypothesis_slot
 
+    def test_strategy_factory_cannot_rebind_slot_descriptor_resolver(self):
+        original_slot = FoldEvaluation.__dict__["result_json"]
+        original_resolver = walk_forward_module._pinned_slot_descriptor
+        getter_calls = []
+
+        def replace_resolver_and_descriptor(_training, _fold):
+            FoldEvaluation.result_json = property(
+                lambda instance: getter_calls.append(instance) or '{"forged": true}',
+                lambda instance, value: None,
+            )
+            # This bypass would invoke the replacement property if the slot
+            # reader looked up its resolver by the mutable module global.
+            walk_forward_module._pinned_slot_descriptor = (
+                lambda record_type, field_name: record_type.__dict__[field_name]
+            )
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "FoldEvaluation slot descriptors changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=replace_resolver_and_descriptor,
+                )
+            self.assertEqual(getter_calls, [])
+        finally:
+            FoldEvaluation.result_json = original_slot
+            walk_forward_module._pinned_slot_descriptor = original_resolver
+
     def test_strategy_factory_cannot_replace_fold_evaluation_slot_descriptors(self):
         original_slot = FoldEvaluation.__dict__["result_json"]
         getter_calls = []
