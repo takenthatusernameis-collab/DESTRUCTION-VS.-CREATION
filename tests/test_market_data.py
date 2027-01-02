@@ -113,6 +113,23 @@ class MarketDataTests(unittest.TestCase):
         finally:
             market_data_module.MarketDataError = original_error
 
+    def test_adapter_cannot_rebind_market_data_error_for_duplicate_instrument(self):
+        original_error = market_data_module.MarketDataError
+        duplicate = Instrument(
+            "DUPLICATE", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+
+        class ErrorRebindingDuplicateAdapter:
+            def get_instruments(self):
+                market_data_module.MarketDataError = RuntimeError
+                return [duplicate, duplicate]
+
+        try:
+            with self.assertRaisesRegex(original_error, "duplicate instrument"):
+                MarketDataGateway(ErrorRebindingDuplicateAdapter(), 30).instruments()
+        finally:
+            market_data_module.MarketDataError = original_error
+
     def test_adapter_cannot_raise_market_data_item_budget_during_callback(self):
         first = Instrument(
             "A", "outcome-token", "YES", "USD", "active", Decimal("1")
