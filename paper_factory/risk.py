@@ -44,15 +44,27 @@ def _register_decision(decision: RiskDecision) -> None:
         _ISSUED_DECISIONS[identity] = (reference, decision.allowed, decision.violations)
 
 
-def _issued_decision_snapshot(
-    decision: RiskDecision,
-) -> tuple[bool, tuple[str, ...]] | None:
-    """Return evaluator-owned immutable values for this exact issued object."""
-    with _ISSUED_DECISIONS_LOCK:
-        entry = _ISSUED_DECISIONS.get(id(decision))
-        if entry is None or entry[0]() is not decision:
+def _build_issued_decision_snapshot(registry, registry_lock):
+    """Pin the evaluator-owned registry and lock across untrusted callbacks."""
+
+    def snapshot(decision: RiskDecision) -> tuple[bool, tuple[str, ...]] | None:
+        if (
+            _ISSUED_DECISIONS is not registry
+            or _ISSUED_DECISIONS_LOCK is not registry_lock
+        ):
             return None
-        return entry[1], entry[2]
+        with registry_lock:
+            entry = registry.get(id(decision))
+            if entry is None or entry[0]() is not decision:
+                return None
+            return entry[1], entry[2]
+
+    return snapshot
+
+
+_issued_decision_snapshot = _build_issued_decision_snapshot(
+    _ISSUED_DECISIONS, _ISSUED_DECISIONS_LOCK
+)
 
 
 def _issue_decision(allowed: bool, violations: tuple[str, ...]) -> RiskDecision:
@@ -190,16 +202,23 @@ def evaluate_additive_exposure(
     return _issue_decision(not violations, tuple(violations))
 
 
-def require_allowed(decision: RiskDecision) -> None:
-    """Raise rather than proceed when a deterministic risk decision blocks.
+def _build_require_allowed(decision_type, snapshot_helper):
+    """Bind the risk approval boundary to its original decision type and registry."""
 
-    Revalidate the decision at this trust boundary: frozen dataclasses can be
-    subclassed or deliberately mutated after construction, and callers must
-    not be able to turn a malformed or contradictory result into approval.
-    """
-    if type(decision) is not RiskDecision:
-        raise PermissionError("risk decision must be an exact RiskDecision instance")
-    snapshot = _issued_decision_snapshot(decision)
+    def require_allowed(decision: RiskDecision) -> None:
+        """Raise rather than proceed when a deterministic risk decision blocks.
+
+        Revalidate the decision at this trust boundary: frozen dataclasses can be
+        subclassed or deliberately mutated after construction, and callers must
+        not be able to turn a malformed or contradictory result into approval.
+        """
+        if RiskDecision is not decision_type or _issued_decision_snapshot is not snapshot_helper:
+            raise PermissionError(
+                "risk evaluator trust bindings changed; proposal blocked"
+            )
+        if type(decision) is not decision_type:
+            raise PermissionError("risk decision must be an exact RiskDecision instance")
+        snapshot = snapshot_helper(decision)
     if snapshot is None:
         raise PermissionError("risk decision was not issued by the risk evaluator")
     # Read the mutable slots exactly once. A caller can use object.__setattr__
@@ -222,3 +241,8 @@ def require_allowed(decision: RiskDecision) -> None:
     if not violations:
         raise PermissionError("risk decision is inconsistent; proposal blocked")
     raise PermissionError("paper order blocked by risk policy: " + "; ".join(violations))
+
+    return require_allowed
+
+
+require_allowed = _build_require_allowed(RiskDecision, _issued_decision_snapshot)
