@@ -3325,6 +3325,100 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(hostile_reads, [])
 
 
+    def test_backtest_result_constructor_pins_fill_descriptor_identity_after_exact_type_guard(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_descriptor = BacktestFill.__dict__["timestamp"]
+        hostile_reads = []
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(fill) is not BacktestFill:" in line
+        )
+        recheck_line = first_line + [
+            index for index, line in enumerate(source_lines)
+            if "if type(fill) is not BacktestFill:" in line
+        ][1]
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        state = {"replaced": False, "restored": False}
+
+        def hostile_getter(_instance):
+            hostile_reads.append("timestamp")
+            raise AssertionError("replacement descriptor must never execute")
+
+        def replace_descriptor_between_guard_and_read(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not state["replaced"]:
+                    state["replaced"] = True
+                    setattr(BacktestFill, "timestamp", property(hostile_getter))
+                elif frame.f_lineno == recheck_line and state["replaced"]:
+                    setattr(BacktestFill, "timestamp", original_descriptor)
+                    state["restored"] = True
+                    return None
+            return replace_descriptor_between_guard_and_read
+
+        sys.settrace(replace_descriptor_between_guard_and_read)
+        try:
+            BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            setattr(BacktestFill, "timestamp", original_descriptor)
+
+        self.assertTrue(state["replaced"])
+        self.assertTrue(state["restored"])
+        self.assertEqual(hostile_reads, [])
+
+
+    def test_backtest_result_constructor_pins_settlement_descriptor_identity_after_exact_type_guard(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)], resolutions=[resolution(4)],
+        )
+        self.assertTrue(result.settlements)
+        original_descriptor = BacktestSettlement.__dict__["resolved_at"]
+        hostile_reads = []
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(settlement) is not BacktestSettlement:" in line
+        )
+        recheck_line = first_line + [
+            index for index, line in enumerate(source_lines)
+            if "if type(settlement) is not BacktestSettlement:" in line
+        ][1]
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        state = {"replaced": False, "restored": False}
+
+        def hostile_getter(_instance):
+            hostile_reads.append("resolved_at")
+            raise AssertionError("replacement descriptor must never execute")
+
+        def replace_descriptor_between_guard_and_read(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not state["replaced"]:
+                    state["replaced"] = True
+                    setattr(BacktestSettlement, "resolved_at", property(hostile_getter))
+                elif frame.f_lineno == recheck_line and state["replaced"]:
+                    setattr(BacktestSettlement, "resolved_at", original_descriptor)
+                    state["restored"] = True
+                    return None
+            return replace_descriptor_between_guard_and_read
+
+        sys.settrace(replace_descriptor_between_guard_and_read)
+        try:
+            BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            setattr(BacktestSettlement, "resolved_at", original_descriptor)
+
+        self.assertTrue(state["replaced"])
+        self.assertTrue(state["restored"])
+        self.assertEqual(hostile_reads, [])
+
+
     def test_backtest_result_constructor_rejects_runtime_class_reassignment_during_input_snapshot(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
