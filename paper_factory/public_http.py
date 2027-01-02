@@ -5,6 +5,7 @@ headers, private endpoints or order endpoints in this client.
 """
 from __future__ import annotations
 
+import errno
 import gzip
 import io
 import json
@@ -121,6 +122,7 @@ class PublicJsonClient:
         opener: Callable | None = None,
         observer: Callable[[dict[str, Any]], None] | None = None,
         json_parse_float: Callable[[str], Any] = float,
+        max_transport_retries: int = 2,
     ):
         parsed = urlsplit(base_url)
         if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -147,17 +149,33 @@ class PublicJsonClient:
             raise ValueError("timeout_seconds must be between 1 and 120")
         if max_response_bytes < 1_024 or max_response_bytes > 50_000_000:
             raise ValueError("max_response_bytes must be between 1024 and 50000000")
+        if type(max_transport_retries) is not int or not 0 <= max_transport_retries <= 5:
+            raise ValueError("max_transport_retries must be an integer between 0 and 5")
         self.base_url = f"https://{parsed.netloc}"
         self.host = parsed.hostname.lower()
         self.netloc = parsed.netloc.lower()
         self.routes = dict(routes)
         self.timeout_seconds = timeout_seconds
         self.max_response_bytes = max_response_bytes
+        self.max_transport_retries = max_transport_retries
         self.opener = opener or _default_opener
         self.observer = observer
         if not callable(json_parse_float):
             raise ValueError("json_parse_float must be callable")
         self.json_parse_float = json_parse_float
+
+    @staticmethod
+    def _is_retryable_transport_error(exc: Exception) -> bool:
+        """Retry only transient connection failures for idempotent public GETs."""
+        reason = exc.reason if isinstance(exc, URLError) else exc
+        if isinstance(reason, (TimeoutError, ConnectionError)):
+            return True
+        if isinstance(reason, OSError):
+            return reason.errno in {
+                errno.ECONNRESET, errno.ECONNABORTED, errno.ETIMEDOUT,
+                errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EPIPE,
+            }
+        return False
 
     def _emit_request_metrics(
         self, *, route_key: str, params: dict[str, Any] | None,
@@ -168,6 +186,7 @@ class PublicJsonClient:
         outcome: str, error_class: str | None = None,
         retry_after: str | None = None,
         json_parse_ms: float | None = None,
+        transport_attempts: int = 0,
     ) -> None:
         if self.observer is None:
             return
@@ -193,6 +212,7 @@ class PublicJsonClient:
             "outcome": outcome,
             "error_class": error_class,
             "retry_after": retry_after,
+            "transport_attempts": transport_attempts,
         }
         try:
             self.observer(event)
@@ -228,6 +248,7 @@ class PublicJsonClient:
         decompressed_bytes_complete = None
         json_parse_ms = None
         retry_after = None
+        transport_attempts = 0
         try:
             url = self._url(route_key, params)
             request = Request(
@@ -239,64 +260,71 @@ class PublicJsonClient:
                     "Accept-Encoding": "gzip",
                 },
             )
-            try:
-                with self.opener(request, timeout=self.timeout_seconds) as response:
-                    final = urlsplit(response.geturl())
-                    if final.scheme != "https" or not final.hostname or final.netloc.lower() != self.netloc:
-                        raise PublicDataTransportError("cross-origin or non-HTTPS redirect rejected")
-                    status = getattr(response, "status", None)
-                    content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
-                    if content_type != "application/json":
-                        raise PublicDataTransportError(f"expected application/json, received {content_type or 'no content type'}")
-                    body, compressed_bytes, decompressed_bytes = _read_bounded_body(
-                        response, self.max_response_bytes
-                    )
-                    compressed_bytes_complete = True
-                    decompressed_bytes_complete = True
-            except PublicDataTransportError:
-                raise
-            except HTTPError as exc:
-                status = exc.code
-                headers = getattr(exc, "headers", None)
-                if headers is not None:
-                    raw_retry_after = headers.get("Retry-After")
-                    if raw_retry_after:
-                        retry_after = " ".join(
-                            "".join(char if char.isprintable() else " " for char in str(raw_retry_after)).split()
-                        )[:160]
-                header_parts = []
-                if headers is not None:
-                    for name in (
-                        "Content-Type", "Server", "Via", "X-Cache",
-                        "CF-Ray", "CF-Mitigated", "Retry-After", "X-Amz-Cf-Id",
-                    ):
-                        value = headers.get(name)
-                        if value:
-                            safe_value = "".join(
-                                char if char.isprintable() else " " for char in str(value)
-                            )
-                            header_parts.append(f"{name}={ ' '.join(safe_value.split())[:160] }")
+            for attempt_index in range(self.max_transport_retries + 1):
+                transport_attempts += 1
                 try:
-                    error_body = exc.read(513)
-                except OSError:
-                    error_body = b""
-                body_excerpt = "".join(
-                    char if char.isprintable() else " "
-                    for char in error_body[:512].decode("utf-8", errors="replace")
-                )
-                body_excerpt = " ".join(body_excerpt.split())
-                if len(error_body) > 512:
-                    body_excerpt += " [truncated]"
-                detail = f"HTTP {exc.code}: {exc.reason}"
-                if header_parts:
-                    detail += "; headers=[" + ", ".join(header_parts) + "]"
-                if body_excerpt:
-                    detail += f"; response={body_excerpt!r}"
-                raise PublicDataTransportError(
-                    f"public market-data GET failed: {detail}"
-                ) from exc
-            except (URLError, TimeoutError, OSError) as exc:
-                raise PublicDataTransportError(f"public market-data GET failed: {exc}") from exc
+                    with self.opener(request, timeout=self.timeout_seconds) as response:
+                        final = urlsplit(response.geturl())
+                        if final.scheme != "https" or not final.hostname or final.netloc.lower() != self.netloc:
+                            raise PublicDataTransportError("cross-origin or non-HTTPS redirect rejected")
+                        status = getattr(response, "status", None)
+                        content_type = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                        if content_type != "application/json":
+                            raise PublicDataTransportError(f"expected application/json, received {content_type or 'no content type'}")
+                        body, compressed_bytes, decompressed_bytes = _read_bounded_body(
+                            response, self.max_response_bytes
+                        )
+                        compressed_bytes_complete = True
+                        decompressed_bytes_complete = True
+                    break
+                except PublicDataTransportError:
+                    raise
+                except HTTPError as exc:
+                    status = exc.code
+                    headers = getattr(exc, "headers", None)
+                    if headers is not None:
+                        raw_retry_after = headers.get("Retry-After")
+                        if raw_retry_after:
+                            retry_after = " ".join(
+                                "".join(char if char.isprintable() else " " for char in str(raw_retry_after)).split()
+                            )[:160]
+                    header_parts = []
+                    if headers is not None:
+                        for name in (
+                            "Content-Type", "Server", "Via", "X-Cache",
+                            "CF-Ray", "CF-Mitigated", "Retry-After", "X-Amz-Cf-Id",
+                        ):
+                            value = headers.get(name)
+                            if value:
+                                safe_value = "".join(
+                                    char if char.isprintable() else " " for char in str(value)
+                                )
+                                header_parts.append(f"{name}={ ' '.join(safe_value.split())[:160] }")
+                    try:
+                        error_body = exc.read(513)
+                    except OSError:
+                        error_body = b""
+                    body_excerpt = "".join(
+                        char if char.isprintable() else " "
+                        for char in error_body[:512].decode("utf-8", errors="replace")
+                    )
+                    body_excerpt = " ".join(body_excerpt.split())
+                    if len(error_body) > 512:
+                        body_excerpt += " [truncated]"
+                    detail = f"HTTP {exc.code}: {exc.reason}"
+                    if header_parts:
+                        detail += "; headers=[" + ", ".join(header_parts) + "]"
+                    if body_excerpt:
+                        detail += f"; response={body_excerpt!r}"
+                    raise PublicDataTransportError(
+                        f"public market-data GET failed: {detail}"
+                    ) from exc
+                except (URLError, TimeoutError, OSError) as exc:
+                    if (attempt_index < self.max_transport_retries
+                            and self._is_retryable_transport_error(exc)):
+                        time.sleep(min(0.25 * (2 ** attempt_index), 1.0))
+                        continue
+                    raise PublicDataTransportError(f"public market-data GET failed: {exc}") from exc
 
             parse_started = time.perf_counter_ns()
             try:
@@ -324,6 +352,7 @@ class PublicJsonClient:
                 decompressed_bytes_complete=decompressed_bytes_complete,
                 outcome="error", error_class=type(exc).__name__,
                 retry_after=retry_after, json_parse_ms=json_parse_ms,
+                transport_attempts=transport_attempts,
             )
             raise
         self._emit_request_metrics(
@@ -333,6 +362,7 @@ class PublicJsonClient:
             compressed_bytes_complete=compressed_bytes_complete,
             decompressed_bytes_complete=decompressed_bytes_complete,
             outcome="success", retry_after=retry_after, json_parse_ms=json_parse_ms,
+            transport_attempts=transport_attempts,
         )
         return result
 
