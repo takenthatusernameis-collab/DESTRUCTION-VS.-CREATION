@@ -972,6 +972,28 @@ class BacktestFill:
         }
 
 
+# Capture the defining member descriptors once at import time. BacktestResult
+# snapshots caller-owned fill/settlement evidence only through these immutable
+# references, so replacing a class attribute after its exact-type guard cannot
+# redirect a slot read through a hostile property.
+_BACKTEST_FILL_RESULT_SLOT_DESCRIPTORS = tuple(
+    (name, BacktestFill.__dict__[name])
+    for name in (
+        "timestamp", "market_id", "token_id", "side", "quantity", "price",
+        "fee", "slippage_cost", "notional", "realized_pnl",
+        "execution_basis", "execution_quote",
+    )
+)
+_BACKTEST_SETTLEMENT_RESULT_SLOT_DESCRIPTORS = tuple(
+    (name, BacktestSettlement.__dict__[name])
+    for name in (
+        "market_id", "token_id", "resolved_at", "available_at", "settled_at",
+        "payout_per_token", "quantity", "cost_basis", "resolution_id",
+        "source", "source_hash",
+    )
+)
+
+
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
     @_financial_precision
@@ -985,6 +1007,9 @@ class BacktestResult:
         mapping_item_limit = MAX_BACKTEST_CALLBACK_OBSERVATIONS
         mapping_text_limit = MAX_BACKTEST_MAPPING_TEXT_CHARS
         mapping_error_type = BacktestError
+        # Bind the import-time descriptor registries before any caller-owned callback.
+        fill_slot_descriptors = _BACKTEST_FILL_RESULT_SLOT_DESCRIPTORS
+        settlement_slot_descriptors = _BACKTEST_SETTLEMENT_RESULT_SLOT_DESCRIPTORS
         research_observation_limit = MAX_RESEARCH_OBSERVATIONS
         equity_curve_text_limit = MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS
 
@@ -1196,15 +1221,10 @@ class BacktestResult:
             # Pin reads to the defining slots: the exact-type check above
             # is not atomic with Python attribute lookup, and a concurrent
             # __class__ replacement could otherwise dispatch hostile getters.
-            fill_field_names = (
-                "timestamp", "market_id", "token_id", "side", "quantity",
-                "price", "fee", "slippage_cost", "notional", "realized_pnl",
-                "execution_basis", "execution_quote",
-            )
             try:
                 fill_values = tuple(
-                    BacktestFill.__dict__[name].__get__(fill, BacktestFill)
-                    for name in fill_field_names
+                    descriptor.__get__(fill, BacktestFill)
+                    for _name, descriptor in fill_slot_descriptors
                 )
             except Exception:
                 raise mapping_error_type(
@@ -1277,17 +1297,10 @@ class BacktestResult:
         for settlement in supplied_settlements:
             if type(settlement) is not BacktestSettlement:
                 raise mapping_error_type("settlements must contain only BacktestSettlement values")
-            settlement_field_names = (
-                "market_id", "token_id", "resolved_at", "available_at",
-                "settled_at", "payout_per_token", "quantity", "cost_basis",
-                "resolution_id", "source", "source_hash",
-            )
             try:
                 settlement_values = tuple(
-                    BacktestSettlement.__dict__[name].__get__(
-                        settlement, BacktestSettlement
-                    )
-                    for name in settlement_field_names
+                    descriptor.__get__(settlement, BacktestSettlement)
+                    for _name, descriptor in settlement_slot_descriptors
                 )
             except Exception:
                 raise mapping_error_type(
