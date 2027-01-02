@@ -497,6 +497,12 @@ class PaperAccountConfig:
             RiskPolicy.validate(risk, blockers)
         if type(self) is not PaperAccountConfig:
             raise ConfigurationError(["account config runtime type changed during validation"])
+        current = tuple(
+            PaperAccountConfig.__dict__[name].__get__(self, PaperAccountConfig)
+            for name in _PAPER_ACCOUNT_CONFIG_FIELDS
+        )
+        if any(value is not original for value, original in zip(current, snapshot)):
+            raise ConfigurationError(["account config was modified during validation"])
         if blockers:
             raise ConfigurationError(blockers)
 
