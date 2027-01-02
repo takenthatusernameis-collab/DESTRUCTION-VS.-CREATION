@@ -299,13 +299,13 @@ def adjust_p_values(
     # caller-controlled iterator, mapping lookup, or nested pair iterator.
     # An input callback must not be able to widen the budget mid-validation.
     error_type = ResearchStatisticsError
-    max_observations = max_observations
-    max_total_decimal_digits = max_total_decimal_digits
-    max_hypothesis_id_length = max_hypothesis_id_length
-    max_total_hypothesis_id_chars = max_total_hypothesis_id_chars
-    max_exact_decimal_scale = max_exact_decimal_scale
-    max_family_size = max_family_size
-    max_by_family_size = max_by_family_size
+    max_observations = MAX_STATISTICAL_OBSERVATIONS
+    max_total_decimal_digits = MAX_TOTAL_EXACT_DECIMAL_DIGITS
+    max_hypothesis_id_length = MAX_HYPOTHESIS_ID_LENGTH
+    max_total_hypothesis_id_chars = MAX_TOTAL_HYPOTHESIS_ID_CHARS
+    max_exact_decimal_scale = MAX_EXACT_DECIMAL_SCALE
+    max_family_size = MAX_FAMILY_SIZE
+    max_by_family_size = MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE
 
     mapping_input = isinstance(p_values, Mapping)
     # Stream mapping keys rather than calling an overridable .items(), which
@@ -594,9 +594,9 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
     """Summarize already-computed, chronological OOS fold net returns."""
     # Capture validation policy before invoking caller-controlled iteration.
     error_type = ResearchStatisticsError
-    max_observations = max_observations
-    max_total_decimal_digits = max_total_decimal_digits
-    max_exact_decimal_scale = max_exact_decimal_scale
+    max_observations = MAX_STATISTICAL_OBSERVATIONS
+    max_total_decimal_digits = MAX_TOTAL_EXACT_DECIMAL_DIGITS
+    max_exact_decimal_scale = MAX_EXACT_DECIMAL_SCALE
 
     values_list: list[Decimal] = []
     total_decimal_cost = 0
