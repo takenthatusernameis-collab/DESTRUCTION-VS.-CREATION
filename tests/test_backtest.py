@@ -2336,6 +2336,18 @@ class DeterministicBacktestTests(unittest.TestCase):
                 active.prec = 1
                 active.rounding = ROUND_DOWN
                 active.traps[Inexact] = True
+                # Attack any mutable Context accidentally retained by the
+                # run_backtest wrapper. The hardened closure must contain none.
+                captured_contexts = [
+                    cell.cell_contents
+                    for cell in (backtest_module.run_backtest.__closure__ or ())
+                    if isinstance(cell.cell_contents, Context)
+                ]
+                for captured in captured_contexts:
+                    captured.prec = 1
+                    captured.rounding = ROUND_DOWN
+                    captured.traps[Inexact] = True
+                self.assertEqual(captured_contexts, [])
                 # Also attack the module-level template used by later
                 # decorated result/fill validations.
                 backtest_module._FINANCIAL_CONTEXT.prec = 1
