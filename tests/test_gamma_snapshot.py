@@ -19,6 +19,149 @@ from paper_factory.gamma_snapshot import (
 
 
 class GammaSnapshotTests(unittest.TestCase):
+    def test_preflight_includes_wal_bytes_before_selecting_hard_link_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            db = sqlite3.connect(source)
+            db.execute("PRAGMA journal_mode=WAL")
+            db.execute("PRAGMA wal_autocheckpoint=0")
+            db.execute("CREATE TABLE sample (payload BLOB NOT NULL)")
+            db.executemany(
+                "INSERT INTO sample VALUES (?)",
+                [(b"x" * 4096,) for _ in range(128)],
+            )
+            db.commit()
+
+            wal = Path(str(source) + "-wal")
+            self.assertTrue(wal.is_file())
+            wal_bytes = wal.stat().st_size
+            source_bytes = source.stat().st_size
+            self.assertGreater(wal_bytes, 64 * 1024)
+
+            # Without the WAL bytes, free space appears sufficient for the
+            # 256 MiB reserve. Including the WAL correctly selects hard-link
+            # finalization before a second database-sized backup is allocated.
+            free_bytes = source_bytes + 256 * 1024 * 1024 + 64 * 1024
+            try:
+                with (
+                    mock.patch(
+                        "paper_factory.gamma_snapshot.shutil.disk_usage",
+                        return_value=mock.Mock(free=free_bytes),
+                    ),
+                    mock.patch(
+                        "paper_factory.gamma_snapshot._backup_database",
+                        side_effect=AssertionError("backup copy must not be attempted"),
+                    ) as backup,
+                    mock.patch(
+                        "paper_factory.gamma_snapshot._create_in_place_snapshot_after_disk_full",
+                        return_value={"selected": "in_place"},
+                    ) as in_place,
+                ):
+                    result = create_verified_snapshot(source, snapshot, manifest)
+
+                backup.assert_not_called()
+                in_place.assert_called_once_with(
+                    source.resolve(), snapshot.resolve(), manifest.resolve(), None
+                )
+                self.assertEqual(result, {"selected": "in_place"})
+            finally:
+                db.close()
+
+    def test_preflight_low_space_uses_in_place_snapshot_without_backup_copy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+                db.executemany(
+                    "INSERT INTO sample VALUES (?)",
+                    [(f"row-{index}",) for index in range(50)],
+                )
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot.shutil.disk_usage",
+                    return_value=mock.Mock(free=0),
+                ),
+                mock.patch(
+                    "paper_factory.gamma_snapshot._backup_database",
+                    side_effect=AssertionError("backup copy must not be attempted"),
+                ) as backup,
+                mock.patch(
+                    "paper_factory.gamma_snapshot._sha256",
+                    wraps=snapshot_module._sha256,
+                ) as hash_file,
+            ):
+                result = create_verified_snapshot(source, snapshot, manifest)
+
+            backup.assert_not_called()
+            self.assertEqual(hash_file.call_count, 1)
+            self.assertEqual(Path(hash_file.call_args.args[0]), source)
+            self.assertTrue(result["verification"]["snapshot_created_by_hard_link"])
+            self.assertEqual(os.stat(source).st_ino, os.stat(snapshot).st_ino)
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
+            self.assertEqual(verified["sqlite"]["foreign_key_violations"], [])
+            with closing(sqlite3.connect(snapshot)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM sample").fetchone()[0], 50)
+
+    def test_low_space_snapshot_rejects_same_size_same_mtime_source_path_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            replacement = root / "replacement.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            for path, value in ((source, "before"), (replacement, "after!")):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+                    db.execute("INSERT INTO sample VALUES (?)", (value,))
+
+            original_stat = source.stat()
+            replacement_stat = replacement.stat()
+            self.assertEqual(original_stat.st_size, replacement_stat.st_size)
+            os.utime(
+                replacement,
+                ns=(replacement_stat.st_atime_ns, original_stat.st_mtime_ns),
+            )
+            self.assertEqual(source.stat().st_mtime_ns, replacement.stat().st_mtime_ns)
+
+            original_hash = snapshot_module._sha256_descriptor
+            replaced = {"done": False}
+
+            def replace_path_after_descriptor_open(fd):
+                if not replaced["done"]:
+                    # The snapshot hard link and open descriptor still refer
+                    # to the validated inode; only the source pathname moves.
+                    os.replace(replacement, source)
+                    replaced["done"] = True
+                return original_hash(fd)
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot.shutil.disk_usage",
+                    return_value=mock.Mock(free=0),
+                ),
+                mock.patch(
+                    "paper_factory.gamma_snapshot._sha256_descriptor",
+                    side_effect=replace_path_after_descriptor_open,
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError,
+                    "source pathname changed while in-place snapshot was hashed",
+                ):
+                    create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertTrue(replaced["done"])
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+
     def test_backup_includes_committed_wal_and_manifest_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -113,6 +256,109 @@ class GammaSnapshotTests(unittest.TestCase):
                 ],
                 True,
             )
+
+    def test_disk_full_fallback_blocks_writer_until_manifest_publication(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value INTEGER NOT NULL)")
+                db.execute("INSERT INTO sample VALUES (1)")
+
+            original_replace = os.replace
+            writer_was_blocked = False
+
+            def attempt_writer_before_snapshot_publish(src, dst):
+                nonlocal writer_was_blocked
+                if Path(dst) == snapshot:
+                    with closing(sqlite3.connect(source, timeout=0)) as writer:
+                        writer.execute("INSERT INTO sample VALUES (2)")
+                        try:
+                            writer.commit()
+                        except sqlite3.OperationalError as exc:
+                            self.assertIn("locked", str(exc).lower())
+                            writer.rollback()
+                            writer_was_blocked = True
+                        else:
+                            self.fail("concurrent writer committed before snapshot publication")
+                return original_replace(src, dst)
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot._backup_database",
+                    side_effect=sqlite3.OperationalError("database or disk is full"),
+                ),
+                mock.patch.object(
+                    snapshot_module.os, "replace",
+                    side_effect=attempt_writer_before_snapshot_publish,
+                ),
+            ):
+                result = create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertTrue(writer_was_blocked)
+            self.assertTrue(snapshot.is_file())
+            self.assertTrue(manifest.is_file())
+            self.assertTrue(result["verification"]["source_data_version_stable"])
+            with closing(sqlite3.connect(snapshot)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM sample").fetchone()[0], 1)
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
+
+    def test_disk_full_fallback_blocks_writer_after_integrity_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute("CREATE TABLE sample (value INTEGER NOT NULL)")
+                db.execute("INSERT INTO sample VALUES (1)")
+
+            writer_was_blocked = False
+            original_metadata = snapshot_module._component_metadata
+
+            def attempt_writer_after_integrity_metadata(database):
+                nonlocal writer_was_blocked
+                metadata = original_metadata(database)
+                if database == source and not writer_was_blocked:
+                    # The read transaction must already pin the validated
+                    # database before component metadata is sampled. A writer
+                    # may begin, but it must not commit before publication.
+                    with closing(sqlite3.connect(source, timeout=0)) as writer:
+                        writer.execute("INSERT INTO sample VALUES (2)")
+                        try:
+                            writer.commit()
+                        except sqlite3.OperationalError as exc:
+                            self.assertIn("locked", str(exc).lower())
+                            writer.rollback()
+                            writer_was_blocked = True
+                        else:
+                            self.fail("concurrent writer committed after integrity validation")
+                return metadata
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot._backup_database",
+                    side_effect=sqlite3.OperationalError("database or disk is full"),
+                ),
+                mock.patch.object(
+                    snapshot_module,
+                    "_component_metadata",
+                    side_effect=attempt_writer_after_integrity_metadata,
+                ),
+            ):
+                result = create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertTrue(writer_was_blocked)
+            self.assertTrue(snapshot.is_file())
+            self.assertTrue(manifest.is_file())
+            self.assertTrue(result["verification"]["source_data_version_stable"])
+            with closing(sqlite3.connect(snapshot)) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM sample").fetchone()[0], 1)
+            verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
+            self.assertEqual(verified["sqlite"]["integrity_check"], ["ok"])
 
     def test_non_disk_full_backup_error_does_not_mutate_source_or_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -694,9 +940,62 @@ class GammaSnapshotTests(unittest.TestCase):
             self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
 
 
+    def test_in_place_snapshot_rejects_same_size_same_mtime_source_path_replacement(self):
+        import paper_factory.gamma_snapshot as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            replacement = root / "replacement.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+
+            for path, value in ((source, "before"), (replacement, "after!")):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("CREATE TABLE sample (value TEXT)")
+                    db.execute("INSERT INTO sample VALUES (?)", (value,))
+
+            original_stat = source.stat()
+            replacement_stat = replacement.stat()
+            self.assertEqual(original_stat.st_size, replacement_stat.st_size)
+            os.utime(
+                replacement,
+                ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns),
+            )
+            real_open = os.open
+            replaced = {"done": False}
+
+            def replace_path_before_open(path, flags, *args, **kwargs):
+                if Path(path) == source and not replaced["done"]:
+                    # Reproduce an atomic pathname swap after the hard link was
+                    # created. Size and mtime deliberately remain indistinguishable.
+                    os.replace(replacement, source)
+                    replaced["done"] = True
+                return real_open(path, flags, *args, **kwargs)
+
+            with (
+                mock.patch.object(
+                    exporter, "_backup_database",
+                    side_effect=sqlite3.OperationalError("database or disk is full"),
+                ),
+                mock.patch.object(exporter.os, "open", side_effect=replace_path_before_open),
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError,
+                    "source pathname no longer identifies hard-linked snapshot inode",
+                ):
+                    create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertTrue(replaced["done"])
+            self.assertEqual(source.stat().st_size, original_stat.st_size)
+            self.assertEqual(source.stat().st_mtime_ns, original_stat.st_mtime_ns)
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+            self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
+
+
 if __name__ == "__main__":
     unittest.main()
-
 
     def test_in_place_snapshot_rejects_source_replacement_between_sqlite_opens(self):
         with tempfile.TemporaryDirectory() as tmp:
