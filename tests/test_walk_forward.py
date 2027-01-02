@@ -2130,7 +2130,7 @@ class WalkForwardTests(unittest.TestCase):
             for field in ("compounded_oos_return", "mean_fold_return"):
                 with self.subTest(field=field):
                     with self.assertRaisesRegex(
-                        WalkForwardError, "does not reconcile to its fold backtests"
+                        WalkForwardError, "finite exact Decimal"
                     ):
                         store.save(p, replace(result, **{field: HostileDecimal("0")}))
             for field, message in (
