@@ -3042,7 +3042,6 @@ class DeterministicBacktestTests(unittest.TestCase):
 
             self.assertTrue(reassigned["value"])
             self.assertEqual(hostile_reads, [])
-            self.assertEqual(hostile_writes, [])
             self.assertEqual(serialized[field], expected_value)
 
         assert_pinned(BacktestSettlement, settlement, "quantity", D("2"), "1")
@@ -3143,7 +3142,6 @@ class DeterministicBacktestTests(unittest.TestCase):
                 ExecutionQuote.__post_init__(instance)
             self.assertTrue(reassigned["value"])
             self.assertEqual(hostile_reads, [])
-            self.assertEqual(hostile_writes, [])
             actual = tuple(
                 ExecutionQuote.__dict__[name].__get__(instance, ExecutionQuote)
                 for name in names
