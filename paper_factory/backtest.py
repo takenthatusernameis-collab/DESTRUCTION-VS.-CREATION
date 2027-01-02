@@ -944,14 +944,60 @@ class BacktestResult:
         if type(self) is not BacktestResult:
             raise BacktestError("result must be an exact BacktestResult instance")
 
+        # Pin every constructor field before caller-owned iterables, mappings,
+        # or timestamp implementations can execute. A runtime-class check alone
+        # misses same-class field replacement during validation (for example, a
+        # fills iterator changing dataset_id after its initial validation).
+        pinned_result_fields = {
+            name: BacktestResult.__dict__[name].__get__(self, BacktestResult)
+            for name in (
+                "experiment_id",
+                "strategy_version",
+                "dataset_id",
+                "initial_cash",
+                "ending_cash",
+                "ending_equity",
+                "net_return",
+                "realized_pnl",
+                "unrealized_pnl",
+                "accounting_reconciled",
+                "max_drawdown",
+                "turnover",
+                "total_fees",
+                "total_slippage_cost",
+                "maximum_exposure",
+                "average_exposure",
+                "fills",
+                "equity_curve",
+                "unresolved_inventory",
+                "settled_inventory",
+                "settlement_cash",
+                "settlement_realized_pnl",
+                "unfilled_orders",
+                "execution_classification",
+                "provenance",
+                "assumptions",
+                "settlements",
+            )
+        }
+
         def ensure_exact_result() -> None:
-            # Caller-owned iterables, mappings and datetime tzinfo implementations
-            # can execute code during validation. Never continue reading or
-            # publishing fields if one of them changes this instance's runtime class.
             if type(self) is not BacktestResult:
                 raise BacktestError(
                     "result runtime class changed during constructor validation"
                 )
+            for name, expected in pinned_result_fields.items():
+                current = BacktestResult.__dict__[name].__get__(self, BacktestResult)
+                if current is not expected:
+                    raise BacktestError(
+                        f"result {name} changed during constructor validation"
+                    )
+
+        def set_result_field(name: str, value) -> None:
+            # Keep the pin synchronized only for the constructor's own
+            # normalization writes; caller-driven replacement remains rejected.
+            BacktestResult.__dict__[name].__set__(self, value)
+            pinned_result_fields[name] = value
 
         for name in ("experiment_id", "strategy_version", "dataset_id"):
             _validate_evidence_text(getattr(self, name), name)
@@ -1132,7 +1178,7 @@ class BacktestResult:
                         "fill execution_quote",
                     )
             fill_snapshots.append(validated_fill)
-        BacktestResult.__dict__["fills"].__set__(self, tuple(fill_snapshots))
+        set_result_field("fills", tuple(fill_snapshots))
         assumptions_snapshot = freeze_string_mapping(self.assumptions, "assumptions")
         ensure_exact_result()
         try:
@@ -1177,7 +1223,7 @@ class BacktestResult:
                 account_result_text(getattr(validated_settlement, field), "settlements")
             settlement_snapshots.append(validated_settlement)
         settlement_snapshots.sort(key=lambda item: (item.settled_at, item.token_id))
-        BacktestResult.__dict__["settlements"].__set__(self, tuple(settlement_snapshots))
+        set_result_field("settlements", tuple(settlement_snapshots))
         if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
             raise BacktestError("fills must be chronologically ordered")
 
@@ -1355,9 +1401,9 @@ class BacktestResult:
             max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
         )
         ensure_exact_result()
-        BacktestResult.__dict__["equity_curve"].__set__(self, curve)
-        BacktestResult.__dict__["unresolved_inventory"].__set__(self, unresolved_inventory)
-        BacktestResult.__dict__["settled_inventory"].__set__(self, settled_inventory)
+        set_result_field("equity_curve", curve)
+        set_result_field("unresolved_inventory", unresolved_inventory)
+        set_result_field("settled_inventory", settled_inventory)
         unfilled_snapshots = tuple(
             freeze_string_mapping(item, "unfilled_orders")
             for item in supplied_unfilled_orders
@@ -1367,7 +1413,7 @@ class BacktestResult:
         for record in unfilled_snapshots:
             _validate_unfilled_order_evidence(record, curve_timestamps, max_quote_age_seconds)
             ensure_exact_result()
-        BacktestResult.__dict__["unfilled_orders"].__set__(self, unfilled_snapshots)
+        set_result_field("unfilled_orders", unfilled_snapshots)
         all_fills_quote_backed = bool(fill_snapshots) and all(
             fill.execution_quote is not None for fill in fill_snapshots
         )
@@ -1450,8 +1496,8 @@ class BacktestResult:
                         "unfilled-order executable quote is missing or differs from result provenance"
                     )
         ensure_exact_result()
-        BacktestResult.__dict__["provenance"].__set__(self, provenance_snapshots)
-        BacktestResult.__dict__["assumptions"].__set__(self, assumptions_snapshot)
+        set_result_field("provenance", provenance_snapshots)
+        set_result_field("assumptions", assumptions_snapshot)
         BacktestResult.__dict__["settlements"].__set__(self, tuple(settlement_snapshots))
 
     experiment_id: str
