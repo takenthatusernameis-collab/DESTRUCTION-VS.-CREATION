@@ -4359,5 +4359,55 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
 
+    def test_backtest_result_snapshot_pins_slot_descriptor_during_serialization(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_descriptor = BacktestResult.__dict__["execution_classification"]
+        hostile_reads = []
+        source_lines, first_line = inspect.getsourcelines(
+            BacktestResult._validated_snapshot
+        )
+        read_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "values = tuple(" in line
+        )
+        validator_code = BacktestResult._validated_snapshot.__code__
+        state = {"replaced": False}
+
+        def hostile_getter(instance):
+            hostile_reads.append("execution_classification")
+            return "mark_based_exploratory"
+
+        def replace_descriptor_after_precheck(frame, event, _arg):
+            if (frame.f_code is validator_code and event == "line"
+                    and frame.f_lineno == read_line and not state["replaced"]):
+                setattr(
+                    BacktestResult,
+                    "execution_classification",
+                    property(hostile_getter),
+                )
+                state["replaced"] = True
+            return replace_descriptor_after_precheck
+
+        sys.settrace(replace_descriptor_after_precheck)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "result fields violate the immutable backtest result contract",
+            ):
+                result.to_json()
+        finally:
+            sys.settrace(None)
+            setattr(
+                BacktestResult, "execution_classification", original_descriptor
+            )
+
+        self.assertTrue(state["replaced"])
+        self.assertEqual(hostile_reads, [])
+
+
+
 if __name__ == "__main__":
     unittest.main()
