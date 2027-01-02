@@ -938,6 +938,9 @@ class BacktestResult:
 
         for name in ("experiment_id", "strategy_version", "dataset_id"):
             _validate_evidence_text(getattr(self, name), name)
+            # Evidence validation is a caller-controlled seam. Recheck before
+            # the next dynamic field read can dispatch through a hostile class.
+            ensure_exact_result()
 
         decimal_fields = (
             "initial_cash", "ending_cash", "ending_equity", "net_return",
