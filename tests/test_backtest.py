@@ -4745,5 +4745,57 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(subsequent.ending_equity, D("100"))
 
 
+    def test_strategy_callback_cannot_poison_future_runs_through_wrapper_closure(self):
+        from decimal import Context, Inexact, ROUND_DOWN
+
+        observations = [
+            observation(1, price="0.333333333333"),
+            observation(2, price="0.333333333333"),
+        ]
+        arguments = {
+            "manifest": manifest(),
+            "observations": observations,
+            "config": config(fee_rate=D("0"), slippage_rate=D("0")),
+        }
+        expected = run_backtest(
+            **arguments, strategy=FixedTarget({"yes": D("1.2345")}),
+        )
+        mutated_contexts = []
+
+        class ClosureMutatingStrategy:
+            def decide(self, context):
+                # Python exposes closure cells on the decorated callable.
+                # Mutating a retained Context must not affect later runs.
+                for cell in backtest_module.run_backtest.__closure__ or ():
+                    candidate = cell.cell_contents
+                    if isinstance(candidate, Context):
+                        mutated_contexts.append((
+                            candidate,
+                            candidate.prec,
+                            candidate.rounding,
+                            candidate.traps[Inexact],
+                        ))
+                        candidate.prec = 1
+                        candidate.rounding = ROUND_DOWN
+                        candidate.traps[Inexact] = True
+                return {"yes": D("1.2345")}
+
+        try:
+            first = run_backtest(
+                **arguments, strategy=ClosureMutatingStrategy(),
+            )
+            subsequent = run_backtest(
+                **arguments, strategy=FixedTarget({"yes": D("1.2345")}),
+            )
+        finally:
+            for candidate, precision, rounding, inexact_trap in mutated_contexts:
+                candidate.prec = precision
+                candidate.rounding = rounding
+                candidate.traps[Inexact] = inexact_trap
+
+        self.assertEqual(first.to_json(), expected.to_json())
+        self.assertEqual(subsequent.to_json(), expected.to_json())
+
+
 if __name__ == "__main__":
     unittest.main()
