@@ -59,6 +59,26 @@ class GammaReconciliationTests(unittest.TestCase):
             (scan_id, market_id, condition, json.dumps(payload), "b" * 64),
         )
 
+    def test_event_market_link_count_builds_event_membership_index_once(self):
+        class CountingEventIds(dict):
+            iterations = 0
+
+            def __iter__(self):
+                self.iterations += 1
+                return super().__iter__()
+
+        events = CountingEventIds({"e1": None, "e2": None, "e3": None})
+        market_event_refs = {
+            "m1": {"e1", "missing"},
+            "m2": {"e2"},
+            "m3": {"e1", "e2", "e3"},
+            "m4": set(),
+        }
+
+        self.assertEqual(_count_event_market_links(market_event_refs, events), 5)
+        self.assertEqual(events.iterations, 1)
+
+
     def test_reconciles_cross_partition_links_and_duplicate_observations(self):
         self.add_event(0, markets=["m1"])
         self.add_event(1, markets=["m1"])
