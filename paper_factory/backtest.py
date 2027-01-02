@@ -1080,7 +1080,7 @@ class BacktestResult:
         )
         ensure_exact_result()
         if not curve:
-            raise BacktestError("equity_curve must not be empty")
+            raise mapping_error_type("equity_curve must not be empty")
         normalized_curve = []
         previous_timestamp = None
         # Include the JSON array brackets, object keys/quotes and row separators.
