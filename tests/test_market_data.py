@@ -1178,6 +1178,57 @@ class MarketDataTests(unittest.TestCase):
         finally:
             market_data_module._snapshot_market_data_item = original_snapshot
 
+    def test_adapter_cannot_execute_replaced_market_record_constructor(self):
+        original_init = Instrument.__dict__["__init__"]
+        constructor_calls = []
+        record = Instrument(
+            "YES-USD", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+
+        def hostile_init(self, *args, **kwargs):
+            constructor_calls.append((args, kwargs))
+            raise AssertionError("adapter-replaced constructor must not execute")
+
+        class ConstructorMutatingAdapter:
+            def get_instruments(self):
+                Instrument.__init__ = hostile_init
+                return [record]
+
+        try:
+            result = MarketDataGateway(ConstructorMutatingAdapter(), 30).instruments()
+            self.assertEqual(result[0].instrument_id, "YES-USD")
+            self.assertEqual(constructor_calls, [])
+        finally:
+            Instrument.__init__ = original_init
+
+    def test_adapter_cannot_replace_market_record_attribute_dispatcher(self):
+        original_getattribute = Instrument.__dict__.get("__getattribute__")
+        getter_calls = []
+        record = Instrument(
+            "YES-USD", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+
+        def hostile_getattribute(self, name):
+            getter_calls.append(name)
+            return object.__getattribute__(self, name)
+
+        class AttributeDispatcherMutatingAdapter:
+            def get_instruments(self):
+                Instrument.__getattribute__ = hostile_getattribute
+                return [record]
+
+        try:
+            with self.assertRaisesRegex(
+                MarketDataError, "Instrument __getattribute__ changed"
+            ):
+                MarketDataGateway(AttributeDispatcherMutatingAdapter(), 30).instruments()
+            self.assertEqual(getter_calls, [])
+        finally:
+            if original_getattribute is None:
+                del Instrument.__getattribute__
+            else:
+                Instrument.__getattribute__ = original_getattribute
+
     def test_adapter_cannot_replace_market_record_slot_descriptors(self):
         original_ask_slot = Quote.__dict__["ask"]
         original_record = quote()
