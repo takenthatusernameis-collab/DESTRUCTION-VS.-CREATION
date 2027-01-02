@@ -2383,5 +2383,68 @@ class WalkForwardTests(unittest.TestCase):
         self.assertIs(type(replacement.folds[0]), FoldEvaluation)
 
 
+    def test_result_constructor_rejects_hostile_outer_subclass_before_field_access(self):
+        result = run_walk_forward(
+            protocol=protocol(), observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        hostile_reads = []
+
+        class HostileWalkForwardResult(WalkForwardResult):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name == "folds":
+                    hostile_reads.append(name)
+                    raise AssertionError("subclass field access must not execute")
+                return object.__getattribute__(self, name)
+
+        with self.assertRaisesRegex(
+            WalkForwardError,
+            "result must be an exact WalkForwardResult instance",
+        ):
+            HostileWalkForwardResult(
+                experiment_id=result.experiment_id,
+                protocol_sha256=result.protocol_sha256,
+                folds=result.folds,
+                hypotheses_tested=result.hypotheses_tested,
+                compounded_oos_return=result.compounded_oos_return,
+                mean_fold_return=result.mean_fold_return,
+                execution_classification=result.execution_classification,
+                promotion_eligible=False,
+            )
+        self.assertEqual(hostile_reads, [])
+
+    def test_result_constructor_rejects_outer_fold_replacement_during_iteration(self):
+        result = run_walk_forward(
+            protocol=protocol(), observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        result_fields = (
+            "experiment_id", "protocol_sha256", "folds", "hypotheses_tested",
+            "compounded_oos_return", "mean_fold_return",
+            "execution_classification", "promotion_eligible",
+        )
+        candidate = object.__new__(WalkForwardResult)
+        for name in result_fields:
+            WalkForwardResult.__dict__[name].__set__(
+                candidate, WalkForwardResult.__dict__[name].__get__(result, WalkForwardResult)
+            )
+        original_folds = result.folds
+
+        class ReplacingFoldSequence:
+            def __iter__(self):
+                WalkForwardResult.__dict__["folds"].__set__(candidate, ())
+                return iter(original_folds)
+
+        WalkForwardResult.__dict__["folds"].__set__(
+            candidate, ReplacingFoldSequence()
+        )
+        with self.assertRaisesRegex(
+            WalkForwardError,
+            "result folds changed during constructor validation",
+        ):
+            WalkForwardResult.__post_init__(candidate)
+
 if __name__ == "__main__":
     unittest.main()
