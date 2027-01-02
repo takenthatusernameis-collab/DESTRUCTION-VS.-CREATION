@@ -237,17 +237,17 @@ class PublicJsonClient:
         attempt_count = 0
         try:
             url = self._url(route_key, params)
-            request = Request(
-                url,
-                method="GET",
-                headers={
-                    "Accept": "*/*",
-                    "User-Agent": "curl/8.5.0",
-                    "Accept-Encoding": "gzip",
-                },
-            )
             while True:
                 attempt_count += 1
+                request = Request(
+                    url,
+                    method="GET",
+                    headers={
+                        "Accept": "*/*",
+                        "User-Agent": "curl/8.5.0",
+                        "Accept-Encoding": "gzip",
+                    },
+                )
                 try:
                     with self.opener(request, timeout=self.timeout_seconds) as response:
                         final = urlsplit(response.geturl())

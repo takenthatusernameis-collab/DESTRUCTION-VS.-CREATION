@@ -140,7 +140,11 @@ class PublicHttpTests(unittest.TestCase):
         self.assertEqual(events[0]["outcome"], "error")
 
     def test_http_error_includes_safe_header_and_body_diagnostics(self):
+        calls = []
+        events = []
+
         def rejecting_opener(request, timeout):
+            calls.append(request.full_url)
             raise HTTPError(
                 request.full_url, 406, "Not Acceptable",
                 {
@@ -156,6 +160,7 @@ class PublicHttpTests(unittest.TestCase):
             base_url="https://data.example.com",
             routes=ROUTES,
             opener=rejecting_opener,
+            observer=events.append,
         )
         with self.assertRaises(PublicDataTransportError) as caught:
             client.get_instruments()
@@ -167,6 +172,8 @@ class PublicHttpTests(unittest.TestCase):
         self.assertIn("request rejected by upstream edge policy", message)
         self.assertNotIn("Set-Cookie", message)
         self.assertNotIn("must-not-be-logged", message)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(events[0]["attempt_count"], 1)
         self.assertNotIn("https://data.example.com", message)
 
     def test_http_error_body_excerpt_is_bounded(self):
