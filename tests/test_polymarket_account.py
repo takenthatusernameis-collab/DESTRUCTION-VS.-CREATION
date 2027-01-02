@@ -270,6 +270,38 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             account._market_token_payouts, {"token-yes": Decimal("0")}
         )
 
+    def test_foreign_account_settlement_blocks_local_marks(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40")
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": "1000", "account_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_fill", {
+            "market_id": "market-1", "token_id": "token-yes", "outcome": "YES",
+            "side": "buy", "quantity": "1", "price": "0.40", "fee": "0",
+            "fee_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_settlement", {
+            "market_id": "market-1", "token_id": "token-yes", "outcome": "YES",
+            "resolution_id": "resolution-1", "payout_per_token": "0",
+        }, account_id="pm-other")
+        self.mark("0.50")
+
+        events = self.ledger.events()
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
+        for event in events[:-1]:
+            projection.apply(event)
+        last_valid_sequence = projection._last_sequence
+
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError,
+            "cannot mark an outcome token after its settlement",
+        ):
+            projection.apply(events[-1])
+
+        # A rejected mark must not advance the replay cursor.
+        self.assertEqual(projection._last_sequence, last_valid_sequence)
+
     def test_cross_account_settlement_cannot_change_a_tokens_payout(self):
         self.initialize()
         self.fill("buy", "1", "0.40")
