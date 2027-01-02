@@ -18,8 +18,8 @@ from paper_factory.backtest import BacktestConfig, BacktestError, ExecutionQuote
 from paper_factory.research import MAX_RESEARCH_OBSERVATIONS, HistoricalObservation
 from paper_factory.walk_forward import MAX_WALK_FORWARD_HYPOTHESES
 from paper_factory.walk_forward import (
-    ImmutableExperimentStore, WalkForwardError, WalkForwardFold,
-    WalkForwardProtocol, _validated_protocol, run_walk_forward,
+    FoldEvaluation, ImmutableExperimentStore, WalkForwardError, WalkForwardFold,
+    WalkForwardProtocol, WalkForwardResult, _validated_protocol, run_walk_forward,
 )
 
 UTC = timezone.utc
@@ -2038,6 +2038,55 @@ class WalkForwardTests(unittest.TestCase):
             store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
             with self.assertRaisesRegex(WalkForwardError, "experiment_id must be a non-empty string"):
                 store.load(HostileString("wf-001"))
+
+
+    def test_walk_forward_serializers_pin_validator_dispatch(self):
+        result = run_walk_forward(
+            protocol=protocol(),
+            observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        fold = result.folds[0]
+        hostile_fold_calls = []
+
+        class HostileFoldEvaluation(FoldEvaluation):
+            __slots__ = ()
+
+            def _validated_copy(self):
+                hostile_fold_calls.append(True)
+                raise AssertionError("hostile fold validator must never execute")
+
+        object.__setattr__(fold, "__class__", HostileFoldEvaluation)
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError,
+                "result folds must contain only FoldEvaluation values",
+            ):
+                FoldEvaluation.as_dict(fold)
+        finally:
+            object.__setattr__(fold, "__class__", FoldEvaluation)
+        self.assertEqual(hostile_fold_calls, [])
+
+        hostile_result_calls = []
+
+        class HostileWalkForwardResult(WalkForwardResult):
+            __slots__ = ()
+
+            def _validated_copy(self):
+                hostile_result_calls.append(True)
+                raise AssertionError("hostile result validator must never execute")
+
+        object.__setattr__(result, "__class__", HostileWalkForwardResult)
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError,
+                "result must be a WalkForwardResult instance",
+            ):
+                WalkForwardResult.as_dict(result)
+        finally:
+            object.__setattr__(result, "__class__", WalkForwardResult)
+        self.assertEqual(hostile_result_calls, [])
+
 
 
 if __name__ == "__main__":
