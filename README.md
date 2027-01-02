@@ -1213,3 +1213,8 @@ PR [#808](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION
 ### Backtest result constructor slot-read integrity — 2027-01-02
 
 `BacktestResult.__post_init__` now pins `BacktestFill` and `BacktestSettlement` fields through their defining dataclass slot descriptors before rechecking exact runtime type and reconstructing validated copies. This closes the check/read race in which concurrent `__class__` reassignment could redirect ordinary attribute access through hostile subclass overrides. Dedicated adversarial regressions cover both evidence types. Accounting semantics, strategy behavior and the paper-only boundary are unchanged.
+
+
+### Latest Gamma run observation — 2027-01-02 18:54 UTC
+
+Gamma run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remains nonterminal. Its ingest job is terminal failure: the scan step failed, but standalone snapshot verification, durable checkpoint/cache save and primary artifact upload all succeeded. Primary artifact **18482264861** (`polymarket-gamma-catalogue-53330364009-1`) is available at **3,790,991,679 bytes**, SHA-256 `da2c0450e2d6ee8e293ed415b7ada276ade753728a6328e992c12603bec1074a`. The independent audit job **165197050267** is still downloading this immutable artifact; no audit report or catalogue acceptance result is available yet. Artifact publication alone does not establish catalogue completeness. The run is still reported `in_progress`; do not dispatch, rerun, cancel or modify scanner-watched paths while the audit is active.
