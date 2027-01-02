@@ -2784,6 +2784,47 @@ class DeterministicBacktestTests(unittest.TestCase):
             object.__setattr__(result, "__class__", BacktestResult)
 
 
+    def test_backtest_result_constructor_rejects_class_reassignment_during_first_evidence_validation(self):
+        import paper_factory.backtest as backtest
+
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        hostile_reads = []
+        original_validator = backtest._validate_evidence_text
+        reassigned = {"value": False}
+
+        class HostileBacktestResult(BacktestResult):
+            __slots__ = ()
+
+            @property
+            def strategy_version(self):
+                hostile_reads.append("strategy_version")
+                raise AssertionError("hostile strategy_version getter must not execute")
+
+        def reassign_during_first_evidence_validation(value, field):
+            if field == "experiment_id" and not reassigned["value"]:
+                reassigned["value"] = True
+                object.__setattr__(result, "__class__", HostileBacktestResult)
+            return original_validator(value, field)
+
+        try:
+            with patch(
+                "paper_factory.backtest._validate_evidence_text",
+                side_effect=reassign_during_first_evidence_validation,
+            ):
+                with self.assertRaisesRegex(
+                    BacktestError,
+                    "result runtime class changed during constructor validation",
+                ):
+                    BacktestResult.__post_init__(result)
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+        finally:
+            object.__setattr__(result, "__class__", BacktestResult)
+
+
     def test_serializers_reject_runtime_class_reassignment_before_overrides(self):
         class HostileExecutionQuote(ExecutionQuote):
             __slots__ = ()
