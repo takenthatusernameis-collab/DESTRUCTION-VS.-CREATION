@@ -668,6 +668,13 @@ class BacktestSettlement:
         if payout_per_token not in {_ZERO, _ONE}:
             raise BacktestError("settlement payout must be exactly zero or one")
         _derived_decimal(cost_basis, "settlement cost_basis", minimum=_ZERO, maximum=quantity)
+        # Validation helpers may invoke caller-controlled callbacks. Reject a
+        # runtime-class change before publishing normalized constructor state;
+        # pinned descriptors prevent dispatch but do not preserve exact type.
+        if type(self) is not BacktestSettlement:
+            raise BacktestError(
+                "settlement must remain an exact BacktestSettlement instance"
+            )
         # Pin writes to the defining slots too: validation helpers may trigger
         # runtime-class reassignment, so object.__setattr__ could dispatch to
         # hostile subclass data descriptors after the checks above.
