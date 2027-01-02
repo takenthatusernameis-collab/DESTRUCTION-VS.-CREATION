@@ -77,6 +77,17 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
 
     # Reconciliation is a diagnostic read path. Open SQLite explicitly in
     # read-only mode so auditing cannot create or alter catalogue state.
+    events: dict[str, tuple[str | None, str | None]] = {}
+    event_market_refs: dict[str, set[str]] = defaultdict(set)
+    event_conflicts: set[str] = set()
+    event_observations = 0
+    markets: dict[str, tuple[str, str | None, tuple[tuple[str, str, str], ...]]] = {}
+    market_conflicts: set[str] = set()
+    market_event_refs: dict[str, set[str]] = defaultdict(set)
+    condition_to_markets: dict[str, set[str]] = defaultdict(set)
+    token_to_identities: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    market_observations = 0
+
     uri = path.resolve().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True)) as db:
         db.row_factory = sqlite3.Row
@@ -90,83 +101,74 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
             """SELECT scan_id, COUNT(*) AS rejected_count
                FROM gamma_rejected_records GROUP BY scan_id"""
         ).fetchall()
-        event_rows = db.execute(
+
+        rejected_by_scan = {
+            row["scan_id"]: row["rejected_count"] for row in rejected_rows
+        }
+        rejected_records = sum(rejected_by_scan.values())
+        rejection_count_conflicts = set()
+        for row in scans:
+            checkpoint_count = _checkpoint_rejected_count(row["checkpoint_json"])
+            persisted_count = rejected_by_scan.get(row["scan_id"], 0)
+            if checkpoint_count is None or checkpoint_count != persisted_count:
+                checkpoint_label = "invalid" if checkpoint_count is None else str(checkpoint_count)
+                rejection_count_conflicts.add(
+                    f'{row["scan_id"]}:checkpoint={checkpoint_label},persisted={persisted_count}'
+                )
+        complete_keys = {
+            (row["collection"], row["protocol_version"], bool(row["closed"]))
+            for row in scans
+            if _checkpoint_ingestion_complete(row["checkpoint_json"])
+        }
+        expected_keys = {
+            (collection, version, closed)
+            for collection in ("events", "markets")
+            for version in ("v1", "v2")
+            for closed in (False, True)
+        }
+
+        # Stream raw payloads while the read-only connection remains open.
+        # Keeping every event/market row in a list duplicates the catalogue's
+        # multi-gigabyte JSON representation in process memory.
+        for row in db.execute(
             "SELECT event_id, raw_json FROM gamma_events ORDER BY scan_id, event_id"
-        ).fetchall()
-        market_rows = db.execute(
+        ):
+            event_observations += 1
+            payload = json.loads(row["raw_json"])
+            event_id = row["event_id"]
+            identity = (payload.get("slug"), payload.get("title"))
+            prior = events.get(event_id)
+            if prior is not None and prior != identity:
+                event_conflicts.add(event_id)
+            else:
+                events[event_id] = identity
+            for market in payload.get("markets", []):
+                if isinstance(market, dict) and isinstance(market.get("id"), str):
+                    event_market_refs[event_id].add(market["id"])
+
+        for row in db.execute(
             """SELECT market_id, protocol_version, condition_id, raw_json
                FROM gamma_markets ORDER BY scan_id, market_id"""
-        ).fetchall()
-
-    rejected_by_scan = {
-        row["scan_id"]: row["rejected_count"] for row in rejected_rows
-    }
-    rejected_records = sum(rejected_by_scan.values())
-    rejection_count_conflicts = set()
-    for row in scans:
-        checkpoint_count = _checkpoint_rejected_count(row["checkpoint_json"])
-        persisted_count = rejected_by_scan.get(row["scan_id"], 0)
-        if checkpoint_count is None or checkpoint_count != persisted_count:
-            checkpoint_label = "invalid" if checkpoint_count is None else str(checkpoint_count)
-            rejection_count_conflicts.add(
-                f'{row["scan_id"]}:checkpoint={checkpoint_label},persisted={persisted_count}'
-            )
-    complete_keys = {
-        (row["collection"], row["protocol_version"], bool(row["closed"]))
-        for row in scans
-        if _checkpoint_ingestion_complete(row["checkpoint_json"])
-    }
-    expected_keys = {
-        (collection, version, closed)
-        for collection in ("events", "markets")
-        for version in ("v1", "v2")
-        for closed in (False, True)
-    }
-
-    events: dict[str, tuple[str | None, str | None]] = {}
-    event_market_refs: dict[str, set[str]] = defaultdict(set)
-    event_conflicts: set[str] = set()
-    event_observations = 0
-    for row in event_rows:
-        event_observations += 1
-        payload = json.loads(row["raw_json"])
-        event_id = row["event_id"]
-        identity = (payload.get("slug"), payload.get("title"))
-        prior = events.get(event_id)
-        if prior is not None and prior != identity:
-            event_conflicts.add(event_id)
-        else:
-            events[event_id] = identity
-        for market in payload.get("markets", []):
-            if isinstance(market, dict) and isinstance(market.get("id"), str):
-                event_market_refs[event_id].add(market["id"])
-
-    markets: dict[str, tuple[str, str | None, tuple[tuple[str, str, str], ...]]] = {}
-    market_conflicts: set[str] = set()
-    market_event_refs: dict[str, set[str]] = defaultdict(set)
-    condition_to_markets: dict[str, set[str]] = defaultdict(set)
-    token_to_identities: dict[str, set[tuple[str, str]]] = defaultdict(set)
-    market_observations = 0
-    for row in market_rows:
-        market_observations += 1
-        payload = json.loads(row["raw_json"])
-        market_id = row["market_id"]
-        condition_id = row["condition_id"]
-        token_map = _tokens_from_payload(payload, row["protocol_version"])
-        identity = (row["protocol_version"], condition_id, token_map)
-        prior = markets.get(market_id)
-        if prior is not None and prior != identity:
-            market_conflicts.add(market_id)
-        else:
-            markets[market_id] = identity
-        if condition_id:
-            condition_to_markets[condition_id].add(market_id)
-        for event in payload.get("events", []):
-            event_id = event.get("id") if isinstance(event, dict) else event
-            if isinstance(event_id, str) and event_id:
-                market_event_refs[market_id].add(event_id)
-        for outcome, identifier_kind, identifier_value in token_map:
-            token_to_identities[(identifier_kind, identifier_value)].add((market_id, outcome))
+        ):
+            market_observations += 1
+            payload = json.loads(row["raw_json"])
+            market_id = row["market_id"]
+            condition_id = row["condition_id"]
+            token_map = _tokens_from_payload(payload, row["protocol_version"])
+            identity = (row["protocol_version"], condition_id, token_map)
+            prior = markets.get(market_id)
+            if prior is not None and prior != identity:
+                market_conflicts.add(market_id)
+            else:
+                markets[market_id] = identity
+            if condition_id:
+                condition_to_markets[condition_id].add(market_id)
+            for event in payload.get("events", []):
+                event_id = event.get("id") if isinstance(event, dict) else event
+                if isinstance(event_id, str) and event_id:
+                    market_event_refs[market_id].add(event_id)
+            for outcome, identifier_kind, identifier_value in token_map:
+                token_to_identities[(identifier_kind, identifier_value)].add((market_id, outcome))
 
     condition_conflicts = {
         f"{condition_id}: {','.join(sorted(market_ids))}"
