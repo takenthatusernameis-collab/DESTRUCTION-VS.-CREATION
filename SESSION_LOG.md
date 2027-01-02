@@ -10347,3 +10347,16 @@ bound Gamma independent-audit memory amplification
 
 - **Correction to the 17:50 handoff:** Foundation run [#53334505773](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53334505773) subsequently completed successfully on exact resulting code commit `5731fdb9c5f11f3851891f89051d50ca7a682be8734ef6c20f30d5597135198a`. Source/test compilation passed and the full suite passed: **1,123 tests in 36.029 seconds**. The earlier in-progress statement was accurate at its observation time but is now superseded by this terminal result.
 - The current main head at this correction is `6660d508ba515e2c17028fcb73c8364ab56a55955e2f70a7d7e2ff6f5a0fe32c`, which adds only the preceding append-only session handoff. No new code/test changes followed the exact-main CI-tested commit.
+
+
+
+## 2027-01-02 17:49 UTC — Destruction: restore append-only handoff history and pin walk-forward protocol budgets
+
+- **Starting main:** `6660d508ba515e2c17028fcb73c8364ab56a55955e2f70a7d7e2ff6f5a0fe32c`.
+- **Repository-integrity defect:** the latest main commit reduced `SESSION_LOG.md` from 2,703,937 bytes to 3,378 bytes (the new 17:50 and 17:51 entries only), deleting the prior 10,326-line append-only history. The complete parent version remains available at `5731fdb9c5f11f3851891f89051d50ca7a682be8734ef6c20f30d5597135198a`.
+- **Repair prepared:** restore the full parent history byte-for-byte, append the newer 17:50/17:51 entries, and append this handoff. The branch also contains an independent walk-forward validation fix: `WalkForwardProtocol.__post_init__` now captures observation and hypothesis-family limits before consuming caller-controlled folds, then uses those pinned values for subsequent scalar checks.
+- **Regression:** a fold generator widens both module-level limits after yielding its only fold; the constructor must still reject a minimum observation count and hypothesis count above the pre-callback limits.
+- **Changed paths:** `SESSION_LOG.md` (full history restoration plus appended entries), `paper_factory/walk_forward.py`, `tests/test_walk_forward.py`. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers or paper positions changed.
+- **Live Actions evidence:** the generic read-only GitHub Actions collection route is now available. Separate repository-wide active-status queries at observation time returned queued=0, in_progress=2, waiting=0, pending=0, requested=0, action_required=0. The active records are Foundation run #53334641769 and Gamma run #53330364009; Gamma ingest job #165159252860 remains at scan step 7. These are repository-wide snapshots, not workflow-scoped history inventories. No dispatch, rerun or cancellation was performed.
+- **Verification:** branch commits prepared; complete diff and exact-head Foundation CI remain pending. No local test run is claimed. The exact test oracle is the new adversarial generator regression; full Foundation CI is required before merge.
+- **Next action:** verify the restored log byte count and full diff, open/review the PR, inspect exact PR-head Foundation CI, and verify exact resulting-main CI after normal merge. Do not touch scanner-watched paths while Gamma run #53330364009 remains active. Catalogue acceptance remains NOT_ESTABLISHED; CLOB integration and paper exposure remain disabled.
