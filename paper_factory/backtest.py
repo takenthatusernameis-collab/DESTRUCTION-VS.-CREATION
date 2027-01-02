@@ -1135,7 +1135,9 @@ class BacktestResult:
         def freeze_decimal_mapping(value: Mapping[str, Decimal], field: str):
             snapshot = {}
             entries = _bounded_mapping_snapshot(
-                value, field, aggregate_text_budget=mapping_text_budget
+                value, field, aggregate_text_budget=mapping_text_budget,
+                max_items=mapping_item_limit, max_text_chars=mapping_text_limit,
+                error_type=mapping_error_type,
             )
             ensure_exact_result()
             for key, item in entries:
