@@ -734,8 +734,6 @@ class GammaAuditTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot, _manifest = make_snapshot(Path(tmp))
             original_connect = sqlite3.connect
-            connect_count = 0
-
             class GuardedCursor:
                 def __init__(self, cursor, guard_fetchall):
                     self._cursor = cursor
@@ -780,8 +778,6 @@ class GammaAuditTests(unittest.TestCase):
                     self._connection.close()
 
             def guarded_connect(*args, **kwargs):
-                nonlocal connect_count
-                connect_count += 1
                 return GuardedConnection(original_connect(*args, **kwargs))
 
             with patch("sqlite3.connect", side_effect=guarded_connect):
