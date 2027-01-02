@@ -362,19 +362,29 @@ _FINANCIAL_CONTEXT = Context(
 
 
 def _financial_precision(function):
-    # Capture a private template when the module is initialized. A strategy
-    # callback must not be able to mutate the module-level Context and thereby
-    # change the arithmetic policy of later backtest/result operations.
+    # Capture private templates at module initialization. Caller callbacks
+    # must not mutate either arithmetic policy or the binary outcome bounds.
     financial_context = _FINANCIAL_CONTEXT.copy()
+    zero_value = _ZERO
+    one_value = _ONE
 
     @wraps(function)
     def wrapped(*args, **kwargs):
-        # A bare localcontext() clones the caller's context, including its
-        # rounding mode, traps and exponent bounds. Use the private fixed
-        # template so ambient settings and later module-global rebinding cannot
-        # change financial arithmetic or turn valid runs into exceptions.
-        with localcontext(financial_context):
-            return function(*args, **kwargs)
+        global _ZERO, _ONE
+        # A previous hostile callback may have left these module bindings
+        # poisoned. Reset before execution and again after any callback runs.
+        _ZERO = zero_value
+        _ONE = one_value
+        try:
+            # A bare localcontext() clones the caller's context, including its
+            # rounding mode, traps and exponent bounds. Use the private fixed
+            # template so ambient settings and later module-global rebinding
+            # cannot change arithmetic or turn valid runs into exceptions.
+            with localcontext(financial_context):
+                return function(*args, **kwargs)
+        finally:
+            _ZERO = zero_value
+            _ONE = one_value
     return wrapped
 
 
