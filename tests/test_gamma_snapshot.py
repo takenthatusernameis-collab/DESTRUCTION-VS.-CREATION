@@ -110,6 +110,58 @@ class GammaSnapshotTests(unittest.TestCase):
             with closing(sqlite3.connect(snapshot)) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM sample").fetchone()[0], 50)
 
+    def test_low_space_snapshot_rejects_same_size_same_mtime_source_path_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            replacement = root / "replacement.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            for path, value in ((source, "before"), (replacement, "after!")):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+                    db.execute("INSERT INTO sample VALUES (?)", (value,))
+
+            original_stat = source.stat()
+            replacement_stat = replacement.stat()
+            self.assertEqual(original_stat.st_size, replacement_stat.st_size)
+            os.utime(
+                replacement,
+                ns=(replacement_stat.st_atime_ns, original_stat.st_mtime_ns),
+            )
+            self.assertEqual(source.stat().st_mtime_ns, replacement.stat().st_mtime_ns)
+
+            original_hash = snapshot_module._sha256_descriptor
+            replaced = {"done": False}
+
+            def replace_path_after_descriptor_open(fd):
+                if not replaced["done"]:
+                    # The snapshot hard link and open descriptor still refer
+                    # to the validated inode; only the source pathname moves.
+                    os.replace(replacement, source)
+                    replaced["done"] = True
+                return original_hash(fd)
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot.shutil.disk_usage",
+                    return_value=mock.Mock(free=0),
+                ),
+                mock.patch(
+                    "paper_factory.gamma_snapshot._sha256_descriptor",
+                    side_effect=replace_path_after_descriptor_open,
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError,
+                    "source pathname changed while in-place snapshot was hashed",
+                ):
+                    create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertTrue(replaced["done"])
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+
     def test_backup_includes_committed_wal_and_manifest_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
