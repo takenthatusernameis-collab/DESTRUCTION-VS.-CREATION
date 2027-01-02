@@ -2517,7 +2517,7 @@ class DeterministicBacktestTests(unittest.TestCase):
 
             def __getitem__(self, key):
                 backtest_module.MAX_BACKTEST_MAPPING_TEXT_CHARS = 100_000
-                return "v" * 32
+                return "v" * (baseline_chars + 20)
 
         with patch(
             "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
