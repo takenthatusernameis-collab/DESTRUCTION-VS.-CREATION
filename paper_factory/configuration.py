@@ -462,7 +462,9 @@ class PaperAccountConfig:
         if type(market_data) is not MarketDataConfig:
             blockers.append("market_data must be an exact MarketDataConfig record")
         else:
-            market_data.validate(blockers)
+            # Invoke the trusted validator directly: a concurrent __class__
+            # reassignment must not redirect this call to subclass code.
+            MarketDataConfig.validate(market_data, blockers)
         if type(execution) is not ExecutionConfig:
             blockers.append("execution must be an exact ExecutionConfig record")
         else:
