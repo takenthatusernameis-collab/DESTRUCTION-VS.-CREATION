@@ -8,6 +8,7 @@ funding affect cash. Other product types require separately validated models.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
@@ -149,38 +150,70 @@ class PaperAccountProjection:
         return currency
 
     @staticmethod
-    def _verify_event_digest(event: LedgerEvent) -> None:
-        """Reject caller-mutated or malformed event snapshots before projection."""
+    def _snapshot_verified_event(event: LedgerEvent) -> tuple:
+        """Verify and detach every event field before applying accounting effects.
+
+        LedgerEvent is frozen, but its payload graph is mutable. Hashing that
+        graph and then applying the caller-owned dictionary leaves a check/use
+        race in which the projected values need not be the values whose digest
+        was verified. Read the defining slot descriptors and apply a detached
+        parse of the canonical JSON that was actually hashed.
+        """
         if type(event) is not LedgerEvent:
             raise AccountIntegrityError("account projection requires exact LedgerEvent records")
-        if type(event.sequence) is not int or event.sequence < 1:
-            raise AccountIntegrityError("ledger event sequence must be a positive integer")
-        for field_name in (
-            "event_id", "account_id", "event_type", "occurred_at",
-            "previous_hash", "event_hash",
-        ):
-            if type(getattr(event, field_name)) is not str:
-                raise AccountIntegrityError(
-                    f"ledger event {field_name} must be an exact string"
-                )
         try:
+            # Bypass instance attribute dispatch after the exact-type guard.
+            sequence = LedgerEvent.sequence.__get__(event, LedgerEvent)
+            event_id = LedgerEvent.event_id.__get__(event, LedgerEvent)
+            account_id = LedgerEvent.account_id.__get__(event, LedgerEvent)
+            event_type = LedgerEvent.event_type.__get__(event, LedgerEvent)
+            occurred_at = LedgerEvent.occurred_at.__get__(event, LedgerEvent)
+            payload = LedgerEvent.payload.__get__(event, LedgerEvent)
+            previous_hash = LedgerEvent.previous_hash.__get__(event, LedgerEvent)
+            event_hash = LedgerEvent.event_hash.__get__(event, LedgerEvent)
+            if type(sequence) is not int or sequence < 1:
+                raise AccountIntegrityError("ledger event sequence must be a positive integer")
+            for field_name, value in (
+                ("event_id", event_id),
+                ("account_id", account_id),
+                ("event_type", event_type),
+                ("occurred_at", occurred_at),
+                ("previous_hash", previous_hash),
+                ("event_hash", event_hash),
+            ):
+                if type(value) is not str:
+                    raise ValueError(f"ledger event {field_name} must be an exact string")
             AppendOnlyLedger._validate_event_metadata(
-                event.event_id, event.account_id, event.event_type, event.occurred_at
+                event_id, account_id, event_type, occurred_at
             )
-            payload_json = AppendOnlyLedger._canonical_payload(event.payload)
+            payload_json = AppendOnlyLedger._canonical_payload(payload)
+            # This detached exact-built-in graph, not event.payload, is the
+            # object subsequently consumed by the projection.
+            verified_payload = json.loads(payload_json)
             expected_hash = AppendOnlyLedger._hash_event(
-                event.sequence,
-                event.event_id,
-                event.account_id,
-                event.event_type,
-                event.occurred_at,
+                sequence,
+                event_id,
+                account_id,
+                event_type,
+                occurred_at,
                 payload_json,
-                event.previous_hash,
+                previous_hash,
             )
-        except (AttributeError, TypeError, ValueError) as exc:
-            raise AccountIntegrityError("ledger event cannot be integrity-validated") from exc
-        if expected_hash != event.event_hash:
+        except (AttributeError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise AccountIntegrityError(
+                "ledger event cannot be integrity-validated"
+            ) from exc
+        if expected_hash != event_hash:
             raise AccountIntegrityError("ledger event digest mismatch")
+        return (
+            sequence, event_id, account_id, event_type, occurred_at,
+            verified_payload, previous_hash, event_hash,
+        )
+
+    @staticmethod
+    def _verify_event_digest(event: LedgerEvent) -> None:
+        """Compatibility validator for callers that need validation only."""
+        PaperAccountProjection._snapshot_verified_event(event)
 
     def apply(self, event: LedgerEvent) -> None:
         """Apply one event while enforcing global sequence and hash continuity."""
@@ -188,31 +221,31 @@ class PaperAccountProjection:
 
     def _apply_verified_event(self, event: LedgerEvent) -> None:
         """Apply a row from the ledger's already-verified account-filtered stream."""
-        if type(event) is not LedgerEvent or event.account_id != self.account_id:
-            raise AccountIntegrityError(
-                "verified account stream returned an invalid account event"
-            )
         self._apply(event, chain_verified=True)
 
     @financial_precision
     def _apply(self, event: LedgerEvent, *, chain_verified: bool) -> None:
-        self._verify_event_digest(event)
+        (
+            sequence, _event_id, account_id, event_type, _occurred_at,
+            payload, previous_hash, event_hash,
+        ) = self._snapshot_verified_event(event)
         if not chain_verified:
-            if event.sequence != self._last_sequence + 1:
+            if sequence != self._last_sequence + 1:
                 raise AccountIntegrityError(
                     "ledger events must form a contiguous global sequence"
                 )
-            if event.previous_hash != self._last_event_hash:
+            if previous_hash != self._last_event_hash:
                 raise AccountIntegrityError("ledger event hash chain mismatch")
-            if event.account_id != self.account_id:
-                self._last_sequence = event.sequence
-                self._last_event_hash = event.event_hash
+            if account_id != self.account_id:
+                self._last_sequence = sequence
+                self._last_event_hash = event_hash
                 return
-        payload = event.payload
-        if not isinstance(payload, dict):
-            raise AccountIntegrityError("ledger event payload must be an object")
+        elif account_id != self.account_id:
+            raise AccountIntegrityError(
+                "verified account stream returned an invalid account event"
+            )
 
-        if event.event_type == "paper_account_initialized":
+        if event_type == "paper_account_initialized":
             if self.account_initialized:
                 raise AccountIntegrityError("paper account may be initialized only once")
             currency = _required_text(payload, "account_currency").upper()
@@ -227,7 +260,7 @@ class PaperAccountProjection:
             self.cash = initial_capital
             self.account_initialized = True
 
-        elif event.event_type == "paper_capital_movement":
+        elif event_type == "paper_capital_movement":
             self._require_initialized()
             amount = _decimal(payload.get("amount"), "amount")
             if amount == _ZERO:
@@ -236,7 +269,7 @@ class PaperAccountProjection:
                 raise AccountIntegrityError("capital withdrawal would make cash negative")
             self.cash += amount
 
-        elif event.event_type == "paper_fill":
+        elif event_type == "paper_fill":
             self._require_initialized()
             instrument = _required_text(payload, "instrument")
             side = _required_text(payload, "side").lower()
@@ -296,7 +329,7 @@ class PaperAccountProjection:
             # a pre-fill mark across a close/reopen or position-size change.
             position.mark_price = None
 
-        elif event.event_type == "funding_payment":
+        elif event_type == "funding_payment":
             self._require_initialized()
             instrument = _required_text(payload, "instrument")
             amount = _decimal(payload.get("amount"), "amount")
@@ -306,7 +339,7 @@ class PaperAccountProjection:
             position.funding += amount
             self.cash += amount
 
-        elif event.event_type == "mark_price":
+        elif event_type == "mark_price":
             instrument = _required_text(payload, "instrument")
             price = _decimal(payload.get("price"), "price", must_be_positive=True)
             multiplier = _decimal(payload.get("multiplier"), "multiplier", must_be_positive=True)
@@ -318,11 +351,11 @@ class PaperAccountProjection:
                 position.mark_price = price
 
         else:
-            raise AccountIntegrityError(f"unsupported account event type: {event.event_type}")
+            raise AccountIntegrityError(f"unsupported account event type: {event_type}")
 
         if not chain_verified:
-            self._last_sequence = event.sequence
-            self._last_event_hash = event.event_hash
+            self._last_sequence = sequence
+            self._last_event_hash = event_hash
         self._processed_events += 1
 
     def _require_initialized(self) -> None:
