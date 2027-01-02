@@ -4586,5 +4586,55 @@ class DeterministicBacktestTests(unittest.TestCase):
                     source_hash="resolution-hash",
                 )
 
+
+    def test_strategy_callback_cannot_rebind_simulation_financial_bounds(self):
+        original_zero = backtest_module._ZERO
+        original_one = backtest_module._ONE
+
+        class RebindingStrategy:
+            def decide(self, context):
+                backtest_module._ZERO = D("100")
+                backtest_module._ONE = D("101")
+                return {}
+
+        try:
+            result = run_backtest(
+                manifest=manifest(),
+                observations=[observation(1)],
+                strategy=RebindingStrategy(),
+                config=config(),
+            )
+            self.assertEqual(result.ending_equity, D("100"))
+            self.assertEqual(result.net_return, D("0"))
+            self.assertEqual(result.max_drawdown, D("0"))
+            self.assertEqual(result.fills, ())
+        finally:
+            backtest_module._ZERO = original_zero
+            backtest_module._ONE = original_one
+
+    def test_strategy_callback_cannot_weaken_nonnegative_target_bound(self):
+        original_zero = backtest_module._ZERO
+        original_one = backtest_module._ONE
+
+        class RebindingStrategy:
+            def decide(self, context):
+                backtest_module._ZERO = D("-1")
+                backtest_module._ONE = D("2")
+                return {"yes": D("-0.5")}
+
+        try:
+            with self.assertRaisesRegex(
+                BacktestError, "target quantity for yes must be at least 0"
+            ):
+                run_backtest(
+                    manifest=manifest(),
+                    observations=[observation(1)],
+                    strategy=RebindingStrategy(),
+                    config=config(),
+                )
+        finally:
+            backtest_module._ZERO = original_zero
+            backtest_module._ONE = original_one
+
 if __name__ == "__main__":
     unittest.main()
