@@ -10139,3 +10139,13 @@ bound Gamma independent-audit memory amplification
 - **Mainline verification:** the subsequent mainline documentation commit `4d8ddab5af27452466bfbb2a94416e8f3bb131f72ffe005fab3216ccc85538ba` passed exact-head Foundation run [#53240900075](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53240900075). The README refresh does not alter scanner code or workflow controls.
 - **Safety:** no Gamma dispatch, rerun or cancellation; no scanner-watched path or workflow-control edit; no source-data, checkpoint, ledger, paper-position, CLOB, wallet, signing, order or external-account mutation. Catalogue acceptance remains `NOT_ESTABLISHED`; CLOB integration and paper exposure remain disabled.
 - **Next action:** continue non-invasive observation of run #53229591329. After terminal state, inspect the final primary artifact and independently audit all eight partitions, page/cursor provenance, typed identities, rejection/conflict/orphan accounting, SQLite integrity and foreign keys before considering scanner-path changes.
+
+## 2027-01-02 — Destruction: pin risk-decision provenance trust boundary
+
+- **Starting main:** `567b72746e9ff7c9d24404bba4bc45d218de685d7d11016faf812adf4ca1ccc1`.
+- **Verified defect:** `require_allowed` resolved the module-global `_issued_decision_snapshot` after strategy callbacks. Rebinding that helper could substitute a fabricated `(True, ())` provenance snapshot and bypass the evaluator-issued-decision check.
+- **Repair:** the decision-snapshot closure now captures the original registry and lock and fails closed if either module binding changes. The approval-boundary closure pins the original `RiskDecision` class and snapshot helper and rejects their replacement before reading decision fields.
+- **Regression:** an adversarial test replaces the module snapshot helper with one that claims every decision is approved; the trusted imported `require_allowed` entrypoint must reject before invoking it. Test cleanup restores the original binding.
+- **Scope:** `paper_factory/risk.py`, `tests/test_risk.py`, and this append-only handoff. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions, CLOB integration or external accounts changed.
+- **Branch:** `agent/destruction-pin-risk-decision-provenance-20270102`; exact-head Foundation CI is required. No local test run or CI pass is claimed.
+- **Gamma single-flight:** run `53229591329` remains active; no dispatch, rerun, cancellation or scanner-path edit. Catalogue acceptance remains `NOT_ESTABLISHED`; CLOB integration and paper exposure remain disabled.
