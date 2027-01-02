@@ -172,7 +172,7 @@ class PaperAccountProjection:
             previous_hash = LedgerEvent.previous_hash.__get__(event, LedgerEvent)
             event_hash = LedgerEvent.event_hash.__get__(event, LedgerEvent)
             if type(sequence) is not int or sequence < 1:
-                raise ValueError("ledger event sequence must be a positive integer")
+                raise AccountIntegrityError("ledger event sequence must be a positive integer")
             for field_name, value in (
                 ("event_id", event_id),
                 ("account_id", account_id),
@@ -209,6 +209,11 @@ class PaperAccountProjection:
             sequence, event_id, account_id, event_type, occurred_at,
             verified_payload, previous_hash, event_hash,
         )
+
+    @staticmethod
+    def _verify_event_digest(event: LedgerEvent) -> None:
+        """Compatibility validator for callers that need validation only."""
+        PaperAccountProjection._snapshot_verified_event(event)
 
     def apply(self, event: LedgerEvent) -> None:
         """Apply one event while enforcing global sequence and hash continuity."""
