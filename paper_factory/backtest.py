@@ -1211,7 +1211,11 @@ class BacktestResult:
             raise BacktestError("result fee and quote-age assumptions are outside supported bounds")
         for fill in fill_snapshots:
             if fill.fee != fill.notional * fee_rate:
-                raise BacktestError("fill fee does not match the recorded fee-rate assumption")
+                # The assumptions mapping above is caller-controlled and may
+                # rebind the module-level exception class during iteration.
+                raise mapping_error_type(
+                    "fill fee does not match the recorded fee-rate assumption"
+                )
             quote = fill.execution_quote
             if quote is not None:
                 quote_age_seconds = Decimal(str((fill.timestamp - quote.observed_at).total_seconds()))

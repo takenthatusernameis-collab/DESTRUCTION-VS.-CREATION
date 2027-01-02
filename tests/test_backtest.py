@@ -1350,6 +1350,42 @@ class DeterministicBacktestTests(unittest.TestCase):
             replace(result, fills=[forged_fee], total_fees=D("0"))
 
 
+    def test_backtest_result_pins_error_type_for_validation_after_mapping_callback(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        forged_fee = replace(result.fills[0], fee=D("0"))
+
+        class RebindingAssumptions(Mapping):
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __iter__(self):
+                backtest_module.BacktestError = RuntimeError
+                return iter(result.assumptions)
+
+            def __getitem__(self, key):
+                return result.assumptions[key]
+
+        # A caller-controlled assumptions iterator runs before fee-evidence
+        # reconciliation. Its global rebinding must not change the validator's
+        # public exception contract for a later, independently invalid field.
+        with patch("paper_factory.backtest.BacktestError", BacktestError):
+            with self.assertRaisesRegex(
+                BacktestError, "fill fee does not match the recorded fee-rate assumption"
+            ):
+                replace(
+                    result,
+                    assumptions=RebindingAssumptions(),
+                    fills=[forged_fee],
+                    total_fees=D("0"),
+                )
+
+
     def test_unfilled_order_evidence_requires_a_valid_reasoned_curve_linked_record(self):
         quote_backed = run_backtest(
             manifest=manifest(),
