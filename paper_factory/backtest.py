@@ -558,7 +558,6 @@ class Resolution:
             market_id, token_id, resolved_at, available_at,
             payout_per_token, resolution_id, source, source_hash,
         ) = values
-
         for name, value in (
             ("market_id", market_id), ("token_id", token_id),
             ("resolution_id", resolution_id), ("source", source),
