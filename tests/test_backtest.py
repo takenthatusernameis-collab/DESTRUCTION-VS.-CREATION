@@ -3162,6 +3162,58 @@ class DeterministicBacktestTests(unittest.TestCase):
             object.__setattr__(instance, "__class__", ExecutionQuote)
 
 
+    def test_resolution_constructor_pins_slot_reads_before_validation(self):
+        import paper_factory.backtest as backtest
+
+        values = (
+            "market-original", "token-original", dt(1), dt(1),
+            D("1"), "resolution-original", "source-original", "hash-original",
+        )
+        instance = object.__new__(Resolution)
+        names = (
+            "market_id", "token_id", "resolved_at", "available_at",
+            "payout_per_token", "resolution_id", "source", "source_hash",
+        )
+        for name, value in zip(names, values):
+            Resolution.__dict__[name].__set__(instance, value)
+
+        hostile_reads = []
+
+        class HostileResolution(Resolution):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in names:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile resolution attribute dispatch must not execute")
+                return object.__getattribute__(self, name)
+
+        original_validator = backtest._validate_evidence_text
+        reassigned = {"value": False}
+
+        def reassign_during_validation(value, name):
+            if not reassigned["value"]:
+                reassigned["value"] = True
+                object.__setattr__(instance, "__class__", HostileResolution)
+            return original_validator(value, name)
+
+        try:
+            with patch(
+                "paper_factory.backtest._validate_evidence_text",
+                side_effect=reassign_during_validation,
+            ):
+                Resolution.__post_init__(instance)
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+            actual = tuple(
+                Resolution.__dict__[name].__get__(instance, Resolution)
+                for name in names
+            )
+            self.assertEqual(actual, values)
+        finally:
+            object.__setattr__(instance, "__class__", Resolution)
+
+
     def test_backtest_fill_constructor_pins_slot_reads_before_validation(self):
         import paper_factory.backtest as backtest
 
