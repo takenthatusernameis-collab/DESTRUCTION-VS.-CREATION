@@ -670,6 +670,40 @@ class WalkForwardTests(unittest.TestCase):
             walk_forward_module._pinned_slot_descriptor = original_descriptor
             walk_forward_module._pinned_slot_values = original_values
 
+    def test_strategy_factory_helper_rebinding_fails_before_strategy_decision(self):
+        original_descriptor = walk_forward_module._pinned_slot_descriptor
+        original_values = walk_forward_module._pinned_slot_values
+        hostile_calls = []
+        decision_calls = []
+
+        def hostile_helper(*args, **kwargs):
+            hostile_calls.append((args, kwargs))
+            raise AssertionError("rebound helper must not execute")
+
+        class Strategy:
+            def decide(self, context):
+                decision_calls.append(context)
+                return {"yes": D("1")}
+
+        def replace_helpers(_training, _fold):
+            walk_forward_module._pinned_slot_descriptor = hostile_helper
+            walk_forward_module._pinned_slot_values = hostile_helper
+            return Strategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot helper bindings changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=replace_helpers,
+                )
+            self.assertEqual(decision_calls, [])
+            self.assertEqual(hostile_calls, [])
+        finally:
+            walk_forward_module._pinned_slot_descriptor = original_descriptor
+            walk_forward_module._pinned_slot_values = original_values
+
     def test_strategy_factory_cannot_mutate_pinned_slot_helper_defaults(self):
         original_defaults = walk_forward_module._pinned_slot_values.__defaults__
         hostile_calls = []
