@@ -2089,5 +2089,97 @@ class WalkForwardTests(unittest.TestCase):
 
 
 
+    def test_fold_constructor_pins_own_slots_after_runtime_class_reassignment(self):
+        hostile_reads = []
+
+        class HostileFold(WalkForwardFold):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {"fold_id", "training_cutoff", "oos_start", "oos_end", "embargo"}:
+                    hostile_reads.append(name)
+                    if name == "fold_id":
+                        return "forged-fold"
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(WalkForwardFold.__post_init__)
+        pin_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "values = _pinned_slot_values(self, WalkForwardFold" in line
+        )
+        validator_code = WalkForwardFold.__post_init__.__code__
+        reassigned = {"value": False}
+        instance = None
+
+        def reassign_after_snapshot(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > pin_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(frame.f_locals["self"], "__class__", HostileFold)
+                    return None
+            return reassign_after_snapshot
+
+        sys.settrace(reassign_after_snapshot)
+        try:
+            instance = WalkForwardFold("fold-1", dt(1), dt(2), dt(3), timedelta(0))
+        finally:
+            sys.settrace(None)
+            if instance is not None:
+                object.__setattr__(instance, "__class__", WalkForwardFold)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(instance.fold_id, "fold-1")
+
+    def test_protocol_constructor_pins_own_slots_after_runtime_class_reassignment(self):
+        hostile_reads = []
+
+        class HostileProtocol(WalkForwardProtocol):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {
+                    "experiment_id", "hypothesis", "dataset_id", "strategy_family",
+                    "folds", "initial_cash", "fee_rate", "slippage_rate",
+                    "min_training_observations", "min_oos_observations",
+                    "max_quote_age", "require_executable",
+                    "insufficient_liquidity_policy", "hypotheses_tested",
+                }:
+                    hostile_reads.append(name)
+                    if name == "experiment_id":
+                        return "forged-experiment"
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(WalkForwardProtocol.__post_init__)
+        pin_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "protocol_values = _pinned_slot_values(" in line
+        )
+        validator_code = WalkForwardProtocol.__post_init__.__code__
+        reassigned = {"value": False}
+        instance = None
+
+        def reassign_after_snapshot(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > pin_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(frame.f_locals["self"], "__class__", HostileProtocol)
+                    return None
+            return reassign_after_snapshot
+
+        sys.settrace(reassign_after_snapshot)
+        try:
+            instance = protocol()
+        finally:
+            sys.settrace(None)
+            if instance is not None:
+                object.__setattr__(instance, "__class__", WalkForwardProtocol)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(instance.experiment_id, "wf-001")
+
 if __name__ == "__main__":
     unittest.main()
