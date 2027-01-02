@@ -53,15 +53,6 @@ _WALK_FORWARD_RESULT_FIELDS = (
 )
 
 
-def _pinned_slot_descriptor(record_type, field_name):
-    """Return a module-pinned slot descriptor, rejecting class-level replacement."""
-    descriptors = _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS.get(record_type)
-    descriptor = descriptors.get(field_name) if descriptors is not None else None
-    if descriptor is None or record_type.__dict__.get(field_name) is not descriptor:
-        raise WalkForwardError(f"{record_type.__name__} slot descriptors changed")
-    return descriptor
-
-
 def _pinned_slot_values(instance, record_type, field_names):
     """Read immutable record fields through module-pinned defining descriptors.
 
@@ -618,6 +609,18 @@ _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = MappingProxyType({
         name: WalkForwardResult.__dict__[name] for name in _WALK_FORWARD_RESULT_FIELDS
     }),
 })
+
+
+def _pinned_slot_descriptor(
+    record_type, field_name,
+    _registry=_WALK_FORWARD_RECORD_SLOT_DESCRIPTORS,
+):
+    """Return the import-time descriptor, immune to registry-name rebinding."""
+    descriptors = _registry.get(record_type)
+    descriptor = descriptors.get(field_name) if descriptors is not None else None
+    if descriptor is None or record_type.__dict__.get(field_name) is not descriptor:
+        raise WalkForwardError(f"{record_type.__name__} slot descriptors changed")
+    return descriptor
 
 
 def run_walk_forward(
