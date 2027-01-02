@@ -9429,3 +9429,14 @@ The two immediately preceding research-slot handoff entries describe **one** imp
 - **Exact resulting-main CI:** Foundation run [#53227755340](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53227755340) passed compilation and all **1,067 tests** on exact main SHA `45dcceda13489bad89f0fabbb9f54821f5f868578ce84e926052697e9a257933`. Main remains exactly at that SHA at this handoff.
 - **Final behavior:** Resolution constructor validation now rejects runtime-class reassignment before timestamp publication, retains defining-slot writes, rejects ordinary subclasses at entry, and leaves original evidence untouched on the adversarial path. No downstream payout, chronology or serialization behavior changed.
 - **Gamma single-flight remains untouched:** run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584), attempt 2, remains in progress in the independent SQLite snapshot audit. The ingest job is terminal failure; the preserved 5,519,123,195-byte artifact remains available. No terminal independent audit report or catalogue acceptance is established. No dispatch, rerun or cancellation occurred; issue #11 remains open and CLOB/paper exposure remains disabled.
+
+
+## 2027-01-02 — Destruction: close BacktestResult constructor class-reassignment gap
+
+- **Starting main:** `55b9003e13ac8820bf4008ec814d0c329af884810eda46220b3c2db37b190907`.
+- **Verified defect:** `BacktestResult.__post_init__` traverses caller-owned sequences and mappings during validation, then publishes normalized evidence. Those callbacks could reassign the frozen, slotted result instance to a hostile subclass after constructor entry; later dynamic reads or generic `object.__setattr__` writes could then be redirected.
+- **Repair:** require the exact result type at entry; recheck it after caller-controlled snapshots, mapping iteration and datetime/unfilled-evidence validation; publish normalized fields through the defining `BacktestResult` slot descriptors.
+- **Regression:** a deterministic fills-snapshot seam reassigns the instance to a hostile subclass and asserts fail-closed rejection before hostile field getters/setters execute.
+- **Changed paths:** `paper_factory/backtest.py`, `tests/test_backtest.py`, and this handoff only. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts changed.
+- **Validation:** exact PR-head Foundation CI is required for the final handoff-bearing head; no local test result is claimed.
+- **Gamma single-flight:** run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584), attempt 2, remains API-reported `in_progress`; its independent audit is still active. Catalogue acceptance remains **NOT_ESTABLISHED**. No ingestion dispatch, rerun or cancellation; keep CLOB integration and paper exposure disabled.
