@@ -22,6 +22,36 @@ class ResearchValidationError(ValueError):
 
 MAX_RESEARCH_OBSERVATIONS = 100_000
 
+_HISTORICAL_OBSERVATION_FIELDS = (
+    "market_id", "token_id", "observed_at", "available_at",
+    "price", "source", "source_hash", "resolved",
+)
+_EXPERIMENT_MANIFEST_FIELDS = (
+    "experiment_id", "hypothesis", "strategy_version", "dataset_id",
+    "decision_cutoff", "oos_start", "oos_end", "embargo",
+    "fee_rate", "slippage_rate",
+)
+_PROMOTION_EVIDENCE_FIELDS = (
+    "manifest_id", "training_complete", "oos_complete", "costs_included",
+    "leakage_checks_passed", "robustness_checks_passed",
+    "multiple_testing_accounted_for", "oos_observations",
+    "oos_net_return", "oos_max_drawdown",
+)
+
+
+def _pinned_slot_values(instance, record_type, field_names):
+    """Read exact-record fields through trusted defining-class slot descriptors."""
+    try:
+        return tuple(
+            record_type.__dict__[name].__get__(instance, record_type)
+            for name in field_names
+        )
+    except Exception:
+        raise ResearchValidationError(
+            f"{record_type.__name__} fields violate the research contract"
+        ) from None
+
+
 
 def _utc_instant(value: datetime) -> datetime:
     """Canonicalize validated timestamps before equality or ordering checks.
@@ -165,16 +195,9 @@ class ResearchSplit:
                         f"{field_name} must contain HistoricalObservation instances"
                     )
                 try:
-                    validated_row = HistoricalObservation(
-                        market_id=row.market_id,
-                        token_id=row.token_id,
-                        observed_at=row.observed_at,
-                        available_at=row.available_at,
-                        price=row.price,
-                        source=row.source,
-                        source_hash=row.source_hash,
-                        resolved=row.resolved,
-                    )
+                    validated_row = HistoricalObservation(*_pinned_slot_values(
+                        row, HistoricalObservation, _HISTORICAL_OBSERVATION_FIELDS
+                    ))
                 except ResearchValidationError:
                     raise
                 except (AttributeError, TypeError, ValueError, OverflowError) as exc:
@@ -234,18 +257,9 @@ def validate_manifest(manifest: ExperimentManifest) -> ExperimentManifest:
     if type(manifest) is not ExperimentManifest:
         raise ResearchValidationError("manifest must be an ExperimentManifest instance")
     try:
-        return ExperimentManifest(
-            experiment_id=manifest.experiment_id,
-            hypothesis=manifest.hypothesis,
-            strategy_version=manifest.strategy_version,
-            dataset_id=manifest.dataset_id,
-            decision_cutoff=manifest.decision_cutoff,
-            oos_start=manifest.oos_start,
-            oos_end=manifest.oos_end,
-            embargo=manifest.embargo,
-            fee_rate=manifest.fee_rate,
-            slippage_rate=manifest.slippage_rate,
-        )
+        return ExperimentManifest(*_pinned_slot_values(
+            manifest, ExperimentManifest, _EXPERIMENT_MANIFEST_FIELDS
+        ))
     except ResearchValidationError:
         raise
     except (AttributeError, TypeError, ValueError, OverflowError) as exc:
@@ -273,16 +287,9 @@ def validate_observations(
                 "observations must contain HistoricalObservation instances"
             )
         try:
-            rows_list.append(HistoricalObservation(
-                market_id=row.market_id,
-                token_id=row.token_id,
-                observed_at=row.observed_at,
-                available_at=row.available_at,
-                price=row.price,
-                source=row.source,
-                source_hash=row.source_hash,
-                resolved=row.resolved,
-            ))
+            rows_list.append(HistoricalObservation(*_pinned_slot_values(
+                row, HistoricalObservation, _HISTORICAL_OBSERVATION_FIELDS
+            )))
         except ResearchValidationError:
             raise
         except (AttributeError, TypeError, ValueError, OverflowError) as exc:
@@ -368,27 +375,37 @@ class PromotionEvidence:
         # any fields so caller-overridden attribute access cannot forge a pass.
         if type(self) is not PromotionEvidence:
             return False
+        # Pin every field immediately after the exact-type guard. A concurrent
+        # runtime-class reassignment must not redirect OOS evidence reads.
+        try:
+            values = _pinned_slot_values(
+                self, PromotionEvidence, _PROMOTION_EVIDENCE_FIELDS
+            )
+        except ResearchValidationError:
+            return False
+        (manifest_id, training_complete, oos_complete, costs_included,
+         leakage_checks_passed, robustness_checks_passed,
+         multiple_testing_accounted_for, oos_observations,
+         oos_net_return, oos_max_drawdown) = values
         # Malformed evidence must block promotion rather than leak AttributeError
         # or coerce truthy non-boolean values into a passing gate.
-        if type(self.manifest_id) is not str or not self.manifest_id.strip():
+        if type(manifest_id) is not str or not manifest_id.strip():
             return False
-        for flag in (
-            self.training_complete, self.oos_complete, self.costs_included,
-            self.leakage_checks_passed, self.robustness_checks_passed,
-            self.multiple_testing_accounted_for,
-        ):
-            if type(flag) is not bool:
-                return False
-        if type(self.oos_observations) is not int:
+        flags = (
+            training_complete, oos_complete, costs_included,
+            leakage_checks_passed, robustness_checks_passed,
+            multiple_testing_accounted_for,
+        )
+        if any(type(flag) is not bool for flag in flags):
             return False
-        if (not is_supported_decimal(self.oos_net_return)
-                or not is_supported_decimal(self.oos_max_drawdown)):
+        if type(oos_observations) is not int:
+            return False
+        if (not is_supported_decimal(oos_net_return)
+                or not is_supported_decimal(oos_max_drawdown)):
             return False
         return all((
-            self.training_complete, self.oos_complete, self.costs_included,
-            self.leakage_checks_passed, self.robustness_checks_passed,
-            self.multiple_testing_accounted_for,
-            self.oos_observations > 0,
-            self.oos_net_return > Decimal("0"),
-            Decimal("0") <= self.oos_max_drawdown <= Decimal("1"),
+            *flags,
+            oos_observations > 0,
+            oos_net_return > Decimal("0"),
+            Decimal("0") <= oos_max_drawdown <= Decimal("1"),
         ))
