@@ -65,6 +65,25 @@ class MarketDataTests(unittest.TestCase):
         self.assertIsInstance(gateway.adapter, Adapter)
         self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
 
+    def test_adapter_cannot_weaken_gateway_policy_during_callback(self):
+        class MutatingAdapter(Adapter):
+            gateway = None
+
+            def get_quotes(self, instrument_ids):
+                # Simulate hostile adapter code using the low-level primitive
+                # that bypasses the gateway's ordinary immutable assignment.
+                object.__setattr__(self.gateway, "_quote_max_age_seconds", 3600)
+                return [quote(observed=NOW - timedelta(seconds=31))]
+
+        adapter = MutatingAdapter()
+        gateway = MarketDataGateway(adapter, 30)
+        adapter.gateway = gateway
+
+        with self.assertRaisesRegex(
+            MarketDataError, "configuration changed during adapter execution"
+        ):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
     def test_valid_catalogue_and_quote(self):
         item = Instrument("BTC-USDT", "linear-perpetual", "BTC", "USDT", "active", Decimal("1"))
         gateway = MarketDataGateway(Adapter([item], [quote()]), 30)
