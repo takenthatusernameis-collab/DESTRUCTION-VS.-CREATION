@@ -967,7 +967,7 @@ class BacktestResult:
     def __post_init__(self) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
         if type(self) is not BacktestResult:
-            raise mapping_error_type("result must be an exact BacktestResult instance")
+            raise BacktestError("result must be an exact BacktestResult instance")
 
         # Pin result-wide mapping resource policy before any caller-owned
         # iterable, mapping, or timestamp implementation can execute.
