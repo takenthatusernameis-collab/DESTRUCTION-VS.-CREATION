@@ -362,13 +362,18 @@ _FINANCIAL_CONTEXT = Context(
 
 
 def _financial_precision(function):
+    # Capture a private template when the module is initialized. A strategy
+    # callback must not be able to mutate the module-level Context and thereby
+    # change the arithmetic policy of later backtest/result operations.
+    financial_context = _FINANCIAL_CONTEXT.copy()
+
     @wraps(function)
     def wrapped(*args, **kwargs):
         # A bare localcontext() clones the caller's context, including its
-        # rounding mode, traps and exponent bounds. Use a fixed financial
-        # context so backtest results are deterministic and caller settings
-        # cannot change arithmetic or turn valid runs into exceptions.
-        with localcontext(_FINANCIAL_CONTEXT):
+        # rounding mode, traps and exponent bounds. Use the private fixed
+        # template so ambient settings and later module-global rebinding cannot
+        # change financial arithmetic or turn valid runs into exceptions.
+        with localcontext(financial_context):
             return function(*args, **kwargs)
     return wrapped
 
@@ -2307,10 +2312,15 @@ def run_backtest(
                 positions=dict(sorted((k, v) for k, v in positions.items() if v > _ZERO)),
                 cash=cash,
             )
-            targets = strategy.decide(context)
-            for token_id, raw_target in _snapshot_strategy_targets(
-                targets, visible_latest, error_type=backtest_error_type
-            ):
+            # Strategy code is an untrusted extension callback. Isolate
+            # its Decimal context mutations so they cannot affect subsequent
+            # internal cash, fee, inventory or settlement arithmetic.
+            with localcontext():
+                targets = strategy.decide(context)
+                strategy_targets = _snapshot_strategy_targets(
+                    targets, visible_latest, error_type=backtest_error_type
+                )
+            for token_id, raw_target in strategy_targets:
                 target = _decimal(
                     raw_target, f"target quantity for {token_id}",
                     minimum=_ZERO, error_type=backtest_error_type,

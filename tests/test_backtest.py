@@ -2312,6 +2312,62 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(actual.to_json(), expected.to_json())
 
 
+    def test_strategy_callback_cannot_mutate_internal_or_template_decimal_context(self):
+        from decimal import Inexact, ROUND_DOWN, getcontext
+
+        observations = [
+            observation(1, price="0.333333333333"),
+            observation(2, price="0.333333333333"),
+        ]
+        arguments = {
+            "manifest": manifest(),
+            "observations": observations,
+            "config": config(fee_rate=D("0"), slippage_rate=D("0")),
+        }
+        expected = run_backtest(
+            **arguments, strategy=FixedTarget({"yes": D("1.2345")}),
+        )
+
+        hostile_template = backtest_module._FINANCIAL_CONTEXT.copy()
+
+        class ContextMutatingStrategy:
+            def decide(self, context):
+                active = getcontext()
+                active.prec = 1
+                active.rounding = ROUND_DOWN
+                active.traps[Inexact] = True
+                # Also attack the module-level template used by later
+                # decorated result/fill validations.
+                backtest_module._FINANCIAL_CONTEXT.prec = 1
+                backtest_module._FINANCIAL_CONTEXT.traps[Inexact] = True
+                class ContextMutatingTargets(Mapping):
+                    def __iter__(self):
+                        active = getcontext()
+                        active.prec = 2
+                        active.traps[Inexact] = True
+                        return iter(("yes",))
+
+                    def __len__(self):
+                        return 1
+
+                    def __getitem__(self, key):
+                        active = getcontext()
+                        active.prec = 3
+                        active.traps[Inexact] = True
+                        if key != "yes":
+                            raise KeyError(key)
+                        return D("1.2345")
+
+                return ContextMutatingTargets()
+
+        with patch.object(backtest_module, "_FINANCIAL_CONTEXT", hostile_template):
+            actual = run_backtest(**arguments, strategy=ContextMutatingStrategy())
+
+        self.assertEqual(actual.to_json(), expected.to_json())
+        self.assertEqual(hostile_template.prec, 1)
+        self.assertTrue(hostile_template.traps[Inexact])
+
+
     def test_backtest_preserves_tiny_debits_across_full_supported_exponent_span(self):
         from decimal import Context, ROUND_HALF_EVEN, localcontext
 
