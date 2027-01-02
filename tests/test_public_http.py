@@ -139,6 +139,37 @@ class PublicHttpTests(unittest.TestCase):
         self.assertEqual(events[0]["attempt_count"], 3)
         self.assertEqual(events[0]["outcome"], "error")
 
+    def test_response_read_connection_reset_is_retried_without_stale_status_metrics(self):
+        calls = []
+        events = []
+
+        class ResetDuringReadResponse(FakeResponse):
+            def read(self, size=-1):
+                raise ConnectionResetError(104, "Connection reset by peer")
+
+        def opener(request, timeout):
+            calls.append(request.full_url)
+            if len(calls) == 1:
+                response = ResetDuringReadResponse()
+                response.status = 200
+                return response
+            raise URLError(ConnectionResetError(104, "Connection reset by peer"))
+
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            opener=opener,
+            observer=events.append,
+        )
+        with patch("paper_factory.public_http.time.sleep") as sleep:
+            with self.assertRaisesRegex(PublicDataTransportError, "after 3 attempts"):
+                client.get_json("events", {"version": "v1", "closed": True, "limit": 100})
+
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.25, 0.5])
+        self.assertEqual(events[0]["attempt_count"], 3)
+        self.assertIsNone(events[0]["http_status"])
+
     def test_http_error_includes_safe_header_and_body_diagnostics(self):
         calls = []
         events = []

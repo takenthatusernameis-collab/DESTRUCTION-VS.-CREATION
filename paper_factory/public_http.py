@@ -239,6 +239,12 @@ class PublicJsonClient:
             url = self._url(route_key, params)
             while True:
                 attempt_count += 1
+                # Metrics describe the final attempt, not a discarded partial response.
+                status = None
+                compressed_bytes = None
+                decompressed_bytes = None
+                compressed_bytes_complete = None
+                decompressed_bytes_complete = None
                 request = Request(
                     url,
                     method="GET",
