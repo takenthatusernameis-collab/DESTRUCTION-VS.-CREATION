@@ -1193,20 +1193,32 @@ class BacktestResult:
         for fill in supplied_fills:
             if type(fill) is not BacktestFill:
                 raise mapping_error_type("fills must contain only BacktestFill values")
+            # Pin reads to the defining slots: the exact-type check above
+            # is not atomic with Python attribute lookup, and a concurrent
+            # __class__ replacement could otherwise dispatch hostile getters.
+            fill_field_names = (
+                "timestamp", "market_id", "token_id", "side", "quantity",
+                "price", "fee", "slippage_cost", "notional", "realized_pnl",
+                "execution_basis", "execution_quote",
+            )
             try:
-                timestamp = fill.timestamp
-                market_id = fill.market_id
-                token_id = fill.token_id
-                side = fill.side
-                quantity = fill.quantity
-                price = fill.price
-                fee = fill.fee
-                slippage_cost = fill.slippage_cost
-                notional = fill.notional
-                realized_pnl = fill.realized_pnl
-                execution_basis = fill.execution_basis
-            except AttributeError as exc:
-                raise mapping_error_type("fill fields do not satisfy the immutable result schema") from exc
+                fill_values = tuple(
+                    BacktestFill.__dict__[name].__get__(fill, BacktestFill)
+                    for name in fill_field_names
+                )
+            except Exception:
+                raise mapping_error_type(
+                    "fill fields do not satisfy the immutable result schema"
+                ) from None
+            if type(fill) is not BacktestFill:
+                raise mapping_error_type(
+                    "fill runtime class changed during result validation"
+                )
+            (
+                timestamp, market_id, token_id, side, quantity, price, fee,
+                slippage_cost, notional, realized_pnl, execution_basis,
+                execution_quote,
+            ) = fill_values
             if not _trusted_aware_datetime(timestamp):
                 raise mapping_error_type("fill timestamp must be timezone-aware")
             # BacktestFill reconstruction below performs bounded UTF-8 identity
@@ -1220,7 +1232,7 @@ class BacktestResult:
                 side=side, quantity=quantity, price=price, fee=fee,
                 slippage_cost=slippage_cost, notional=notional,
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
-                execution_quote=fill.execution_quote,
+                execution_quote=execution_quote,
             )
             ensure_exact_result()
             account_result_text(validated_fill.market_id, "fills")
@@ -1265,19 +1277,27 @@ class BacktestResult:
         for settlement in supplied_settlements:
             if type(settlement) is not BacktestSettlement:
                 raise mapping_error_type("settlements must contain only BacktestSettlement values")
-            validated_settlement = BacktestSettlement(
-                market_id=settlement.market_id,
-                token_id=settlement.token_id,
-                resolved_at=settlement.resolved_at,
-                available_at=settlement.available_at,
-                settled_at=settlement.settled_at,
-                payout_per_token=settlement.payout_per_token,
-                quantity=settlement.quantity,
-                cost_basis=settlement.cost_basis,
-                resolution_id=settlement.resolution_id,
-                source=settlement.source,
-                source_hash=settlement.source_hash,
+            settlement_field_names = (
+                "market_id", "token_id", "resolved_at", "available_at",
+                "settled_at", "payout_per_token", "quantity", "cost_basis",
+                "resolution_id", "source", "source_hash",
             )
+            try:
+                settlement_values = tuple(
+                    BacktestSettlement.__dict__[name].__get__(
+                        settlement, BacktestSettlement
+                    )
+                    for name in settlement_field_names
+                )
+            except Exception:
+                raise mapping_error_type(
+                    "settlement fields do not satisfy the immutable result schema"
+                ) from None
+            if type(settlement) is not BacktestSettlement:
+                raise mapping_error_type(
+                    "settlement runtime class changed during result validation"
+                )
+            validated_settlement = BacktestSettlement(*settlement_values)
             ensure_exact_result()
             for field in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
                 account_result_text(getattr(validated_settlement, field), "settlements")
