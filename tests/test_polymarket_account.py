@@ -1,3 +1,5 @@
+import inspect
+import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -530,6 +532,65 @@ class PolymarketPaperAccountTests(unittest.TestCase):
             PolymarketAccountIntegrityError, "ledger event digest mismatch"
         ):
             projection.apply(event)
+
+    def test_apply_rejects_runtime_class_reassignment_after_exact_type_guard(self):
+        event = self.add(
+            "polymarket_paper_account_initialized",
+            {"initial_capital": "100", "account_currency": "USDC"},
+        )
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
+        hostile_reads = []
+        event_fields = {
+            "sequence", "event_id", "account_id", "event_type", "occurred_at",
+            "payload", "previous_hash", "event_hash",
+        }
+
+        class HostileLedgerEvent(LedgerEvent):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in event_fields:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile LedgerEvent getter must not run")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(
+            PolymarketPaperAccountProjection._verify_event_digest
+        )
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(event) is not LedgerEvent:" in line
+        )
+        validator_code = (
+            PolymarketPaperAccountProjection._verify_event_digest.__code__
+        )
+        reassigned = {"value": False}
+
+        def reassign_after_exact_type_guard(frame, trace_event, _arg):
+            if frame.f_code is validator_code and trace_event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(event, "__class__", HostileLedgerEvent)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            with self.assertRaisesRegex(
+                PolymarketAccountIntegrityError,
+                "ledger event runtime class changed during integrity validation",
+            ):
+                projection.apply(event)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(event, "__class__", LedgerEvent)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(projection.cash, Decimal("0"))
+        self.assertFalse(projection.account_initialized)
+
 
     def test_apply_rejects_hostile_ledger_event_subclass_before_replaying_payload(self):
         event = self.add(
