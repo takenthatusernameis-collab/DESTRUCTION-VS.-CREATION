@@ -1000,7 +1000,7 @@ _BACKTEST_SETTLEMENT_RESULT_SLOT_DESCRIPTORS = tuple(
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
     @_financial_precision
-    def __post_init__(self) -> None:
+    def __post_init__(self, *, zero_value=_ZERO, one_value=_ONE) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
         backtest_result_type = BacktestResult
         if type(self) is not backtest_result_type:
@@ -1901,6 +1901,8 @@ def run_backtest(
     # validation or strategy code can mutate module-level bindings.
     max_callback_observations = MAX_BACKTEST_CALLBACK_OBSERVATIONS
     backtest_error_type = BacktestError
+    zero_value = _ZERO
+    one_value = _ONE
 
     # Revalidate caller-supplied configuration at the simulation boundary.
     # Frozen dataclasses can be reconstructed from persistence or deliberately
@@ -2054,17 +2056,17 @@ def run_backtest(
     positions: dict[str, Decimal] = {}
     lots: dict[str, list[tuple[Decimal, Decimal]]] = {}
     cash = config.initial_cash
-    realized_total = _ZERO
-    fees = _ZERO
-    slippage_total = _ZERO
-    turnover = _ZERO
+    realized_total = zero_value
+    fees = zero_value
+    slippage_total = zero_value
+    turnover = zero_value
     fills: list[BacktestFill] = []
     curve: list[tuple[datetime, Decimal]] = []
     unfilled: list[Mapping[str, str]] = []
     settled: dict[str, Decimal] = {}
     settlement_records: list[BacktestSettlement] = []
-    settlement_cash_total = _ZERO
-    settlement_realized_total = _ZERO
+    settlement_cash_total = zero_value
+    settlement_realized_total = zero_value
     resolution_known: set[str] = set()
     trading_locked: set[str] = set()
     exposure_values: list[Decimal] = []
@@ -2080,15 +2082,15 @@ def run_backtest(
     def execute(token_id: str, target: Decimal, timestamp: datetime,
                 observation: HistoricalObservation) -> None:
         nonlocal cash, realized_total, fees, slippage_total, turnover, any_fill, all_quote_fills
-        current = positions.get(token_id, _ZERO)
+        current = positions.get(token_id, zero_value)
         delta = target - current
-        if delta == _ZERO:
+        if delta == zero_value:
             return
         if token_id in trading_locked:
             # Preserve the internal terminal-event execution lock, but do not
             # serialize a rejection marker: the resolution is not public yet.
             return
-        side = "buy" if delta > _ZERO else "sell"
+        side = "buy" if delta > zero_value else "sell"
         requested = abs(delta)
         quote = best_quote(token_id, timestamp)
         if quote is not None:
@@ -2106,7 +2108,7 @@ def run_backtest(
                 "quote_bid_size": str(quote.bid_size),
                 "quote_ask_size": str(quote.ask_size),
             }
-            if depth <= _ZERO:
+            if depth <= zero_value:
                 unfilled.append({
                     "timestamp": timestamp.isoformat(), "token_id": token_id,
                     "side": side, "reason": "zero_visible_depth", **quote_evidence,
@@ -2129,18 +2131,18 @@ def run_backtest(
                 })
                 requested = depth
             fill_price = price
-            slip_cost = _ZERO
+            slip_cost = zero_value
         else:
             if config.require_executable:
                 raise BacktestExecutionError(
                     f"no fresh side-aware executable quote for {token_id} at {timestamp.isoformat()}"
                 )
             fill_price = (
-                observation.price * (_ONE + config.slippage_rate)
+                observation.price * (one_value + config.slippage_rate)
                 if side == "buy"
-                else observation.price * (_ONE - config.slippage_rate)
+                else observation.price * (one_value - config.slippage_rate)
             )
-            if not _ZERO <= fill_price <= _ONE:
+            if not zero_value <= fill_price <= one_value:
                 raise BacktestExecutionError("mark-based slippage produces a price outside [0, 1]")
             basis = "chart_mark_with_slippage"
             slip_cost = requested * abs(fill_price - observation.price)
@@ -2148,7 +2150,7 @@ def run_backtest(
 
         notional = requested * fill_price
         fee = notional * config.fee_rate
-        realized_trade_pnl = _ZERO
+        realized_trade_pnl = zero_value
         if side == "buy":
             debit = notional + fee
             if debit > cash:
@@ -2156,7 +2158,7 @@ def run_backtest(
             positions[token_id] = current + requested
             lots.setdefault(token_id, []).append((requested, fill_price))
             cash -= debit
-            realized_trade_pnl = _ZERO
+            realized_trade_pnl = zero_value
         else:
             if requested > current:
                 raise BacktestError("sell target exceeds long inventory; shorting is disabled")
@@ -2168,7 +2170,7 @@ def run_backtest(
                 remaining_to_sell -= consumed
                 if lot_quantity > consumed:
                     remaining_lots.append((lot_quantity - consumed, lot_price))
-            if remaining_to_sell != _ZERO:
+            if remaining_to_sell != zero_value:
                 raise BacktestError("inventory lot ledger does not reconcile to token quantity")
             lots[token_id] = remaining_lots
             realized_total += realized_trade_pnl
@@ -2211,11 +2213,11 @@ def run_backtest(
             visible_history_count -= len(removed_history)
             if item.token_id in latest:
                 visible_latest_count -= 1
-            quantity = positions.get(item.token_id, _ZERO)
+            quantity = positions.get(item.token_id, zero_value)
             settlement_lots = lots.get(item.token_id, [])
             settlement_cost_basis = sum(
                 (lot_quantity * lot_price for lot_quantity, lot_price in settlement_lots),
-                _ZERO,
+                zero_value,
             )
             settlement_cash = quantity * item.payout_per_token
             settlement_pnl = settlement_cash - settlement_cost_basis
@@ -2236,10 +2238,10 @@ def run_backtest(
                 source=item.source,
                 source_hash=item.source_hash,
             ))
-            if quantity > _ZERO:
+            if quantity > zero_value:
                 lots[item.token_id] = []
-                settled[item.token_id] = settled.get(item.token_id, _ZERO) + quantity
-                positions[item.token_id] = _ZERO
+                settled[item.token_id] = settled.get(item.token_id, zero_value) + quantity
+                positions[item.token_id] = zero_value
 
         newly_available = rows_by_available_at.get(timestamp, ())
         active_new_rows = False
@@ -2304,7 +2306,7 @@ def run_backtest(
                 decision_at=timestamp,
                 observations=callback_history,
                 latest_by_token=dict(sorted(callback_latest.items())),
-                positions=dict(sorted((k, v) for k, v in positions.items() if v > _ZERO)),
+                positions=dict(sorted((k, v) for k, v in positions.items() if v > zero_value)),
                 cash=cash,
             )
             targets = strategy.decide(context)
@@ -2313,13 +2315,13 @@ def run_backtest(
             ):
                 target = _decimal(
                     raw_target, f"target quantity for {token_id}",
-                    minimum=_ZERO, error_type=backtest_error_type,
+                    minimum=zero_value, error_type=backtest_error_type,
                 )
                 execute(token_id, target, timestamp, visible_latest[token_id])
 
-        marked_value = _ZERO
+        marked_value = zero_value
         for token_id, quantity in positions.items():
-            if quantity <= _ZERO:
+            if quantity <= zero_value:
                 continue
             mark = latest.get(token_id)
             if mark is None:
@@ -2332,33 +2334,33 @@ def run_backtest(
 
     ending_equity = curve[-1][1] if curve else cash
     peak = config.initial_cash
-    max_drawdown = _ZERO
+    max_drawdown = zero_value
     for _, equity in curve:
         peak = max(peak, equity)
-        if peak > _ZERO:
+        if peak > zero_value:
             max_drawdown = max(max_drawdown, (peak - equity) / peak)
-    net_return = ending_equity / config.initial_cash - _ONE
+    net_return = ending_equity / config.initial_cash - one_value
     unrealized_total = sum(
         (lot_quantity * (latest[token_id].price - lot_price)
          for token_id, token_lots in lots.items()
          for lot_quantity, lot_price in token_lots
-         if lot_quantity > _ZERO),
-        _ZERO,
+         if lot_quantity > zero_value),
+        zero_value,
     )
     reconciliation_difference = (
         ending_equity - config.initial_cash
         - (realized_total + unrealized_total - fees)
     )
-    if reconciliation_difference != _ZERO:
+    if reconciliation_difference != zero_value:
         raise BacktestError(
             "cash, inventory, realized/unrealized P&L and fee reconciliation failed: "
             + str(reconciliation_difference)
         )
-    unresolved = {k: v for k, v in sorted(positions.items()) if v > _ZERO}
-    maximum_exposure = max(exposure_values, default=_ZERO)
+    unresolved = {k: v for k, v in sorted(positions.items()) if v > zero_value}
+    maximum_exposure = max(exposure_values, default=zero_value)
     average_exposure = (
-        sum(exposure_values, _ZERO) / Decimal(len(exposure_values))
-        if exposure_values else _ZERO
+        sum(exposure_values, zero_value) / Decimal(len(exposure_values))
+        if exposure_values else zero_value
     )
     classification = (
         ("executable_quote_backed_with_unfilled_orders" if unfilled else "executable_quote_backed")
