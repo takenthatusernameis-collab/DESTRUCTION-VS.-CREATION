@@ -27,6 +27,15 @@ Both orientations act on the same persistent paper-simulation account. The proba
 
 The permitted venue integration is public and read-only. No wallet, authenticated trading, order submission, signing, deposits, withdrawals or external account mutation is permitted.
 
+### Current Gamma recovery status — 2027-01-02 00:24 UTC
+
+The existing single-flight run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584) remains overall `in_progress`, but its ingest job is terminal `failure`: the scan failed while standalone snapshot creation, checkpoint progress summary, cache save and primary artifact preservation succeeded.
+
+- **Immutable primary artifact:** [#18433517826](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584/artifacts/18433517826), `polymarket-gamma-catalogue-53198828584-1`, **5,519,123,195 bytes**, SHA-256 `96b05dd310847e494a8d86e7be8a37d9abe7f5ef4240a7ec4e47f9afa9525b59`.
+- **Independent audit:** job `164812760427` downloaded the immutable artifact and recovered the standalone snapshot/manifest. Its independent SQLite/catalogue audit is still running; no final report or acceptance decision is available.
+- **Disposition:** catalogue acceptance remains **NOT_ESTABLISHED**. Issue #11 remains the recovery owner. Keep CLOB integration and paper exposure disabled. Do not dispatch, rerun or cancel ingestion, and do not infer acceptance from artifact preservation or snapshot recovery alone.
+
+
 ### Gamma payload identity hardening (2026-12-30)
 
 
