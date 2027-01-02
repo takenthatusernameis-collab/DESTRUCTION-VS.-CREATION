@@ -250,20 +250,72 @@ class UnconfiguredMarketDataAdapter:
 
 
 class MarketDataGateway:
-    """Validate normalized adapter output before allowing it downstream."""
+    """Validate normalized adapter output before allowing it downstream.
+
+    The adapter reference and quote-freshness limit are fixed at construction.
+    Replacing the public freshness limit after validation would silently weaken
+    the stale-quote gate for every subsequent decision.
+    """
+
+    __slots__ = ("_adapter", "_quote_max_age_seconds")
 
     def __init__(self, adapter: MarketDataAdapter, quote_max_age_seconds: int):
+        try:
+            object.__getattribute__(self, "_adapter")
+        except AttributeError:
+            pass
+        else:
+            raise AttributeError("MarketDataGateway configuration cannot be reinitialized")
         if type(quote_max_age_seconds) is not int or quote_max_age_seconds <= 0:
             raise ValueError("quote_max_age_seconds must be a positive built-in integer")
-        self.adapter = adapter
-        self.quote_max_age_seconds = quote_max_age_seconds
+        object.__setattr__(self, "_adapter", adapter)
+        object.__setattr__(self, "_quote_max_age_seconds", quote_max_age_seconds)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("MarketDataGateway configuration is immutable")
+
+    def __delattr__(self, name):
+        raise AttributeError("MarketDataGateway configuration is immutable")
+
+    @property
+    def adapter(self) -> MarketDataAdapter:
+        return self._adapter
+
+    @property
+    def quote_max_age_seconds(self) -> int:
+        return self._quote_max_age_seconds
 
     def _adapter_items(self, method_name: str, expected_type: type, *args) -> tuple:
-        """Normalize adapter failures and reject malformed collection contracts."""
+        """Normalize adapter output and pin trust configuration across callbacks."""
+        adapter_descriptor = MarketDataGateway.__dict__["_adapter"]
+        age_descriptor = MarketDataGateway.__dict__["_quote_max_age_seconds"]
+        pinned_adapter = adapter_descriptor.__get__(self, MarketDataGateway)
+        pinned_age = age_descriptor.__get__(self, MarketDataGateway)
+
+        def assert_configuration() -> None:
+            if (
+                adapter_descriptor.__get__(self, MarketDataGateway) is not pinned_adapter
+                or age_descriptor.__get__(self, MarketDataGateway) is not pinned_age
+            ):
+                raise MarketDataError(
+                    "market-data gateway configuration changed during adapter execution"
+                )
+
+        def invoke(callback, *callback_args):
+            try:
+                value = callback(*callback_args)
+            except Exception:
+                assert_configuration()
+                raise
+            assert_configuration()
+            return value
+
         try:
-            method = getattr(self.adapter, method_name)
-            result = method(*args)
+            method = invoke(getattr, pinned_adapter, method_name)
+            result = invoke(method, *args)
         except Exception as exc:
+            if isinstance(exc, MarketDataError):
+                raise
             raise MarketDataError(
                 f"market-data adapter {method_name} failed ({type(exc).__name__})"
             ) from exc
@@ -272,8 +324,10 @@ class MarketDataGateway:
                 f"market-data adapter {method_name} must return a sequence"
             )
         try:
-            iterator = iter(result)
+            iterator = invoke(iter, result)
         except Exception as exc:
+            if isinstance(exc, MarketDataError):
+                raise
             raise MarketDataError(
                 f"market-data adapter {method_name} returned an unreadable sequence "
                 f"({type(exc).__name__})"
@@ -281,10 +335,12 @@ class MarketDataGateway:
         items_list = []
         while len(items_list) <= MAX_MARKET_DATA_ITEMS:
             try:
-                item = next(iterator)
+                item = invoke(next, iterator)
             except StopIteration:
                 break
             except Exception as exc:
+                if isinstance(exc, MarketDataError):
+                    raise
                 raise MarketDataError(
                     f"market-data adapter {method_name} returned an unreadable sequence "
                     f"({type(exc).__name__})"
@@ -331,10 +387,20 @@ class MarketDataGateway:
             raise MarketDataError("requested instrument_ids must be a non-empty sequence")
         if len(set(requested)) != len(requested):
             raise MarketDataError("requested instrument_ids contain duplicates")
+        # Read the defining slot directly and retain this constructor-pinned
+        # policy for validation. A subclass may override the public property,
+        # and adapter callbacks may race with later reads; neither may weaken
+        # the freshness limit applied to this response.
+        age_descriptor = MarketDataGateway.__dict__["_quote_max_age_seconds"]
+        max_age_seconds = age_descriptor.__get__(self, MarketDataGateway)
         quotes = self._adapter_items("get_quotes", Quote, requested)
+        if age_descriptor.__get__(self, MarketDataGateway) is not max_age_seconds:
+            raise MarketDataError(
+                "market-data gateway quote freshness policy changed before quote validation"
+            )
         by_id: dict[str, Quote] = {}
         for quote in quotes:
-            quote.validate(now=now, max_age_seconds=self.quote_max_age_seconds)
+            quote.validate(now=now, max_age_seconds=max_age_seconds)
             if quote.instrument_id in by_id:
                 raise MarketDataError(f"duplicate quote: {quote.instrument_id}")
             if quote.instrument_id not in requested:
