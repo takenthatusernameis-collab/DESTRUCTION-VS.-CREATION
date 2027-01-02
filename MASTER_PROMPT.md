@@ -1,3 +1,13 @@
+
+
+## Repository-wide Actions inventory and capability re-evaluation
+
+Do not preserve a historical statement that the connected GitHub integration cannot enumerate repository-wide Actions runs without rechecking the tools available in the current session. When a generic read-only GitHub repository fetch is available, use the public REST collection endpoint `/repos/{owner}/{repo}/actions/runs?per_page=100&page=N` and paginate in descending creation order. Filter by the exact workflow path or workflow ID, not only the displayed run name (different workflows may share a name). Reconcile run-level status/conclusion, event, head SHA, attempt, creation/update timestamps, and workflow identity; then inspect jobs, steps, logs and artifacts for the relevant run IDs.
+
+Inventory completeness is bounded by the actual pagination reached. Record `total_count`, pages fetched, oldest/newest timestamps covered, and any page/API failures. Do not claim that no queued/active run exists unless the inventory covers the full relevant collection or a narrower authoritative workflow-specific collection. If the inventory is partial, say so explicitly and keep any scanner-path gate closed. A repository-wide inventory can establish that the previously claimed tool limitation no longer applies; it does not by itself establish artifact integrity, audit completion or catalogue acceptance.
+
+Before every new session's decision to report a blocker, re-discover the available read-only connected actions and materially different authorized retrieval routes. A prior session's connector limitation is historical evidence, not a permanent capability constraint. Do not retry an identical failed action repeatedly; test a genuinely different supported route once, record the exact outcome, and then choose the next evidence-backed action.
+
 # ChatGPT Workflow Prompt — Autonomous, Evidence-Driven Repository Work
 
 ## Purpose
