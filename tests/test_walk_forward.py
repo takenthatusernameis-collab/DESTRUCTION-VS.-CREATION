@@ -2266,5 +2266,68 @@ class WalkForwardTests(unittest.TestCase):
             self.assertIsNotNone(store.load(frozen.experiment_id))
 
 
+    def test_store_snapshots_nested_fold_before_protocol_validation_class_reassignment(self):
+        p = protocol()
+        result = run_walk_forward(
+            protocol=p, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        fold = result.folds[0]
+        hostile_reads = []
+
+        class HostileFoldEvaluation(FoldEvaluation):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {
+                    "fold_id", "training_observations", "oos_observations",
+                    "training_max_observed_at", "training_max_available_at",
+                    "oos_min_observed_at", "oos_max_observed_at",
+                    "oos_late_arrivals", "result_json", "_validated_copy", "as_dict",
+                }:
+                    hostile_reads.append(name)
+                    raise AssertionError("original fold must not be read after slot pinning")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(
+            _validate_result_for_protocol
+        )
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if line.strip() == "if hypotheses_tested != protocol.hypotheses_tested:"
+        )
+        validator_code = _validate_result_for_protocol.__code__
+        reassigned = {"value": False}
+
+        def reassign_fold_after_type_guard(frame, event, _arg):
+            if (
+                frame.f_code is validator_code
+                and event == "line"
+                and frame.f_lineno == guard_line
+                and not reassigned["value"]
+            ):
+                reassigned["value"] = True
+                sys.settrace(None)
+                object.__setattr__(fold, "__class__", HostileFoldEvaluation)
+                return None
+            return reassign_fold_after_type_guard
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(
+                Path(directory) / "experiments.sqlite"
+            )
+            sys.settrace(reassign_fold_after_type_guard)
+            try:
+                self.assertTrue(store.save(p, result))
+            finally:
+                sys.settrace(None)
+                if reassigned["value"]:
+                    object.__setattr__(fold, "__class__", FoldEvaluation)
+
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+            self.assertIsNotNone(store.load(p.experiment_id))
+
+
 if __name__ == "__main__":
     unittest.main()
