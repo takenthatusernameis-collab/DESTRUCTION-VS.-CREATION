@@ -198,6 +198,57 @@ class RiskGateTests(unittest.TestCase):
         self.assertFalse(positions_result.allowed)
         self.assertIn("nonnegative integer", positions_result.violations[0])
 
+    def test_evaluator_uses_one_pinned_policy_snapshot(self):
+        policy = RiskPolicy(
+            max_gross_leverage=Decimal("2"),
+            max_gross_notional=Decimal("20000"),
+            max_position_notional=Decimal("10000"),
+            max_positions=3,
+            max_daily_loss_fraction=Decimal("0.05"),
+            max_drawdown_fraction=Decimal("0.15"),
+        )
+        function = evaluate_additive_exposure
+        source_lines, first_line = inspect.getsourcelines(function)
+        validation_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if any(not is_supported_decimal(value)" in line
+        )
+        original_gross_limit = policy.max_gross_notional
+        original_position_limit = policy.max_position_notional
+        reassigned = {"value": False}
+        code = function.__code__
+
+        def mutate_after_snapshot(frame, event, _arg):
+            if (frame.f_code is code and event == "line"
+                    and frame.f_lineno == validation_line):
+                reassigned["value"] = True
+                sys.settrace(None)
+                object.__setattr__(policy, "max_gross_notional", Decimal("4500"))
+                object.__setattr__(policy, "max_position_notional", Decimal("4000"))
+                return None
+            return mutate_after_snapshot
+
+        sys.settrace(mutate_after_snapshot)
+        try:
+            decision = evaluate_additive_exposure(
+                policy,
+                account_equity=Decimal("10000"),
+                current_gross_notional=Decimal("4000"),
+                current_instrument_notional=Decimal("1000"),
+                proposed_additional_notional=Decimal("1000"),
+                current_open_positions=1,
+                is_new_position=False,
+                daily_loss_fraction=Decimal("0.01"),
+                drawdown_fraction=Decimal("0.02"),
+            )
+        finally:
+            sys.settrace(None)
+            object.__setattr__(policy, "max_gross_notional", original_gross_limit)
+            object.__setattr__(policy, "max_position_notional", original_position_limit)
+
+        self.assertTrue(reassigned["value"])
+        self.assertTrue(decision.allowed)
+
     def test_require_allowed_preserves_valid_allow_and_block_decisions(self):
         require_allowed(evaluate())
         blocked = evaluate(daily_loss_fraction=Decimal("0.05"))
