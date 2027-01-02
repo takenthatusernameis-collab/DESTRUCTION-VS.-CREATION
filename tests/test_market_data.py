@@ -191,6 +191,26 @@ class MarketDataTests(unittest.TestCase):
         with self.assertRaisesRegex(MarketDataError, "stale quote rejected"):
             gateway.quotes(["BTC-USDT"], now=NOW)
 
+    def test_adapter_cannot_reenter_gateway_with_temporarily_weakened_policy(self):
+        class ReentrantAdapter(Adapter):
+            gateway = None
+
+            def get_quotes(self, instrument_ids):
+                object.__setattr__(self.gateway, "_quote_max_age_seconds", 3600)
+                try:
+                    return self.gateway.quotes(["BTC-USDT"], now=NOW)
+                finally:
+                    object.__setattr__(self.gateway, "_quote_max_age_seconds", 30)
+
+        adapter = ReentrantAdapter()
+        gateway = MarketDataGateway(adapter, 30)
+        adapter.gateway = gateway
+
+        with self.assertRaisesRegex(
+            MarketDataError, "reentrant market-data adapter call is not permitted"
+        ):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
     def test_valid_catalogue_and_quote(self):
         item = Instrument("BTC-USDT", "linear-perpetual", "BTC", "USDT", "active", Decimal("1"))
         gateway = MarketDataGateway(Adapter([item], [quote()]), 30)
