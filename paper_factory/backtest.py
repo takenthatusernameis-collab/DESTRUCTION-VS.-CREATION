@@ -366,6 +366,7 @@ def _financial_precision(function):
     # An untrusted callback can inspect this wrapper's __closure__ and mutate
     # any Context instance retained there, poisoning subsequent invocations.
     context_type = Context
+    localcontext_factory = localcontext
     financial_context_policy = (
         _FINANCIAL_CONTEXT.prec,
         _FINANCIAL_CONTEXT.rounding,
@@ -397,7 +398,7 @@ def _financial_precision(function):
                 clamp=financial_context_policy[5],
                 traps=dict(financial_context_policy[6]),
             )
-            with localcontext(financial_context):
+            with localcontext_factory(financial_context):
                 return function(*args, **kwargs)
         finally:
             _ZERO = zero_value
