@@ -1152,7 +1152,7 @@ class BacktestResult:
         supplied_fills = _bounded_input_snapshot(
             self.fills,
             "fills",
-            max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
+            max_items=mapping_item_limit,
         )
         ensure_exact_result()
         fill_snapshots = []
