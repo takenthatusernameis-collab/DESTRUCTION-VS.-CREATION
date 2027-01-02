@@ -1180,3 +1180,21 @@ Exact PR-head Foundation run [#53221048922](https://github.com/takenthatusername
 - Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains the sole Gamma recovery owner. Catalogue acceptance is **NOT_ESTABLISHED** until all eight event/market × v1/v2 × open/closed partitions, cursor/page provenance, typed identities, rejection accounting, zero unresolved conflicts/orphans, SQLite integrity and foreign-key checks, and explicit completion flags pass independent audit. CLOB integration and paper exposure remain disabled.
 
 Public Polymarket access remains read-only and the factory remains paper-only. No wallet access, signing, order submission, trading, funds movement, external-account mutation or paper-position action occurred.
+
+
+## Current verified status — 2027-01-02 18:43 UTC
+
+### Preserve the pinned BacktestResult validation exception across hostile curve callbacks
+
+- PR [#808](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/808) was squash-merged normally as [commit `74fbde04`](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/commit/74fbde04de29433f4d639d36d3eabc118271ed181a7ee7b284040eaf4bee7c53). `BacktestResult.__post_init__` now routes explicit validation failures through its constructor-captured `BacktestError` class after caller callbacks; the streaming equity-curve snapshotter passes that pinned class into timestamp and derived-Decimal validation. The pre-capture exact-type guard remains unchanged.
+- Added adversarial regressions for a caller-owned curve iterator that rebinds the module-level exception class before yielding (1) a timezone-naive timestamp and (2) a terminal equity value inconsistent with the result summary. Both now raise the original `BacktestError` with the expected diagnostic.
+- Exact PR-head Foundation run [#53341001271](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53341001271) passed source/test compilation and **1,140 tests** on exact head `77ddcbf2c138cefa7708898e0de55e7579fbb44d627d781fb52a80334e4cf6f8`.
+- Exact resulting-main Foundation run [#53341106311](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53341106311) passed source/test compilation and **1,140 tests** on exact merge SHA `74fbde04de29433f4d639d36d3eabc118271ed181a7ee7b284040eaf4bee7c53`.
+- Changed paths: `paper_factory/backtest.py` and `tests/test_backtest.py`. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers or paper positions changed.
+
+### Gamma catalogue remains single-flight and unaccepted
+
+- Run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009), workflow ID `465198063`, remains API-reported `in_progress` on scan SHA `db65752a4ad032f4ae4286e798418c4d5cc8a86cbff954374976a22d89719865`. Ingest job `165159252860` remains `in_progress`; scan step 7 is `failure`, standalone snapshot step 8 is `in_progress`, and later summary/cache/artifact steps are pending.
+- A fresh run/job/artifact snapshot at 18:43 UTC still lists **zero artifacts**. The most recent retrievable log event remains stale at `2027-01-02T18:12:31Z`: closed-v1 events page **9,931**, **992,778 unique records**, **322 rejects**, **0 duplicates**. The log age is approximately 31 minutes at this observation. No terminal cause or later progress is inferred.
+- Issue [#11](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/issues/11) remains the sole Gamma recovery owner. Catalogue acceptance is **NOT_ESTABLISHED**; do not dispatch, rerun or cancel the scan, alter scanner-watched paths/workflow controls while it remains active, or enable CLOB integration/paper exposure.
+
