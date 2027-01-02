@@ -125,6 +125,25 @@ class DeterministicBacktestTests(unittest.TestCase):
         ):
             BacktestResult.__post_init__(result)
 
+    def test_result_constructor_rejects_financial_field_reassignment_during_fills_iteration(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_fills = result.fills
+
+        class MutatingFills:
+            def __iter__(self):
+                object.__setattr__(result, "ending_cash", D("999999"))
+                return iter(original_fills)
+
+        object.__setattr__(result, "fills", MutatingFills())
+        with self.assertRaisesRegex(
+            BacktestError,
+            "result ending_cash changed during constructor validation",
+        ):
+            BacktestResult.__post_init__(result)
+
     def test_persisted_evidence_text_is_utf8_valid_and_byte_bounded(self):
         limit = MAX_BACKTEST_EVIDENCE_TEXT_BYTES
 
