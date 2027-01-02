@@ -633,7 +633,7 @@ class WalkForwardTests(unittest.TestCase):
 
         try:
             with self.assertRaisesRegex(
-                WalkForwardError, "FoldEvaluation slot descriptors changed"
+                WalkForwardError, "slot helper bindings changed"
             ):
                 run_walk_forward(
                     protocol=protocol(), observations=[obs(1), obs(2)],
