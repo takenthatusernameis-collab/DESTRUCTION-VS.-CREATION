@@ -1550,13 +1550,7 @@ def run_backtest(
     for quote in _bounded_input_snapshot(quotes, "execution quotes"):
         if type(quote) is not ExecutionQuote:
             raise BacktestError("execution quotes must be exact ExecutionQuote instances")
-        quote_rows_list.append(ExecutionQuote(
-            market_id=quote.market_id, token_id=quote.token_id,
-            observed_at=quote.observed_at, available_at=quote.available_at,
-            bid=quote.bid, ask=quote.ask, bid_size=quote.bid_size,
-            ask_size=quote.ask_size, source=quote.source,
-            source_hash=quote.source_hash,
-        ))
+        quote_rows_list.append(ExecutionQuote._validated_copy(quote))
     quote_rows = tuple(quote_rows_list)
     for quote in quote_rows:
         if quote.observed_at < manifest.oos_start:
