@@ -1,4 +1,5 @@
 import inspect
+import paper_factory.risk as risk_module
 import sys
 import unittest
 from decimal import Decimal
@@ -203,6 +204,22 @@ class RiskGateTests(unittest.TestCase):
         blocked = evaluate(daily_loss_fraction=Decimal("0.05"))
         with self.assertRaisesRegex(PermissionError, "daily loss limit reached"):
             require_allowed(blocked)
+
+    def test_require_allowed_rejects_rebound_decision_snapshot_helper(self):
+        blocked = evaluate(daily_loss_fraction=Decimal("0.05"))
+        original_helper = risk_module._issued_decision_snapshot
+
+        def forged_snapshot(_decision):
+            return True, ()
+
+        risk_module._issued_decision_snapshot = forged_snapshot
+        try:
+            with self.assertRaisesRegex(
+                PermissionError, "risk evaluator trust bindings changed"
+            ):
+                require_allowed(blocked)
+        finally:
+            risk_module._issued_decision_snapshot = original_helper
 
     def test_require_allowed_rejects_hostile_decision_subclasses_before_attribute_access(self):
         class HostileDecision(type(evaluate())):
