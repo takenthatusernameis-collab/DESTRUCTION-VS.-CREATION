@@ -4793,6 +4793,7 @@ class DeterministicBacktestTests(unittest.TestCase):
                 candidate.rounding = rounding
                 candidate.traps[Inexact] = inexact_trap
 
+        self.assertEqual(mutated_contexts, [])
         self.assertEqual(first.to_json(), expected.to_json())
         self.assertEqual(subsequent.to_json(), expected.to_json())
 
