@@ -266,15 +266,15 @@ class MarketDataGateway:
 
     def __init__(self, adapter: MarketDataAdapter, quote_max_age_seconds: int):
         try:
-            object.__getattribute__(self, "_adapter")
+            _GATEWAY_ADAPTER_SLOT.__get__(self, MarketDataGateway)
         except AttributeError:
             pass
         else:
             raise AttributeError("MarketDataGateway configuration cannot be reinitialized")
         if type(quote_max_age_seconds) is not int or quote_max_age_seconds <= 0:
             raise ValueError("quote_max_age_seconds must be a positive built-in integer")
-        object.__setattr__(self, "_adapter", adapter)
-        object.__setattr__(self, "_quote_max_age_seconds", quote_max_age_seconds)
+        _GATEWAY_ADAPTER_SLOT.__set__(self, adapter)
+        _GATEWAY_QUOTE_MAX_AGE_SLOT.__set__(self, quote_max_age_seconds)
 
     def __setattr__(self, name, value):
         raise AttributeError("MarketDataGateway configuration is immutable")
@@ -284,11 +284,11 @@ class MarketDataGateway:
 
     @property
     def adapter(self) -> MarketDataAdapter:
-        return self._adapter
+        return _GATEWAY_ADAPTER_SLOT.__get__(self, MarketDataGateway)
 
     @property
     def quote_max_age_seconds(self) -> int:
-        return self._quote_max_age_seconds
+        return _GATEWAY_QUOTE_MAX_AGE_SLOT.__get__(self, MarketDataGateway)
 
     def _adapter_items(self, method_name: str, expected_type: type, *args) -> tuple:
         """Reject reentrant adapter calls before they can observe weakened policy."""
@@ -309,8 +309,8 @@ class MarketDataGateway:
         self, method_name: str, expected_type: type, *args
     ) -> tuple:
         """Normalize adapter output and pin trust configuration across callbacks."""
-        adapter_descriptor = MarketDataGateway.__dict__["_adapter"]
-        age_descriptor = MarketDataGateway.__dict__["_quote_max_age_seconds"]
+        adapter_descriptor = _GATEWAY_ADAPTER_SLOT
+        age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         pinned_adapter = adapter_descriptor.__get__(self, MarketDataGateway)
         pinned_age = age_descriptor.__get__(self, MarketDataGateway)
 
@@ -413,7 +413,7 @@ class MarketDataGateway:
         # policy for validation. A subclass may override the public property,
         # and adapter callbacks may race with later reads; neither may weaken
         # the freshness limit applied to this response.
-        age_descriptor = MarketDataGateway.__dict__["_quote_max_age_seconds"]
+        age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         max_age_seconds = age_descriptor.__get__(self, MarketDataGateway)
         quotes = self._adapter_items("get_quotes", Quote, requested)
         if age_descriptor.__get__(self, MarketDataGateway) is not max_age_seconds:
@@ -492,3 +492,10 @@ class MarketDataGateway:
                 f"incomplete candle coverage: expected {expected_count} candles, got {len(candles)}"
             )
         return candles
+
+# Capture the defining slot descriptors once at module initialization. Looking
+# them up through MarketDataGateway.__dict__ during a request is unsafe because
+# adapter callbacks execute Python code and can replace class attributes,
+# including these descriptors, to redirect later reads or widen freshness.
+_GATEWAY_ADAPTER_SLOT = MarketDataGateway.__dict__["_adapter"]
+_GATEWAY_QUOTE_MAX_AGE_SLOT = MarketDataGateway.__dict__["_quote_max_age_seconds"]
