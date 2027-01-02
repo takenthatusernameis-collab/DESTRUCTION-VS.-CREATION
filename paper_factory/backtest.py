@@ -619,21 +619,70 @@ class BacktestSettlement:
     source_hash: str
 
     def __post_init__(self) -> None:
-        for name in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
-            _validate_evidence_text(getattr(self, name), name)
-        for name in ("resolved_at", "available_at", "settled_at"):
-            value = getattr(self, name)
+        # Match the exact-type contract enforced by _validated_copy. Capture
+        # every constructor field through the defining slot descriptors before
+        # validation can invoke callbacks or a hostile runtime-class reassignment.
+        if type(self) is not BacktestSettlement:
+            raise BacktestError(
+                "settlement must be an exact BacktestSettlement instance"
+            )
+        names = (
+            "market_id", "token_id", "resolved_at", "available_at", "settled_at",
+            "payout_per_token", "quantity", "cost_basis", "resolution_id",
+            "source", "source_hash",
+        )
+        try:
+            values = tuple(
+                BacktestSettlement.__dict__[name].__get__(self, BacktestSettlement)
+                for name in names
+            )
+        except Exception:
+            raise BacktestError(
+                "settlement fields violate the immutable settlement evidence contract"
+            ) from None
+        (
+            market_id, token_id, resolved_at, available_at, settled_at,
+            payout_per_token, quantity, cost_basis, resolution_id, source,
+            source_hash,
+        ) = values
+        for name, value in (
+            ("market_id", market_id), ("token_id", token_id),
+            ("resolution_id", resolution_id), ("source", source),
+            ("source_hash", source_hash),
+        ):
+            _validate_evidence_text(value, name)
+        timestamps = []
+        for name, value in (
+            ("resolved_at", resolved_at), ("available_at", available_at),
+            ("settled_at", settled_at),
+        ):
             _aware(value, name)
-            object.__setattr__(self, name, _utc_instant(value))
-        if self.available_at < self.resolved_at:
+            timestamps.append(_utc_instant(value))
+        resolved_at, available_at, settled_at = timestamps
+        if available_at < resolved_at:
             raise BacktestError("settlement available_at cannot precede resolved_at")
-        if self.settled_at != self.available_at:
+        if settled_at != available_at:
             raise BacktestError("settlement must be recorded when its evidence becomes available")
-        _decimal(self.quantity, "settlement quantity", minimum=_ZERO)
-        _decimal(self.payout_per_token, "settlement payout_per_token", minimum=_ZERO, maximum=_ONE)
-        if self.payout_per_token not in {_ZERO, _ONE}:
+        _decimal(quantity, "settlement quantity", minimum=_ZERO)
+        _decimal(payout_per_token, "settlement payout_per_token", minimum=_ZERO, maximum=_ONE)
+        if payout_per_token not in {_ZERO, _ONE}:
             raise BacktestError("settlement payout must be exactly zero or one")
-        _derived_decimal(self.cost_basis, "settlement cost_basis", minimum=_ZERO, maximum=self.quantity)
+        _derived_decimal(cost_basis, "settlement cost_basis", minimum=_ZERO, maximum=quantity)
+        # Validation helpers may invoke caller-controlled callbacks. Reject a
+        # runtime-class change before publishing normalized constructor state;
+        # pinned descriptors prevent dispatch but do not preserve exact type.
+        if type(self) is not BacktestSettlement:
+            raise BacktestError(
+                "settlement must remain an exact BacktestSettlement instance"
+            )
+        # Pin writes to the defining slots too: validation helpers may trigger
+        # runtime-class reassignment, so object.__setattr__ could dispatch to
+        # hostile subclass data descriptors after the checks above.
+        for name, value in (
+            ("resolved_at", resolved_at), ("available_at", available_at),
+            ("settled_at", settled_at),
+        ):
+            BacktestSettlement.__dict__[name].__set__(self, value)
 
     @property
     @_financial_precision
