@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from paper_factory.configuration import (
-    ConfigurationError, MarketDataConfig, PaperAccountConfig, RiskPolicy,
+    ConfigurationError, ExecutionConfig, MarketDataConfig, PaperAccountConfig, RiskPolicy,
 )
 from paper_factory.decimal_safety import is_supported_decimal
 
