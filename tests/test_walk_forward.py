@@ -619,6 +619,52 @@ class WalkForwardTests(unittest.TestCase):
         finally:
             WalkForwardProtocol.hypothesis = original_hypothesis_slot
 
+    def test_strategy_factory_cannot_replace_fold_evaluation_slot_descriptors(self):
+        original_slot = FoldEvaluation.__dict__["result_json"]
+        getter_calls = []
+
+        def replace_descriptor(_training, _fold):
+            FoldEvaluation.result_json = property(
+                lambda instance: getter_calls.append(instance) or "forged",
+                lambda instance, value: None,
+            )
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "FoldEvaluation slot descriptors changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=replace_descriptor,
+                )
+            self.assertEqual(getter_calls, [])
+        finally:
+            FoldEvaluation.result_json = original_slot
+
+    def test_strategy_factory_cannot_replace_walk_forward_result_slot_descriptors(self):
+        original_slot = WalkForwardResult.__dict__["folds"]
+        getter_calls = []
+
+        def replace_descriptor(_training, _fold):
+            WalkForwardResult.folds = property(
+                lambda instance: getter_calls.append(instance) or (),
+                lambda instance, value: None,
+            )
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "WalkForwardResult slot descriptors changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=replace_descriptor,
+                )
+            self.assertEqual(getter_calls, [])
+        finally:
+            WalkForwardResult.folds = original_slot
+
     def test_strategy_factory_cannot_mutate_validated_protocol_fold(self):
         frozen = protocol()
         expected = run_walk_forward(
