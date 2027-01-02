@@ -9707,3 +9707,15 @@ bound Gamma independent-audit memory amplification
 - **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329), workflow ID `465198063`, remains API-reported `in_progress`; ingest job `164839278501` remains in scan step 7. A later authorized log retrieval returned the same newest durable event as the prior observation (2027-01-02T01:53:24.4559112Z, Events/V1 closed page 4,950, 494,688 cumulative unique records, 312 rejects, zero duplicates, incomplete checkpoint); no progress delta was observable in the retrieved log window. The run's artifact inventory remains empty. This is a stale-log observability gap, not evidence that the runner is stalled or terminal.
 - **Safety:** no Gamma dispatch, rerun or cancellation; no scanner-watched paths or workflow controls changed. Catalogue acceptance remains `NOT_ESTABLISHED`; issue #11 remains the recovery owner; CLOB integration and paper exposure remain disabled.
 - **Next action:** continue following the exact existing Gamma run non-invasively. Only after it reaches a terminal state, reconcile the final checkpoint, snapshot, primary artifact and independent audit against the eight-partition acceptance gates; then address the known `gamma_rejected_records` bulk-materialization defect with regression coverage and exact-head CI.
+
+
+## 2027-01-02 — Destruction: detect mid-validation execution and risk mutation
+
+- **Starting main:** `3c0df1bd0f5f3a885f953c243cd2ec7222dc4b238c1daafa583025cb2bc25847`. Exact-main Foundation run #53232687507 completed successfully on this SHA.
+- **Verified acceptance gap:** PR #759 added post-validation integrity checks for `ExecutionConfig` and `RiskPolicy`, but existing regressions exercised runtime-class reassignment rather than mutation injected while the validators were executing.
+- **Implementation:** add a deterministic regression that mutates `latency_ms` and `max_positions` from the integer-validation callback. Each validator must report its pinned-state mutation, and the original immutable account must validate again after test cleanup.
+- **Changed paths:** `tests/test_configuration.py` and this append-only handoff. No Gamma scanner-watched paths, workflow controls, source data, ledger, paper position or external account changed.
+- **Gamma single-flight:** run #53229591329 (workflow ID 465198063, path `.github/workflows/gamma-ingestion.yml`) remains API-reported `in_progress`. This branch changes neither the workflow nor any watched path. No dispatch, rerun or cancellation.
+- **Validation:** exact-head Foundation CI is required; no local test result is claimed.
+- **Disposition:** Gamma catalogue acceptance remains `NOT_ESTABLISHED`; issue #11 remains open; CLOB integration and paper exposure remain disabled.
+- **Next action:** verify exact-head CI for this branch/PR, merge only through normal repository policy if all checks pass, and continue non-invasive observation of run #53229591329. After it is terminal, return to issue #11's rejected-record streaming defect and full eight-partition audit.
