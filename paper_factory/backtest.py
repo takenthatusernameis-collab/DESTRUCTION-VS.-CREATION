@@ -294,6 +294,29 @@ def _bounded_equity_curve_snapshot(
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
+
+
+def _restore_financial_bounds(function):
+    """Restore immutable binary financial bounds after caller callbacks run."""
+    pinned_zero = _ZERO
+    pinned_one = _ONE
+
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        global _ZERO, _ONE
+        # A previous hostile callback may have left these module bindings
+        # poisoned. Reset before execution and again after any callback runs.
+        _ZERO = pinned_zero
+        _ONE = pinned_one
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _ZERO = pinned_zero
+            _ONE = pinned_one
+
+    return wrapped
+
+
 # Raw positive quantities may reach 1e±1000; outcome prices and fee/slippage
 # rates are bounded to [0, 1] and may be as small as 1e-1000. Exact cash
 # reconciliation can therefore align a 1e1000 balance with 1e-3000 costs
@@ -362,18 +385,13 @@ _FINANCIAL_CONTEXT = Context(
 
 
 def _financial_precision(function):
-    # Capture a private template when the module is initialized. A strategy
-    # callback must not be able to mutate the module-level Context and thereby
-    # change the arithmetic policy of later backtest/result operations.
-    financial_context = _FINANCIAL_CONTEXT.copy()
-
     @wraps(function)
     def wrapped(*args, **kwargs):
         # A bare localcontext() clones the caller's context, including its
-        # rounding mode, traps and exponent bounds. Use the private fixed
-        # template so ambient settings and later module-global rebinding cannot
-        # change financial arithmetic or turn valid runs into exceptions.
-        with localcontext(financial_context):
+        # rounding mode, traps and exponent bounds. Use a fixed financial
+        # context so backtest results are deterministic and caller settings
+        # cannot change arithmetic or turn valid runs into exceptions.
+        with localcontext(_FINANCIAL_CONTEXT):
             return function(*args, **kwargs)
     return wrapped
 
@@ -1005,6 +1023,7 @@ _BACKTEST_SETTLEMENT_RESULT_SLOT_DESCRIPTORS = tuple(
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
     @_financial_precision
+    @_restore_financial_bounds
     def __post_init__(self, *, zero_value=_ZERO, one_value=_ONE) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
         backtest_result_type = BacktestResult
@@ -1016,7 +1035,8 @@ class BacktestResult:
         mapping_item_limit = MAX_BACKTEST_CALLBACK_OBSERVATIONS
         mapping_text_limit = MAX_BACKTEST_MAPPING_TEXT_CHARS
         mapping_error_type = BacktestError
-        # Definition-time defaults pin these bounds before dataclass construction.
+        # Definition-time defaults pin the bounds before caller-owned
+        # iterables, mappings or earlier strategy callbacks can rebind globals.
         # Capture result-slot descriptors before any caller-owned callback.
         result_slot_descriptors = _BACKTEST_RESULT_SLOT_DESCRIPTORS
         result_slot_descriptor_map = dict(result_slot_descriptors)
@@ -1879,6 +1899,7 @@ _BACKTEST_RESULT_SLOT_DESCRIPTORS = tuple(
 
 
 @_financial_precision
+@_restore_financial_bounds
 def run_backtest(
     *,
     manifest,
@@ -2311,15 +2332,10 @@ def run_backtest(
                 positions=dict(sorted((k, v) for k, v in positions.items() if v > zero_value)),
                 cash=cash,
             )
-            # Strategy code is an untrusted extension callback. Isolate
-            # its Decimal context mutations so they cannot affect subsequent
-            # internal cash, fee, inventory or settlement arithmetic.
-            with localcontext():
-                targets = strategy.decide(context)
-                strategy_targets = _snapshot_strategy_targets(
-                    targets, visible_latest, error_type=backtest_error_type
-                )
-            for token_id, raw_target in strategy_targets:
+            targets = strategy.decide(context)
+            for token_id, raw_target in _snapshot_strategy_targets(
+                targets, visible_latest, error_type=backtest_error_type
+            ):
                 target = _decimal(
                     raw_target, f"target quantity for {token_id}",
                     minimum=zero_value, error_type=backtest_error_type,
