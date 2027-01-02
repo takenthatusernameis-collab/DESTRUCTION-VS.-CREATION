@@ -252,6 +252,10 @@ class PolymarketPaperAccountProjection:
                     "foreign account initialization payload must be an object"
                 )
             currency = _required_text(payload, "account_currency").upper()
+            if currency != self.account_currency:
+                raise PolymarketAccountIntegrityError(
+                    "foreign account currency does not match configured currency"
+                )
             capital = _positive(
                 _decimal(payload.get("initial_capital"), "initial_capital"),
                 "initial_capital",

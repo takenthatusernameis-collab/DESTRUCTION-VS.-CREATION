@@ -323,6 +323,25 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(projection._market_token_payouts, {})
         self.assertEqual(projection._last_sequence, 2)
 
+    def test_foreign_account_currency_must_match_projection_currency(self):
+        self.initialize()
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": "1000", "account_currency": "EUR",
+        }, account_id="pm-other")
+
+        events = self.ledger.events()
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
+        projection.apply(events[0])
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError,
+            "foreign account currency does not match configured currency",
+        ):
+            projection.apply(events[1])
+
+        self.assertEqual(projection._foreign_account_cash, {})
+        self.assertEqual(projection._foreign_account_currency, {})
+        self.assertEqual(projection._last_sequence, 1)
+
     def test_foreign_settlement_without_open_inventory_does_not_poison_global_state(self):
         self.initialize()
         self.fill("buy", "1", "0.40")
