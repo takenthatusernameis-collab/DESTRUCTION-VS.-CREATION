@@ -9389,3 +9389,14 @@ The two immediately preceding research-slot handoff entries describe **one** imp
 - **Verification:** first PR-head Foundation run #53226917404 compiled successfully but failed two existing tests because an initial draft rejected subclass construction. The implementation was narrowed to preserve that existing contract. Corrected exact-head CI remains pending. No local test run is claimed.
 - **Gamma single-flight:** run #53198828584, attempt 2, remains API-reported `in_progress`; ingest job #164824401944 is terminal failure and independent audit job #164824400149 remains in its SQLite audit step. Immutable artifact #18433517826 is listed (5,519,123,195 bytes; SHA-256 `96b05dd310847e494a8d86e7be8a37d9abe7f5ef4240a7ec4e47f9afa9525b59`). Audit-job log retrieval returns HTTP 404 `BlobNotFound`; the last available ingest log event is stale at 2027-01-01 22:49:11 UTC (closed-v1 events page 17,393; 1,368,053 cumulative unique records; 322 rejects; zero duplicates). No terminal audit report or catalogue acceptance is established.
 - **Next action:** verify corrected PR #736 exact-head Foundation CI and review the complete diff; merge normally only if checks pass and latest main remains compatible, then verify exact resulting-main CI. Continue non-invasive observation of run #53198828584. Keep issue #11 open and CLOB/paper exposure disabled; do not dispatch, rerun or cancel ingestion.
+
+
+
+## 2027-01-02 — Destruction: reject Resolution constructor class reassignment
+
+- **Starting main:** `922f46e403bc7997e1feefba8728a054e0021240b580f1428242a325befdc3d6`.
+- **Verified gap:** `Resolution.__post_init__` already snapshots fields through defining-class slot descriptors and rejects non-exact instances at entry, but it did not recheck the runtime class after validation callbacks. Its regression explicitly reassigned the instance to a hostile subclass and expected construction to succeed. The constructor could therefore return an object violating its own exact-type invariant.
+- **Repair:** reject a runtime-class change after validation and before publishing normalized timestamps. Retain defining-slot writes so hostile subclass getters/setters are never dispatched.
+- **Regression:** reject ordinary subclass construction; simulate class reassignment during validation; require fail-closed error, unchanged original slot evidence, and zero hostile getter/setter calls.
+- **Changed paths:** `paper_factory/backtest.py`, `tests/test_backtest.py`, and this handoff only. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts changed.
+- **Verification boundary:** exact PR-head Foundation CI is required; no local test result is claimed. Gamma run `#53198828584`, attempt 2, remains the single active independent audit and is not modified. Catalogue acceptance remains NOT_ESTABLISHED; CLOB integration and paper exposure remain disabled.
