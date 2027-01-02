@@ -27,12 +27,12 @@ Both orientations act on the same persistent paper-simulation account. The proba
 
 The permitted venue integration is public and read-only. No wallet, authenticated trading, order submission, signing, deposits, withdrawals or external account mutation is permitted.
 
-### Current Gamma recovery status — 2027-01-02 00:24 UTC
+### Current Gamma recovery status — 2027-01-02 00:51 UTC
 
-The existing single-flight run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584) remains overall `in_progress`, but its ingest job is terminal `failure`: the scan failed while standalone snapshot creation, checkpoint progress summary, cache save and primary artifact preservation succeeded.
+The existing single-flight run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584) remains overall `in_progress`, attempt **2**. Ingest job `164824401944` is terminal `failure` at the catalogue scan; standalone snapshot creation, checkpoint summary, cache save and primary artifact preservation all succeeded. The independent audit job `164824400149` has downloaded the immutable artifact and advanced to **“Independently audit standalone Gamma snapshot.”** Its enclosing job remains active, so no final report or acceptance decision is available.
 
 - **Immutable primary artifact:** [#18433517826](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584/artifacts/18433517826), `polymarket-gamma-catalogue-53198828584-1`, **5,519,123,195 bytes**, SHA-256 `96b05dd310847e494a8d86e7be8a37d9abe7f5ef4240a7ec4e47f9afa9525b59`.
-- **Independent audit:** job `164812760427` downloaded the immutable artifact and recovered the standalone snapshot/manifest. Its independent SQLite/catalogue audit is still running; no final report or acceptance decision is available.
+- **Audit observability:** the authorized audit-job log endpoint returned HTTP 404 `BlobNotFound` at 00:51 UTC. The live job/step API still reports the independent SQLite audit as active; the log failure is an observability limitation, not an audit result.
 - **Disposition:** catalogue acceptance remains **NOT_ESTABLISHED**. Issue #11 remains the recovery owner. Keep CLOB integration and paper exposure disabled. Do not dispatch, rerun or cancel ingestion, and do not infer acceptance from artifact preservation or snapshot recovery alone.
 
 
