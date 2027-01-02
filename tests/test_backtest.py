@@ -2419,13 +2419,30 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
 
-    def test_backtest_mapping_snapshot_pins_item_budget_before_mapping_callbacks(self):
-        class ExpandingMapping(Mapping):
+    def test_backtest_mapping_snapshot_pins_item_budget_across_result_mappings(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class ExpandingAssumptions(Mapping):
             def __len__(self):
                 raise AssertionError("mapping length must not be trusted")
 
             def __iter__(self):
                 backtest_module.MAX_BACKTEST_CALLBACK_OBSERVATIONS = 100
+                return iter(("fee_rate", "max_quote_age_seconds"))
+
+            def __getitem__(self, key):
+                return "0"
+
+        class OversizedInventory(Mapping):
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __iter__(self):
                 return iter(("k0", "k1", "k2"))
 
             def __getitem__(self, key):
@@ -2435,33 +2452,75 @@ class DeterministicBacktestTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory exceeds supported input budget"
             ):
-                backtest_module._bounded_mapping_snapshot(ExpandingMapping(), "unresolved_inventory")
+                replace(
+                    result,
+                    assumptions=ExpandingAssumptions(),
+                    unresolved_inventory=OversizedInventory(),
+                )
 
-    def test_backtest_mapping_snapshot_pins_text_budget_before_mapping_callbacks(self):
-        class ExpandingMapping(Mapping):
+    def test_backtest_mapping_snapshot_pins_text_budget_across_result_mappings(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class ExpandingAssumptions(Mapping):
             def __len__(self):
                 raise AssertionError("mapping length must not be trusted")
 
             def __iter__(self):
                 backtest_module.MAX_BACKTEST_MAPPING_TEXT_CHARS = 1000
-                return iter(("oversized-key",))
+                return iter(("fee_rate", "max_quote_age_seconds"))
+
+            def __getitem__(self, key):
+                return "0"
+
+        class OversizedInventory(Mapping):
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __iter__(self):
+                return iter(("x" * 10,))
 
             def __getitem__(self, key):
                 return D("0")
 
-        with patch("paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS", 2):
+        with patch("paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS", 40):
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory exceeds supported text budget"
             ):
-                backtest_module._bounded_mapping_snapshot(ExpandingMapping(), "unresolved_inventory")
+                replace(
+                    result,
+                    assumptions=ExpandingAssumptions(),
+                    unresolved_inventory=OversizedInventory(),
+                )
 
-    def test_backtest_mapping_snapshot_pins_error_type_before_mapping_callbacks(self):
-        class BrokenMapping(Mapping):
+    def test_backtest_mapping_snapshot_pins_error_type_across_result_mappings(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+
+        class ExpandingAssumptions(Mapping):
             def __len__(self):
                 raise AssertionError("mapping length must not be trusted")
 
             def __iter__(self):
                 backtest_module.BacktestError = RuntimeError
+                return iter(("fee_rate", "max_quote_age_seconds"))
+
+            def __getitem__(self, key):
+                return "0"
+
+        class BrokenInventory(Mapping):
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __iter__(self):
                 raise ValueError("private mapping failure")
 
             def __getitem__(self, key):
@@ -2471,7 +2530,11 @@ class DeterministicBacktestTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory keys must be iterable"
             ):
-                backtest_module._bounded_mapping_snapshot(BrokenMapping(), "unresolved_inventory")
+                replace(
+                    result,
+                    assumptions=ExpandingAssumptions(),
+                    unresolved_inventory=BrokenInventory(),
+                )
 
     def test_backtest_result_bounds_untrusted_mapping_snapshots(self):
         result = run_backtest(
