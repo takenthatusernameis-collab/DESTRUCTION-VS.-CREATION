@@ -1821,7 +1821,7 @@ class WalkForwardTests(unittest.TestCase):
             store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
             with self.assertRaisesRegex(
                 WalkForwardError,
-                "result folds must be a non-empty bounded tuple of FoldEvaluation values",
+                "result must contain every protocol fold exactly once and in order",
             ):
                 store.save(p, incomplete)
             self.assertIsNone(store.load(p.experiment_id))
@@ -2119,7 +2119,7 @@ class WalkForwardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             store = ImmutableExperimentStore(Path(directory) / "experiments.sqlite")
             for field, message in (
-                ("hypotheses_tested", "positive built-in integer"),
+                ("hypotheses_tested", "result fields must use validated built-in types"),
             ):
                 with self.subTest(field=field):
                     with self.assertRaisesRegex(WalkForwardError, message):
@@ -2130,13 +2130,13 @@ class WalkForwardTests(unittest.TestCase):
             for field in ("compounded_oos_return", "mean_fold_return"):
                 with self.subTest(field=field):
                     with self.assertRaisesRegex(
-                        WalkForwardError, "finite exact Decimal"
+                        WalkForwardError, "does not reconcile to its fold backtests"
                     ):
                         store.save(p, replace(result, **{field: HostileDecimal("0")}))
             for field, message in (
-                ("experiment_id", "non-empty built-in string"),
-                ("protocol_sha256", "lowercase SHA-256 digest"),
-                ("execution_classification", "non-empty built-in string"),
+                ("experiment_id", "result fields must use validated built-in types"),
+                ("protocol_sha256", "result fields must use validated built-in types"),
+                ("execution_classification", "result fields must use validated built-in types"),
             ):
                 with self.subTest(field=field):
                     with self.assertRaisesRegex(WalkForwardError, message):
