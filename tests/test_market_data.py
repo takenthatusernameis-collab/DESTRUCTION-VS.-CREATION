@@ -1209,9 +1209,20 @@ class MarketDataTests(unittest.TestCase):
         finally:
             Instrument.__init__ = original_init
             if original_new is None:
-                del Instrument.__new__
+                # Deleting a dynamically assigned __new__ leaves CPython's
+                # slot using object.__new__ directly; that rejects the
+                # dataclass constructor arguments on this slotted record.
+                # Restore equivalent allocation while consuming those args.
+                Instrument.__new__ = staticmethod(
+                    lambda cls, *args, **kwargs: object.__new__(cls)
+                )
             else:
                 Instrument.__new__ = original_new
+            self.assertEqual(
+                Instrument("RESTORED", "outcome-token", "YES", "USD",
+                           "active", Decimal("1")).instrument_id,
+                "RESTORED",
+            )
 
     def test_adapter_cannot_replace_market_record_attribute_dispatcher(self):
         original_getattribute = Instrument.__dict__.get("__getattribute__")
