@@ -205,6 +205,7 @@ class WalkForwardProtocol:
             raise WalkForwardError(
                 "protocol changed during folds snapshot"
             )
+        _protocol_slot_values(self)
         if any(type(fold) is not WalkForwardFold for fold in supplied_folds):
             raise WalkForwardError("folds must contain only exact WalkForwardFold values")
         # Exact dataclass instances can still be mutated with object.__setattr__
