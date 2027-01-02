@@ -103,6 +103,8 @@ class ConfigurationTests(unittest.TestCase):
         config = PaperAccountConfig.from_mapping(valid_config())
         policy = config.risk
         object.__setattr__(policy, "max_gross_notional", Decimal("1000000"))
+        # Re-running the dataclass post-init hook must not reseal mutated limits.
+        policy.__post_init__()
         try:
             with self.assertRaisesRegex(
                 ConfigurationError, "risk policy was modified after construction"
