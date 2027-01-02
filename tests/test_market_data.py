@@ -1031,5 +1031,6 @@ class MarketDataTests(unittest.TestCase):
         finally:
             Quote.ask = original_ask_slot
 
+
 if __name__ == "__main__":
     unittest.main()

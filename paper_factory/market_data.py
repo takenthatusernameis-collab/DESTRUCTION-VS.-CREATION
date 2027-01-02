@@ -201,9 +201,10 @@ _MARKET_DATA_FIELDS = {
     ),
 }
 
-# Pin original dataclass slot descriptors before adapter callbacks can run.
-# The immutable registry and captured function default prevent callback-time
-# class-dictionary or module-global replacement from changing trusted reads.
+
+
+# Pin the original dataclass slot descriptors before any adapter callback can
+# run. A mutable class dictionary is not a trusted source of field accessors.
 _MARKET_DATA_SLOT_DESCRIPTORS = MappingProxyType({
     record_type: tuple(
         (name, record_type.__dict__[name]) for name in field_names
@@ -215,7 +216,7 @@ _MARKET_DATA_SLOT_DESCRIPTORS = MappingProxyType({
 def _snapshot_market_data_item(
     item: object, expected_type: type,
     _slot_descriptors=_MARKET_DATA_SLOT_DESCRIPTORS,
-):
+): object, expected_type: type):
     """Detach adapter-owned records before validating or exposing them downstream.
 
     Frozen dataclasses can still be changed with object.__setattr__, and an
@@ -226,7 +227,9 @@ def _snapshot_market_data_item(
     field_descriptors = _slot_descriptors.get(expected_type)
     if field_descriptors is None:
         raise MarketDataError("unsupported market-data record type")
-    # Reject class-level slot replacement before invoking a hostile property.
+    # Fail closed if adapter code replaced a record class's slot descriptor.
+    # Do this before invoking any replacement property/getter, and read only
+    # through the descriptors captured from the original class definition.
     if any(
         expected_type.__dict__.get(name) is not descriptor
         for name, descriptor in field_descriptors
