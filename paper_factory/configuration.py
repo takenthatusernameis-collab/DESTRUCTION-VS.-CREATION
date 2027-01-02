@@ -207,21 +207,26 @@ _RISK_POLICY_FIELDS = (
 
 
 def _register_risk_policy(policy: RiskPolicy) -> None:
-    """Retain the constructor-time limits without keeping the policy alive."""
+    """Register constructor-time limits once, without retaining the policy."""
     identity = id(policy)
-    values = tuple(
-        RiskPolicy.__dict__[name].__get__(policy, RiskPolicy)
-        for name in _RISK_POLICY_FIELDS
-    )
-
-    def discard(reference: weakref.ReferenceType[RiskPolicy]) -> None:
-        with _RISK_POLICY_SNAPSHOTS_LOCK:
-            current = _RISK_POLICY_SNAPSHOTS.get(identity)
-            if current is not None and current[0] is reference:
-                _RISK_POLICY_SNAPSHOTS.pop(identity, None)
-
-    reference = weakref.ref(policy, discard)
     with _RISK_POLICY_SNAPSHOTS_LOCK:
+        existing = _RISK_POLICY_SNAPSHOTS.get(identity)
+        if existing is not None and existing[0]() is policy:
+            # __post_init__ is callable after construction. Never let a manual
+            # second call reseal fields that were changed with object.__setattr__.
+            return
+        values = tuple(
+            RiskPolicy.__dict__[name].__get__(policy, RiskPolicy)
+            for name in _RISK_POLICY_FIELDS
+        )
+
+        def discard(reference: weakref.ReferenceType[RiskPolicy]) -> None:
+            with _RISK_POLICY_SNAPSHOTS_LOCK:
+                current = _RISK_POLICY_SNAPSHOTS.get(identity)
+                if current is not None and current[0] is reference:
+                    _RISK_POLICY_SNAPSHOTS.pop(identity, None)
+
+        reference = weakref.ref(policy, discard)
         _RISK_POLICY_SNAPSHOTS[identity] = (reference, values)
 
 
