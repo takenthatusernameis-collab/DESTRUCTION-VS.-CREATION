@@ -6,6 +6,7 @@ from pathlib import Path
 
 from paper_factory.gamma_store import GammaDiscoveryStore
 from paper_factory.gamma_reconcile import (
+    _count_event_market_links,
     _tokens_from_payload,
     reconcile_gamma_catalogue,
 )
