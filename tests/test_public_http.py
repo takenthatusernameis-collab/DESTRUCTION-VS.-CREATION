@@ -1,8 +1,10 @@
+import errno
 import gzip
 import hashlib
 import io
 import unittest
-from urllib.error import HTTPError
+from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from paper_factory.public_http import (
@@ -59,6 +61,82 @@ ROUTES = {
 
 
 class PublicHttpTests(unittest.TestCase):
+    def test_connection_reset_retries_same_opaque_get_and_records_attempts(self):
+        requests = []
+        events = []
+
+        def reset_once_then_succeed(request, timeout):
+            requests.append(request.full_url)
+            if len(requests) == 1:
+                raise URLError(ConnectionResetError(
+                    errno.ECONNRESET, "Connection reset by peer"
+                ))
+            return FakeResponse(url=request.full_url)
+
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            opener=reset_once_then_succeed,
+            observer=events.append,
+        )
+        params = {
+            "version": "v1", "closed": True, "limit": 100,
+            "after_cursor": "opaque-cursor",
+        }
+        with patch("paper_factory.public_http.time.sleep") as sleep:
+            self.assertEqual(client.get_json("events", params), {"ok": True})
+
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0], requests[1])
+        self.assertIn("after_cursor=opaque-cursor", requests[0])
+        sleep.assert_called_once_with(0.25)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["outcome"], "success")
+        self.assertEqual(events[0]["transport_attempts"], 2)
+        self.assertNotIn("opaque-cursor", repr(events[0]))
+
+    def test_transient_connection_reset_stops_after_bounded_attempts(self):
+        attempts = []
+        events = []
+
+        def always_reset(request, timeout):
+            attempts.append(request.full_url)
+            raise URLError(ConnectionResetError(
+                errno.ECONNRESET, "Connection reset by peer"
+            ))
+
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            opener=always_reset,
+            observer=events.append,
+            max_transport_retries=2,
+        )
+        with patch("paper_factory.public_http.time.sleep") as sleep:
+            with self.assertRaisesRegex(
+                PublicDataTransportError, "Connection reset by peer"
+            ):
+                client.get_json("events", {"limit": 100})
+
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual(attempts[0], attempts[1])
+        self.assertEqual(attempts[1], attempts[2])
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["outcome"], "error")
+        self.assertEqual(events[0]["transport_attempts"], 3)
+        self.assertEqual(events[0]["error_class"], "PublicDataTransportError")
+
+    def test_transport_retry_budget_is_bounded(self):
+        for retries in (-1, 6, True, 1.5):
+            with self.subTest(retries=retries):
+                with self.assertRaises(ValueError):
+                    PublicJsonClient(
+                        base_url="https://data.example.com",
+                        routes=ROUTES,
+                        max_transport_retries=retries,
+                    )
+
     def test_default_json_fraction_decoder_remains_float_for_other_adapters(self):
         opener = RecordingOpener(FakeResponse(body=b'{"price":0.1}'))
         client = PublicJsonClient(
