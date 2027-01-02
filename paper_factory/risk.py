@@ -11,7 +11,7 @@ from decimal import Decimal
 from fractions import Fraction
 from threading import Lock
 import weakref
-from .configuration import RiskPolicy
+from .configuration import RiskPolicy, _RISK_POLICY_FIELDS, _risk_policy_snapshot
 from .decimal_safety import is_supported_decimal
 
 
@@ -94,20 +94,19 @@ def evaluate_additive_exposure(
     violations: list[str] = []
     if type(policy) is not RiskPolicy:
         return _issue_decision(False, ("risk policy must be an exact RiskPolicy instance",))
-    # RiskPolicy is frozen only by convention: object.__setattr__ can still
-    # mutate its slots. Pin every authorization limit once so a concurrent
-    # mutation cannot mix policy generations or weaken a later comparison.
-    policy_values = tuple(
+    policy_values = _risk_policy_snapshot(policy)
+    if policy_values is None:
+        return _issue_decision(False, ("risk policy has no trusted constructor snapshot",))
+    current_values = tuple(
         RiskPolicy.__dict__[name].__get__(policy, RiskPolicy)
-        for name in (
-            "max_gross_leverage",
-            "max_gross_notional",
-            "max_position_notional",
-            "max_positions",
-            "max_daily_loss_fraction",
-            "max_drawdown_fraction",
-        )
+        for name in _RISK_POLICY_FIELDS
     )
+    # Identity comparison is deliberate: Decimal and int policy fields are
+    # immutable built-ins. Any post-construction replacement is rejected,
+    # while all calculations below use the trusted constructor-time tuple.
+    if any(current is not original
+           for current, original in zip(current_values, policy_values)):
+        return _issue_decision(False, ("risk policy was modified after construction",))
     (
         max_gross_leverage,
         max_gross_notional,
