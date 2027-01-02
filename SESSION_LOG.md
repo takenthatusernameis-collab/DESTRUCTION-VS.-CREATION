@@ -10462,3 +10462,10 @@ bound Gamma independent-audit memory amplification
 - **Verification:** corrected exact PR-head Foundation CI is required; no test pass is claimed until GitHub reports success.
 - **Gamma single-flight:** run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remains the sole active Gamma scan. Do not dispatch, rerun, cancel or modify scanner-watched paths/workflow controls.
 - **Next action:** inspect the rebased diff, require exact-head compilation/full-suite CI, and merge only after successful checks and a fresh single-flight snapshot. Keep issue #11 open; catalogue acceptance remains NOT_ESTABLISHED, and CLOB/paper exposure remain disabled.
+
+
+## 2027-01-02 — Correction: preserve the BacktestResult error contract after an empty curve callback
+
+- **Residual edge found during red-team review:** an empty caller-owned equity-curve iterator could rebind the module-level BacktestError class; the subsequent empty-curve rejection still looked up that mutable global even though the result constructor had already captured its exception type.
+- **Repair:** the empty-curve guard now uses the constructor's captured mapping_error_type. Added an adversarial regression that rebinds the global to RuntimeError and still requires the original BacktestError contract.
+- **Verification:** this correction is included in the current PR head; exact-head Foundation CI remains required. No test pass is claimed until the run completes successfully.
