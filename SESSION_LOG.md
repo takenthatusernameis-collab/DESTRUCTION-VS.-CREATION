@@ -9720,3 +9720,16 @@ bound Gamma independent-audit memory amplification
 - **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) was still reported active at the last observation; no dispatch, rerun or cancellation. The changed paths remain outside the actual Gamma push filters.
 - **Validation:** implementation and regression are committed on `agent/destruction-account-config-final-validation-20270102-r2`; exact-head Foundation CI is pending. No local test result is claimed.
 - **Next action:** inspect exact-head Foundation CI and the complete diff; merge normally only if checks pass, then verify exact resulting-main CI. Continue non-invasive Gamma observation and preserve the eight-partition/provenance acceptance gates.
+
+
+
+## 2027-01-02 — Correction: account validation race fix merged and PR-head CI passed
+
+- **Merged:** PR [#762](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/762) merged normally as main commit `21b4e14ff747a108aefe68195775c675376185d1a798c8929adbfba85f255527`.
+- **Final changed paths:** `paper_factory/configuration.py`, `tests/test_configuration.py`, and this append-only handoff. The final source rechecks every constructor-pinned `PaperAccountConfig` field after nested validation. Regression tests cover outer-account mutation during nested validation and mid-validation mutation of both `ExecutionConfig` and `RiskPolicy`; the existing runtime-class reassignment tests remain.
+- **Consolidation:** PR #762 includes the complementary mutation-during-validation tests from the former PR #760. PRs #760 and #761 were closed as superseded; no duplicate implementation was merged.
+- **Exact PR-head Foundation CI:** run [#53232836588](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53232836588) completed successfully on exact PR head `47a1f883ed563178571d119c45fe2055c3ab5666bd03125fbd82dde02330ac7c`; source/test compilation and unit tests passed.
+- **Exact resulting-main Foundation CI:** run [#53232907105](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53232907105) was still `in_progress` at this correction; compile step passed and unit tests remained active. Do not claim exact-main CI success until verified.
+- **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains `in_progress`, ingest job `164839278501`, scan step 7 active, with no artifacts listed. Latest retrieved durable log event remains 2027-01-02T01:53:24.4559112Z (Events/V1 closed page 4,950; 494,688 cumulative unique records; 312 rejects; zero duplicates; incomplete checkpoint). A later log retrieval was unchanged; this is stale telemetry, not evidence of a stalled or terminal run. No dispatch, rerun or cancellation occurred.
+- **Catalogue status:** `NOT_ESTABLISHED`; issue #11 remains open; CLOB integration and paper exposure remain disabled.
+- **Next action:** verify exact-main Foundation CI for merge SHA `21b4e14ff747a108aefe68195775c675376185d1a798c8929adbfba85f255527`; continue non-invasive Gamma observation, then reconcile the terminal artifact and independent eight-partition audit before touching scanner-watched paths or declaring catalogue acceptance.
