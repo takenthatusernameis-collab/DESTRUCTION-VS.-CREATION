@@ -3191,7 +3191,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             object.__setattr__(instance, "__class__", ExecutionQuote)
 
 
-    def test_resolution_constructor_pins_slot_reads_before_validation(self):
+    def test_resolution_constructor_rejects_runtime_class_reassignment_during_validation(self):
         import paper_factory.backtest as backtest
 
         values = (
@@ -3214,6 +3214,7 @@ class DeterministicBacktestTests(unittest.TestCase):
 
             @property
             def resolved_at(self):
+                hostile_reads.append("resolved_at")
                 raise AssertionError("hostile resolved_at getter must not execute")
 
             @resolved_at.setter
@@ -3222,6 +3223,7 @@ class DeterministicBacktestTests(unittest.TestCase):
 
             @property
             def available_at(self):
+                hostile_reads.append("available_at")
                 raise AssertionError("hostile available_at getter must not execute")
 
             @available_at.setter
@@ -3233,6 +3235,12 @@ class DeterministicBacktestTests(unittest.TestCase):
                     hostile_reads.append(name)
                     raise AssertionError("hostile resolution attribute dispatch must not execute")
                 return object.__getattribute__(self, name)
+
+        class RejectedResolution(Resolution):
+            __slots__ = ()
+
+        with self.assertRaisesRegex(BacktestError, "exact Resolution instance"):
+            RejectedResolution(*values)
 
         original_validator = backtest._validate_evidence_text
         reassigned = {"value": False}
@@ -3248,8 +3256,12 @@ class DeterministicBacktestTests(unittest.TestCase):
                 "paper_factory.backtest._validate_evidence_text",
                 side_effect=reassign_during_validation,
             ):
-                Resolution.__post_init__(instance)
+                with self.assertRaisesRegex(
+                    BacktestError, "must remain an exact Resolution instance"
+                ):
+                    Resolution.__post_init__(instance)
             self.assertTrue(reassigned["value"])
+            self.assertIs(type(instance), HostileResolution)
             self.assertEqual(hostile_reads, [])
             self.assertEqual(hostile_writes, [])
             actual = tuple(
