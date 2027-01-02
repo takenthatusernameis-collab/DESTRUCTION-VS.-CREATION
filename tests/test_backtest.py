@@ -3142,6 +3142,7 @@ class DeterministicBacktestTests(unittest.TestCase):
                 ExecutionQuote.__post_init__(instance)
             self.assertTrue(reassigned["value"])
             self.assertEqual(hostile_reads, [])
+            self.assertEqual(hostile_writes, [])
             actual = tuple(
                 ExecutionQuote.__dict__[name].__get__(instance, ExecutionQuote)
                 for name in names
@@ -3170,9 +3171,26 @@ class DeterministicBacktestTests(unittest.TestCase):
             BacktestFill.__dict__[name].__set__(instance, value)
 
         hostile_reads = []
+        hostile_writes = []
 
         class HostileBacktestFill(BacktestFill):
             __slots__ = ()
+
+            @property
+            def timestamp(self):
+                raise AssertionError("hostile timestamp getter must not execute")
+
+            @timestamp.setter
+            def timestamp(self, value):
+                hostile_writes.append(("timestamp", value))
+
+            @property
+            def execution_quote(self):
+                raise AssertionError("hostile execution_quote getter must not execute")
+
+            @execution_quote.setter
+            def execution_quote(self, value):
+                hostile_writes.append(("execution_quote", value))
 
             def __getattribute__(self, name):
                 if name in names:
