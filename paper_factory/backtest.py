@@ -130,14 +130,19 @@ def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
             raise BacktestError(f"{name} iteration failed") from None
     raise BacktestError(f"{name} exceeds supported input budget ({max_items})")
 
-def _bounded_mapping_snapshot(values, name: str, *, aggregate_text_budget=None):
+def _bounded_mapping_snapshot(
+    values, name: str, *, aggregate_text_budget=None,
+    max_items=None, max_text_chars=None, error_type=None,
+):
     """Snapshot untrusted mapping keys/values under pinned per-map and result-wide budgets."""
     # Mapping iteration and lookup are caller-controlled callbacks. Pin every
     # mutable policy binding before invoking any of them, including the error
     # type used to normalize failures.
-    error_type = BacktestError
-    max_items = MAX_BACKTEST_CALLBACK_OBSERVATIONS
-    max_text_chars = MAX_BACKTEST_MAPPING_TEXT_CHARS
+    error_type = BacktestError if error_type is None else error_type
+    max_items = MAX_BACKTEST_CALLBACK_OBSERVATIONS if max_items is None else max_items
+    max_text_chars = (
+        MAX_BACKTEST_MAPPING_TEXT_CHARS if max_text_chars is None else max_text_chars
+    )
 
     if not isinstance(values, Mapping):
         raise error_type(f"{name} must be a mapping")
@@ -949,6 +954,12 @@ class BacktestResult:
         if type(self) is not BacktestResult:
             raise BacktestError("result must be an exact BacktestResult instance")
 
+        # Pin result-wide mapping resource policy before any caller-owned
+        # iterable, mapping, or timestamp implementation can execute.
+        mapping_item_limit = MAX_BACKTEST_CALLBACK_OBSERVATIONS
+        mapping_text_limit = MAX_BACKTEST_MAPPING_TEXT_CHARS
+        mapping_error_type = BacktestError
+
         # Pin every constructor field before caller-owned iterables, mappings,
         # or timestamp implementations can execute. A runtime-class check alone
         # misses same-class field replacement during validation (for example, a
@@ -1101,21 +1112,23 @@ class BacktestResult:
             if type(value) is not str:
                 raise BacktestError(f"{field} must be an exact string")
             mapping_text_budget[0] += len(value)
-            if mapping_text_budget[0] > MAX_BACKTEST_MAPPING_TEXT_CHARS:
-                raise BacktestError(
+            if mapping_text_budget[0] > mapping_text_limit:
+                raise mapping_error_type(
                     f"{field} exceeds supported result text budget "
-                    f"({MAX_BACKTEST_MAPPING_TEXT_CHARS} characters)"
+                    f"({mapping_text_limit} characters)"
                 )
 
         def freeze_string_mapping(value: Mapping[str, str], field: str):
             snapshot = {}
             entries = _bounded_mapping_snapshot(
-                value, field, aggregate_text_budget=mapping_text_budget
+                value, field, aggregate_text_budget=mapping_text_budget,
+                max_items=mapping_item_limit, max_text_chars=mapping_text_limit,
+                error_type=mapping_error_type,
             )
             ensure_exact_result()
             for key, item in entries:
                 if type(item) is not str:
-                    raise BacktestError(f"{field} must contain only string keys and values")
+                    raise mapping_error_type(f"{field} must contain only string keys and values")
                 snapshot[key] = item
             return MappingProxyType(snapshot)
 
@@ -1128,7 +1141,7 @@ class BacktestResult:
             for key, item in entries:
                 if (type(item) is not Decimal or not item.is_finite()
                         or item < _ZERO):
-                    raise BacktestError(
+                    raise mapping_error_type(
                         f"{field} must contain string keys and nonnegative finite Decimal values"
                     )
                 snapshot[key] = item
