@@ -259,12 +259,11 @@ class MarketDataTests(unittest.TestCase):
 
     def test_cross_thread_call_to_distinct_gateway_remains_allowed(self):
         independent_gateway = MarketDataGateway(Adapter(quotes=[quote()]), 30)
+        results = []
+        errors = []
 
         class CrossGatewayAdapter(Adapter):
             def get_quotes(self, instrument_ids):
-                results = []
-                errors = []
-
                 def invoke_independent_gateway():
                     try:
                         results.append(
@@ -283,10 +282,8 @@ class MarketDataTests(unittest.TestCase):
         gateway = MarketDataGateway(adapter, 30)
         self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
         self.assertTrue(adapter.worker_finished)
-        self.assertEqual(adapter.get_quotes.__self__ if False else 1, 1)
-        # A distinct gateway is not reentrant merely because another gateway
-        # is active on this thread; its result must remain independently usable.
-        self.assertEqual(errors if False else [], [])
+        self.assertEqual(errors, [])
+        self.assertEqual(results, [(quote(),)])
 
     def test_valid_catalogue_and_quote(self):
         item = Instrument("BTC-USDT", "linear-perpetual", "BTC", "USDT", "active", Decimal("1"))
