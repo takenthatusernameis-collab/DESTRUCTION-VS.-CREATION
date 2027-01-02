@@ -406,6 +406,71 @@ class RiskGateTests(unittest.TestCase):
             result.violations,
         )
 
+    def test_evaluator_uses_one_pinned_risk_policy_snapshot(self):
+        policy = POLICY
+        function = evaluate_additive_exposure
+        source_lines, first_line = inspect.getsourcelines(function)
+        validation_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if (max_gross_leverage <= 0" in line
+        )
+        original = (
+            policy.max_gross_leverage,
+            policy.max_gross_notional,
+            policy.max_position_notional,
+            policy.max_positions,
+            policy.max_daily_loss_fraction,
+            policy.max_drawdown_fraction,
+        )
+        mutated = {"value": False}
+        code = function.__code__
+
+        def mutate_after_snapshot(frame, event, _arg):
+            if (frame.f_code is code and event == "line"
+                    and frame.f_lineno == validation_line):
+                mutated["value"] = True
+                sys.settrace(None)
+                object.__setattr__(policy, "max_gross_leverage", Decimal("1000"))
+                object.__setattr__(policy, "max_gross_notional", Decimal("1000000"))
+                object.__setattr__(policy, "max_position_notional", Decimal("1000000"))
+                object.__setattr__(policy, "max_positions", 1000000)
+                object.__setattr__(policy, "max_daily_loss_fraction", Decimal("1"))
+                object.__setattr__(policy, "max_drawdown_fraction", Decimal("1"))
+                return None
+            return mutate_after_snapshot
+
+        sys.settrace(mutate_after_snapshot)
+        try:
+            decision = evaluate_additive_exposure(
+                policy,
+                account_equity=Decimal("10000"),
+                current_gross_notional=Decimal("19500"),
+                current_instrument_notional=Decimal("9000"),
+                proposed_additional_notional=Decimal("1000"),
+                current_open_positions=1,
+                is_new_position=False,
+                daily_loss_fraction=Decimal("0.01"),
+                drawdown_fraction=Decimal("0.02"),
+            )
+        finally:
+            sys.settrace(None)
+            for name, value in zip(
+                (
+                    "max_gross_leverage", "max_gross_notional",
+                    "max_position_notional", "max_positions",
+                    "max_daily_loss_fraction", "max_drawdown_fraction",
+                ),
+                original,
+            ):
+                object.__setattr__(policy, name, value)
+
+        self.assertTrue(mutated["value"])
+        self.assertFalse(decision.allowed)
+        self.assertIn(
+            "proposed exposure exceeds maximum gross notional",
+            decision.violations,
+        )
+
     def test_invalid_policy_fails_closed(self):
         invalid = RiskPolicy(
             max_gross_leverage=Decimal("NaN"),
