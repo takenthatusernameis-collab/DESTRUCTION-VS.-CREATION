@@ -9677,3 +9677,14 @@ bound Gamma independent-audit memory amplification
 - **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329), workflow ID `465198063`, was observed `in_progress` with ingest scan step 7 active; no dispatch, rerun or cancellation. Changed paths are outside the workflow's actual push filters.
 - **Validation status at handoff:** implementation and regression are on branch `agent/destruction-config-validator-dispatch-20270102-r3`; focused and Foundation CI results remain pending. Do not claim test success until exact-head CI completes.
 - **Next action:** open a draft PR to run exact-head Foundation CI, inspect the complete diff, and merge normally only after checks pass; verify exact resulting-main CI. Continue following the existing Gamma run and keep issue #11 open until the independent eight-partition catalogue gate passes.
+
+
+## 2027-01-02 — Correction: nested validator integrity repair merged
+
+- **Merged:** PR [#759](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/759) merged normally as `9b5675fb461fd3891f6a21e052b180d47598873c54f55d20b45f39ab1f676066`.
+- **Changed paths:** `paper_factory/configuration.py`, `tests/test_configuration.py`, and this append-only handoff. Execution/risk validators now reject runtime subclasses and recheck pinned slot identity/type after validation; account validation uses defining-class dispatch for all nested validators.
+- **Exact PR-head CI:** Foundation run [#53232446528](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53232446528) passed source/test compilation and all **1,078 unit tests** on PR head `d3d604701caefc285c9cd355e0c52a27685bbb54c3590cdda2d997dfe5208dbb`.
+- **Exact resulting-main CI:** Foundation run [#53232545979](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53232545979) was `in_progress` at this handoff; do not infer a pass until its conclusion is checked. No local test run was performed.
+- **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains API-reported `in_progress`, ingest job `164839278501`, scan step 7 active, with no artifacts listed at last check. This work changed no scanner-watched paths or workflow controls; no dispatch, rerun or cancellation occurred.
+- **Catalogue status:** `NOT_ESTABLISHED`; issue #11 remains open; CLOB integration and paper exposure remain disabled.
+- **Next action:** verify exact resulting-main Foundation CI run #53232545979. Continue non-invasive observation of Gamma run #53229591329; after terminal, inspect snapshot, immutable primary artifact and independent audit, then address the known `gamma_rejected_records` streaming/materialization defect under the unchanged eight-partition/provenance acceptance gates.
