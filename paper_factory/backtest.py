@@ -373,10 +373,7 @@ def _financial_precision(function):
         _FINANCIAL_CONTEXT.Emax,
         _FINANCIAL_CONTEXT.capitals,
         _FINANCIAL_CONTEXT.clamp,
-        tuple(
-            signal for signal, enabled in _FINANCIAL_CONTEXT.traps.items()
-            if enabled
-        ),
+        tuple(_FINANCIAL_CONTEXT.traps.items()),
     )
     zero_value = _ZERO
     one_value = _ONE
@@ -398,7 +395,7 @@ def _financial_precision(function):
                 Emax=financial_context_policy[3],
                 capitals=financial_context_policy[4],
                 clamp=financial_context_policy[5],
-                traps=financial_context_policy[6],
+                traps=dict(financial_context_policy[6]),
             )
             with localcontext(financial_context):
                 return function(*args, **kwargs)
