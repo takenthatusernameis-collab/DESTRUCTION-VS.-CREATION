@@ -362,9 +362,20 @@ _FINANCIAL_CONTEXT = Context(
 
 
 def _financial_precision(function):
-    # Capture private templates at module initialization. Caller callbacks
-    # must not mutate either arithmetic policy or the binary outcome bounds.
-    financial_context = _FINANCIAL_CONTEXT.copy()
+    # Capture immutable policy values rather than a mutable Context object.
+    # An untrusted callback can inspect this wrapper's __closure__ and mutate
+    # any Context instance retained there, poisoning subsequent invocations.
+    context_type = Context
+    localcontext_factory = localcontext
+    financial_context_policy = (
+        _FINANCIAL_CONTEXT.prec,
+        _FINANCIAL_CONTEXT.rounding,
+        _FINANCIAL_CONTEXT.Emin,
+        _FINANCIAL_CONTEXT.Emax,
+        _FINANCIAL_CONTEXT.capitals,
+        _FINANCIAL_CONTEXT.clamp,
+        tuple(_FINANCIAL_CONTEXT.traps.items()),
+    )
     zero_value = _ZERO
     one_value = _ONE
 
@@ -376,11 +387,18 @@ def _financial_precision(function):
         _ZERO = zero_value
         _ONE = one_value
         try:
-            # A bare localcontext() clones the caller's context, including its
-            # rounding mode, traps and exponent bounds. Use the private fixed
-            # template so ambient settings and later module-global rebinding
-            # cannot change arithmetic or turn valid runs into exceptions.
-            with localcontext(financial_context):
+            # Build a fresh context per invocation. No mutable Context object
+            # survives in the wrapper closure for a callback to poison.
+            financial_context = context_type(
+                prec=financial_context_policy[0],
+                rounding=financial_context_policy[1],
+                Emin=financial_context_policy[2],
+                Emax=financial_context_policy[3],
+                capitals=financial_context_policy[4],
+                clamp=financial_context_policy[5],
+                traps=dict(financial_context_policy[6]),
+            )
+            with localcontext_factory(financial_context):
                 return function(*args, **kwargs)
         finally:
             _ZERO = zero_value
