@@ -112,14 +112,19 @@ def _validate_unfilled_order_evidence(
         raise BacktestError("unfilled_orders reason is unsupported")
 
 
-def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
+def _bounded_input_snapshot(
+    values, name: str, *, max_items: int | None = None, error_type=None
+):
     """Snapshot an untrusted iterable with one-row overflow detection."""
+    # Pin the error class and default limit before invoking iterator callbacks.
+    if error_type is None:
+        error_type = BacktestError
     if max_items is None:
         max_items = MAX_RESEARCH_OBSERVATIONS
     try:
         iterator = iter(values)
     except Exception:
-        raise BacktestError(f"{name} must be iterable") from None
+        raise error_type(f"{name} must be iterable") from None
     rows = []
     while len(rows) <= max_items:
         try:
@@ -127,8 +132,8 @@ def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
         except StopIteration:
             return tuple(rows)
         except Exception:
-            raise BacktestError(f"{name} iteration failed") from None
-    raise BacktestError(f"{name} exceeds supported input budget ({max_items})")
+            raise error_type(f"{name} iteration failed") from None
+    raise error_type(f"{name} exceeds supported input budget ({max_items})")
 
 def _bounded_mapping_snapshot(
     values, name: str, *, aggregate_text_budget=None,
@@ -204,15 +209,23 @@ def _bounded_mapping_snapshot(
         rows.append((key, item))
     return tuple(rows)
 
-def _bounded_equity_curve_snapshot(values):
+def _bounded_equity_curve_snapshot(
+    values, *, max_items=None, max_text_chars=None, error_type=None
+):
     """Stream-validate curve rows and enforce the serialized-text budget."""
+    # Pin all mutable policy bindings before invoking the caller-owned iterator.
+    if error_type is None:
+        error_type = BacktestError
+    if max_items is None:
+        max_items = 2 * MAX_RESEARCH_OBSERVATIONS + 1
+    if max_text_chars is None:
+        max_text_chars = MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS
     try:
         iterator = iter(values)
     except Exception:
-        raise BacktestError("equity_curve must be iterable") from None
+        raise error_type("equity_curve must be iterable") from None
 
     snapshot = []
-    max_items = 2 * MAX_RESEARCH_OBSERVATIONS + 1
     curve_text_chars = 2  # JSON array brackets
     while len(snapshot) <= max_items:
         try:
@@ -220,9 +233,9 @@ def _bounded_equity_curve_snapshot(values):
         except StopIteration:
             return tuple(snapshot)
         except Exception:
-            raise BacktestError("equity_curve iteration failed") from None
+            raise error_type("equity_curve iteration failed") from None
         if len(snapshot) == max_items:
-            raise BacktestError(
+            raise error_type(
                 "equity_curve exceeds supported input budget "
                 f"({max_items})"
             )
@@ -236,11 +249,11 @@ def _bounded_equity_curve_snapshot(values):
             except StopIteration:
                 pass
             else:
-                raise BacktestError(
+                raise error_type(
                     "equity_curve entries must be timestamp/equity pairs"
                 )
         except Exception:
-            raise BacktestError(
+            raise error_type(
                 "equity_curve entries must be timestamp/equity pairs"
             ) from None
 
@@ -259,14 +272,14 @@ def _bounded_equity_curve_snapshot(values):
             + len(normalized_timestamp.isoformat())
             + len(str(equity))
         )
-        if curve_text_chars > MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS:
-            raise BacktestError(
+        if curve_text_chars > max_text_chars:
+            raise error_type(
                 "equity_curve exceeds supported serialized text budget "
-                f"({MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS} characters)"
+                f"({max_text_chars} characters)"
             )
         snapshot.append((timestamp, equity))
 
-    raise BacktestError(
+    raise error_type(
         "equity_curve exceeds supported input budget "
         f"({max_items})"
     )
@@ -959,6 +972,8 @@ class BacktestResult:
         mapping_item_limit = MAX_BACKTEST_CALLBACK_OBSERVATIONS
         mapping_text_limit = MAX_BACKTEST_MAPPING_TEXT_CHARS
         mapping_error_type = BacktestError
+        research_observation_limit = MAX_RESEARCH_OBSERVATIONS
+        equity_curve_text_limit = MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS
 
         # Pin every constructor field before caller-owned iterables, mappings,
         # or timestamp implementations can execute. A runtime-class check alone
@@ -1057,7 +1072,12 @@ class BacktestResult:
         if self.net_return != expected_return:
             raise BacktestError("result net_return does not match ending_equity and initial_cash")
 
-        curve = _bounded_equity_curve_snapshot(self.equity_curve)
+        curve = _bounded_equity_curve_snapshot(
+            self.equity_curve,
+            max_items=2 * research_observation_limit + 1,
+            max_text_chars=equity_curve_text_limit,
+            error_type=mapping_error_type,
+        )
         ensure_exact_result()
         if not curve:
             raise BacktestError("equity_curve must not be empty")
@@ -1152,7 +1172,8 @@ class BacktestResult:
         supplied_fills = _bounded_input_snapshot(
             self.fills,
             "fills",
-            max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
+            max_items=mapping_item_limit,
+            error_type=mapping_error_type,
         )
         ensure_exact_result()
         fill_snapshots = []
@@ -1218,7 +1239,9 @@ class BacktestResult:
                 if quote_age_seconds < _ZERO or quote_age_seconds > max_quote_age_seconds:
                     raise BacktestError("fill executable quote exceeds configured max age")
         supplied_settlements = _bounded_input_snapshot(
-            self.settlements, "settlements"
+            self.settlements, "settlements",
+            max_items=research_observation_limit,
+            error_type=mapping_error_type,
         )
         ensure_exact_result()
         settlement_snapshots = []
@@ -1412,13 +1435,15 @@ class BacktestResult:
         supplied_unfilled_orders = _bounded_input_snapshot(
             self.unfilled_orders,
             "unfilled_orders",
-            max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
+            max_items=mapping_item_limit,
+            error_type=mapping_error_type,
         )
         ensure_exact_result()
         supplied_provenance = _bounded_input_snapshot(
             self.provenance,
             "provenance",
-            max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
+            max_items=mapping_item_limit,
+            error_type=mapping_error_type,
         )
         ensure_exact_result()
         set_result_field("equity_curve", curve)
