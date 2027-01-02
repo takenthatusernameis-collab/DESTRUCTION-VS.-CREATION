@@ -1732,6 +1732,12 @@ def run_backtest(
     executable quotes either fail closed (require_executable=True) or use
     clearly classified chart-mark execution with configured slippage.
     """
+    # Strategy implementations are untrusted callbacks. Pin the aggregate
+    # materialization ceiling and its error type before any caller-controlled
+    # validation or strategy code can mutate module-level bindings.
+    max_callback_observations = MAX_BACKTEST_CALLBACK_OBSERVATIONS
+    backtest_error_type = BacktestError
+
     # Revalidate caller-supplied configuration at the simulation boundary.
     # Frozen dataclasses can be reconstructed from persistence or deliberately
     # mutated with object.__setattr__, bypassing __post_init__.
@@ -2095,10 +2101,10 @@ def run_backtest(
             callback_observation_work += (
                 visible_history_count * 2 + visible_latest_count
             )
-            if callback_observation_work > MAX_BACKTEST_CALLBACK_OBSERVATIONS:
-                raise BacktestError(
+            if callback_observation_work > max_callback_observations:
+                raise backtest_error_type(
                     "aggregate strategy callback materialization exceeds supported observation budget "
-                    f"({MAX_BACKTEST_CALLBACK_OBSERVATIONS})"
+                    f"({max_callback_observations})"
                 )
             visible_history = tuple(sorted(
                 (row for token_rows in visible_history_by_token.values()
