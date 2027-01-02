@@ -29,6 +29,36 @@ class WalkForwardError(ValueError):
     """Raised when a walk-forward protocol cannot be evaluated safely."""
 
 
+_WALK_FORWARD_FOLD_FIELDS = (
+    "fold_id", "training_cutoff", "oos_start", "oos_end", "embargo",
+)
+_WALK_FORWARD_PROTOCOL_FIELDS = (
+    "experiment_id", "hypothesis", "dataset_id", "strategy_family", "folds",
+    "initial_cash", "fee_rate", "slippage_rate", "min_training_observations",
+    "min_oos_observations", "max_quote_age", "require_executable",
+    "insufficient_liquidity_policy", "hypotheses_tested",
+)
+
+
+def _pinned_slot_values(instance, record_type, field_names):
+    """Read immutable record fields through their defining slot descriptors.
+
+    Exact-type checks alone are not sufficient: a compatible frozen/slotted
+    instance can be reassigned to a hostile subclass between the check and
+    subsequent attribute reads. Calling the original descriptors bypasses
+    subclass __getattribute__ dispatch and pins the validated evidence.
+    """
+    try:
+        return tuple(
+            record_type.__dict__[name].__get__(instance, record_type)
+            for name in field_names
+        )
+    except Exception:
+        raise WalkForwardError(
+            f"{record_type.__name__} fields violate the frozen walk-forward contract"
+        ) from None
+
+
 # Python's minimum enabled int-to-decimal conversion limit is 640 digits.
 # Keep every serialized hypothesis count below that interpreter-independent cap.
 MAX_WALK_FORWARD_HYPOTHESES = 10 ** 640 - 1
@@ -149,13 +179,9 @@ class WalkForwardProtocol:
         # before reading IDs, sorting timestamps, or comparing fold windows so
         # corrupted fields fail their exact-type/value checks at this boundary.
         frozen_folds = tuple(
-            WalkForwardFold(
-                fold_id=fold.fold_id,
-                training_cutoff=fold.training_cutoff,
-                oos_start=fold.oos_start,
-                oos_end=fold.oos_end,
-                embargo=fold.embargo,
-            )
+            WalkForwardFold(*_pinned_slot_values(
+                fold, WalkForwardFold, _WALK_FORWARD_FOLD_FIELDS
+            ))
             for fold in supplied_folds
         )
         object.__setattr__(self, "folds", frozen_folds)
@@ -209,35 +235,21 @@ def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
     if type(protocol) is not WalkForwardProtocol:
         raise WalkForwardError("protocol must be a WalkForwardProtocol instance")
     try:
-        raw_folds = _bounded_input_snapshot(protocol.folds, "protocol folds")
+        protocol_values = _pinned_slot_values(
+            protocol, WalkForwardProtocol, _WALK_FORWARD_PROTOCOL_FIELDS
+        )
+        protocol_fields = dict(zip(_WALK_FORWARD_PROTOCOL_FIELDS, protocol_values))
+        raw_folds = _bounded_input_snapshot(protocol_fields["folds"], "protocol folds")
         if any(type(fold) is not WalkForwardFold for fold in raw_folds):
             raise WalkForwardError("protocol folds must contain only WalkForwardFold instances")
         folds = tuple(
-            WalkForwardFold(
-                fold_id=fold.fold_id,
-                training_cutoff=fold.training_cutoff,
-                oos_start=fold.oos_start,
-                oos_end=fold.oos_end,
-                embargo=fold.embargo,
-            )
+            WalkForwardFold(*_pinned_slot_values(
+                fold, WalkForwardFold, _WALK_FORWARD_FOLD_FIELDS
+            ))
             for fold in raw_folds
         )
-        return WalkForwardProtocol(
-            experiment_id=protocol.experiment_id,
-            hypothesis=protocol.hypothesis,
-            dataset_id=protocol.dataset_id,
-            strategy_family=protocol.strategy_family,
-            folds=folds,
-            initial_cash=protocol.initial_cash,
-            fee_rate=protocol.fee_rate,
-            slippage_rate=protocol.slippage_rate,
-            min_training_observations=protocol.min_training_observations,
-            min_oos_observations=protocol.min_oos_observations,
-            max_quote_age=protocol.max_quote_age,
-            require_executable=protocol.require_executable,
-            insufficient_liquidity_policy=protocol.insufficient_liquidity_policy,
-            hypotheses_tested=protocol.hypotheses_tested,
-        )
+        protocol_fields["folds"] = folds
+        return WalkForwardProtocol(**protocol_fields)
     except WalkForwardError:
         raise
     except (AttributeError, TypeError, ValueError, OverflowError) as exc:
