@@ -56,6 +56,11 @@ class MarketDataTests(unittest.TestCase):
         ):
             del gateway._adapter
 
+        with self.assertRaisesRegex(
+            AttributeError, "configuration cannot be reinitialized"
+        ):
+            gateway.__init__(Adapter(quotes=[quote()]), 3600)
+
         self.assertEqual(gateway.quote_max_age_seconds, 30)
         self.assertIsInstance(gateway.adapter, Adapter)
         self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
