@@ -130,6 +130,28 @@ class MarketDataTests(unittest.TestCase):
         finally:
             market_data_module.MarketDataError = original_error
 
+    def test_adapter_cannot_rebind_error_type_for_reentrant_gateway_call(self):
+        original_error = market_data_module.MarketDataError
+        observed_errors = []
+        gateway = None
+
+        class ReentrantAdapter:
+            def get_quotes(self, instrument_ids):
+                market_data_module.MarketDataError = RuntimeError
+                try:
+                    gateway.instruments()
+                except Exception as exc:
+                    observed_errors.append(type(exc))
+                return [quote()]
+
+        gateway = MarketDataGateway(ReentrantAdapter(), 30)
+        try:
+            result = gateway.quotes(["BTC-USDT"], now=NOW)
+            self.assertEqual(len(result), 1)
+            self.assertEqual(observed_errors, [original_error])
+        finally:
+            market_data_module.MarketDataError = original_error
+
     def test_adapter_cannot_raise_market_data_item_budget_during_callback(self):
         first = Instrument(
             "A", "outcome-token", "YES", "USD", "active", Decimal("1")
