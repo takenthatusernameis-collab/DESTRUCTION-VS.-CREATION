@@ -39,6 +39,51 @@ class MarketDataTests(unittest.TestCase):
         self.assertEqual(gateway.instruments(), (item,))
         self.assertEqual(gateway.quotes(["BTC-USDT"], now=NOW), (quote(),))
 
+
+    def test_gateway_returns_detached_adapter_record_snapshots(self):
+        instrument = Instrument(
+            "X", "outcome-token", "YES", "USD", "active", Decimal("1")
+        )
+        source_quote = quote()
+        source_candle = Candle(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW,
+            Decimal("100"), Decimal("105"), Decimal("98"), Decimal("102"),
+            Decimal("10"),
+        )
+        gateway = MarketDataGateway(
+            Adapter(
+                instruments=[instrument],
+                quotes=[source_quote],
+                candles=[source_candle],
+            ),
+            30,
+        )
+
+        accepted_instrument = gateway.instruments()[0]
+        accepted_quote = gateway.quotes(["BTC-USDT"], now=NOW)[0]
+        accepted_candle = gateway.candles(
+            "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+        )[0]
+
+        self.assertIsNot(accepted_instrument, instrument)
+        self.assertIsNot(accepted_quote, source_quote)
+        self.assertIsNot(accepted_candle, source_candle)
+
+        # The adapter retains the original frozen records and can still mutate
+        # them through low-level primitives after the gateway has validated its
+        # detached copies. Downstream values must remain the accepted snapshot.
+        object.__setattr__(instrument, "instrument_id", "FORGED")
+        object.__setattr__(source_quote, "bid", Decimal("0.01"))
+        object.__setattr__(source_quote, "ask", Decimal("0.02"))
+        object.__setattr__(source_candle, "close", Decimal("1"))
+        object.__setattr__(source_candle, "high", Decimal("1"))
+
+        self.assertEqual(accepted_instrument.instrument_id, "X")
+        self.assertEqual(accepted_quote.bid, Decimal("99"))
+        self.assertEqual(accepted_quote.ask, Decimal("100"))
+        self.assertEqual(accepted_candle.close, Decimal("102"))
+        self.assertEqual(accepted_candle.high, Decimal("105"))
+
     def test_duplicate_catalogue_instrument_rejected(self):
         item = Instrument("X", "linear", "X", "USDT", "active", Decimal("1"))
         gateway = MarketDataGateway(Adapter([item, item]), 30)
