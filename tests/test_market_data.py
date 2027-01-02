@@ -70,6 +70,49 @@ class MarketDataTests(unittest.TestCase):
                             ["BTC-USDT"], now=NOW
                         )
 
+
+    def test_adapter_cannot_rebind_market_data_error_during_validation(self):
+        original_error = market_data_module.MarketDataError
+
+        class ErrorRebindingInstrumentAdapter:
+            def get_instruments(self):
+                market_data_module.MarketDataError = RuntimeError
+                return [Instrument(
+                    "", "outcome-token", "YES", "USD", "active", Decimal("1")
+                )]
+
+        class ErrorRebindingQuoteAdapter:
+            def get_quotes(self, instrument_ids):
+                market_data_module.MarketDataError = RuntimeError
+                return [quote(observed=NOW - timedelta(seconds=31))]
+
+        class ErrorRebindingCandleAdapter:
+            def get_candles(self, instrument_id, interval, start, end):
+                market_data_module.MarketDataError = RuntimeError
+                return [Candle(
+                    instrument_id, interval, start, end,
+                    Decimal("100"), Decimal("99"), Decimal("98"),
+                    Decimal("100"), Decimal("1"),
+                )]
+
+        try:
+            with self.assertRaisesRegex(original_error, "instrument_id"):
+                MarketDataGateway(ErrorRebindingInstrumentAdapter(), 30).instruments()
+            market_data_module.MarketDataError = original_error
+
+            with self.assertRaisesRegex(original_error, "stale quote rejected"):
+                MarketDataGateway(ErrorRebindingQuoteAdapter(), 30).quotes(
+                    ["BTC-USDT"], now=NOW
+                )
+            market_data_module.MarketDataError = original_error
+
+            with self.assertRaisesRegex(original_error, "OHLC invariants violated"):
+                MarketDataGateway(ErrorRebindingCandleAdapter(), 30).candles(
+                    "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+                )
+        finally:
+            market_data_module.MarketDataError = original_error
+
     def test_adapter_cannot_raise_market_data_item_budget_during_callback(self):
         first = Instrument(
             "A", "outcome-token", "YES", "USD", "active", Decimal("1")
