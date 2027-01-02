@@ -127,7 +127,11 @@ class Instrument:
     status: str
     contract_multiplier: Decimal
 
-    def validate(self, _positive_decimal_fn=_positive_decimal) -> None:
+    def validate(
+        self,
+        _positive_decimal_fn=_positive_decimal,
+        _error_type=MarketDataError,
+    ) -> None:
         for name, value in (
             ("instrument_id", self.instrument_id),
             ("product_type", self.product_type),
@@ -136,7 +140,7 @@ class Instrument:
             ("status", self.status),
         ):
             if type(value) is not str or not value.strip():
-                raise MarketDataError(f"{name} must be a non-empty built-in string")
+                raise _error_type(f"{name} must be a non-empty built-in string")
         _positive_decimal_fn(self.contract_multiplier, "contract_multiplier")
 
 
@@ -155,24 +159,25 @@ class Quote:
         max_age_seconds: int,
         _positive_decimal_fn=_positive_decimal,
         _aware_fn=_aware,
+        _error_type=MarketDataError,
     ) -> None:
         if type(self.instrument_id) is not str or not self.instrument_id.strip():
-            raise MarketDataError("quote instrument_id must be a non-empty string")
+            raise _error_type("quote instrument_id must be a non-empty string")
         if type(self.source_timestamp) is not str:
-            raise MarketDataError("quote source_timestamp must be a built-in string")
+            raise _error_type("quote source_timestamp must be a built-in string")
         if type(max_age_seconds) is not int or max_age_seconds <= 0:
-            raise MarketDataError("max_age_seconds must be a positive built-in integer")
+            raise _error_type("max_age_seconds must be a positive built-in integer")
         bid = _positive_decimal_fn(self.bid, "bid")
         ask = _positive_decimal_fn(self.ask, "ask")
         if ask < bid:
-            raise MarketDataError("quote ask cannot be below bid")
+            raise _error_type("quote ask cannot be below bid")
         observed = _aware_fn(self.observed_at, "quote observed_at")
         current = _aware_fn(now, "validation now")
         if observed > current:
-            raise MarketDataError("future-dated quote rejected")
+            raise _error_type("future-dated quote rejected")
         age = (current - observed).total_seconds()
         if max_age_seconds <= 0 or age > max_age_seconds:
-            raise MarketDataError(f"stale quote rejected: age={age:.3f}s limit={max_age_seconds}s")
+            raise _error_type(f"stale quote rejected: age={age:.3f}s limit={max_age_seconds}s")
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,6 +201,7 @@ class Candle:
         _positive_decimal_fn=_positive_decimal,
         _parse_decimal_fn=_parse_decimal,
         _is_supported_decimal_fn=is_supported_decimal,
+        _error_type=MarketDataError,
     ) -> None:
         if (
             type(self.instrument_id) is not str
@@ -203,32 +209,32 @@ class Candle:
             or type(self.interval) is not str
             or not self.interval.strip()
         ):
-            raise MarketDataError(
+            raise _error_type(
                 "candle instrument_id and interval must be non-empty strings"
             )
         opened = _aware_fn(self.opened_at, "candle opened_at")
         closed = _aware_fn(self.closed_at, "candle closed_at")
         current = _aware_fn(now, "validation now")
         if closed <= opened:
-            raise MarketDataError("candle close time must be after open time")
+            raise _error_type("candle close time must be after open time")
         if opened > current or closed > current:
             if not (allow_unclosed and opened <= current):
-                raise MarketDataError("future or unfinished candle rejected")
+                raise _error_type("future or unfinished candle rejected")
         o = _positive_decimal_fn(self.open, "open")
         h = _positive_decimal_fn(self.high, "high")
         l = _positive_decimal_fn(self.low, "low")
         c = _positive_decimal_fn(self.close, "close")
         volume = _parse_decimal_fn(self.volume, "volume")
         if not volume.is_finite():
-            raise MarketDataError("volume must be finite and nonnegative")
+            raise _error_type("volume must be finite and nonnegative")
         if not _is_supported_decimal_fn(volume):
-            raise MarketDataError(
+            raise _error_type(
                 "volume exceeds supported decimal precision/exponent budget"
             )
         if volume < 0:
-            raise MarketDataError("volume must be finite and nonnegative")
+            raise _error_type("volume must be finite and nonnegative")
         if h < max(o, c, l) or l > min(o, c, h):
-            raise MarketDataError("OHLC invariants violated")
+            raise _error_type("OHLC invariants violated")
 
 
 _MARKET_DATA_FIELDS = {
