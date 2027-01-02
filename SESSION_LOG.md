@@ -9419,3 +9419,14 @@ The two immediately preceding research-slot handoff entries describe **one** imp
 - **Regression:** reject ordinary subclass construction; simulate class reassignment during validation; require fail-closed error, unchanged original slot evidence, and zero hostile getter/setter calls.
 - **Changed paths:** `paper_factory/backtest.py`, `tests/test_backtest.py`, and this handoff only. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts changed.
 - **Verification boundary:** exact PR-head Foundation CI is required; no local test result is claimed. Gamma run `#53198828584`, attempt 2, remains the single active independent audit and is not modified. Catalogue acceptance remains NOT_ESTABLISHED; CLOB integration and paper exposure remain disabled.
+
+
+## 2027-01-02 — Destruction: close BacktestResult constructor class-reassignment gap
+
+- **Starting main:** `45dcceda13489bad89f0fabbb9f54821f5f868578ce84e926052697e9a257933`.
+- **Verified defect:** `BacktestResult.__post_init__` traverses caller-owned sequences and mappings during validation, then publishes normalized evidence. Those callbacks could reassign the frozen, slotted result instance to a hostile subclass after constructor entry; later dynamic reads or generic `object.__setattr__` writes could then be redirected.
+- **Repair:** require the exact result type at entry; recheck it after caller-controlled snapshots, mapping iteration and datetime/unfilled-evidence validation; publish normalized fields through the defining `BacktestResult` slot descriptors.
+- **Regression:** a deterministic fills-snapshot seam reassigns the instance to a hostile subclass and asserts fail-closed rejection before hostile field getters/setters execute.
+- **Changed paths:** `paper_factory/backtest.py`, `tests/test_backtest.py`, and this handoff only. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts changed.
+- **Validation:** exact PR-head Foundation CI is required for the final handoff-bearing head; no local test result is claimed.
+- **Gamma single-flight:** run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584), attempt 2, remains API-reported `in_progress`; its independent audit is still active. Catalogue acceptance remains **NOT_ESTABLISHED**. No ingestion dispatch, rerun or cancellation; keep CLOB integration and paper exposure disabled.
