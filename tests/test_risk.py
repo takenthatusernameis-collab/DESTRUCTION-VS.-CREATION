@@ -221,6 +221,29 @@ class RiskGateTests(unittest.TestCase):
         finally:
             risk_module._issued_decision_snapshot = original_helper
 
+    def test_require_allowed_rejects_replaced_decision_registry_and_lock(self):
+        allowed = evaluate()
+        original_registry = risk_module._ISSUED_DECISIONS
+        original_lock = risk_module._ISSUED_DECISIONS_LOCK
+
+        risk_module._ISSUED_DECISIONS = {}
+        try:
+            with self.assertRaisesRegex(
+                PermissionError, "not issued by the risk evaluator"
+            ):
+                require_allowed(allowed)
+        finally:
+            risk_module._ISSUED_DECISIONS = original_registry
+
+        risk_module._ISSUED_DECISIONS_LOCK = object()
+        try:
+            with self.assertRaisesRegex(
+                PermissionError, "not issued by the risk evaluator"
+            ):
+                require_allowed(allowed)
+        finally:
+            risk_module._ISSUED_DECISIONS_LOCK = original_lock
+
     def test_require_allowed_rejects_hostile_decision_subclasses_before_attribute_access(self):
         class HostileDecision(type(evaluate())):
             armed = False
