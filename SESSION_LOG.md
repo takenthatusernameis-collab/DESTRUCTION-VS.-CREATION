@@ -10411,3 +10411,14 @@ bound Gamma independent-audit memory amplification
 - **Exact resulting-main Foundation CI:** run [#53337301078](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53337301078) passed source/test compilation and all **1,130 tests** in 9.944 seconds on exact merge SHA `4a9bb8a56473d6cca557a0aae107c0345c9561234efbcb67633019e9bc542817`.
 - **Gamma single-flight:** run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remained in progress at scan step 7 at the last observation; artifact inventory empty. The change is outside the Gamma workflow path filters, and no duplicate dispatch, rerun or cancellation occurred.
 - **Disposition:** callback-budget hardening is merged and exact-main CI-verified. Gamma issue #11 remains the recovery owner; catalogue acceptance remains NOT_ESTABLISHED pending terminal artifact and independent eight-partition audit. CLOB integration and paper exposure remain disabled.
+
+
+## 2027-01-02 20:15 UTC — Destruction: pin backtest result snapshot budgets before mapping callbacks
+
+- **Starting main:** `a6061f2373a32fa52aa56b3908c574cb29ce537eb8fd6439b13fb0d52ce3ba02`.
+- **Selected defect:** `BacktestResult.__post_init__` and its bounded snapshot helpers read mutable module-level per-map item/text and equity-curve ceilings while caller-owned iterators and mappings execute. A hostile callback could widen later materialization limits during validation.
+- **Acceptance:** capture all result snapshot ceilings and the exception class before caller-controlled validation; thread those immutable per-invocation values through curve, iterable and mapping snapshots; preserve the one-item overflow check and aggregate text accounting; prove `__iter__` cannot widen the item budget and `__getitem__` cannot widen the text budget.
+- **Changed paths:** `paper_factory/backtest.py`, `tests/test_backtest.py`, and this append-only handoff. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers or paper positions are touched.
+- **Verification:** no local execution is available through the connected GitHub route. Exact PR-head Foundation CI and exact resulting-main CI are required; no test pass is claimed until GitHub reports success.
+- **Gamma single-flight:** run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remains the sole active Gamma scan. Do not dispatch, rerun, cancel or modify scanner-watched paths/workflow controls.
+- **Next action:** inspect the complete diff, require exact-head compilation/full-suite CI, and merge only after successful checks and a fresh single-flight snapshot. Keep issue #11 open; catalogue acceptance remains NOT_ESTABLISHED, and CLOB/paper exposure remain disabled.
