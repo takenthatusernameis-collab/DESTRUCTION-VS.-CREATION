@@ -969,6 +969,7 @@ class GammaSnapshotTests(unittest.TestCase):
                 if (
                     Path(path).parent == root
                     and Path(path).name.startswith(".snapshot.sqlite.")
+                    and Path(path).stat().st_size == original_stat.st_size
                     and not replaced["done"]
                 ):
                     # Replace the source only after os.link has pinned the
