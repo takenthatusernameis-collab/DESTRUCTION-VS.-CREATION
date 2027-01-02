@@ -171,6 +171,13 @@ class PaperAccountProjection:
             payload = LedgerEvent.payload.__get__(event, LedgerEvent)
             previous_hash = LedgerEvent.previous_hash.__get__(event, LedgerEvent)
             event_hash = LedgerEvent.event_hash.__get__(event, LedgerEvent)
+            # A compatible __class__ replacement can race the initial guard.
+            # Slot reads above avoid hostile attribute dispatch; reject the
+            # changed runtime type before accepting the captured event.
+            if type(event) is not LedgerEvent:
+                raise AccountIntegrityError(
+                    "ledger event runtime class changed during integrity validation"
+                )
             if type(sequence) is not int or sequence < 1:
                 raise AccountIntegrityError("ledger event sequence must be a positive integer")
             for field_name, value in (
