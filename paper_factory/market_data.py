@@ -383,7 +383,7 @@ class MarketDataGateway:
         snapshot_item = _snapshot_market_data_item
         max_items = MAX_MARKET_DATA_ITEMS
         sequence_type = Sequence
-        error_type = error_type
+        error_type = MarketDataError
         adapter_descriptor = _GATEWAY_ADAPTER_SLOT
         age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         pinned_adapter = adapter_descriptor.__get__(self, MarketDataGateway)
@@ -446,7 +446,7 @@ class MarketDataGateway:
         if len(items_list) > max_items:
             raise error_type(
                 f"market-data adapter {method_name} exceeds supported item budget "
-                f"({MAX_MARKET_DATA_ITEMS})"
+                f"({max_items})"
             )
         items = tuple(items_list)
         snapshots = []
