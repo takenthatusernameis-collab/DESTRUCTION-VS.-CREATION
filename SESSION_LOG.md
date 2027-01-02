@@ -9688,3 +9688,16 @@ bound Gamma independent-audit memory amplification
 - **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains API-reported `in_progress`, ingest job `164839278501`, scan step 7 active, with no artifacts listed at last check. This work changed no scanner-watched paths or workflow controls; no dispatch, rerun or cancellation occurred.
 - **Catalogue status:** `NOT_ESTABLISHED`; issue #11 remains open; CLOB integration and paper exposure remain disabled.
 - **Next action:** verify exact resulting-main Foundation CI run #53232545979. Continue non-invasive observation of Gamma run #53229591329; after terminal, inspect snapshot, immutable primary artifact and independent audit, then address the known `gamma_rejected_records` streaming/materialization defect under the unchanged eight-partition/provenance acceptance gates.
+
+
+
+## 2027-01-02 — Destruction: recheck account snapshot after nested validators
+
+- **Starting main:** `24982635cbeed3c258d2400e3edea8a4690ecd73b22c1851da060a232ed9284a`, including PR #759's merged nested execution/risk validator hardening.
+- **Verified residual defect:** `PaperAccountConfig.validate` checked its constructor-pinned fields before validating nested configuration, but after nested validation it checked only the account runtime type. A concurrent low-level field replacement in that interval (including changing `mode` from `paper` to `live`) could therefore escape the final integrity check.
+- **Repair:** after all nested validators return, re-read every account field through the defining `PaperAccountConfig` slot descriptors and compare object identity against the original constructor snapshot; fail closed if any field changed.
+- **Regression:** a deterministic nested-validator test changes the outer account's mode after execution validation and proves the enclosing validation rejects the changed account, then restores the original mode and confirms normal validation.
+- **Scope:** `paper_factory/configuration.py`, `tests/test_configuration.py`, and this append-only handoff. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts changed.
+- **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) was still reported active at the last observation; no dispatch, rerun or cancellation. The changed paths remain outside the actual Gamma push filters.
+- **Validation:** implementation and regression are committed on `agent/destruction-account-config-final-validation-20270102-r1`; exact-head Foundation CI is pending. No local test result is claimed.
+- **Next action:** inspect exact-head Foundation CI and the complete diff; merge normally only if checks pass, then verify exact resulting-main CI. Continue non-invasive Gamma observation and preserve the eight-partition/provenance acceptance gates.
