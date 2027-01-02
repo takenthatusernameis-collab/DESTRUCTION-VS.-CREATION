@@ -4409,5 +4409,110 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
 
+
+    def test_backtest_result_rejects_fill_slot_replacement_before_reconstruction(self):
+        import paper_factory.backtest as backtest_module
+
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_descriptor = BacktestFill.__dict__["timestamp"]
+        hostile_calls = []
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_lines = [
+            first_line + index for index, line in enumerate(source_lines)
+            if "if type(fill) is not backtest_fill_type:" in line
+        ]
+        self.assertEqual(len(guard_lines), 2)
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        state = {"replaced": False}
+
+        def hostile_getter(_instance):
+            hostile_calls.append("get")
+            raise AssertionError("replaced fill getter must not execute")
+
+        def hostile_setter(_instance, _value):
+            hostile_calls.append("set")
+            raise AssertionError("replaced fill setter must not execute")
+
+        def replace_before_reconstruction(frame, event, _arg):
+            if (frame.f_code is validator_code and event == "line"
+                    and frame.f_lineno == guard_lines[1]
+                    and not state["replaced"]):
+                setattr(
+                    BacktestFill, "timestamp",
+                    property(hostile_getter, hostile_setter),
+                )
+                state["replaced"] = True
+            return replace_before_reconstruction
+
+        sys.settrace(replace_before_reconstruction)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "fill slot descriptors changed during result validation",
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            setattr(BacktestFill, "timestamp", original_descriptor)
+
+        self.assertTrue(state["replaced"])
+        self.assertEqual(hostile_calls, [])
+
+
+    def test_backtest_result_rejects_settlement_slot_replacement_before_reconstruction(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)], resolutions=[resolution(4)],
+        )
+        self.assertTrue(result.settlements)
+        original_descriptor = BacktestSettlement.__dict__["resolved_at"]
+        hostile_calls = []
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_lines = [
+            first_line + index for index, line in enumerate(source_lines)
+            if "if type(settlement) is not backtest_settlement_type:" in line
+        ]
+        self.assertEqual(len(guard_lines), 2)
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        state = {"replaced": False}
+
+        def hostile_getter(_instance):
+            hostile_calls.append("get")
+            raise AssertionError("replaced settlement getter must not execute")
+
+        def hostile_setter(_instance, _value):
+            hostile_calls.append("set")
+            raise AssertionError("replaced settlement setter must not execute")
+
+        def replace_before_reconstruction(frame, event, _arg):
+            if (frame.f_code is validator_code and event == "line"
+                    and frame.f_lineno == guard_lines[1]
+                    and not state["replaced"]):
+                setattr(
+                    BacktestSettlement, "resolved_at",
+                    property(hostile_getter, hostile_setter),
+                )
+                state["replaced"] = True
+            return replace_before_reconstruction
+
+        sys.settrace(replace_before_reconstruction)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "settlement slot descriptors changed during result validation",
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            setattr(BacktestSettlement, "resolved_at", original_descriptor)
+
+        self.assertTrue(state["replaced"])
+        self.assertEqual(hostile_calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
