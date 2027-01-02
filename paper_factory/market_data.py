@@ -28,37 +28,65 @@ _ACTIVE_MARKET_DATA_GATEWAYS: set[int] = set()
 _ACTIVE_MARKET_DATA_GATEWAYS_LOCK = Lock()
 
 
-def _parse_decimal(value: Decimal | str, name: str) -> Decimal:
-    """Parse a built-in decimal input without unbounded text or arithmetic cost."""
-    if type(value) not in (Decimal, str):
-        raise MarketDataError(f"{name} must be an exact built-in Decimal or decimal string")
-    if type(value) is str and len(value) > MAX_DECIMAL_TEXT_LENGTH:
-        raise MarketDataError(f"{name} exceeds supported decimal text length")
+def _parse_decimal(
+    value: Decimal | str,
+    name: str,
+    _decimal_type=Decimal,
+    _invalid_operation=InvalidOperation,
+    _max_text_length=MAX_DECIMAL_TEXT_LENGTH,
+    _error_type=MarketDataError,
+) -> Decimal:
+    """Parse a built-in decimal input without unbounded text or arithmetic cost.
+
+    Defaults pin every non-builtin dependency before an adapter callback can
+    replace module globals used by later validation.
+    """
+    if type(value) not in (_decimal_type, str):
+        raise _error_type(f"{name} must be an exact built-in Decimal or decimal string")
+    if type(value) is str and len(value) > _max_text_length:
+        raise _error_type(f"{name} exceeds supported decimal text length")
     try:
-        return value if type(value) is Decimal else Decimal(value)
-    except (InvalidOperation, TypeError) as exc:
-        raise MarketDataError(f"{name} must be an exact decimal") from exc
+        return value if type(value) is _decimal_type else _decimal_type(value)
+    except (_invalid_operation, TypeError) as exc:
+        raise _error_type(f"{name} must be an exact decimal") from exc
 
 
-def _positive_decimal(value: Decimal | str, name: str) -> Decimal:
-    parsed = _parse_decimal(value, name)
+def _positive_decimal(
+    value: Decimal | str,
+    name: str,
+    _parse_decimal_fn=_parse_decimal,
+    _is_supported_decimal_fn=is_supported_decimal,
+    _error_type=MarketDataError,
+) -> Decimal:
+    parsed = _parse_decimal_fn(value, name)
     if not parsed.is_finite():
-        raise MarketDataError(f"{name} must be finite and greater than zero")
-    if not is_supported_decimal(parsed):
-        raise MarketDataError(
+        raise _error_type(f"{name} must be finite and greater than zero")
+    if not _is_supported_decimal_fn(parsed):
+        raise _error_type(
             f"{name} exceeds supported decimal precision/exponent budget"
         )
     if parsed <= 0:
-        raise MarketDataError(f"{name} must be finite and greater than zero")
+        raise _error_type(f"{name} must be finite and greater than zero")
     return parsed
 
 
-def _aware(value: datetime, name: str) -> datetime:
-    if type(value) is not datetime or type(value.tzinfo) not in (timezone, ZoneInfo):
-        raise MarketDataError(f"{name} must be a timezone-aware built-in datetime with a standard timezone")
+def _aware(
+    value: datetime,
+    name: str,
+    _datetime_type=datetime,
+    _timezone_type=timezone,
+    _zone_info_type=ZoneInfo,
+    _error_type=MarketDataError,
+) -> datetime:
+    if type(value) is not _datetime_type or type(value.tzinfo) not in (
+        _timezone_type, _zone_info_type
+    ):
+        raise _error_type(
+            f"{name} must be a timezone-aware built-in datetime with a standard timezone"
+        )
     if value.utcoffset() is None:
-        raise MarketDataError(f"{name} must be timezone-aware")
-    return value.astimezone(timezone.utc)
+        raise _error_type(f"{name} must be timezone-aware")
+    return value.astimezone(_timezone_type.utc)
 
 
 _FIXED_INTERVAL = re.compile(r"([1-9][0-9]*)(s|m|h|d|w)\Z")
@@ -99,7 +127,7 @@ class Instrument:
     status: str
     contract_multiplier: Decimal
 
-    def validate(self) -> None:
+    def validate(self, _positive_decimal_fn=_positive_decimal) -> None:
         for name, value in (
             ("instrument_id", self.instrument_id),
             ("product_type", self.product_type),
@@ -109,7 +137,7 @@ class Instrument:
         ):
             if type(value) is not str or not value.strip():
                 raise MarketDataError(f"{name} must be a non-empty built-in string")
-        _positive_decimal(self.contract_multiplier, "contract_multiplier")
+        _positive_decimal_fn(self.contract_multiplier, "contract_multiplier")
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,19 +148,26 @@ class Quote:
     observed_at: datetime
     source_timestamp: str = ""
 
-    def validate(self, *, now: datetime, max_age_seconds: int) -> None:
+    def validate(
+        self,
+        *,
+        now: datetime,
+        max_age_seconds: int,
+        _positive_decimal_fn=_positive_decimal,
+        _aware_fn=_aware,
+    ) -> None:
         if type(self.instrument_id) is not str or not self.instrument_id.strip():
             raise MarketDataError("quote instrument_id must be a non-empty string")
         if type(self.source_timestamp) is not str:
             raise MarketDataError("quote source_timestamp must be a built-in string")
         if type(max_age_seconds) is not int or max_age_seconds <= 0:
             raise MarketDataError("max_age_seconds must be a positive built-in integer")
-        bid = _positive_decimal(self.bid, "bid")
-        ask = _positive_decimal(self.ask, "ask")
+        bid = _positive_decimal_fn(self.bid, "bid")
+        ask = _positive_decimal_fn(self.ask, "ask")
         if ask < bid:
             raise MarketDataError("quote ask cannot be below bid")
-        observed = _aware(self.observed_at, "quote observed_at")
-        current = _aware(now, "validation now")
+        observed = _aware_fn(self.observed_at, "quote observed_at")
+        current = _aware_fn(now, "validation now")
         if observed > current:
             raise MarketDataError("future-dated quote rejected")
         age = (current - observed).total_seconds()
@@ -152,7 +187,16 @@ class Candle:
     close: Decimal
     volume: Decimal
 
-    def validate(self, *, now: datetime, allow_unclosed: bool = False) -> None:
+    def validate(
+        self,
+        *,
+        now: datetime,
+        allow_unclosed: bool = False,
+        _aware_fn=_aware,
+        _positive_decimal_fn=_positive_decimal,
+        _parse_decimal_fn=_parse_decimal,
+        _is_supported_decimal_fn=is_supported_decimal,
+    ) -> None:
         if (
             type(self.instrument_id) is not str
             or not self.instrument_id.strip()
@@ -162,22 +206,22 @@ class Candle:
             raise MarketDataError(
                 "candle instrument_id and interval must be non-empty strings"
             )
-        opened = _aware(self.opened_at, "candle opened_at")
-        closed = _aware(self.closed_at, "candle closed_at")
-        current = _aware(now, "validation now")
+        opened = _aware_fn(self.opened_at, "candle opened_at")
+        closed = _aware_fn(self.closed_at, "candle closed_at")
+        current = _aware_fn(now, "validation now")
         if closed <= opened:
             raise MarketDataError("candle close time must be after open time")
         if opened > current or closed > current:
             if not (allow_unclosed and opened <= current):
                 raise MarketDataError("future or unfinished candle rejected")
-        o = _positive_decimal(self.open, "open")
-        h = _positive_decimal(self.high, "high")
-        l = _positive_decimal(self.low, "low")
-        c = _positive_decimal(self.close, "close")
-        volume = _parse_decimal(self.volume, "volume")
+        o = _positive_decimal_fn(self.open, "open")
+        h = _positive_decimal_fn(self.high, "high")
+        l = _positive_decimal_fn(self.low, "low")
+        c = _positive_decimal_fn(self.close, "close")
+        volume = _parse_decimal_fn(self.volume, "volume")
         if not volume.is_finite():
             raise MarketDataError("volume must be finite and nonnegative")
-        if not is_supported_decimal(volume):
+        if not _is_supported_decimal_fn(volume):
             raise MarketDataError(
                 "volume exceeds supported decimal precision/exponent budget"
             )
@@ -337,6 +381,9 @@ class MarketDataGateway:
         # Pin the trusted snapshot function before any adapter callback. The
         # adapter can rebind the module global while producing its response.
         snapshot_item = _snapshot_market_data_item
+        max_items = MAX_MARKET_DATA_ITEMS
+        sequence_type = Sequence
+        error_type = MarketDataError
         adapter_descriptor = _GATEWAY_ADAPTER_SLOT
         age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         pinned_adapter = adapter_descriptor.__get__(self, MarketDataGateway)
@@ -369,7 +416,7 @@ class MarketDataGateway:
             raise MarketDataError(
                 f"market-data adapter {method_name} failed ({type(exc).__name__})"
             ) from exc
-        if not isinstance(result, Sequence) or isinstance(result, (str, bytes, bytearray)):
+        if not isinstance(result, sequence_type) or isinstance(result, (str, bytes, bytearray)):
             raise MarketDataError(
                 f"market-data adapter {method_name} must return a sequence"
             )
@@ -383,7 +430,7 @@ class MarketDataGateway:
                 f"({type(exc).__name__})"
             ) from exc
         items_list = []
-        while len(items_list) <= MAX_MARKET_DATA_ITEMS:
+        while len(items_list) <= max_items:
             try:
                 item = invoke(next, iterator)
             except StopIteration:
@@ -396,7 +443,7 @@ class MarketDataGateway:
                     f"({type(exc).__name__})"
                 ) from exc
             items_list.append(item)
-        if len(items_list) > MAX_MARKET_DATA_ITEMS:
+        if len(items_list) > max_items:
             raise MarketDataError(
                 f"market-data adapter {method_name} exceeds supported item budget "
                 f"({MAX_MARKET_DATA_ITEMS})"
@@ -467,10 +514,14 @@ class MarketDataGateway:
 
     def candles(self, instrument_id: str, interval: str, start: datetime,
                 end: datetime, *, now: datetime) -> tuple[Candle, ...]:
+        # Pin the timestamp normalizer used both before and after the adapter
+        # callback; otherwise a callback can replace it before range checks.
+        aware_datetime = _aware
+        utc_timezone = timezone
         if type(instrument_id) is not str or not instrument_id.strip():
             raise MarketDataError("candle query instrument_id must be a non-empty built-in string")
-        start_utc = _aware(start, "start")
-        end_utc = _aware(end, "end")
+        start_utc = aware_datetime(start, "start")
+        end_utc = aware_datetime(end, "end")
         if end_utc <= start_utc:
             raise MarketDataError("candle query end must be after start")
         expected_duration = _fixed_interval_duration(interval)
@@ -491,8 +542,8 @@ class MarketDataGateway:
         candles = self._adapter_items("get_candles", Candle, instrument_id, interval, start_utc, end_utc)
         if not candles:
             raise MarketDataError("no candles returned for requested time window")
-        first_open = _aware(candles[0].opened_at, "first candle opened_at")
-        last_close = _aware(candles[-1].closed_at, "last candle closed_at")
+        first_open = aware_datetime(candles[0].opened_at, "first candle opened_at")
+        last_close = aware_datetime(candles[-1].closed_at, "last candle closed_at")
         if first_open != start_utc:
             raise MarketDataError("candle response is missing the leading requested interval(s)")
         if last_close != end_utc:
@@ -502,8 +553,8 @@ class MarketDataGateway:
             if candle.instrument_id != instrument_id or candle.interval != interval:
                 raise MarketDataError("adapter returned a candle for an unexpected instrument or interval")
             validate_candle(candle, now=now)
-            opened = candle.opened_at.astimezone(timezone.utc)
-            closed = candle.closed_at.astimezone(timezone.utc)
+            opened = candle.opened_at.astimezone(utc_timezone.utc)
+            closed = candle.closed_at.astimezone(utc_timezone.utc)
             if opened < start_utc or closed > end_utc:
                 raise MarketDataError("adapter returned candle outside requested time window")
             if closed - opened != expected_duration:
