@@ -638,6 +638,13 @@ _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = MappingProxyType({
     }),
 })
 
+# The descriptor helper is defined before the record classes so other methods
+# can capture its function object. Bind its completed immutable registry only
+# after all record descriptors exist.
+_pinned_slot_descriptor.__defaults__ = (
+    _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS, _WALK_FORWARD_ERROR,
+)
+
 
 def run_walk_forward(
     *, protocol: WalkForwardProtocol,
