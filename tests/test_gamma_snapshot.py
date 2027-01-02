@@ -93,15 +93,15 @@ class GammaSnapshotTests(unittest.TestCase):
                     side_effect=AssertionError("backup copy must not be attempted"),
                 ) as backup,
                 mock.patch(
-                    "paper_factory.gamma_snapshot._sha256",
-                    wraps=snapshot_module._sha256,
+                    "paper_factory.gamma_snapshot._sha256_descriptor",
+                    wraps=snapshot_module._sha256_descriptor,
                 ) as hash_file,
             ):
                 result = create_verified_snapshot(source, snapshot, manifest)
 
             backup.assert_not_called()
             self.assertEqual(hash_file.call_count, 1)
-            self.assertEqual(Path(hash_file.call_args.args[0]), source)
+            self.assertIsInstance(hash_file.call_args.args[0], int)
             self.assertTrue(result["verification"]["snapshot_created_by_hard_link"])
             self.assertEqual(os.stat(source).st_ino, os.stat(snapshot).st_ino)
             verified = snapshot_module.verify_existing_snapshot(snapshot, manifest)
@@ -154,7 +154,7 @@ class GammaSnapshotTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(
                     GammaSnapshotError,
-                    "source pathname changed while in-place snapshot was hashed",
+                    "source path before publication no longer identifies the validated source inode",
                 ):
                     create_verified_snapshot(source, snapshot, manifest)
 
@@ -966,9 +966,13 @@ class GammaSnapshotTests(unittest.TestCase):
             replaced = {"done": False}
 
             def replace_path_before_open(path, flags, *args, **kwargs):
-                if Path(path) == source and not replaced["done"]:
-                    # Reproduce an atomic pathname swap after the hard link was
-                    # created. Size and mtime deliberately remain indistinguishable.
+                if (
+                    Path(path).parent == root
+                    and Path(path).name.startswith(".snapshot.sqlite.")
+                    and not replaced["done"]
+                ):
+                    # Replace the source only after os.link has pinned the
+                    # validated inode under the temporary snapshot name.
                     os.replace(replacement, source)
                     replaced["done"] = True
                 return real_open(path, flags, *args, **kwargs)
@@ -982,7 +986,7 @@ class GammaSnapshotTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(
                     GammaSnapshotError,
-                    "source pathname no longer identifies hard-linked snapshot inode",
+                    "source path after hard link no longer identifies the validated source inode",
                 ):
                     create_verified_snapshot(source, snapshot, manifest)
 
@@ -993,11 +997,7 @@ class GammaSnapshotTests(unittest.TestCase):
             self.assertFalse(manifest.exists())
             self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
 
-
-if __name__ == "__main__":
-    unittest.main()
-
-    def test_in_place_snapshot_rejects_source_replacement_between_sqlite_opens(self):
+def test_in_place_snapshot_rejects_source_replacement_between_sqlite_opens(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
@@ -1089,3 +1089,6 @@ if __name__ == "__main__":
             self.assertFalse(snapshot.exists())
             self.assertFalse(manifest.exists())
             self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
+
+if __name__ == "__main__":
+    unittest.main()
