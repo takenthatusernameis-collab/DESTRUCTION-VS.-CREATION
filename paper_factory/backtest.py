@@ -972,12 +972,35 @@ class BacktestFill:
         }
 
 
+# Capture the defining member descriptors once at import time. BacktestResult
+# snapshots caller-owned fill/settlement evidence only through these immutable
+# references, so replacing a class attribute after its exact-type guard cannot
+# redirect a slot read through a hostile property.
+_BACKTEST_FILL_RESULT_SLOT_DESCRIPTORS = tuple(
+    (name, BacktestFill.__dict__[name])
+    for name in (
+        "timestamp", "market_id", "token_id", "side", "quantity", "price",
+        "fee", "slippage_cost", "notional", "realized_pnl",
+        "execution_basis", "execution_quote",
+    )
+)
+_BACKTEST_SETTLEMENT_RESULT_SLOT_DESCRIPTORS = tuple(
+    (name, BacktestSettlement.__dict__[name])
+    for name in (
+        "market_id", "token_id", "resolved_at", "available_at", "settled_at",
+        "payout_per_token", "quantity", "cost_basis", "resolution_id",
+        "source", "source_hash",
+    )
+)
+
+
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
     @_financial_precision
     def __post_init__(self) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
-        if type(self) is not BacktestResult:
+        backtest_result_type = BacktestResult
+        if type(self) is not backtest_result_type:
             raise BacktestError("result must be an exact BacktestResult instance")
 
         # Pin result-wide mapping resource policy before any caller-owned
@@ -985,6 +1008,15 @@ class BacktestResult:
         mapping_item_limit = MAX_BACKTEST_CALLBACK_OBSERVATIONS
         mapping_text_limit = MAX_BACKTEST_MAPPING_TEXT_CHARS
         mapping_error_type = BacktestError
+        # Capture result-slot descriptors before any caller-owned callback.
+        result_slot_descriptors = _BACKTEST_RESULT_SLOT_DESCRIPTORS
+        result_slot_descriptor_map = dict(result_slot_descriptors)
+        # Capture evidence classes before any caller-owned callback can rebind module globals.
+        backtest_fill_type = BacktestFill
+        backtest_settlement_type = BacktestSettlement
+        # Bind the import-time descriptor registries before any caller-owned callback.
+        fill_slot_descriptors = _BACKTEST_FILL_RESULT_SLOT_DESCRIPTORS
+        settlement_slot_descriptors = _BACKTEST_SETTLEMENT_RESULT_SLOT_DESCRIPTORS
         research_observation_limit = MAX_RESEARCH_OBSERVATIONS
         equity_curve_text_limit = MAX_BACKTEST_EQUITY_CURVE_TEXT_CHARS
 
@@ -993,7 +1025,7 @@ class BacktestResult:
         # misses same-class field replacement during validation (for example, a
         # fills iterator changing dataset_id after its initial validation).
         pinned_result_fields = {
-            name: BacktestResult.__dict__[name].__get__(self, BacktestResult)
+            name: result_slot_descriptor_map[name].__get__(self, backtest_result_type)
             for name in (
                 "experiment_id",
                 "strategy_version",
@@ -1026,12 +1058,17 @@ class BacktestResult:
         }
 
         def ensure_exact_result() -> None:
-            if type(self) is not BacktestResult:
+            if type(self) is not backtest_result_type:
                 raise mapping_error_type(
                     "result runtime class changed during constructor validation"
                 )
             for name, expected in pinned_result_fields.items():
-                current = BacktestResult.__dict__[name].__get__(self, BacktestResult)
+                descriptor = result_slot_descriptor_map[name]
+                if backtest_result_type.__dict__.get(name) is not descriptor:
+                    raise mapping_error_type(
+                        f"result {name} descriptor changed during constructor validation"
+                    )
+                current = descriptor.__get__(self, backtest_result_type)
                 if current is not expected:
                     raise mapping_error_type(
                         f"result {name} changed during constructor validation"
@@ -1040,7 +1077,7 @@ class BacktestResult:
         def set_result_field(name: str, value) -> None:
             # Keep the pin synchronized only for the constructor's own
             # normalization writes; caller-driven replacement remains rejected.
-            BacktestResult.__dict__[name].__set__(self, value)
+            result_slot_descriptor_map[name].__set__(self, value)
             pinned_result_fields[name] = value
 
         for name in ("experiment_id", "strategy_version", "dataset_id"):
@@ -1191,22 +1228,40 @@ class BacktestResult:
         ensure_exact_result()
         fill_snapshots = []
         for fill in supplied_fills:
-            if type(fill) is not BacktestFill:
+            if type(fill) is not backtest_fill_type:
                 raise mapping_error_type("fills must contain only BacktestFill values")
+            # Pin reads to the defining slots: the exact-type check above
+            # is not atomic with Python attribute lookup, and a concurrent
+            # __class__ replacement could otherwise dispatch hostile getters.
             try:
-                timestamp = fill.timestamp
-                market_id = fill.market_id
-                token_id = fill.token_id
-                side = fill.side
-                quantity = fill.quantity
-                price = fill.price
-                fee = fill.fee
-                slippage_cost = fill.slippage_cost
-                notional = fill.notional
-                realized_pnl = fill.realized_pnl
-                execution_basis = fill.execution_basis
-            except AttributeError as exc:
-                raise mapping_error_type("fill fields do not satisfy the immutable result schema") from exc
+                fill_values = tuple(
+                    descriptor.__get__(fill, backtest_fill_type)
+                    for _name, descriptor in fill_slot_descriptors
+                )
+            except Exception:
+                raise mapping_error_type(
+                    "fill fields do not satisfy the immutable result schema"
+                ) from None
+            if type(fill) is not backtest_fill_type:
+                raise mapping_error_type(
+                    "fill runtime class changed during result validation"
+                )
+            # The captured descriptors make the evidence reads safe, but the
+            # dataclass constructor below assigns through the class attributes.
+            # Reject a class-level replacement before that constructor can
+            # dispatch to a hostile property setter or __post_init__ getter.
+            if any(
+                backtest_fill_type.__dict__.get(name) is not descriptor
+                for name, descriptor in fill_slot_descriptors
+            ):
+                raise mapping_error_type(
+                    "fill slot descriptors changed during result validation"
+                )
+            (
+                timestamp, market_id, token_id, side, quantity, price, fee,
+                slippage_cost, notional, realized_pnl, execution_basis,
+                execution_quote,
+            ) = fill_values
             if not _trusted_aware_datetime(timestamp):
                 raise mapping_error_type("fill timestamp must be timezone-aware")
             # BacktestFill reconstruction below performs bounded UTF-8 identity
@@ -1215,12 +1270,12 @@ class BacktestResult:
             if any(type(value) is not Decimal or not value.is_finite()
                    for value in (quantity, price, fee, slippage_cost, notional, realized_pnl)):
                 raise mapping_error_type("fill numeric fields must be finite Decimals")
-            validated_fill = BacktestFill(
+            validated_fill = backtest_fill_type(
                 timestamp=timestamp, market_id=market_id, token_id=token_id,
                 side=side, quantity=quantity, price=price, fee=fee,
                 slippage_cost=slippage_cost, notional=notional,
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
-                execution_quote=fill.execution_quote,
+                execution_quote=execution_quote,
             )
             ensure_exact_result()
             account_result_text(validated_fill.market_id, "fills")
@@ -1263,21 +1318,31 @@ class BacktestResult:
         ensure_exact_result()
         settlement_snapshots = []
         for settlement in supplied_settlements:
-            if type(settlement) is not BacktestSettlement:
+            if type(settlement) is not backtest_settlement_type:
                 raise mapping_error_type("settlements must contain only BacktestSettlement values")
-            validated_settlement = BacktestSettlement(
-                market_id=settlement.market_id,
-                token_id=settlement.token_id,
-                resolved_at=settlement.resolved_at,
-                available_at=settlement.available_at,
-                settled_at=settlement.settled_at,
-                payout_per_token=settlement.payout_per_token,
-                quantity=settlement.quantity,
-                cost_basis=settlement.cost_basis,
-                resolution_id=settlement.resolution_id,
-                source=settlement.source,
-                source_hash=settlement.source_hash,
-            )
+            try:
+                settlement_values = tuple(
+                    descriptor.__get__(settlement, backtest_settlement_type)
+                    for _name, descriptor in settlement_slot_descriptors
+                )
+            except Exception:
+                raise mapping_error_type(
+                    "settlement fields do not satisfy the immutable result schema"
+                ) from None
+            if type(settlement) is not backtest_settlement_type:
+                raise mapping_error_type(
+                    "settlement runtime class changed during result validation"
+                )
+            # As with fills, descriptor-pinned reads do not make the generated
+            # dataclass constructor safe if a class slot was replaced meanwhile.
+            if any(
+                backtest_settlement_type.__dict__.get(name) is not descriptor
+                for name, descriptor in settlement_slot_descriptors
+            ):
+                raise mapping_error_type(
+                    "settlement slot descriptors changed during result validation"
+                )
+            validated_settlement = backtest_settlement_type(*settlement_values)
             ensure_exact_result()
             for field in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
                 account_result_text(getattr(validated_settlement, field), "settlements")
@@ -1609,38 +1674,24 @@ class BacktestResult:
         # to layout-compatible subclasses with object.__setattr__; subsequent
         # reads through self/getattr would then dispatch to hostile overrides.
         try:
+            # Use the import-time descriptor registry, not a mutable class
+            # dictionary lookup. Serialization is also a trust boundary: a
+            # class-level property replacement must never receive a slot read.
+            result_slot_descriptors = _BACKTEST_RESULT_SLOT_DESCRIPTORS
+            if any(
+                BacktestResult.__dict__.get(name) is not descriptor
+                for name, descriptor in result_slot_descriptors
+            ):
+                raise BacktestError("result slot descriptors changed before serialization")
             values = tuple(
-                BacktestResult.__dict__[name].__get__(self, BacktestResult)
-                for name in (
-                    "experiment_id",
-                    "strategy_version",
-                    "dataset_id",
-                    "initial_cash",
-                    "ending_cash",
-                    "ending_equity",
-                    "net_return",
-                    "realized_pnl",
-                    "unrealized_pnl",
-                    "accounting_reconciled",
-                    "max_drawdown",
-                    "turnover",
-                    "total_fees",
-                    "total_slippage_cost",
-                    "maximum_exposure",
-                    "average_exposure",
-                    "fills",
-                    "equity_curve",
-                    "unresolved_inventory",
-                    "settled_inventory",
-                    "settlement_cash",
-                    "settlement_realized_pnl",
-                    "unfilled_orders",
-                    "execution_classification",
-                    "provenance",
-                    "assumptions",
-                    "settlements"
-                )
+                descriptor.__get__(self, BacktestResult)
+                for _name, descriptor in result_slot_descriptors
             )
+            if any(
+                BacktestResult.__dict__.get(name) is not descriptor
+                for name, descriptor in result_slot_descriptors
+            ):
+                raise BacktestError("result slot descriptors changed during serialization")
         except Exception:
             raise BacktestError(
                 "result fields violate the immutable backtest result contract"
@@ -1775,6 +1826,44 @@ class BacktestResult:
             separators=(",", ":"),
             ensure_ascii=False,
         )
+
+
+# Immutable references to every BacktestResult slot descriptor. The constructor
+# verifies the class still exposes these exact descriptors after each caller-owned
+# callback, then reads/writes through the captured objects rather than a mutable
+# class-dictionary lookup.
+_BACKTEST_RESULT_SLOT_DESCRIPTORS = tuple(
+    (name, BacktestResult.__dict__[name])
+    for name in (
+        "experiment_id",
+        "strategy_version",
+        "dataset_id",
+        "initial_cash",
+        "ending_cash",
+        "ending_equity",
+        "net_return",
+        "realized_pnl",
+        "unrealized_pnl",
+        "accounting_reconciled",
+        "max_drawdown",
+        "turnover",
+        "total_fees",
+        "total_slippage_cost",
+        "maximum_exposure",
+        "average_exposure",
+        "fills",
+        "equity_curve",
+        "unresolved_inventory",
+        "settled_inventory",
+        "settlement_cash",
+        "settlement_realized_pnl",
+        "unfilled_orders",
+        "execution_classification",
+        "provenance",
+        "assumptions",
+        "settlements",
+    )
+)
 
 
 @_financial_precision
