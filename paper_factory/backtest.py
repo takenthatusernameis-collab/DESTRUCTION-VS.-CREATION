@@ -451,6 +451,8 @@ class ExecutionQuote:
     source_hash: str
 
     def __post_init__(self) -> None:
+        if type(self) is not ExecutionQuote:
+            raise BacktestError("execution quote must be an exact ExecutionQuote instance")
         # Capture every constructor input through the defining slot descriptors
         # before validation invokes any helper or user-observable callback. A
         # frozen slotted instance can still be reassigned to a compatible
@@ -487,8 +489,17 @@ class ExecutionQuote:
         _decimal(ask_size, "ask_size", minimum=_ZERO)
         if bid > ask:
             raise BacktestError("quote bid cannot exceed ask")
-        object.__setattr__(self, "observed_at", observed_at)
-        object.__setattr__(self, "available_at", available_at)
+        # Validation helpers may invoke caller-controlled callbacks. Pinned
+        # reads/writes prevent descriptor dispatch, but a class reassignment
+        # still violates the exact-type contract and must fail closed.
+        if type(self) is not ExecutionQuote:
+            raise BacktestError(
+                "execution quote must remain an exact ExecutionQuote instance"
+            )
+        # Publish normalized values through the defining slots, never through
+        # object.__setattr__, which can dispatch to hostile subclass descriptors.
+        ExecutionQuote.__dict__["observed_at"].__set__(self, observed_at)
+        ExecutionQuote.__dict__["available_at"].__set__(self, available_at)
 
     def _validated_copy(self) -> "ExecutionQuote":
         if type(self) is not ExecutionQuote:
