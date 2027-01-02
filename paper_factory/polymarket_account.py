@@ -365,11 +365,12 @@ class PolymarketPaperAccountProjection:
                 raise PolymarketAccountIntegrityError(
                     "market has multiple winning outcome tokens"
                 )
-            self._market_resolution_ids.setdefault(global_market_id, global_resolution_id)
-            if global_payout == _ONE:
-                self._market_winning_tokens.setdefault(global_market_id, global_token_id)
 
         if event.account_id != self.account_id:
+            if event.event_type == "polymarket_token_settlement":
+                self._market_resolution_ids.setdefault(global_market_id, global_resolution_id)
+                if global_payout == _ONE:
+                    self._market_winning_tokens.setdefault(global_market_id, global_token_id)
             self._last_sequence = event.sequence
             self._last_event_hash = event.event_hash
             return
@@ -546,6 +547,12 @@ class PolymarketPaperAccountProjection:
                 raise PolymarketAccountIntegrityError(
                     "outcome token has already been settled"
                 )
+            # Commit market-global resolution metadata only after this account's
+            # settlement has passed every validation. A rejected event must not
+            # poison later replay attempts with a phantom winner/resolution.
+            self._market_resolution_ids.setdefault(market_id, resolution_id)
+            if payout == _ONE:
+                self._market_winning_tokens.setdefault(market_id, token_id)
             settled_quantity = position.quantity
             self.cash += settled_quantity * payout
             position.realized_pnl += (
