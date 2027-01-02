@@ -109,9 +109,8 @@ class HistoricalObservation:
     resolved: bool = False
 
     def __post_init__(self) -> None:
-        # Pin every constructor input before validation. A frozen/slotted
-        # instance can still be reassigned to a compatible subclass while
-        # __post_init__ is running; subsequent reads must use this snapshot.
+        if type(self) is not HistoricalObservation:
+            raise ResearchValidationError("observation must be an exact HistoricalObservation instance")
         values = _pinned_slot_values(
             self, HistoricalObservation, _HISTORICAL_OBSERVATION_FIELDS
         )
@@ -130,8 +129,6 @@ class HistoricalObservation:
                 raise ResearchValidationError(f"{field_name} must be a timezone-aware datetime")
         observed_at = _utc_instant(observed_at)
         available_at = _utc_instant(available_at)
-        object.__setattr__(self, "observed_at", observed_at)
-        object.__setattr__(self, "available_at", available_at)
         if available_at < observed_at:
             raise ResearchValidationError("observation availability precedes observation")
         if type(resolved) is not bool:
@@ -142,6 +139,10 @@ class HistoricalObservation:
             )
         if not Decimal("0") <= price <= Decimal("1"):
             raise ResearchValidationError("outcome-token price must be finite and within [0, 1]")
+        if type(self) is not HistoricalObservation:
+            raise ResearchValidationError("observation runtime class changed during constructor validation")
+        HistoricalObservation.__dict__["observed_at"].__set__(self, observed_at)
+        HistoricalObservation.__dict__["available_at"].__set__(self, available_at)
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,8 +159,8 @@ class ExperimentManifest:
     slippage_rate: Decimal = Decimal("0")
 
     def __post_init__(self) -> None:
-        # Pin every constructor input before validation so runtime-class
-        # reassignment cannot redirect reads through a hostile subclass.
+        if type(self) is not ExperimentManifest:
+            raise ResearchValidationError("manifest must be an exact ExperimentManifest instance")
         values = _pinned_slot_values(
             self, ExperimentManifest, _EXPERIMENT_MANIFEST_FIELDS
         )
@@ -182,9 +183,6 @@ class ExperimentManifest:
         decision_cutoff = _utc_instant(decision_cutoff)
         oos_start = _utc_instant(oos_start)
         oos_end = _utc_instant(oos_end)
-        object.__setattr__(self, "decision_cutoff", decision_cutoff)
-        object.__setattr__(self, "oos_start", oos_start)
-        object.__setattr__(self, "oos_end", oos_end)
         if oos_start <= decision_cutoff:
             raise ResearchValidationError("OOS must begin strictly after the training cutoff")
         if oos_end <= oos_start:
@@ -198,6 +196,11 @@ class ExperimentManifest:
                 )
             if not Decimal("0") <= value < Decimal("1"):
                 raise ResearchValidationError(f"{name} must be finite and in [0, 1)")
+        if type(self) is not ExperimentManifest:
+            raise ResearchValidationError("manifest runtime class changed during constructor validation")
+        ExperimentManifest.__dict__["decision_cutoff"].__set__(self, decision_cutoff)
+        ExperimentManifest.__dict__["oos_start"].__set__(self, oos_start)
+        ExperimentManifest.__dict__["oos_end"].__set__(self, oos_end)
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,9 +214,8 @@ class ResearchSplit:
     out_of_sample: tuple[HistoricalObservation, ...]
 
     def __post_init__(self) -> None:
-        # Snapshot both partition inputs before any validation. Frozen/slotted
-        # instances remain vulnerable to runtime-class reassignment during
-        # construction, so never read these fields through self afterward.
+        if type(self) is not ResearchSplit:
+            raise ResearchValidationError("split must be an exact ResearchSplit instance")
         split_values = _pinned_slot_values(
             self, ResearchSplit, _RESEARCH_SPLIT_FIELDS
         )
@@ -226,6 +228,8 @@ class ResearchSplit:
                 raise ResearchValidationError(
                     f"{field_name} must be an iterable of historical observations"
                 ) from exc
+            if type(self) is not ResearchSplit:
+                raise ResearchValidationError("split runtime class changed during constructor validation")
             detached: list[HistoricalObservation] = []
             partition_keys: set[tuple[str, str, datetime]] = set()
             for row in supplied:
@@ -269,7 +273,6 @@ class ResearchSplit:
                 previous = row.observed_at
             partition = tuple(detached)
             detached_partitions[field_name] = partition
-            object.__setattr__(self, field_name, partition)
 
         training = detached_partitions["training"]
         out_of_sample = detached_partitions["out_of_sample"]
@@ -287,6 +290,10 @@ class ResearchSplit:
             row.observed_at for row in out_of_sample
         ):
             raise ResearchValidationError("training and OOS periods overlap")
+        if type(self) is not ResearchSplit:
+            raise ResearchValidationError("split runtime class changed during constructor validation")
+        ResearchSplit.__dict__["training"].__set__(self, training)
+        ResearchSplit.__dict__["out_of_sample"].__set__(self, out_of_sample)
 
 
 def validate_manifest(manifest: ExperimentManifest) -> ExperimentManifest:

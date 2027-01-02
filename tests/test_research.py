@@ -742,11 +742,30 @@ class HistoricalResearchContractTests(unittest.TestCase):
         self.assertEqual(hostile_reads, [])
 
 
-    def test_research_record_constructors_pin_slots_after_runtime_class_reassignment(self):
+    def test_research_record_constructors_reject_runtime_class_reassignment_before_publication(self):
         hostile_reads = []
+        hostile_writes = []
 
         class HostileObservation(HistoricalObservation):
             __slots__ = ()
+
+            @property
+            def observed_at(self):
+                hostile_reads.append("observed_at")
+                return None
+
+            @observed_at.setter
+            def observed_at(self, value):
+                hostile_writes.append("observed_at")
+
+            @property
+            def available_at(self):
+                hostile_reads.append("available_at")
+                return None
+
+            @available_at.setter
+            def available_at(self, value):
+                hostile_writes.append("available_at")
 
             def __getattribute__(self, name):
                 if name in {
@@ -754,12 +773,37 @@ class HistoricalResearchContractTests(unittest.TestCase):
                     "price", "source", "source_hash", "resolved",
                 }:
                     hostile_reads.append(name)
-                    if name == "price":
-                        return Decimal("0.99")
                 return object.__getattribute__(self, name)
 
         class HostileManifest(ExperimentManifest):
             __slots__ = ()
+
+            @property
+            def decision_cutoff(self):
+                hostile_reads.append("decision_cutoff")
+                return None
+
+            @decision_cutoff.setter
+            def decision_cutoff(self, value):
+                hostile_writes.append("decision_cutoff")
+
+            @property
+            def oos_start(self):
+                hostile_reads.append("oos_start")
+                return None
+
+            @oos_start.setter
+            def oos_start(self, value):
+                hostile_writes.append("oos_start")
+
+            @property
+            def oos_end(self):
+                hostile_reads.append("oos_end")
+                return None
+
+            @oos_end.setter
+            def oos_end(self, value):
+                hostile_writes.append("oos_end")
 
             def __getattribute__(self, name):
                 if name in {
@@ -768,17 +812,32 @@ class HistoricalResearchContractTests(unittest.TestCase):
                     "fee_rate", "slippage_rate",
                 }:
                     hostile_reads.append(name)
-                    if name == "fee_rate":
-                        return Decimal("0.99")
                 return object.__getattribute__(self, name)
 
         class HostileSplit(ResearchSplit):
             __slots__ = ()
 
+            @property
+            def training(self):
+                hostile_reads.append("training")
+                return ()
+
+            @training.setter
+            def training(self, value):
+                hostile_writes.append("training")
+
+            @property
+            def out_of_sample(self):
+                hostile_reads.append("out_of_sample")
+                return ()
+
+            @out_of_sample.setter
+            def out_of_sample(self, value):
+                hostile_writes.append("out_of_sample")
+
             def __getattribute__(self, name):
                 if name in {"training", "out_of_sample"}:
                     hostile_reads.append(name)
-                    return ()
                 return object.__getattribute__(self, name)
 
         def construct_after_snapshot(factory, validator, marker, hostile_type):
@@ -802,9 +861,12 @@ class HistoricalResearchContractTests(unittest.TestCase):
                         return None
                 return reassign_after_snapshot
 
+            error = None
             sys.settrace(reassign_after_snapshot)
             try:
-                result = factory()
+                factory()
+            except Exception as exc:
+                error = exc
             finally:
                 sys.settrace(None)
                 if target["instance"] is not None:
@@ -812,40 +874,87 @@ class HistoricalResearchContractTests(unittest.TestCase):
                         target["instance"], "__class__", hostile_type.__bases__[0]
                     )
             self.assertTrue(reassigned["value"])
-            return result
+            return error, target["instance"]
 
-        observation = construct_after_snapshot(
+        original_observed = datetime.fromisoformat("2026-01-01T00:00:00+02:00")
+        original_available = datetime.fromisoformat("2026-01-01T01:00:00+02:00")
+        error, observation = construct_after_snapshot(
             lambda: HistoricalObservation(
-                "market-1", "yes", dt(1), dt(1), Decimal("0.5"),
-                "fixture", "observation-1",
+                "market-1", "yes", original_observed, original_available,
+                Decimal("0.5"), "fixture", "observation-1",
             ),
             HistoricalObservation.__post_init__,
-            "values = _pinned_slot_values(",
+            "observed_at = _utc_instant(observed_at)",
             HostileObservation,
         )
-        self.assertEqual(observation.price, Decimal("0.5"))
+        self.assertRegex(str(error), "observation runtime class changed")
+        self.assertEqual(
+            HistoricalObservation.__dict__["observed_at"].__get__(observation, HistoricalObservation).isoformat(),
+            original_observed.isoformat(),
+        )
+        self.assertEqual(
+            HistoricalObservation.__dict__["available_at"].__get__(observation, HistoricalObservation).isoformat(),
+            original_available.isoformat(),
+        )
 
-        supplied_manifest = construct_after_snapshot(
-            lambda: manifest(),
+        cutoff = datetime.fromisoformat("2026-01-02T00:00:00+02:00")
+        oos_start = datetime.fromisoformat("2026-01-03T00:00:00+02:00")
+        oos_end = datetime.fromisoformat("2026-01-05T00:00:00+02:00")
+        error, supplied_manifest = construct_after_snapshot(
+            lambda: manifest(
+                decision_cutoff=cutoff, oos_start=oos_start, oos_end=oos_end
+            ),
             ExperimentManifest.__post_init__,
-            "values = _pinned_slot_values(",
+            "oos_end = _utc_instant(oos_end)",
             HostileManifest,
         )
-        self.assertEqual(supplied_manifest.fee_rate, Decimal("0.02"))
+        self.assertRegex(str(error), "manifest runtime class changed")
+        self.assertEqual(
+            ExperimentManifest.__dict__["decision_cutoff"].__get__(supplied_manifest, ExperimentManifest).isoformat(),
+            cutoff.isoformat(),
+        )
+        self.assertEqual(
+            ExperimentManifest.__dict__["oos_start"].__get__(supplied_manifest, ExperimentManifest).isoformat(),
+            oos_start.isoformat(),
+        )
+        self.assertEqual(
+            ExperimentManifest.__dict__["oos_end"].__get__(supplied_manifest, ExperimentManifest).isoformat(),
+            oos_end.isoformat(),
+        )
 
-        split = construct_after_snapshot(
-            lambda: ResearchSplit(
-                training=[obs(1), obs(2)],
-                out_of_sample=[obs(5), obs(6)],
-            ),
+        training = [obs(1), obs(2)]
+        out_of_sample = [obs(5), obs(6)]
+        error, split = construct_after_snapshot(
+            lambda: ResearchSplit(training=training, out_of_sample=out_of_sample),
             ResearchSplit.__post_init__,
-            "split_values = _pinned_slot_values(",
+            "supplied = _bounded_observation_snapshot(supplied_values, field_name)",
             HostileSplit,
         )
-        self.assertEqual(len(split.training), 2)
-        self.assertEqual(len(split.out_of_sample), 2)
+        self.assertRegex(str(error), "split runtime class changed")
+        self.assertIs(
+            ResearchSplit.__dict__["training"].__get__(split, ResearchSplit),
+            training,
+        )
+        self.assertIs(
+            ResearchSplit.__dict__["out_of_sample"].__get__(split, ResearchSplit),
+            out_of_sample,
+        )
         self.assertEqual(hostile_reads, [])
+        self.assertEqual(hostile_writes, [])
 
+    def test_research_record_constructors_reject_subclasses(self):
+        class ObservationSubclass(HistoricalObservation):
+            __slots__ = ()
+        class ManifestSubclass(ExperimentManifest):
+            __slots__ = ()
+        class SplitSubclass(ResearchSplit):
+            __slots__ = ()
+        with self.assertRaisesRegex(ResearchValidationError, "exact HistoricalObservation instance"):
+            ObservationSubclass("market-1", "yes", dt(1), dt(1), Decimal("0.5"), "fixture", "observation-1")
+        with self.assertRaisesRegex(ResearchValidationError, "exact ExperimentManifest instance"):
+            ManifestSubclass("exp", "hypothesis", "strategy-v1", "dataset-v1", dt(2), dt(3), dt(5))
+        with self.assertRaisesRegex(ResearchValidationError, "exact ResearchSplit instance"):
+            SplitSubclass(training=[obs(1)], out_of_sample=[obs(5)])
 
 if __name__ == "__main__":
     unittest.main()
