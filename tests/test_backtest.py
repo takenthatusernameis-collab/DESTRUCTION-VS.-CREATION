@@ -106,6 +106,25 @@ class DeterministicBacktestTests(unittest.TestCase):
                 ):
                     BacktestResult.__post_init__(result)
 
+    def test_result_constructor_rejects_field_reassignment_during_equity_curve_iteration(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_curve = result.equity_curve
+
+        class MutatingCurve:
+            def __iter__(self):
+                object.__setattr__(result, "dataset_id", "tampered-dataset")
+                return iter(original_curve)
+
+        object.__setattr__(result, "equity_curve", MutatingCurve())
+        with self.assertRaisesRegex(
+            BacktestError,
+            "result dataset_id changed during constructor validation",
+        ):
+            BacktestResult.__post_init__(result)
+
     def test_persisted_evidence_text_is_utf8_valid_and_byte_bounded(self):
         limit = MAX_BACKTEST_EVIDENCE_TEXT_BYTES
 
