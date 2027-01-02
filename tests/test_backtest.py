@@ -87,6 +87,29 @@ def resolution(day, payout="1", token="yes", available_day=None):
 
 
 class DeterministicBacktestTests(unittest.TestCase):
+    def test_result_fill_snapshot_uses_budget_pinned_before_curve_callback(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_curve = result.equity_curve
+        original_fill = result.fills[0]
+        object.__setattr__(result, "fills", (original_fill, original_fill))
+
+        class ExpandingCurve:
+            def __iter__(self):
+                # The equity-curve iterator is caller-controlled. It must not
+                # be able to widen the later fill-snapshot resource ceiling.
+                backtest_module.MAX_BACKTEST_CALLBACK_OBSERVATIONS = 100
+                return iter(original_curve)
+
+        object.__setattr__(result, "equity_curve", ExpandingCurve())
+        with patch("paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 1):
+            with self.assertRaisesRegex(
+                BacktestError, r"fills exceeds supported input budget \(1\)"
+            ):
+                BacktestResult.__post_init__(result)
+
     def test_result_constructor_rejects_field_reassignment_during_fills_iteration(self):
         for field in ("experiment_id", "strategy_version", "dataset_id"):
             with self.subTest(field=field):
