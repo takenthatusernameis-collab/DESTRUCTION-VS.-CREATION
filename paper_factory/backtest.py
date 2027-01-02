@@ -573,8 +573,10 @@ class Resolution:
         _decimal(payout_per_token, "payout_per_token", minimum=_ZERO, maximum=_ONE)
         if payout_per_token not in {_ZERO, _ONE}:
             raise BacktestError("resolved outcome-token payout must be exactly zero or one")
-        object.__setattr__(self, "resolved_at", resolved_at)
-        object.__setattr__(self, "available_at", available_at)
+        # Pin writes as well as reads: after a runtime-class reassignment,
+        # object.__setattr__ can dispatch to a hostile subclass data descriptor.
+        Resolution.__dict__["resolved_at"].__set__(self, resolved_at)
+        Resolution.__dict__["available_at"].__set__(self, available_at)
 
     def _validated_copy(self) -> "Resolution":
         if type(self) is not Resolution:
