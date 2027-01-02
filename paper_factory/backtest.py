@@ -451,20 +451,44 @@ class ExecutionQuote:
     source_hash: str
 
     def __post_init__(self) -> None:
-        for name in ("market_id", "token_id", "source", "source_hash"):
-            _validate_evidence_text(getattr(self, name), name)
-        _aware(self.observed_at, "quote observed_at")
-        _aware(self.available_at, "quote available_at")
-        object.__setattr__(self, "observed_at", _utc_instant(self.observed_at))
-        object.__setattr__(self, "available_at", _utc_instant(self.available_at))
-        if self.available_at < self.observed_at:
+        # Capture every constructor input through the defining slot descriptors
+        # before validation invokes any helper or user-observable callback. A
+        # frozen slotted instance can still be reassigned to a compatible
+        # hostile subclass with object.__setattr__(instance, "__class__", ...).
+        try:
+            values = tuple(
+                ExecutionQuote.__dict__[name].__get__(self, ExecutionQuote)
+                for name in (
+                    "market_id", "token_id", "observed_at", "available_at",
+                    "bid", "ask", "bid_size", "ask_size", "source", "source_hash",
+                )
+            )
+        except Exception:
+            raise BacktestError("execution quote fields violate the evidence contract") from None
+        (
+            market_id, token_id, observed_at, available_at,
+            bid, ask, bid_size, ask_size, source, source_hash,
+        ) = values
+
+        for name, value in (
+            ("market_id", market_id), ("token_id", token_id),
+            ("source", source), ("source_hash", source_hash),
+        ):
+            _validate_evidence_text(value, name)
+        _aware(observed_at, "quote observed_at")
+        _aware(available_at, "quote available_at")
+        observed_at = _utc_instant(observed_at)
+        available_at = _utc_instant(available_at)
+        if available_at < observed_at:
             raise BacktestError("quote available_at cannot precede observed_at")
-        _decimal(self.bid, "bid", minimum=_ZERO, maximum=_ONE)
-        _decimal(self.ask, "ask", minimum=_ZERO, maximum=_ONE)
-        _decimal(self.bid_size, "bid_size", minimum=_ZERO)
-        _decimal(self.ask_size, "ask_size", minimum=_ZERO)
-        if self.bid > self.ask:
+        _decimal(bid, "bid", minimum=_ZERO, maximum=_ONE)
+        _decimal(ask, "ask", minimum=_ZERO, maximum=_ONE)
+        _decimal(bid_size, "bid_size", minimum=_ZERO)
+        _decimal(ask_size, "ask_size", minimum=_ZERO)
+        if bid > ask:
             raise BacktestError("quote bid cannot exceed ask")
+        object.__setattr__(self, "observed_at", observed_at)
+        object.__setattr__(self, "available_at", available_at)
 
     def _validated_copy(self) -> "ExecutionQuote":
         if type(self) is not ExecutionQuote:
