@@ -2542,6 +2542,42 @@ class DeterministicBacktestTests(unittest.TestCase):
                 replace(result, equity_curve=RebindingEmptyCurve())
 
 
+    def test_equity_curve_iterator_rebinding_preserves_pinned_error_for_invalid_timestamp(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class RebindingInvalidTimestampCurve:
+            def __iter__(self):
+                backtest_module.BacktestError = RuntimeError
+                return iter(((datetime(2026, 1, 1), result.ending_equity),))
+
+        with patch("paper_factory.backtest.BacktestError", BacktestError):
+            with self.assertRaisesRegex(
+                BacktestError, "equity_curve timestamp must be a timezone-aware datetime"
+            ):
+                replace(result, equity_curve=RebindingInvalidTimestampCurve())
+
+
+    def test_equity_curve_iterator_rebinding_preserves_pinned_error_for_curve_mismatch(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class RebindingMismatchedCurve:
+            def __iter__(self):
+                backtest_module.BacktestError = RuntimeError
+                return iter(((dt(1), result.ending_equity + D("1")),))
+
+        with patch("paper_factory.backtest.BacktestError", BacktestError):
+            with self.assertRaisesRegex(
+                BacktestError, "equity_curve final value must equal ending_equity"
+            ):
+                replace(result, equity_curve=RebindingMismatchedCurve())
+
+
     def test_equity_curve_callback_cannot_rebind_error_type_before_field_integrity_check(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
