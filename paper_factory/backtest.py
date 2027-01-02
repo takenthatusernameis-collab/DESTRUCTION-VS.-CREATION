@@ -1011,10 +1011,7 @@ class BacktestResult:
         mapping_item_limit = MAX_BACKTEST_CALLBACK_OBSERVATIONS
         mapping_text_limit = MAX_BACKTEST_MAPPING_TEXT_CHARS
         mapping_error_type = BacktestError
-        # Financial bounds are mutable module bindings; pin them before any
-        # caller-owned iterable or mapping can rebind the module namespace.
-        zero_value = _ZERO
-        one_value = _ONE
+        # Definition-time defaults pin these bounds before dataclass construction.
         # Capture result-slot descriptors before any caller-owned callback.
         result_slot_descriptors = _BACKTEST_RESULT_SLOT_DESCRIPTORS
         result_slot_descriptor_map = dict(result_slot_descriptors)
