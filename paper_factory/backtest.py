@@ -131,13 +131,20 @@ def _bounded_input_snapshot(values, name: str, *, max_items: int | None = None):
     raise BacktestError(f"{name} exceeds supported input budget ({max_items})")
 
 def _bounded_mapping_snapshot(values, name: str, *, aggregate_text_budget=None):
-    """Snapshot untrusted mapping keys/values under per-map and result-wide budgets."""
+    """Snapshot untrusted mapping keys/values under pinned per-map and result-wide budgets."""
+    # Mapping iteration and lookup are caller-controlled callbacks. Pin every
+    # mutable policy binding before invoking any of them, including the error
+    # type used to normalize failures.
+    error_type = BacktestError
+    max_items = MAX_BACKTEST_CALLBACK_OBSERVATIONS
+    max_text_chars = MAX_BACKTEST_MAPPING_TEXT_CHARS
+
     if not isinstance(values, Mapping):
-        raise BacktestError(f"{name} must be a mapping")
+        raise error_type(f"{name} must be a mapping")
     try:
         iterator = iter(values)
     except Exception:
-        raise BacktestError(f"{name} keys must be iterable") from None
+        raise error_type(f"{name} keys must be iterable") from None
     rows = []
     seen = set()
     text_chars = 0
@@ -150,11 +157,11 @@ def _bounded_mapping_snapshot(values, name: str, *, aggregate_text_budget=None):
         size = len(value)
         text_chars += size
         aggregate_text_chars += size
-        if (text_chars > MAX_BACKTEST_MAPPING_TEXT_CHARS
-                or aggregate_text_chars > MAX_BACKTEST_MAPPING_TEXT_CHARS):
-            raise BacktestError(
+        if (text_chars > max_text_chars
+                or aggregate_text_chars > max_text_chars):
+            raise error_type(
                 f"{name} exceeds supported text budget "
-                f"({MAX_BACKTEST_MAPPING_TEXT_CHARS} characters)"
+                f"({max_text_chars} characters)"
             )
         if aggregate_text_budget is not None:
             aggregate_text_budget[0] = aggregate_text_chars
@@ -164,35 +171,33 @@ def _bounded_mapping_snapshot(values, name: str, *, aggregate_text_budget=None):
         try:
             value.encode("utf-8")
         except UnicodeEncodeError:
-            raise BacktestError(f"{name} must contain valid UTF-8 text") from None
+            raise error_type(f"{name} must contain valid UTF-8 text") from None
 
-    while len(rows) <= MAX_BACKTEST_CALLBACK_OBSERVATIONS:
+    while len(rows) <= max_items:
         try:
             key = next(iterator)
         except StopIteration:
             return tuple(rows)
         except Exception:
-            raise BacktestError(f"{name} key iteration failed") from None
-        if len(rows) == MAX_BACKTEST_CALLBACK_OBSERVATIONS:
-            raise BacktestError(
-                f"{name} exceeds supported input budget "
-                f"({MAX_BACKTEST_CALLBACK_OBSERVATIONS})"
+            raise error_type(f"{name} key iteration failed") from None
+        if len(rows) == max_items:
+            raise error_type(
+                f"{name} exceeds supported input budget ({max_items})"
             )
         if type(key) is not str:
-            raise BacktestError(f"{name} must contain exact string keys")
+            raise error_type(f"{name} must contain exact string keys")
         if key in seen:
-            raise BacktestError(f"{name} contains duplicate keys")
+            raise error_type(f"{name} contains duplicate keys")
         account_text(key)
         seen.add(key)
         try:
             item = values[key]
         except Exception:
-            raise BacktestError(f"{name} value lookup failed") from None
+            raise error_type(f"{name} value lookup failed") from None
         if type(item) is str:
             account_text(item)
         rows.append((key, item))
     return tuple(rows)
-
 
 def _bounded_equity_curve_snapshot(values):
     """Stream-validate curve rows and enforce the serialized-text budget."""
