@@ -3232,6 +3232,93 @@ class DeterministicBacktestTests(unittest.TestCase):
             object.__setattr__(instance, "__class__", Resolution)
 
 
+    def test_settlement_constructor_pins_slot_reads_and_writes_before_validation(self):
+        import paper_factory.backtest as backtest
+
+        values = (
+            "market-original", "token-original", dt(1), dt(1), dt(1),
+            D("1"), D("2"), D("0.5"), "resolution-original",
+            "source-original", "hash-original",
+        )
+        names = (
+            "market_id", "token_id", "resolved_at", "available_at", "settled_at",
+            "payout_per_token", "quantity", "cost_basis", "resolution_id",
+            "source", "source_hash",
+        )
+        instance = object.__new__(BacktestSettlement)
+        for name, value in zip(names, values):
+            BacktestSettlement.__dict__[name].__set__(instance, value)
+
+        hostile_reads = []
+        hostile_writes = []
+
+        class HostileSettlement(BacktestSettlement):
+            __slots__ = ()
+
+            @property
+            def resolved_at(self):
+                hostile_reads.append("resolved_at-property")
+                raise AssertionError("hostile settlement getter must not execute")
+
+            @resolved_at.setter
+            def resolved_at(self, value):
+                hostile_writes.append("resolved_at")
+
+            @property
+            def available_at(self):
+                hostile_reads.append("available_at-property")
+                raise AssertionError("hostile settlement getter must not execute")
+
+            @available_at.setter
+            def available_at(self, value):
+                hostile_writes.append("available_at")
+
+            @property
+            def settled_at(self):
+                hostile_reads.append("settled_at-property")
+                raise AssertionError("hostile settlement getter must not execute")
+
+            @settled_at.setter
+            def settled_at(self, value):
+                hostile_writes.append("settled_at")
+
+            def __getattribute__(self, name):
+                if name in names:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile settlement attribute dispatch must not execute")
+                return object.__getattribute__(self, name)
+
+        # Subclasses are rejected at the public constructor boundary.
+        with self.assertRaisesRegex(BacktestError, "exact BacktestSettlement"):
+            HostileSettlement(*values)
+
+        original_validator = backtest._validate_evidence_text
+        reassigned = {"value": False}
+
+        def reassign_during_validation(value, name):
+            if not reassigned["value"]:
+                reassigned["value"] = True
+                object.__setattr__(instance, "__class__", HostileSettlement)
+            return original_validator(value, name)
+
+        try:
+            with patch(
+                "paper_factory.backtest._validate_evidence_text",
+                side_effect=reassign_during_validation,
+            ):
+                BacktestSettlement.__post_init__(instance)
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+            self.assertEqual(hostile_writes, [])
+            actual = tuple(
+                BacktestSettlement.__dict__[name].__get__(instance, BacktestSettlement)
+                for name in names
+            )
+            self.assertEqual(actual, values)
+        finally:
+            object.__setattr__(instance, "__class__", BacktestSettlement)
+
+
     def test_backtest_fill_constructor_pins_slot_reads_before_validation(self):
         import paper_factory.backtest as backtest
 
