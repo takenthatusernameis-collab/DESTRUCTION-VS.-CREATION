@@ -4760,6 +4760,8 @@ class DeterministicBacktestTests(unittest.TestCase):
         expected = run_backtest(
             **arguments, strategy=FixedTarget({"yes": D("1.2345")}),
         )
+        original_context_type = backtest_module.Context
+        original_localcontext = backtest_module.localcontext
         mutated_contexts = []
 
         class ClosureMutatingStrategy:
@@ -4778,6 +4780,12 @@ class DeterministicBacktestTests(unittest.TestCase):
                         candidate.prec = 1
                         candidate.rounding = ROUND_DOWN
                         candidate.traps[Inexact] = True
+                # A hostile callback may rebind module-level factories used
+                # by later calls; the wrapper must retain private references.
+                backtest_module.Context = object
+                backtest_module.localcontext = lambda *a, **k: (_ for _ in ()).throw(
+                    AssertionError("module-level localcontext was rebound")
+                )
                 return {"yes": D("1.2345")}
 
         try:
@@ -4792,6 +4800,8 @@ class DeterministicBacktestTests(unittest.TestCase):
                 candidate.prec = precision
                 candidate.rounding = rounding
                 candidate.traps[Inexact] = inexact_trap
+            backtest_module.Context = original_context_type
+            backtest_module.localcontext = original_localcontext
 
         self.assertEqual(mutated_contexts, [])
         self.assertEqual(first.to_json(), expected.to_json())
