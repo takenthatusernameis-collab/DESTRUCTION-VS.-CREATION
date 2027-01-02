@@ -62,6 +62,18 @@ class CatalogueReconciliation:
         }
 
 
+def _count_event_market_links(
+    market_event_refs: dict[str, set[str]],
+    event_identities: dict[str, Any],
+) -> int:
+    """Count known event-to-market links with one reusable membership index."""
+    known_event_ids = set(event_identities)
+    return sum(
+        len(event_ids & known_event_ids)
+        for event_ids in market_event_refs.values()
+    )
+
+
 def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliation:
     """Reconcile all eight scans by canonical event/market/token IDs.
 
@@ -197,10 +209,7 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         events=len(events),
         markets=len(markets),
         outcome_tokens=len(token_to_identities),
-        event_market_links=sum(
-            len(event_ids & set(events))
-            for event_ids in market_event_refs.values()
-        ),
+        event_market_links=_count_event_market_links(market_event_refs, events),
         orphan_event_market_references=tuple(sorted(orphan_refs)),
         event_identity_conflicts=tuple(sorted(event_conflicts)),
         market_condition_conflicts=tuple(sorted(condition_conflicts)),
