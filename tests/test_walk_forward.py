@@ -122,10 +122,21 @@ class WalkForwardTests(unittest.TestCase):
             "m1", "yes", dt(2), dt(2), D("0.4"), D("0.5"),
             D("10"), D("10"), "fixture", "hostile-quote",
         )
-        hostile_resolution = HostileResolution(
-            "m1", "yes", dt(3), dt(3), D("1"), "hostile-resolution",
-            "fixture", "hostile-resolution-hash",
-        )
+        with self.assertRaisesRegex(BacktestError, "exact Resolution"):
+            HostileResolution(
+                "m1", "yes", dt(3), dt(3), D("1"), "hostile-resolution",
+                "fixture", "hostile-resolution-hash",
+            )
+        # Materialize a hostile subclass without invoking its constructor so
+        # the walk-forward trust boundary remains independently exercised.
+        hostile_resolution = object.__new__(HostileResolution)
+        for name, value in zip(
+            ("market_id", "token_id", "resolved_at", "available_at",
+             "payout_per_token", "resolution_id", "source", "source_hash"),
+            ("m1", "yes", dt(3), dt(3), D("1"), "hostile-resolution",
+             "fixture", "hostile-resolution-hash"),
+        ):
+            object.__setattr__(hostile_resolution, name, value)
         HostileExecutionQuote.armed = True
         HostileResolution.armed = True
         cases = (
