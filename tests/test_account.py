@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+import inspect
+import sys
 from unittest import mock
 from decimal import Decimal, localcontext
 from pathlib import Path
@@ -197,6 +199,62 @@ class PaperAccountProjectionTests(unittest.TestCase):
             AccountIntegrityError, "cannot be integrity-validated"
         ):
             projection.apply(event)
+        self.assertEqual(projection.cash, Decimal("0"))
+        self.assertFalse(projection.account_initialized)
+
+    def test_apply_rejects_runtime_class_reassignment_after_exact_type_guard(self):
+        event = self.add(
+            "paper_account_initialized",
+            {"initial_capital": "1000", "account_currency": "USDT"},
+        )
+        projection = PaperAccountProjection("paper-1", "USDT")
+        hostile_reads = []
+        event_fields = {
+            "sequence", "event_id", "account_id", "event_type", "occurred_at",
+            "payload", "previous_hash", "event_hash",
+        }
+
+        class HostileLedgerEvent(LedgerEvent):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in event_fields:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile LedgerEvent getter must not run")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(
+            PaperAccountProjection._snapshot_verified_event
+        )
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(event) is not LedgerEvent:" in line
+        )
+        validator_code = PaperAccountProjection._snapshot_verified_event.__code__
+        reassigned = {"value": False}
+
+        def reassign_after_exact_type_guard(frame, trace_event, _arg):
+            if frame.f_code is validator_code and trace_event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(event, "__class__", HostileLedgerEvent)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            with self.assertRaisesRegex(
+                AccountIntegrityError,
+                "ledger event runtime class changed during integrity validation",
+            ):
+                projection.apply(event)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(event, "__class__", LedgerEvent)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
         self.assertEqual(projection.cash, Decimal("0"))
         self.assertFalse(projection.account_initialized)
 
