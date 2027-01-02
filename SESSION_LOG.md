@@ -9455,3 +9455,10 @@ The two immediately preceding research-slot handoff entries describe **one** imp
 - **Validation:** focused and Foundation CI are pending on the PR head; no local test result is claimed.
 - **Artifact boundary:** GitHub artifact `18433517826` remains listed at 5,519,123,195 bytes with SHA-256 `96b05dd310847e494a8d86e7be8a37d9abe7f5ef4240a7ec4e47f9afa9525b59`; the audit runner previously verified this digest but its audit step was cancelled by runner shutdown. The authorized artifact-download action failed in this invocation, so no independent database contents or catalogue acceptance are claimed.
 - **Next action:** run focused `tests.test_gamma_audit` and exact-head Foundation CI, inspect the complete diff and resulting resource behavior, then re-evaluate issue #11 using an authorized artifact-inspection route. Keep CLOB integration and paper exposure disabled.
+
+
+## 2027-01-02 — Extend Gamma audit streaming through cross-partition reconciliation
+
+- **Red-team finding:** streaming only `gamma_audit._audit_partition` was insufficient. Its final call to `reconcile_gamma_catalogue` independently used `fetchall()` for all event and market rows, again materializing the raw catalogue JSON in memory. The initial PR's guarded test covered the partition auditor but did not yet guard the reconciliation connection.
+- **Correction:** stream event and market rows directly from the read-only reconciliation connection; retain the bounded scan/rejection summaries and the existing identity/link/conflict maps. Extend the regression guard across every audit/reconciliation connection and all raw catalogue tables (`gamma_pages`, `gamma_events`, `gamma_markets`, `gamma_tokens`).
+- **Validation:** updated exact PR head; Foundation CI must run on the final combined head. No local test or resource benchmark is claimed.
