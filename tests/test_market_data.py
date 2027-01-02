@@ -1180,7 +1180,9 @@ class MarketDataTests(unittest.TestCase):
 
     def test_adapter_cannot_execute_replaced_market_record_constructor(self):
         original_init = Instrument.__dict__["__init__"]
+        original_new = Instrument.__dict__.get("__new__")
         constructor_calls = []
+        allocation_calls = []
         record = Instrument(
             "YES-USD", "outcome-token", "YES", "USD", "active", Decimal("1")
         )
@@ -1189,17 +1191,27 @@ class MarketDataTests(unittest.TestCase):
             constructor_calls.append((args, kwargs))
             raise AssertionError("adapter-replaced constructor must not execute")
 
+        def hostile_new(cls, *args, **kwargs):
+            allocation_calls.append((args, kwargs))
+            raise AssertionError("adapter-replaced allocator must not execute")
+
         class ConstructorMutatingAdapter:
             def get_instruments(self):
                 Instrument.__init__ = hostile_init
+                Instrument.__new__ = staticmethod(hostile_new)
                 return [record]
 
         try:
             result = MarketDataGateway(ConstructorMutatingAdapter(), 30).instruments()
             self.assertEqual(result[0].instrument_id, "YES-USD")
             self.assertEqual(constructor_calls, [])
+            self.assertEqual(allocation_calls, [])
         finally:
             Instrument.__init__ = original_init
+            if original_new is None:
+                del Instrument.__new__
+            else:
+                Instrument.__new__ = original_new
 
     def test_adapter_cannot_replace_market_record_attribute_dispatcher(self):
         original_getattribute = Instrument.__dict__.get("__getattribute__")
