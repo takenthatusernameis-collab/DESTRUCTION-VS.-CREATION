@@ -69,19 +69,21 @@ def _trusted_slot_value(owner: type, instance: object, name: str):
         ) from None
 
 
-def _guarded_iter(values: Iterable[object], name: str):
+def _guarded_iter(
+    values: Iterable[object], name: str, error_type: type[ValueError]
+):
     """Normalize hostile iterator construction and advancement failures."""
     try:
         iterator = iter(values)
     except Exception:
-        raise ResearchStatisticsError(f"{name} must be iterable") from None
+        raise error_type(f"{name} must be iterable") from None
     while True:
         try:
             item = next(iterator)
         except StopIteration:
             return
         except Exception:
-            raise ResearchStatisticsError(f"{name} iteration failed") from None
+            raise error_type(f"{name} iteration failed") from None
         yield item
 
 
@@ -90,16 +92,24 @@ def _decimal_resource_cost(value: Decimal) -> int:
     return len(parts.digits) + abs(parts.exponent)
 
 
-def _decimal(value: object, name: str) -> Decimal:
+def _decimal(
+    value: object,
+    name: str,
+    *,
+    max_scale: int | None = None,
+    error_type: type[ValueError] | None = None,
+) -> Decimal:
+    scale_limit = MAX_EXACT_DECIMAL_SCALE if max_scale is None else max_scale
+    validation_error = ResearchStatisticsError if error_type is None else error_type
     if type(value) is not Decimal or not value.is_finite():
-        raise ResearchStatisticsError(f"{name} must be an exact finite Decimal")
+        raise validation_error(f"{name} must be an exact finite Decimal")
     parts = value.as_tuple()
     if (
-        len(parts.digits) > MAX_EXACT_DECIMAL_SCALE
-        or abs(parts.exponent) > MAX_EXACT_DECIMAL_SCALE
-        or abs(value.adjusted()) > MAX_EXACT_DECIMAL_SCALE
+        len(parts.digits) > scale_limit
+        or abs(parts.exponent) > scale_limit
+        or abs(value.adjusted()) > scale_limit
     ):
-        raise ResearchStatisticsError(
+        raise validation_error(
             f"{name} exceeds supported exact-decimal scale"
         )
     return value
@@ -285,6 +295,18 @@ def adjust_p_values(
     Benjamini-Yekutieli (BY) controls FDR under arbitrary dependence and has a
     bounded exact harmonic-factor family size.
     """
+    # Pin every resource ceiling and the domain exception before invoking any
+    # caller-controlled iterator, mapping lookup, or nested pair iterator.
+    # An input callback must not be able to widen the budget mid-validation.
+    error_type = ResearchStatisticsError
+    max_observations = max_observations
+    max_total_decimal_digits = max_total_decimal_digits
+    max_hypothesis_id_length = max_hypothesis_id_length
+    max_total_hypothesis_id_chars = max_total_hypothesis_id_chars
+    max_exact_decimal_scale = max_exact_decimal_scale
+    max_family_size = max_family_size
+    max_by_family_size = max_by_family_size
+
     mapping_input = isinstance(p_values, Mapping)
     # Stream mapping keys rather than calling an overridable .items(), which
     # may eagerly materialize an unbounded collection. Perform each lookup in
@@ -292,28 +314,31 @@ def adjust_p_values(
     # by the outer guarded-iteration boundary.
     pairs = p_values
     if type(method) is not str or method not in {"bonferroni", "holm", "benjamini-hochberg", "benjamini-yekutieli"}:
-        raise ResearchStatisticsError("method must be bonferroni, holm, benjamini-hochberg, or benjamini-yekutieli")
-    alpha = _decimal(alpha, "alpha")
+        raise error_type("method must be bonferroni, holm, benjamini-hochberg, or benjamini-yekutieli")
+    alpha = _decimal(
+        alpha, "alpha", max_scale=max_exact_decimal_scale, error_type=error_type
+    )
     if not Decimal(0) < alpha < Decimal(1):
-        raise ResearchStatisticsError("alpha must be strictly between 0 and 1")
+        raise error_type("alpha must be strictly between 0 and 1")
     seen: set[str] = set()
     rows: list[tuple[str, Decimal]] = []
     total_decimal_cost = _decimal_resource_cost(alpha)
     total_hypothesis_id_chars = 0
     for pair in _guarded_iter(
-        pairs, "p-value mapping keys" if mapping_input else "p-value input"
+        pairs, "p-value mapping keys" if mapping_input else "p-value input",
+        error_type,
     ):
         if mapping_input:
             hypothesis_id = pair
             try:
                 raw_value = p_values[hypothesis_id]
             except Exception:
-                raise ResearchStatisticsError(
+                raise error_type(
                     "p-value mapping lookup failed"
                 ) from None
             pair = (hypothesis_id, raw_value)
-        if len(rows) >= MAX_STATISTICAL_OBSERVATIONS:
-            raise ResearchStatisticsError(
+        if len(rows) >= max_observations:
+            raise error_type(
                 "multiple-testing input exceeds supported observation budget"
             )
         pair_error = "each p-value entry must be an ID/value pair"
@@ -324,45 +349,48 @@ def adjust_p_values(
             raw = next(pair_iterator)
             extra = next(pair_iterator, sentinel)
         except Exception:
-            raise ResearchStatisticsError(pair_error) from None
+            raise error_type(pair_error) from None
         if extra is not sentinel:
-            raise ResearchStatisticsError(pair_error)
+            raise error_type(pair_error)
         if type(hypothesis_id) is not str:
-            raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
-        if len(hypothesis_id) > MAX_HYPOTHESIS_ID_LENGTH:
-            raise ResearchStatisticsError("hypothesis ID exceeds supported length budget")
+            raise error_type("hypothesis IDs must be non-empty strings")
+        if len(hypothesis_id) > max_hypothesis_id_length:
+            raise error_type("hypothesis ID exceeds supported length budget")
         total_hypothesis_id_chars += len(hypothesis_id)
-        if total_hypothesis_id_chars > MAX_TOTAL_HYPOTHESIS_ID_CHARS:
-            raise ResearchStatisticsError(
+        if total_hypothesis_id_chars > max_total_hypothesis_id_chars:
+            raise error_type(
                 "multiple-testing input exceeds supported hypothesis ID character budget"
             )
         if not hypothesis_id or hypothesis_id.isspace():
-            raise ResearchStatisticsError("hypothesis IDs must be non-empty strings")
+            raise error_type("hypothesis IDs must be non-empty strings")
         if hypothesis_id in seen:
-            raise ResearchStatisticsError("hypothesis IDs must be unique")
+            raise error_type("hypothesis IDs must be unique")
         seen.add(hypothesis_id)
-        p = _decimal(raw, f"p-value for {hypothesis_id}")
+        p = _decimal(
+            raw, f"p-value for {hypothesis_id}",
+            max_scale=max_exact_decimal_scale, error_type=error_type,
+        )
         if not Decimal(0) <= p <= Decimal(1):
-            raise ResearchStatisticsError("p-values must be within [0, 1]")
+            raise error_type("p-values must be within [0, 1]")
         total_decimal_cost += _decimal_resource_cost(p)
-        if total_decimal_cost > MAX_TOTAL_EXACT_DECIMAL_DIGITS:
-            raise ResearchStatisticsError(
+        if total_decimal_cost > max_total_decimal_digits:
+            raise error_type(
                 "multiple-testing input exceeds supported aggregate decimal budget"
             )
         rows.append((hypothesis_id, p))
     if not rows:
-        raise ResearchStatisticsError("at least one p-value is required")
+        raise error_type("at least one p-value is required")
     rows.sort(key=lambda item: (item[1], item[0]))
     n = len(rows)
     m = n if family_size is None else family_size
     if type(m) is not int or m < n:
-        raise ResearchStatisticsError("family_size must be an integer >= supplied p-value count")
+        raise error_type("family_size must be an integer >= supplied p-value count")
     # Bound the integer before decimal conversion. The interpreter's global
     # conversion limit can be disabled by unrelated code; without this explicit
     # cap, an attacker-controlled family_size can trigger a huge temporary string
     # and exact-arithmetic expansion before the precision check below.
-    if m > MAX_FAMILY_SIZE:
-        raise ResearchStatisticsError(
+    if m > max_family_size:
+        raise error_type(
             "family_size exceeds supported exact-arithmetic scale"
         ) from None
     family_size_digits = _integer_decimal_digits(m)
@@ -389,8 +417,8 @@ def adjust_p_values(
             running = min(running, candidate)
             adjusted[key] = running
     else:
-        if m > MAX_BENJAMINI_YEKUTIELI_FAMILY_SIZE:
-            raise ResearchStatisticsError(
+        if m > max_by_family_size:
+            raise error_type(
                 "Benjamini-Yekutieli family_size exceeds the exact harmonic-factor budget"
             )
         harmonic_factor = sum(
@@ -414,8 +442,8 @@ def adjust_p_values(
         max(len(p.as_tuple().digits) for _, p in rows)
         + family_size_digits + len(alpha.as_tuple().digits) + 32,
     )
-    if precision > MAX_EXACT_DECIMAL_SCALE:
-        raise ResearchStatisticsError(
+    if precision > max_exact_decimal_scale:
+        raise error_type(
             "multiple-testing correction exceeds supported precision budget"
         )
 
@@ -564,25 +592,34 @@ class OOSRobustnessSummary:
 
 def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSummary:
     """Summarize already-computed, chronological OOS fold net returns."""
+    # Capture validation policy before invoking caller-controlled iteration.
+    error_type = ResearchStatisticsError
+    max_observations = max_observations
+    max_total_decimal_digits = max_total_decimal_digits
+    max_exact_decimal_scale = max_exact_decimal_scale
+
     values_list: list[Decimal] = []
     total_decimal_cost = 0
-    for raw_value in _guarded_iter(fold_returns, "OOS fold input"):
-        if len(values_list) >= MAX_STATISTICAL_OBSERVATIONS:
-            raise ResearchStatisticsError(
+    for raw_value in _guarded_iter(fold_returns, "OOS fold input", error_type):
+        if len(values_list) >= max_observations:
+            raise error_type(
                 "OOS fold input exceeds supported observation budget"
             )
-        value = _decimal(raw_value, "fold return")
+        value = _decimal(
+            raw_value, "fold return",
+            max_scale=max_exact_decimal_scale, error_type=error_type,
+        )
         total_decimal_cost += _decimal_resource_cost(value)
-        if total_decimal_cost > MAX_TOTAL_EXACT_DECIMAL_DIGITS:
-            raise ResearchStatisticsError(
+        if total_decimal_cost > max_total_decimal_digits:
+            raise error_type(
                 "OOS fold input exceeds supported aggregate decimal budget"
             )
         values_list.append(value)
     values = tuple(values_list)
     if not values:
-        raise ResearchStatisticsError("at least one OOS fold return is required")
+        raise error_type("at least one OOS fold return is required")
     if any(value < Decimal(-1) for value in values):
-        raise ResearchStatisticsError("a fold return cannot be below -100%")
+        raise error_type("a fold return cannot be below -100%")
     ordered = sorted(values)
     count = len(values)
     # Keep every derived diagnostic independent of the process-wide Decimal
@@ -606,8 +643,8 @@ def summarize_oos_robustness(fold_returns: Iterable[Decimal]) -> OOSRobustnessSu
         + len(str(count)) + 2
     )
     precision = max(50, product_precision, sum_precision) + 32
-    if precision > MAX_EXACT_DECIMAL_SCALE:
-        raise ResearchStatisticsError(
+    if precision > max_exact_decimal_scale:
+        raise error_type(
             "OOS robustness diagnostics exceed supported precision budget"
         )
     with localcontext(Context(prec=precision, rounding=ROUND_HALF_EVEN)):
