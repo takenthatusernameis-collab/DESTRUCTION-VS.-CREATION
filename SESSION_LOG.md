@@ -9477,3 +9477,15 @@ The two immediately preceding research-slot handoff entries describe **one** imp
 - The run log explicitly checked out that SHA, passed source/test compilation, and completed the full unit suite: **1,070 tests in 38.120 seconds; OK**. Both BacktestResult runtime-class-reassignment regressions are included.
 - The implementation is present on main in `paper_factory/backtest.py` and `tests/test_backtest.py`; current-main blob SHAs match the prepared PR branch. No merge from superseded PR #749 was performed; it was closed unmerged after the equivalent change appeared on main. Superseded PR #743 was also closed unmerged.
 - No Gamma workflow, scanner-watched path, data, checkpoint, ledger, paper position or external account was changed. Gamma catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
+
+
+## 2027-01-02 — Destruction: close PromotionEvidence runtime-type race
+
+- **Starting main:** `05b6b0e7d62874ac8c48c38a5a546387542e98c6fed9724f8157f426adf99747`.
+- **Verified defect:** `PromotionEvidence.eligible_for_forward_testing()` rejected subclasses at entry and pinned all fields through trusted slot descriptors, but did not recheck the runtime class after the caller-visible execution window. The existing adversarial trace regression reassigned the instance to a hostile subclass after the guard and still expected `True`, contrary to the method's exact-type gate.
+- **Repair:** recheck the exact runtime type immediately after the pinned slot snapshot and again at the final promotion decision. Slot-pinned evidence validation remains intact; a valid evidence object still passes once its exact type is restored.
+- **Regression:** the existing deterministic reassignment test now requires `False` during hostile-class substitution, verifies no hostile field reads, and confirms the same original evidence passes after restoration.
+- **Changed paths:** `paper_factory/research.py`, `tests/test_research.py`, and this append-only handoff. No Gamma scanner-watched paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts changed.
+- **Validation:** pending focused and exact-head Foundation CI on the PR head; no test pass is claimed yet.
+- **Gamma boundary:** run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584) is terminal failure; the ingest job failed and the independent SQLite audit was cancelled after runner shutdown. Artifact [#18433517826](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584/artifacts/18433517826) is preserved and runner-side digest verification succeeded, but independent audit acceptance remains NOT_ESTABLISHED. Issue #11 remains the recovery owner. No scanner-watched path or workflow control was changed; no ingestion was dispatched, rerun or cancelled.
+- **Next action:** run focused `tests.test_research` and exact-head Foundation CI; review the final diff and integrate only through normal PR policy. Keep CLOB integration and paper exposure disabled until the full eight-partition catalogue gate passes.
