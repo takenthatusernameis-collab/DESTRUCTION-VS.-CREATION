@@ -2465,6 +2465,70 @@ class DeterministicBacktestTests(unittest.TestCase):
                 replace(result, unresolved_inventory=decimal_mapping)
             self.assertEqual(len(decimal_mapping.consumed), 21)
 
+    def test_backtest_result_mapping_callbacks_cannot_expand_snapshot_budgets(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class ExpandingItemBudgetMapping(Mapping):
+            def __init__(self):
+                self.consumed = []
+
+            def __iter__(self):
+                backtest_module.MAX_BACKTEST_CALLBACK_OBSERVATIONS = 100
+                for index in range(4):
+                    key = f"key-{index}"
+                    self.consumed.append(key)
+                    yield key
+
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __getitem__(self, key):
+                return "value"
+
+        with patch("paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 2):
+            item_mapping = ExpandingItemBudgetMapping()
+            with self.assertRaisesRegex(
+                BacktestError, "assumptions exceeds supported input budget"
+            ):
+                replace(result, assumptions=item_mapping)
+            self.assertEqual(
+                item_mapping.consumed, ["key-0", "key-1", "key-2"]
+            )
+
+        baseline_chars = sum(
+            len(key) + (len(value) if type(value) is str else 0)
+            for mapping in (
+                result.assumptions, result.unresolved_inventory,
+                result.settled_inventory,
+                *result.unfilled_orders, *result.provenance,
+            )
+            for key, value in mapping.items()
+        )
+
+        class ExpandingTextBudgetMapping(Mapping):
+            def __iter__(self):
+                yield "k"
+
+            def __len__(self):
+                raise AssertionError("mapping length must not be trusted")
+
+            def __getitem__(self, key):
+                backtest_module.MAX_BACKTEST_MAPPING_TEXT_CHARS = 100_000
+                return "v" * 32
+
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_MAPPING_TEXT_CHARS",
+            baseline_chars + 10,
+        ):
+            with self.assertRaisesRegex(
+                BacktestError, "assumptions exceeds supported text budget"
+            ):
+                replace(result, assumptions=ExpandingTextBudgetMapping())
+
+
     def test_backtest_result_bounds_mapping_text_materialization(self):
         result = run_backtest(
             manifest=manifest(),
