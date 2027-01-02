@@ -294,6 +294,29 @@ def _bounded_equity_curve_snapshot(
 
 _ZERO = Decimal("0")
 _ONE = Decimal("1")
+
+
+def _restore_financial_bounds(function):
+    """Restore immutable binary financial bounds after caller callbacks run."""
+    pinned_zero = _ZERO
+    pinned_one = _ONE
+
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        global _ZERO, _ONE
+        # A previous hostile callback may have left these module bindings
+        # poisoned. Reset before execution and again after any callback runs.
+        _ZERO = pinned_zero
+        _ONE = pinned_one
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _ZERO = pinned_zero
+            _ONE = pinned_one
+
+    return wrapped
+
+
 # Raw positive quantities may reach 1e±1000; outcome prices and fee/slippage
 # rates are bounded to [0, 1] and may be as small as 1e-1000. Exact cash
 # reconciliation can therefore align a 1e1000 balance with 1e-3000 costs
@@ -1005,6 +1028,7 @@ _BACKTEST_SETTLEMENT_RESULT_SLOT_DESCRIPTORS = tuple(
 @dataclass(frozen=True, slots=True)
 class BacktestResult:
     @_financial_precision
+    @_restore_financial_bounds
     def __post_init__(self, *, zero_value=_ZERO, one_value=_ONE) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
         backtest_result_type = BacktestResult
@@ -1879,6 +1903,7 @@ _BACKTEST_RESULT_SLOT_DESCRIPTORS = tuple(
 
 
 @_financial_precision
+@_restore_financial_bounds
 def run_backtest(
     *,
     manifest,
