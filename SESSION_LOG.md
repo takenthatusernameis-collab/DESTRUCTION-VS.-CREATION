@@ -9688,3 +9688,10 @@ bound Gamma independent-audit memory amplification
 - **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains API-reported `in_progress`, ingest job `164839278501`, scan step 7 active, with no artifacts listed at last check. This work changed no scanner-watched paths or workflow controls; no dispatch, rerun or cancellation occurred.
 - **Catalogue status:** `NOT_ESTABLISHED`; issue #11 remains open; CLOB integration and paper exposure remain disabled.
 - **Next action:** verify exact resulting-main Foundation CI run #53232545979. Continue non-invasive observation of Gamma run #53229591329; after terminal, inspect snapshot, immutable primary artifact and independent audit, then address the known `gamma_rejected_records` streaming/materialization defect under the unchanged eight-partition/provenance acceptance gates.
+
+
+## 2027-01-02 — Exact-main CI disposition for nested validator repair
+
+- **Correction to prior handoff:** Foundation run [#53232545979](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53232545979) on merge SHA `9b5675fb461fd3891f6a21e052b180d47598873c54f55d20b45f39ab1f676066` ended with overall conclusion `cancelled`. Its compile step and unit-test step both report `success`; the retrieved job log records `Ran 1078 tests in 16.350s` and `OK`. Do not relabel the overall workflow conclusion as success.
+- The subsequent main commit `24982635cbeed3c258d2400e3edea8a4690ecd73b22c1851da060a232ed9284a` changes only this session log. The code and tests were fully exercised on exact PR head `d3d604701caefc285c9cd355e0c52a27685bbb54c3590cdda2d997dfe5208dbb` by successful Foundation run #53232446528 (1,078 tests). The documentation-only final head has no associated Foundation run; no exact-final-head CI pass is claimed.
+- **Next action:** retain the merged repair; no code rework is indicated by the available evidence. Continue following Gamma run #53229591329 and resume its independent artifact/audit acceptance after terminal state.
