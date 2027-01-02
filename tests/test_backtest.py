@@ -3309,8 +3309,12 @@ class DeterministicBacktestTests(unittest.TestCase):
                 "paper_factory.backtest._validate_evidence_text",
                 side_effect=reassign_during_validation,
             ):
-                BacktestSettlement.__post_init__(instance)
+                with self.assertRaisesRegex(
+                    BacktestError, "must remain an exact BacktestSettlement"
+                ):
+                    BacktestSettlement.__post_init__(instance)
             self.assertTrue(reassigned["value"])
+            self.assertIs(type(instance), HostileSettlement)
             self.assertEqual(hostile_reads, [])
             self.assertEqual(hostile_writes, [])
             actual = tuple(
