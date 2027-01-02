@@ -730,7 +730,7 @@ class GammaAuditTests(unittest.TestCase):
                                 for error in result["partitions"][0]["errors"]))
 
 
-    def test_audit_streams_raw_page_rows_instead_of_fetching_all_payloads(self):
+    def test_audit_and_reconciliation_stream_raw_catalogue_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             snapshot, _manifest = make_snapshot(Path(tmp))
             original_connect = sqlite3.connect
@@ -768,8 +768,12 @@ class GammaAuditTests(unittest.TestCase):
 
                 def execute(self, sql, parameters=()):
                     cursor = self._connection.execute(sql, parameters)
+                    raw_tables = (
+                        "FROM GAMMA_PAGES", "FROM GAMMA_EVENTS",
+                        "FROM GAMMA_MARKETS", "FROM GAMMA_TOKENS",
+                    )
                     return GuardedCursor(
-                        cursor, "FROM gamma_pages" in sql.upper()
+                        cursor, any(table in sql.upper() for table in raw_tables)
                     )
 
                 def close(self):
@@ -778,10 +782,7 @@ class GammaAuditTests(unittest.TestCase):
             def guarded_connect(*args, **kwargs):
                 nonlocal connect_count
                 connect_count += 1
-                connection = original_connect(*args, **kwargs)
-                # The first connection belongs to audit_gamma_database. Leave
-                # reconciliation's independent connection untouched.
-                return GuardedConnection(connection) if connect_count == 1 else connection
+                return GuardedConnection(original_connect(*args, **kwargs))
 
             with patch("sqlite3.connect", side_effect=guarded_connect):
                 result = audit_gamma_database(snapshot, manifest_path=None)
