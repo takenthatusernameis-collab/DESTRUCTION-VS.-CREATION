@@ -30,6 +30,9 @@ class WalkForwardError(ValueError):
     """Raised when a walk-forward protocol cannot be evaluated safely."""
 
 
+_WALK_FORWARD_ERROR = WalkForwardError
+
+
 _WALK_FORWARD_FOLD_FIELDS = (
     "fold_id", "training_cutoff", "oos_start", "oos_end", "embargo",
 )
@@ -53,15 +56,6 @@ _WALK_FORWARD_RESULT_FIELDS = (
 )
 
 
-def _pinned_slot_descriptor(record_type, field_name):
-    """Return a module-pinned slot descriptor, rejecting class-level replacement."""
-    descriptors = _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS.get(record_type)
-    descriptor = descriptors.get(field_name) if descriptors is not None else None
-    if descriptor is None or record_type.__dict__.get(field_name) is not descriptor:
-        raise WalkForwardError(f"{record_type.__name__} slot descriptors changed")
-    return descriptor
-
-
 def _pinned_slot_values(instance, record_type, field_names):
     """Read immutable record fields through module-pinned defining descriptors.
 
@@ -78,7 +72,7 @@ def _pinned_slot_values(instance, record_type, field_names):
             descriptor.__get__(instance, record_type) for descriptor in descriptors
         )
     except Exception:
-        raise WalkForwardError(
+        raise _WALK_FORWARD_ERROR(
             f"{record_type.__name__} fields violate the frozen walk-forward contract"
         ) from None
 
@@ -620,6 +614,23 @@ _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = MappingProxyType({
 })
 
 
+def _pinned_slot_descriptor(
+    record_type, field_name,
+    _registry=_WALK_FORWARD_RECORD_SLOT_DESCRIPTORS,
+    _error_type=_WALK_FORWARD_ERROR,
+):
+    """Return an import-time descriptor, failing closed on mutable bindings."""
+    if WalkForwardError is not _error_type:
+        raise _error_type("walk-forward error class changed")
+    if _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS is not _registry:
+        raise _error_type("walk-forward slot descriptor registry changed")
+    descriptors = _registry.get(record_type)
+    descriptor = descriptors.get(field_name) if descriptors is not None else None
+    if descriptor is None or record_type.__dict__.get(field_name) is not descriptor:
+        raise _error_type(f"{record_type.__name__} slot descriptors changed")
+    return descriptor
+
+
 def run_walk_forward(
     *, protocol: WalkForwardProtocol,
     observations: Sequence[HistoricalObservation],
@@ -809,6 +820,8 @@ def run_walk_forward(
         )
         # No OOS rows, quotes or resolutions are passed to the fitting callback.
         strategy = strategy_factory(callback_training, callback_fold)
+        if WalkForwardError is not _WALK_FORWARD_ERROR:
+            raise _WALK_FORWARD_ERROR("walk-forward error class changed")
         if strategy is None or not callable(getattr(strategy, "decide", None)):
             raise WalkForwardError(f"fold {fold.fold_id}: strategy factory returned no strategy")
         token_ids = {r.token_id for r in oos}
@@ -838,6 +851,8 @@ def run_walk_forward(
             manifest=manifest, observations=oos, strategy=strategy, config=config,
             quotes=fold_quotes, resolutions=fold_resolutions,
         )
+        if WalkForwardError is not _WALK_FORWARD_ERROR:
+            raise _WALK_FORWARD_ERROR("walk-forward error class changed")
         evaluations.append(FoldEvaluation(
             fold_id=fold.fold_id, training_observations=len(training), oos_observations=len(oos),
             training_max_observed_at=max(r.observed_at for r in training),
