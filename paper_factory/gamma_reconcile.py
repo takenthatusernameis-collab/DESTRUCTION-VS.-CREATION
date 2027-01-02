@@ -9,10 +9,26 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections import defaultdict
+import heapq
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+
+ORPHAN_REFERENCE_SAMPLE_LIMIT = 100
+
+
+def _sample_orphan_reference(heap: list[tuple[tuple[int, ...], str]], value: str) -> None:
+    """Retain the lexicographically smallest bounded sample of orphan references."""
+    # Negated code points turn heapq's min-heap into a max-heap by text order.
+    # The -1 terminator preserves normal prefix ordering ("a" before "aa").
+    key = tuple(-ord(char) for char in value) + (-1,)
+    entry = (key, value)
+    if len(heap) < ORPHAN_REFERENCE_SAMPLE_LIMIT:
+        heapq.heappush(heap, entry)
+    elif key > heap[0][0]:
+        heapq.heapreplace(heap, entry)
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +42,7 @@ class CatalogueReconciliation:
     outcome_tokens: int
     event_market_links: int
     orphan_event_market_references: tuple[str, ...]
+    orphan_event_market_reference_count: int
     event_identity_conflicts: tuple[str, ...]
     market_condition_conflicts: tuple[str, ...]
     market_identity_conflicts: tuple[str, ...]
@@ -45,7 +62,7 @@ class CatalogueReconciliation:
                 + len(self.market_condition_conflicts)
                 + len(self.market_identity_conflicts)
                 + len(self.token_identity_conflicts)
-                + len(self.orphan_event_market_references)
+                + self.orphan_event_market_reference_count
                 + len(self.rejection_count_conflicts))
 
     @property
@@ -59,6 +76,10 @@ class CatalogueReconciliation:
             "ingestion_complete": self.ingestion_complete,
             "complete": self.complete,
             "conflict_count": self.conflict_count,
+            "orphan_event_market_references_truncated": (
+                self.orphan_event_market_reference_count
+                > len(self.orphan_event_market_references)
+            ),
         }
 
 
@@ -181,15 +202,27 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         if len(identities) > 1
     }
 
-    orphan_refs: set[str] = set()
+    # Count every unique directional relationship, but keep only a bounded,
+    # deterministic diagnostic sample. Large partial catalogues can contain
+    # millions of orphans; serializing them all needlessly creates huge reports.
+    orphan_reference_count = 0
+    orphan_sample_heap: list[tuple[tuple[int, ...], str]] = []
     for event_id, market_ids in event_market_refs.items():
         for market_id in market_ids:
             if market_id not in markets:
-                orphan_refs.add(f"event:{event_id}->market:{market_id}")
+                orphan_reference_count += 1
+                _sample_orphan_reference(
+                    orphan_sample_heap, f"event:{event_id}->market:{market_id}"
+                )
     for market_id, event_ids in market_event_refs.items():
         for event_id in event_ids:
             if event_id not in events:
-                orphan_refs.add(f"market:{market_id}->event:{event_id}")
+                orphan_reference_count += 1
+                _sample_orphan_reference(
+                    orphan_sample_heap, f"market:{market_id}->event:{event_id}"
+                )
+
+    known_event_ids = set(events)
 
     return CatalogueReconciliation(
         partitions_expected=len(expected_keys),
@@ -200,10 +233,13 @@ def reconcile_gamma_catalogue(database_path: str | Path) -> CatalogueReconciliat
         markets=len(markets),
         outcome_tokens=len(token_to_identities),
         event_market_links=sum(
-            len(event_ids & set(events))
+            len(event_ids & known_event_ids)
             for event_ids in market_event_refs.values()
         ),
-        orphan_event_market_references=tuple(sorted(orphan_refs)),
+        orphan_event_market_references=tuple(sorted(
+            value for _key, value in orphan_sample_heap
+        )),
+        orphan_event_market_reference_count=orphan_reference_count,
         event_identity_conflicts=tuple(sorted(event_conflicts)),
         market_condition_conflicts=tuple(sorted(condition_conflicts)),
         market_identity_conflicts=tuple(sorted(market_conflicts)),
