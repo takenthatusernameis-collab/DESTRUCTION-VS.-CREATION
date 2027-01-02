@@ -1654,38 +1654,24 @@ class BacktestResult:
         # to layout-compatible subclasses with object.__setattr__; subsequent
         # reads through self/getattr would then dispatch to hostile overrides.
         try:
+            # Use the import-time descriptor registry, not a mutable class
+            # dictionary lookup. Serialization is also a trust boundary: a
+            # class-level property replacement must never receive a slot read.
+            result_slot_descriptors = _BACKTEST_RESULT_SLOT_DESCRIPTORS
+            if any(
+                BacktestResult.__dict__.get(name) is not descriptor
+                for name, descriptor in result_slot_descriptors
+            ):
+                raise BacktestError("result slot descriptors changed before serialization")
             values = tuple(
-                BacktestResult.__dict__[name].__get__(self, BacktestResult)
-                for name in (
-                    "experiment_id",
-                    "strategy_version",
-                    "dataset_id",
-                    "initial_cash",
-                    "ending_cash",
-                    "ending_equity",
-                    "net_return",
-                    "realized_pnl",
-                    "unrealized_pnl",
-                    "accounting_reconciled",
-                    "max_drawdown",
-                    "turnover",
-                    "total_fees",
-                    "total_slippage_cost",
-                    "maximum_exposure",
-                    "average_exposure",
-                    "fills",
-                    "equity_curve",
-                    "unresolved_inventory",
-                    "settled_inventory",
-                    "settlement_cash",
-                    "settlement_realized_pnl",
-                    "unfilled_orders",
-                    "execution_classification",
-                    "provenance",
-                    "assumptions",
-                    "settlements"
-                )
+                descriptor.__get__(self, BacktestResult)
+                for _name, descriptor in result_slot_descriptors
             )
+            if any(
+                BacktestResult.__dict__.get(name) is not descriptor
+                for name, descriptor in result_slot_descriptors
+            ):
+                raise BacktestError("result slot descriptors changed during serialization")
         except Exception:
             raise BacktestError(
                 "result fields violate the immutable backtest result contract"

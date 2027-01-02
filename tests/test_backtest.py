@@ -4327,5 +4327,37 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(hostile_reads, [])
 
 
+    def test_backtest_result_snapshot_rejects_class_slot_descriptor_replacement(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_descriptor = BacktestResult.__dict__["execution_classification"]
+        hostile_reads = []
+
+        def hostile_getter(instance):
+            hostile_reads.append("execution_classification")
+            return "mark_based_exploratory"
+
+        try:
+            setattr(
+                BacktestResult,
+                "execution_classification",
+                property(hostile_getter),
+            )
+            with self.assertRaisesRegex(
+                BacktestError,
+                "result fields violate the immutable backtest result contract",
+            ):
+                result.to_json()
+        finally:
+            setattr(
+                BacktestResult, "execution_classification", original_descriptor
+            )
+
+        self.assertEqual(hostile_reads, [])
+
+
+
 if __name__ == "__main__":
     unittest.main()

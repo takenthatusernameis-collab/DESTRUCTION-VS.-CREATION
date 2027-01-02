@@ -1,5 +1,8 @@
 import tempfile
 import unittest
+import inspect
+import sys
+from unittest import mock
 from decimal import Decimal, localcontext
 from pathlib import Path
 
@@ -153,6 +156,107 @@ class PaperAccountProjectionTests(unittest.TestCase):
                         AccountIntegrityError, "exceeds supported Decimal resource bounds"
                     ):
                         PaperAccountProjection.from_ledger("paper-1", "USDT", ledger)
+
+    def test_apply_uses_the_exact_payload_snapshot_that_was_digest_verified(self):
+        event = self.add(
+            "paper_account_initialized",
+            {"initial_capital": "1000", "account_currency": "USDT"},
+        )
+        projection = PaperAccountProjection("paper-1", "USDT")
+        original_canonicalizer = AppendOnlyLedger._canonical_payload
+
+        def canonicalize_then_mutate(payload):
+            canonical = original_canonicalizer(payload)
+            # Deterministically model a concurrent mutation after digest input
+            # has been snapshotted but before the accounting fields are read.
+            payload["initial_capital"] = "9000000"
+            payload["account_currency"] = "EVIL"
+            return canonical
+
+        with mock.patch.object(
+            AppendOnlyLedger,
+            "_canonical_payload",
+            side_effect=canonicalize_then_mutate,
+        ):
+            projection.apply(event)
+
+        self.assertEqual(projection.initial_capital, Decimal("1000"))
+        self.assertEqual(projection.cash, Decimal("1000"))
+        self.assertTrue(projection.account_initialized)
+
+    def test_apply_rejects_non_builtin_payload_graphs_before_projection(self):
+        class HostileDict(dict):
+            def get(self, key, default=None):
+                raise AssertionError("caller-controlled payload getter must not run")
+
+        event = self.add(
+            "paper_account_initialized",
+            {"initial_capital": "1000", "account_currency": "USDT"},
+        )
+        object.__setattr__(event, "payload", HostileDict(event.payload))
+        projection = PaperAccountProjection("paper-1", "USDT")
+        with self.assertRaisesRegex(
+            AccountIntegrityError, "cannot be integrity-validated"
+        ):
+            projection.apply(event)
+        self.assertEqual(projection.cash, Decimal("0"))
+        self.assertFalse(projection.account_initialized)
+
+    def test_apply_rejects_runtime_class_reassignment_after_exact_type_guard(self):
+        event = self.add(
+            "paper_account_initialized",
+            {"initial_capital": "1000", "account_currency": "USDT"},
+        )
+        projection = PaperAccountProjection("paper-1", "USDT")
+        hostile_reads = []
+        event_fields = {
+            "sequence", "event_id", "account_id", "event_type", "occurred_at",
+            "payload", "previous_hash", "event_hash",
+        }
+
+        class HostileLedgerEvent(LedgerEvent):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in event_fields:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile LedgerEvent getter must not run")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(
+            PaperAccountProjection._snapshot_verified_event
+        )
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(event) is not LedgerEvent:" in line
+        )
+        validator_code = PaperAccountProjection._snapshot_verified_event.__code__
+        reassigned = {"value": False}
+
+        def reassign_after_exact_type_guard(frame, trace_event, _arg):
+            if frame.f_code is validator_code and trace_event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(event, "__class__", HostileLedgerEvent)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            with self.assertRaisesRegex(
+                AccountIntegrityError,
+                "ledger event runtime class changed during integrity validation",
+            ):
+                projection.apply(event)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(event, "__class__", LedgerEvent)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(projection.cash, Decimal("0"))
+        self.assertFalse(projection.account_initialized)
 
     def test_long_fill_mark_fee_and_unrealized_pnl(self):
         self.add("paper_account_initialized", {"initial_capital": "1000", "account_currency": "USDT"})
