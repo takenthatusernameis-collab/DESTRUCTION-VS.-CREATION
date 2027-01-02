@@ -99,6 +99,18 @@ class ConfigurationTests(unittest.TestCase):
         config = PaperAccountConfig.from_mapping(raw)
         self.assertEqual(config.market_data.quote_max_age_seconds, 90_000)
 
+    def test_risk_policy_validation_rejects_post_construction_mutation(self):
+        config = PaperAccountConfig.from_mapping(valid_config())
+        policy = config.risk
+        object.__setattr__(policy, "max_gross_notional", Decimal("1000000"))
+        try:
+            with self.assertRaisesRegex(
+                ConfigurationError, "risk policy was modified after construction"
+            ):
+                replace(config, risk=policy).validate()
+        finally:
+            object.__setattr__(policy, "max_gross_notional", Decimal("15000"))
+
     def test_position_limit_cannot_exceed_gross_limit(self):
         raw = valid_config()
         raw["risk"]["max_position_notional"] = "16000"
