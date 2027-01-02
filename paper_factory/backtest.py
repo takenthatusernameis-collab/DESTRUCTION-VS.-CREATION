@@ -586,9 +586,13 @@ class Resolution:
         _decimal(payout_per_token, "payout_per_token", minimum=_ZERO, maximum=_ONE)
         if payout_per_token not in {_ZERO, _ONE}:
             raise BacktestError("resolved outcome-token payout must be exactly zero or one")
-        # Pin writes to the defining slots as well as reads: validation may
-        # invoke caller-controlled evidence callbacks that reassign __class__.
-        # object.__setattr__ would then dispatch through subclass data descriptors.
+        # Pinned writes avoid hostile descriptor dispatch, but the object must
+        # not escape construction after a validation callback changes its class.
+        if type(self) is not Resolution:
+            raise BacktestError(
+                "resolution runtime class changed during validation"
+            )
+        # Publish only through the defining slots, never subclass descriptors.
         Resolution.__dict__["resolved_at"].__set__(self, resolved_at)
         Resolution.__dict__["available_at"].__set__(self, available_at)
 
