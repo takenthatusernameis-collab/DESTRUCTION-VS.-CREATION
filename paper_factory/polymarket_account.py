@@ -176,6 +176,9 @@ class PolymarketPaperAccountProjection:
     _market_resolution_ids: dict[str, str] = field(default_factory=dict, init=False, repr=False)
     _market_winning_tokens: dict[str, str] = field(default_factory=dict, init=False, repr=False)
     _market_token_payouts: dict[str, Decimal] = field(default_factory=dict, init=False, repr=False)
+    _foreign_account_cash: dict[str, Decimal] = field(default_factory=dict, init=False, repr=False)
+    _foreign_account_currency: dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    _foreign_token_quantities: dict[tuple[str, str], Decimal] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if type(self.account_id) is not str or not self.account_id.strip():
@@ -231,6 +234,137 @@ class PolymarketPaperAccountProjection:
             raise PolymarketAccountIntegrityError(
                 "paper account must be explicitly initialized before accounting activity"
             )
+
+    def _apply_foreign_account_event(
+        self, event: LedgerEvent, global_identity: tuple[str, str, str] | None
+    ) -> None:
+        """Validate foreign-account inventory before accepting venue-global settlement truth."""
+        account_id = event.account_id
+        payload = event.payload
+
+        if event.event_type == "polymarket_paper_account_initialized":
+            if account_id in self._foreign_account_cash:
+                raise PolymarketAccountIntegrityError(
+                    "paper account may be initialized only once"
+                )
+            if type(payload) is not dict:
+                raise PolymarketAccountIntegrityError(
+                    "foreign account initialization payload must be an object"
+                )
+            currency = _required_text(payload, "account_currency").upper()
+            capital = _positive(
+                _decimal(payload.get("initial_capital"), "initial_capital"),
+                "initial_capital",
+            )
+            self._foreign_account_currency[account_id] = currency
+            self._foreign_account_cash[account_id] = capital
+
+        elif event.event_type in {
+            "polymarket_token_fill",
+            "polymarket_token_mark",
+            "polymarket_token_settlement",
+        }:
+            if account_id not in self._foreign_account_cash:
+                raise PolymarketAccountIntegrityError(
+                    "paper account must be explicitly initialized before accounting activity"
+                )
+            if type(payload) is not dict:
+                raise PolymarketAccountIntegrityError(
+                    "foreign account event payload must be an object"
+                )
+            token_id = _required_text(payload, "token_id")
+            quantity_key = (account_id, token_id)
+            prior_quantity = self._foreign_token_quantities.get(quantity_key, _ZERO)
+            cash = self._foreign_account_cash[account_id]
+
+            if event.event_type == "polymarket_token_fill":
+                if token_id in self._market_token_payouts:
+                    raise PolymarketAccountIntegrityError(
+                        "cannot trade an outcome token after its settlement"
+                    )
+                side = _required_text(payload, "side").lower()
+                quantity = _positive(
+                    _decimal(payload.get("quantity"), "quantity"), "quantity"
+                )
+                price = _token_price(
+                    _decimal(payload.get("price"), "price"), "price"
+                )
+                fee = _decimal(payload.get("fee"), "fee")
+                if fee < _ZERO:
+                    raise PolymarketAccountIntegrityError("fee cannot be negative")
+                fee_currency = _required_text(payload, "fee_currency").upper()
+                if fee_currency != self._foreign_account_currency[account_id]:
+                    raise PolymarketAccountIntegrityError(
+                        "fee currency does not match account collateral currency"
+                    )
+                if side == "buy":
+                    debit = quantity * price + fee
+                    if cash < debit:
+                        raise PolymarketAccountIntegrityError(
+                            "buy fill exceeds available paper cash"
+                        )
+                    next_cash = cash - debit
+                    next_quantity = prior_quantity + quantity
+                elif side == "sell":
+                    if prior_quantity < quantity:
+                        raise PolymarketAccountIntegrityError(
+                            "sell fill exceeds the available long token inventory; shorting is disabled"
+                        )
+                    next_cash = cash + quantity * price - fee
+                    if next_cash < _ZERO:
+                        raise PolymarketAccountIntegrityError(
+                            "sell fee would make paper cash negative"
+                        )
+                    next_quantity = prior_quantity - quantity
+                else:
+                    raise PolymarketAccountIntegrityError(
+                        "side must be 'buy' or 'sell'"
+                    )
+                self._foreign_account_cash[account_id] = next_cash
+                self._foreign_token_quantities[quantity_key] = next_quantity
+
+            elif event.event_type == "polymarket_token_mark":
+                _token_price(
+                    _decimal(payload.get("mark_price"), "mark_price"),
+                    "mark_price",
+                )
+                mark_basis = _required_text(payload, "mark_basis").lower()
+                if mark_basis not in _MARK_BASES:
+                    raise PolymarketAccountIntegrityError(
+                        "mark_basis must be best_bid, midpoint, or last_trade"
+                    )
+                if prior_quantity <= _ZERO:
+                    raise PolymarketAccountIntegrityError(
+                        "mark references no open outcome-token inventory"
+                    )
+                if token_id in self._market_token_payouts:
+                    raise PolymarketAccountIntegrityError(
+                        "cannot mark an outcome token after its settlement"
+                    )
+
+            else:
+                if prior_quantity <= _ZERO:
+                    raise PolymarketAccountIntegrityError(
+                        "settlement references no open outcome-token inventory"
+                    )
+                payout = _token_price(
+                    _decimal(payload.get("payout_per_token"), "payout_per_token"),
+                    "payout_per_token",
+                )
+                next_cash = cash + prior_quantity * payout
+                self._foreign_account_cash[account_id] = next_cash
+                self._foreign_token_quantities[quantity_key] = _ZERO
+                market_id = _required_text(payload, "market_id")
+                resolution_id = _required_text(payload, "resolution_id")
+                self._market_resolution_ids.setdefault(market_id, resolution_id)
+                if payout == _ONE:
+                    self._market_winning_tokens.setdefault(market_id, token_id)
+                self._market_token_payouts.setdefault(token_id, payout)
+
+        if global_identity is not None:
+            self._record_identity(*global_identity)
+        self._last_sequence = event.sequence
+        self._last_event_hash = event.event_hash
 
     def _check_identity(
         self, market_id: str, token_id: str, outcome: str
@@ -389,6 +523,14 @@ class PolymarketPaperAccountProjection:
                 )
 
         if event.account_id != self.account_id:
+            if event.event_type in {
+                "polymarket_paper_account_initialized",
+                "polymarket_token_fill",
+                "polymarket_token_mark",
+                "polymarket_token_settlement",
+            }:
+                self._apply_foreign_account_event(event, global_identity)
+                return
             if event.event_type == "polymarket_token_settlement":
                 self._market_resolution_ids.setdefault(global_market_id, global_resolution_id)
                 if global_payout == _ONE:
