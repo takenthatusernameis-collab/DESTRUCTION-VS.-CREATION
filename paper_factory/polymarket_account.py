@@ -272,15 +272,16 @@ class PolymarketPaperAccountProjection:
                 raise PolymarketAccountIntegrityError(
                     "foreign account event payload must be an object"
                 )
+            market_id = _required_text(payload, "market_id")
             token_id = _required_text(payload, "token_id")
             quantity_key = (account_id, token_id)
             prior_quantity = self._foreign_token_quantities.get(quantity_key, _ZERO)
             cash = self._foreign_account_cash[account_id]
 
             if event.event_type == "polymarket_token_fill":
-                if token_id in self._market_token_payouts:
+                if market_id in self._market_resolution_ids:
                     raise PolymarketAccountIntegrityError(
-                        "cannot trade an outcome token after its settlement"
+                        "cannot trade an outcome token after its market resolution"
                     )
                 side = _required_text(payload, "side").lower()
                 quantity = _positive(
@@ -337,9 +338,9 @@ class PolymarketPaperAccountProjection:
                     raise PolymarketAccountIntegrityError(
                         "mark references no open outcome-token inventory"
                     )
-                if token_id in self._market_token_payouts:
+                if market_id in self._market_resolution_ids:
                     raise PolymarketAccountIntegrityError(
-                        "cannot mark an outcome token after its settlement"
+                        "cannot mark an outcome token after its market resolution"
                     )
 
             else:
@@ -354,7 +355,6 @@ class PolymarketPaperAccountProjection:
                 next_cash = cash + prior_quantity * payout
                 self._foreign_account_cash[account_id] = next_cash
                 self._foreign_token_quantities[quantity_key] = _ZERO
-                market_id = _required_text(payload, "market_id")
                 resolution_id = _required_text(payload, "resolution_id")
                 self._market_resolution_ids.setdefault(market_id, resolution_id)
                 if payout == _ONE:
@@ -596,9 +596,9 @@ class PolymarketPaperAccountProjection:
                     "fee currency does not match account collateral currency"
                 )
             self._check_identity(market_id, token_id, outcome)
-            if token_id in self._market_token_payouts:
+            if market_id in self._market_resolution_ids:
                 raise PolymarketAccountIntegrityError(
-                    "cannot trade an outcome token after its settlement"
+                    "cannot trade an outcome token after its market resolution"
                 )
 
             position = self.positions.get(token_id)
@@ -674,9 +674,9 @@ class PolymarketPaperAccountProjection:
                 raise PolymarketAccountIntegrityError(
                     "mark references no open outcome-token inventory"
                 )
-            if token_id in self._market_token_payouts:
+            if market_id in self._market_resolution_ids:
                 raise PolymarketAccountIntegrityError(
-                    "cannot mark an outcome token after its settlement"
+                    "cannot mark an outcome token after its market resolution"
                 )
             self._record_identity(market_id, token_id, outcome)
             position.mark_price = mark_price
