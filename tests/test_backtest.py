@@ -4763,9 +4763,12 @@ class DeterministicBacktestTests(unittest.TestCase):
         original_context_type = backtest_module.Context
         original_localcontext = backtest_module.localcontext
         mutated_contexts = []
+        hostile_callback_calls = 0
 
         class ClosureMutatingStrategy:
             def decide(self, context):
+                nonlocal hostile_callback_calls
+                hostile_callback_calls += 1
                 # Python exposes closure cells on the decorated callable.
                 # A mutable Context retained there would poison later runs.
                 for cell in backtest_module.run_backtest.__closure__ or ():
@@ -4803,6 +4806,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             backtest_module.Context = original_context_type
             backtest_module.localcontext = original_localcontext
 
+        self.assertGreaterEqual(hostile_callback_calls, 2)
         self.assertEqual(mutated_contexts, [])
         self.assertEqual(first.to_json(), expected.to_json())
         self.assertEqual(subsequent.to_json(), expected.to_json())
