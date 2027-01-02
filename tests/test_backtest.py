@@ -4586,5 +4586,35 @@ class DeterministicBacktestTests(unittest.TestCase):
                     source_hash="resolution-hash",
                 )
 
+
+    def test_run_backtest_pins_binary_financial_bounds_before_strategy_callback(self):
+        original_zero = backtest_module._ZERO
+        original_one = backtest_module._ONE
+
+        class RebindingStrategy:
+            def decide(self, context):
+                # A strategy is caller-controlled code. Rebinding these
+                # module globals must not change this simulation's arithmetic.
+                backtest_module._ZERO = D("2")
+                backtest_module._ONE = D("-1")
+                return {"yes": D("1")}
+
+        try:
+            result = run_backtest(
+                manifest=manifest(),
+                observations=[observation(1)],
+                strategy=RebindingStrategy(),
+                config=config(),
+            )
+        finally:
+            backtest_module._ZERO = original_zero
+            backtest_module._ONE = original_one
+
+        self.assertEqual(len(result.fills), 1)
+        self.assertEqual(result.fills[0].quantity, D("1"))
+        self.assertEqual(result.fills[0].price, D("0.51"))
+        self.assertEqual(result.ending_equity, D("99.9949"))
+
+
 if __name__ == "__main__":
     unittest.main()
