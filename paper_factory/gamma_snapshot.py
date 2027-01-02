@@ -58,6 +58,17 @@ def _sha256(path: Path) -> str:
             digest.update(chunk)
     return digest.hexdigest()
 
+def _sha256_descriptor(fd: int) -> str:
+    """Hash bytes from an already-open file descriptor without reopening its path."""
+    digest = hashlib.sha256()
+    os.lseek(fd, 0, os.SEEK_SET)
+    while True:
+        chunk = os.read(fd, 8 * 1024 * 1024)
+        if not chunk:
+            break
+        digest.update(chunk)
+    return digest.hexdigest()
+
 
 def _data_version(connection: sqlite3.Connection) -> int:
     return int(connection.execute("PRAGMA data_version").fetchone()[0])
@@ -411,6 +422,7 @@ def create_verified_snapshot(
     preflight_started_ns = time.monotonic_ns()
     if telemetry_path is not None:
         _record_phase_event_best_effort(telemetry_path, "snapshot_preflight", "start")
+    use_in_place_fallback = False
     try:
         if not source_path.is_file() or source_path.stat().st_size == 0:
             raise GammaSnapshotError("source database is missing or empty")
@@ -421,11 +433,26 @@ def create_verified_snapshot(
         if snapshot.parent != manifest.parent:
             raise GammaSnapshotError("snapshot and manifest must share a directory")
         snapshot.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary_snapshot = tempfile.mkstemp(
-            prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
-        )
-        os.close(fd)
-        temporary_path = Path(temporary_snapshot)
+
+        # Avoid spending hours copying a database when the runner cannot hold
+        # both source and destination. The in-place path is safe only on the
+        # same filesystem and runs after the scanner has exited.
+        source_stat = source_path.stat()
+        source_wal = Path(str(source_path) + "-wal")
+        estimated_snapshot_bytes = source_stat.st_size
+        if source_wal.is_file():
+            estimated_snapshot_bytes += source_wal.stat().st_size
+        reserve_bytes = max(256 * 1024 * 1024, estimated_snapshot_bytes // 20)
+        same_filesystem = source_stat.st_dev == snapshot.parent.stat().st_dev
+        free_bytes = shutil.disk_usage(snapshot.parent).free
+        use_in_place_fallback = same_filesystem and free_bytes < estimated_snapshot_bytes + reserve_bytes
+
+        if not use_in_place_fallback:
+            fd, temporary_snapshot = tempfile.mkstemp(
+                prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
+            )
+            os.close(fd)
+            temporary_path = Path(temporary_snapshot)
     except Exception as exc:
         if telemetry_path is not None:
             _record_phase_event_best_effort(
@@ -438,8 +465,14 @@ def create_verified_snapshot(
         if telemetry_path is not None:
             _record_phase_event_best_effort(
                 telemetry_path, "snapshot_preflight", "complete",
-                started_at_ns=preflight_started_ns, outcome="success",
+                started_at_ns=preflight_started_ns,
+                outcome="in_place_low_space" if use_in_place_fallback else "success",
             )
+    if use_in_place_fallback:
+        return _create_in_place_snapshot_after_disk_full(
+            source_path, snapshot, manifest, telemetry_path
+        )
+
     source: sqlite3.Connection | None = None
     destination: sqlite3.Connection | None = None
     published = False
