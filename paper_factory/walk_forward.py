@@ -278,8 +278,10 @@ _WALK_FORWARD_PROTOCOL_SLOT_DESCRIPTORS = tuple(
 
 def _protocol_slot_values(protocol: WalkForwardProtocol) -> tuple:
     """Read protocol fields through module-pinned descriptors and fail closed on replacement."""
-    if type(protocol) is not WalkForwardProtocol:
-        raise WalkForwardError("protocol must be a WalkForwardProtocol instance")
+    # The caller's exact-type guard is deliberately performed before any
+    # callback-capable operation. If the instance's runtime class is reassigned
+    # afterwards, the pinned defining-class descriptors remain the only safe
+    # way to read its original slots; do not dispatch through its new class.
     if any(
         WalkForwardProtocol.__dict__.get(name) is not descriptor
         for name, descriptor in _WALK_FORWARD_PROTOCOL_SLOT_DESCRIPTORS
