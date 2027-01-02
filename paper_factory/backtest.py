@@ -1901,8 +1901,8 @@ def run_backtest(
     # validation or strategy code can mutate module-level bindings.
     max_callback_observations = MAX_BACKTEST_CALLBACK_OBSERVATIONS
     backtest_error_type = BacktestError
-    zero_value = zero_value
-    one_value = one_value
+    zero_value = _ZERO
+    one_value = _ONE
 
     # Revalidate caller-supplied configuration at the simulation boundary.
     # Frozen dataclasses can be reconstructed from persistence or deliberately
