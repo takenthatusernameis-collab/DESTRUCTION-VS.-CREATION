@@ -125,6 +125,65 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(len(account.positions), 2)
         self.assertEqual(account.cash, Decimal("998.80"))
 
+    def test_foreign_market_resolution_blocks_other_local_outcome_trade(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-no", outcome="NO")
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": "1000", "account_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_fill", {
+            "market_id": "market-1", "token_id": "token-yes", "outcome": "YES",
+            "side": "buy", "quantity": "1", "price": "0.40", "fee": "0",
+            "fee_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_settlement", {
+            "market_id": "market-1", "token_id": "token-yes", "outcome": "YES",
+            "resolution_id": "resolution-1", "payout_per_token": "1",
+        }, account_id="pm-other")
+        self.fill("buy", "1", "0.30", token_id="token-no", outcome="NO")
+
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError,
+            "cannot trade an outcome token after its market resolution",
+        ):
+            self.projection()
+
+    def test_foreign_market_resolution_blocks_marking_other_local_outcome(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-no", outcome="NO")
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": "1000", "account_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_fill", {
+            "market_id": "market-1", "token_id": "token-yes", "outcome": "YES",
+            "side": "buy", "quantity": "1", "price": "0.40", "fee": "0",
+            "fee_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_settlement", {
+            "market_id": "market-1", "token_id": "token-yes", "outcome": "YES",
+            "resolution_id": "resolution-1", "payout_per_token": "1",
+        }, account_id="pm-other")
+        self.mark("0.50", token_id="token-no", outcome="NO")
+
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError,
+            "cannot mark an outcome token after its market resolution",
+        ):
+            self.projection()
+
+    def test_market_resolution_does_not_block_trades_in_another_market(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-yes", outcome="YES")
+        self.settlement("0", token_id="token-yes", outcome="YES")
+        self.fill(
+            "buy", "1", "0.30", market_id="market-2",
+            token_id="token-other", outcome="YES",
+        )
+
+        account = self.projection()
+        self.assertEqual(account.positions["token-other"].quantity, Decimal("1"))
+        self.assertEqual(account._market_resolution_ids, {"market-1": "resolution-1"})
+
     def test_losing_resolution_pays_zero_and_realizes_full_cost_loss(self):
         self.initialize()
         self.fill("buy", "3", "0.40", "0.03")
@@ -240,7 +299,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             PolymarketAccountIntegrityError,
-            "cannot trade an outcome token after its settlement",
+            "cannot trade an outcome token after its market resolution",
         ):
             self.projection()
 
@@ -295,7 +354,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             PolymarketAccountIntegrityError,
-            "cannot mark an outcome token after its settlement",
+            "cannot mark an outcome token after its market resolution",
         ):
             projection.apply(events[-1])
 
