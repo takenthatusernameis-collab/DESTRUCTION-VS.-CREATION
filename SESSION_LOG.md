@@ -10065,3 +10065,15 @@ bound Gamma independent-audit memory amplification
 - **Verification:** no local test run is claimed; exact PR-head Foundation CI is required. The prior branch PR #781 was closed as superseded because it inherited a concurrent main handoff and GitHub reported a dirty merge; this clean branch is based directly on current main. No PR-head CI pass is yet claimed.
 - **Gamma single-flight:** issue #11 remains the authoritative recovery task. The live status-filtered Actions query reports Gamma run #53229591329 in progress on immutable scan SHA `283b282faa2c8a012dadb9e5ca2e719b6f055897da9868421f9d6d6dd30346de`; do not modify scanner paths or workflow controls. Catalogue acceptance remains `NOT_ESTABLISHED`; CLOB integration and paper exposure remain disabled.
 - **Next action:** open the clean branch for review, run exact-head Foundation CI, inspect the complete diff, and merge normally only if CI and branch-protection gates pass.
+
+
+## 2027-01-02 — Destruction: pin walk-forward descriptor registry binding
+
+- **Starting PR head:** `eda5bf0c3baa7b3d95d64f1edeaf9b4b78c52176611514bc26dd799bec5bbb0d` on the existing PR #783 branch.
+- **Verified residual defect:** the descriptor registry's nested mappings were read-only, but `_pinned_slot_descriptor` still resolved the module-global registry name after the untrusted strategy callback. Rebinding that name together with a record slot descriptor let the replacement registry authorize the hostile descriptor, defeating the intended original-descriptor comparison.
+- **Repair:** move the descriptor lookup helper below registry construction and capture the original immutable registry in its default argument. Subsequent module-global rebinding cannot redirect descriptor identity checks.
+- **Regression:** a hostile strategy callback replaces `FoldEvaluation.result_json` and rebinds the registry to a mapping containing that replacement. The validator must reject the mismatch using the original registry before invoking the hostile getter.
+- **Validation:** no local test runner is available; exact-head Foundation CI is required after the source/test commits.
+- **Gamma state:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains active on immutable scan SHA `283b282faa2c8a012dadb9e5ca2e719b6f055897da9868421f9d6d6dd30346de`; ingest job `164839278501`, scan step 7 active, artifact inventory empty. Latest retrieved durable event `2027-01-02T02:58:34.0505094Z`: Events/V1 closed page **16,151**, **1,337,003** cumulative unique records, **322 rejections**, **0 duplicates**, cursor advancing, checkpoint incomplete. This is one partition only; catalogue acceptance remains `NOT_ESTABLISHED`.
+- **Safety:** only `paper_factory/walk_forward.py`, `tests/test_walk_forward.py` and this append-only handoff change. No scanner paths, workflow controls, source data, checkpoints, ledgers, paper positions or external accounts changed.
+- **Next action:** inspect exact-head Foundation CI and synchronize the PR branch with current main without rewriting history or altering prior session entries.
