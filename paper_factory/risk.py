@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 from fractions import Fraction
+from operator import attrgetter
 from threading import Lock
 import weakref
 from .configuration import RiskPolicy
@@ -94,15 +95,25 @@ def evaluate_additive_exposure(
     violations: list[str] = []
     if type(policy) is not RiskPolicy:
         return _issue_decision(False, ("risk policy must be an exact RiskPolicy instance",))
-    # Capture every frozen-policy slot exactly once. Frozen dataclasses can
-    # still be changed with object.__setattr__; all validation and arithmetic
-    # below must use this one coherent snapshot rather than re-reading policy.
-    max_gross_leverage = RiskPolicy.__dict__["max_gross_leverage"].__get__(policy, RiskPolicy)
-    max_gross_notional = RiskPolicy.__dict__["max_gross_notional"].__get__(policy, RiskPolicy)
-    max_position_notional = RiskPolicy.__dict__["max_position_notional"].__get__(policy, RiskPolicy)
-    max_positions = RiskPolicy.__dict__["max_positions"].__get__(policy, RiskPolicy)
-    max_daily_loss_fraction = RiskPolicy.__dict__["max_daily_loss_fraction"].__get__(policy, RiskPolicy)
-    max_drawdown_fraction = RiskPolicy.__dict__["max_drawdown_fraction"].__get__(policy, RiskPolicy)
+    # Capture all frozen-policy slots in one C-level attrgetter call. On the
+    # supported CPython runtime the GIL prevents another Python thread from
+    # interleaving object.__setattr__ while this exact-type slot snapshot runs.
+    # All validation and arithmetic below use only these pinned local values.
+    (
+        max_gross_leverage,
+        max_gross_notional,
+        max_position_notional,
+        max_positions,
+        max_daily_loss_fraction,
+        max_drawdown_fraction,
+    ) = attrgetter(
+        "max_gross_leverage",
+        "max_gross_notional",
+        "max_position_notional",
+        "max_positions",
+        "max_daily_loss_fraction",
+        "max_drawdown_fraction",
+    )(policy)
     policy_values = (
         max_gross_leverage,
         max_gross_notional,
