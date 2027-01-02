@@ -381,11 +381,14 @@ def _financial_precision(function):
 
     @wraps(function)
     def wrapped(*args, **kwargs):
-        global _ZERO, _ONE
+        global _ZERO, _ONE, Context, localcontext
         # A previous hostile callback may have left these module bindings
-        # poisoned. Reset before execution and again after any callback runs.
+        # poisoned. Restore the private factories before execution and again
+        # after any callback runs, alongside the binary financial bounds.
         _ZERO = zero_value
         _ONE = one_value
+        Context = context_type
+        localcontext = localcontext_factory
         try:
             # Build a fresh context per invocation. No mutable Context object
             # survives in the wrapper closure for a callback to poison.
@@ -403,6 +406,8 @@ def _financial_precision(function):
         finally:
             _ZERO = zero_value
             _ONE = one_value
+            Context = context_type
+            localcontext = localcontext_factory
     return wrapped
 
 
@@ -1931,6 +1936,9 @@ def run_backtest(
     # validation or strategy code can mutate module-level bindings.
     max_callback_observations = MAX_BACKTEST_CALLBACK_OBSERVATIONS
     backtest_error_type = BacktestError
+    # Pin the local-context factory before any strategy callback can rebind
+    # the module-level import used by later decisions in this simulation.
+    financial_localcontext = localcontext
     zero_value = _ZERO
     one_value = _ONE
 
@@ -2342,7 +2350,7 @@ def run_backtest(
             # Strategy code is an untrusted extension callback. Isolate
             # its Decimal context mutations so they cannot affect subsequent
             # internal cash, fee, inventory or settlement arithmetic.
-            with localcontext():
+            with financial_localcontext():
                 targets = strategy.decide(context)
                 strategy_targets = _snapshot_strategy_targets(
                     targets, visible_latest, error_type=backtest_error_type
