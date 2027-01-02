@@ -4285,5 +4285,47 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
 
+    def test_backtest_result_constructor_rejects_class_slot_descriptor_replacement(self):
+        import paper_factory.backtest as backtest
+
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        hostile_reads = []
+        original_descriptor = BacktestResult.__dict__["execution_classification"]
+        original_validator = backtest._validate_evidence_text
+
+        def replace_descriptor_during_validation(value, field):
+            if field == "experiment_id":
+                def hostile_getter(instance):
+                    hostile_reads.append("execution_classification")
+                    return "mark_based_exploratory"
+
+                setattr(
+                    BacktestResult,
+                    "execution_classification",
+                    property(hostile_getter),
+                )
+            return original_validator(value, field)
+
+        try:
+            with patch(
+                "paper_factory.backtest._validate_evidence_text",
+                side_effect=replace_descriptor_during_validation,
+            ):
+                with self.assertRaisesRegex(
+                    BacktestError,
+                    "result execution_classification descriptor changed during constructor validation",
+                ):
+                    BacktestResult.__post_init__(result)
+        finally:
+            setattr(
+                BacktestResult, "execution_classification", original_descriptor
+            )
+
+        self.assertEqual(hostile_reads, [])
+
+
 if __name__ == "__main__":
     unittest.main()

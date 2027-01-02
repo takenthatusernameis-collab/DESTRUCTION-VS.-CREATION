@@ -999,7 +999,8 @@ class BacktestResult:
     @_financial_precision
     def __post_init__(self) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
-        if type(self) is not BacktestResult:
+        backtest_result_type = BacktestResult
+        if type(self) is not backtest_result_type:
             raise BacktestError("result must be an exact BacktestResult instance")
 
         # Pin result-wide mapping resource policy before any caller-owned
@@ -1007,6 +1008,9 @@ class BacktestResult:
         mapping_item_limit = MAX_BACKTEST_CALLBACK_OBSERVATIONS
         mapping_text_limit = MAX_BACKTEST_MAPPING_TEXT_CHARS
         mapping_error_type = BacktestError
+        # Capture result-slot descriptors before any caller-owned callback.
+        result_slot_descriptors = _BACKTEST_RESULT_SLOT_DESCRIPTORS
+        result_slot_descriptor_map = dict(result_slot_descriptors)
         # Capture evidence classes before any caller-owned callback can rebind module globals.
         backtest_fill_type = BacktestFill
         backtest_settlement_type = BacktestSettlement
@@ -1021,7 +1025,7 @@ class BacktestResult:
         # misses same-class field replacement during validation (for example, a
         # fills iterator changing dataset_id after its initial validation).
         pinned_result_fields = {
-            name: BacktestResult.__dict__[name].__get__(self, BacktestResult)
+            name: result_slot_descriptor_map[name].__get__(self, backtest_result_type)
             for name in (
                 "experiment_id",
                 "strategy_version",
@@ -1054,12 +1058,17 @@ class BacktestResult:
         }
 
         def ensure_exact_result() -> None:
-            if type(self) is not BacktestResult:
+            if type(self) is not backtest_result_type:
                 raise mapping_error_type(
                     "result runtime class changed during constructor validation"
                 )
             for name, expected in pinned_result_fields.items():
-                current = BacktestResult.__dict__[name].__get__(self, BacktestResult)
+                descriptor = result_slot_descriptor_map[name]
+                if backtest_result_type.__dict__.get(name) is not descriptor:
+                    raise mapping_error_type(
+                        f"result {name} descriptor changed during constructor validation"
+                    )
+                current = descriptor.__get__(self, backtest_result_type)
                 if current is not expected:
                     raise mapping_error_type(
                         f"result {name} changed during constructor validation"
@@ -1068,7 +1077,7 @@ class BacktestResult:
         def set_result_field(name: str, value) -> None:
             # Keep the pin synchronized only for the constructor's own
             # normalization writes; caller-driven replacement remains rejected.
-            BacktestResult.__dict__[name].__set__(self, value)
+            result_slot_descriptor_map[name].__set__(self, value)
             pinned_result_fields[name] = value
 
         for name in ("experiment_id", "strategy_version", "dataset_id"):
@@ -1646,7 +1655,7 @@ class BacktestResult:
         # reads through self/getattr would then dispatch to hostile overrides.
         try:
             values = tuple(
-                BacktestResult.__dict__[name].__get__(self, BacktestResult)
+                result_slot_descriptor_map[name].__get__(self, backtest_result_type)
                 for name in (
                     "experiment_id",
                     "strategy_version",
@@ -1811,6 +1820,44 @@ class BacktestResult:
             separators=(",", ":"),
             ensure_ascii=False,
         )
+
+
+# Immutable references to every BacktestResult slot descriptor. The constructor
+# verifies the class still exposes these exact descriptors after each caller-owned
+# callback, then reads/writes through the captured objects rather than a mutable
+# class-dictionary lookup.
+_BACKTEST_RESULT_SLOT_DESCRIPTORS = tuple(
+    (name, BacktestResult.__dict__[name])
+    for name in (
+        "experiment_id",
+        "strategy_version",
+        "dataset_id",
+        "initial_cash",
+        "ending_cash",
+        "ending_equity",
+        "net_return",
+        "realized_pnl",
+        "unrealized_pnl",
+        "accounting_reconciled",
+        "max_drawdown",
+        "turnover",
+        "total_fees",
+        "total_slippage_cost",
+        "maximum_exposure",
+        "average_exposure",
+        "fills",
+        "equity_curve",
+        "unresolved_inventory",
+        "settled_inventory",
+        "settlement_cash",
+        "settlement_realized_pnl",
+        "unfilled_orders",
+        "execution_classification",
+        "provenance",
+        "assumptions",
+        "settlements",
+    )
+)
 
 
 @_financial_precision
