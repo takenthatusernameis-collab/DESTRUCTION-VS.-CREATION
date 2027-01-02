@@ -2905,6 +2905,54 @@ class DeterministicBacktestTests(unittest.TestCase):
         assert_pinned(BacktestSettlement, settlement, "quantity", D("2"), "1")
         assert_pinned(BacktestFill, fill, "price", D("0.40"), "0.52")
 
+    def test_backtest_result_snapshot_pins_slot_reads_after_runtime_class_reassignment(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}),
+            config=config(),
+            quotes=[quote(1)],
+        )
+        expected_cash = result.ending_cash
+        hostile_reads = []
+
+        class HostileBacktestResult(BacktestResult):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name == "ending_cash":
+                    hostile_reads.append(name)
+                    return D("0")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(BacktestResult._validated_snapshot)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(self) is not BacktestResult:" in line
+        )
+        reassigned = {"value": False}
+        validator_code = BacktestResult._validated_snapshot.__code__
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(result, "__class__", HostileBacktestResult)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            serialized = BacktestResult.as_dict(result)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(result, "__class__", BacktestResult)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(serialized["ending_cash"], str(expected_cash))
+
 
 if __name__ == "__main__":
     unittest.main()
