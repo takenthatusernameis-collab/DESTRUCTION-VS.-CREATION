@@ -501,6 +501,8 @@ Record, at minimum:
 
 Polymarket accounting must not use derivative-only margin, leverage, liquidation or funding fields as required account primitives. Any legacy fields in historical code or records remain historical and must be segregated from the new outcome-token projection.
 
+All accounts replayed into one venue-global Polymarket projection must use the projection's configured accounting currency. Reject a foreign-account initialization whose normalized currency differs before mutating any foreign cash, currency or inventory state or advancing the replay sequence. No implicit FX conversion is permitted. Future multi-currency support requires a separately specified, timestamped and auditable FX conversion model with regression-tested cash, fee and settlement reconciliation.
+
 Every event needs a stable unique identifier, event time, processing time, source, session, and linkage to its causal decision or order. Use UTC internally and preserve the venue's original timestamps and timezone metadata. Detect duplicates, out-of-order events, gaps and inconsistent state.
 
 At each snapshot and session boundary, reconcile derived balances and positions against the event history. If reconciliation fails, prevent new discretionary exposure until the discrepancy is contained and explained.
