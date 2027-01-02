@@ -2951,6 +2951,56 @@ class DeterministicBacktestTests(unittest.TestCase):
         assert_pinned(BacktestSettlement, settlement, "quantity", D("2"), "1")
         assert_pinned(BacktestFill, fill, "price", D("0.40"), "0.52")
 
+    def test_run_backtest_configuration_snapshot_pins_slot_reads_after_runtime_class_reassignment(self):
+        rows = [observation(1)]
+        strategy = FixedTarget({"yes": D("1")})
+        original_config = config()
+        expected = run_backtest(
+            manifest=manifest(), observations=rows, strategy=strategy,
+            config=original_config, quotes=[quote(1)],
+        )
+        hostile_reads = []
+
+        class HostileBacktestConfig(BacktestConfig):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name == "fee_rate":
+                    hostile_reads.append(name)
+                    return D("0.90")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(run_backtest)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if 'if type(config) is not BacktestConfig:' in line
+        )
+        reassigned = {"value": False}
+        validator_code = run_backtest.__wrapped__.__code__
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(original_config, "__class__", HostileBacktestConfig)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            actual = run_backtest(
+                manifest=manifest(), observations=rows, strategy=strategy,
+                config=original_config, quotes=[quote(1)],
+            )
+        finally:
+            sys.settrace(None)
+            object.__setattr__(original_config, "__class__", BacktestConfig)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(actual.to_json(), expected.to_json())
+
 
 if __name__ == "__main__":
     unittest.main()
