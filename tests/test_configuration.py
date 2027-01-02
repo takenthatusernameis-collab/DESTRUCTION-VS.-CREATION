@@ -2,6 +2,9 @@ import tempfile
 from dataclasses import replace
 from decimal import Decimal
 import unittest
+from unittest.mock import patch
+
+import paper_factory.configuration as configuration_module
 from pathlib import Path
 
 from paper_factory.configuration import (
@@ -504,6 +507,42 @@ class ConfigurationTests(unittest.TestCase):
         finally:
             object.__setattr__(risk, "__class__", RiskPolicy)
 
+        config.validate()
+
+
+    def test_execution_and_risk_validators_detect_mutation_during_validation(self):
+        config = PaperAccountConfig.from_mapping(valid_config())
+        execution = config.execution
+        original_latency = execution.latency_ms
+        original_positive_int = configuration_module._positive_int
+
+        def mutate_execution(value, name, blockers, **kwargs):
+            object.__setattr__(execution, "latency_ms", original_latency + 1)
+            return original_positive_int(value, name, blockers, **kwargs)
+
+        try:
+            blockers = []
+            with patch.object(configuration_module, "_positive_int", side_effect=mutate_execution):
+                ExecutionConfig.validate(execution, blockers)
+            self.assertIn("execution config was modified during validation", blockers)
+        finally:
+            object.__setattr__(execution, "latency_ms", original_latency)
+        config.validate()
+
+        risk = config.risk
+        original_max_positions = risk.max_positions
+
+        def mutate_risk(value, name, blockers, **kwargs):
+            object.__setattr__(risk, "max_positions", original_max_positions + 1)
+            return original_positive_int(value, name, blockers, **kwargs)
+
+        try:
+            blockers = []
+            with patch.object(configuration_module, "_positive_int", side_effect=mutate_risk):
+                RiskPolicy.validate(risk, blockers)
+            self.assertIn("risk policy was modified during validation", blockers)
+        finally:
+            object.__setattr__(risk, "max_positions", original_max_positions)
         config.validate()
 
 if __name__ == "__main__":
