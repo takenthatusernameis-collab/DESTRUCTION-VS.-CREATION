@@ -1,3 +1,4 @@
+import inspect
 import json
 import sys
 import sqlite3
@@ -17,7 +18,7 @@ from paper_factory.research import MAX_RESEARCH_OBSERVATIONS, HistoricalObservat
 from paper_factory.walk_forward import MAX_WALK_FORWARD_HYPOTHESES
 from paper_factory.walk_forward import (
     ImmutableExperimentStore, WalkForwardError, WalkForwardFold,
-    WalkForwardProtocol, run_walk_forward,
+    WalkForwardProtocol, _validated_protocol, run_walk_forward,
 )
 
 UTC = timezone.utc
@@ -240,6 +241,99 @@ class WalkForwardTests(unittest.TestCase):
         object.__setattr__(mutated, "fold_id", HostileString("fold-1"))
         with self.assertRaisesRegex(WalkForwardError, "fold_id must be non-empty"):
             protocol(folds=(mutated,))
+
+    def test_protocol_pins_fold_slot_reads_after_runtime_class_reassignment(self):
+        fold = WalkForwardFold("fold-1", dt(1), dt(2), dt(3), timedelta(0))
+        hostile_reads = []
+
+        class HostileFold(WalkForwardFold):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {
+                    "fold_id", "training_cutoff", "oos_start", "oos_end", "embargo",
+                }:
+                    hostile_reads.append(name)
+                    if name == "fold_id":
+                        return "forged-fold"
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(WalkForwardProtocol.__post_init__)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if any(type(fold) is not WalkForwardFold" in line
+        )
+        validator_code = WalkForwardProtocol.__post_init__.__code__
+        reassigned = {"value": False}
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(fold, "__class__", HostileFold)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            frozen = protocol(folds=(fold,))
+        finally:
+            sys.settrace(None)
+            object.__setattr__(fold, "__class__", WalkForwardFold)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(frozen.folds[0].fold_id, "fold-1")
+
+    def test_validated_protocol_pins_outer_slot_reads_after_runtime_class_reassignment(self):
+        supplied = protocol()
+        hostile_reads = []
+
+        class HostileProtocol(WalkForwardProtocol):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {
+                    "experiment_id", "hypothesis", "dataset_id", "strategy_family",
+                    "folds", "initial_cash", "fee_rate", "slippage_rate",
+                    "min_training_observations", "min_oos_observations",
+                    "max_quote_age", "require_executable",
+                    "insufficient_liquidity_policy", "hypotheses_tested",
+                }:
+                    hostile_reads.append(name)
+                    if name == "experiment_id":
+                        return "forged-experiment"
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(_validated_protocol)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(protocol) is not WalkForwardProtocol:" in line
+        )
+        validator_code = _validated_protocol.__code__
+        reassigned = {"value": False}
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(supplied, "__class__", HostileProtocol)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            frozen = _validated_protocol(supplied)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(supplied, "__class__", WalkForwardProtocol)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(frozen.experiment_id, "wf-001")
+
 
     def test_observation_iterator_failures_are_normalized(self):
         class BrokenIterator:
