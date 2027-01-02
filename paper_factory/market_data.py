@@ -201,11 +201,9 @@ _MARKET_DATA_FIELDS = {
     ),
 }
 
-# Pin the original dataclass slot descriptors before any adapter callback can
-# run. A mutable class dictionary is not a trusted source of field accessors.
-# The read-only mapping and tuple values prevent in-place replacement, while
-# the function default below retains this exact mapping if the module global is
-# later rebound by hostile adapter code.
+# Pin original dataclass slot descriptors before adapter callbacks can run.
+# The immutable registry and captured function default prevent callback-time
+# class-dictionary or module-global replacement from changing trusted reads.
 _MARKET_DATA_SLOT_DESCRIPTORS = MappingProxyType({
     record_type: tuple(
         (name, record_type.__dict__[name]) for name in field_names
@@ -228,9 +226,7 @@ def _snapshot_market_data_item(
     field_descriptors = _slot_descriptors.get(expected_type)
     if field_descriptors is None:
         raise MarketDataError("unsupported market-data record type")
-    # Fail closed if adapter code replaced a record class's slot descriptor.
-    # Do this before invoking any replacement property/getter, and read only
-    # through the descriptors captured from the original class definition.
+    # Reject class-level slot replacement before invoking a hostile property.
     if any(
         expected_type.__dict__.get(name) is not descriptor
         for name, descriptor in field_descriptors
@@ -411,10 +407,13 @@ class MarketDataGateway:
         return tuple(snapshots)
 
     def instruments(self) -> tuple[Instrument, ...]:
+        # Adapter callbacks can mutate model classes as well as gateway slots.
+        # Pin the validator before invoking untrusted adapter code.
+        validate_instrument = Instrument.validate
         items = self._adapter_items("get_instruments", Instrument)
         seen: set[str] = set()
         for item in items:
-            item.validate()
+            validate_instrument(item)
             if item.instrument_id in seen:
                 raise MarketDataError(f"duplicate instrument in catalogue: {item.instrument_id}")
             seen.add(item.instrument_id)
@@ -441,6 +440,7 @@ class MarketDataGateway:
         # the freshness limit applied to this response.
         age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         max_age_seconds = age_descriptor.__get__(self, MarketDataGateway)
+        validate_quote = Quote.validate
         quotes = self._adapter_items("get_quotes", Quote, requested)
         if age_descriptor.__get__(self, MarketDataGateway) is not max_age_seconds:
             raise MarketDataError(
@@ -448,7 +448,7 @@ class MarketDataGateway:
             )
         by_id: dict[str, Quote] = {}
         for quote in quotes:
-            quote.validate(now=now, max_age_seconds=max_age_seconds)
+            validate_quote(quote, now=now, max_age_seconds=max_age_seconds)
             if quote.instrument_id in by_id:
                 raise MarketDataError(f"duplicate quote: {quote.instrument_id}")
             if quote.instrument_id not in requested:
@@ -479,6 +479,9 @@ class MarketDataGateway:
             raise MarketDataError(
                 f"candle query exceeds supported item budget ({MAX_MARKET_DATA_ITEMS})"
             )
+        # Preserve the built-in validator across the adapter callback; a
+        # mutable class method must not be able to disable OHLC/time checks.
+        validate_candle = Candle.validate
         candles = self._adapter_items("get_candles", Candle, instrument_id, interval, start_utc, end_utc)
         if not candles:
             raise MarketDataError("no candles returned for requested time window")
@@ -492,7 +495,7 @@ class MarketDataGateway:
         for candle in candles:
             if candle.instrument_id != instrument_id or candle.interval != interval:
                 raise MarketDataError("adapter returned a candle for an unexpected instrument or interval")
-            candle.validate(now=now)
+            validate_candle(candle, now=now)
             opened = candle.opened_at.astimezone(timezone.utc)
             closed = candle.closed_at.astimezone(timezone.utc)
             if opened < start_utc or closed > end_utc:

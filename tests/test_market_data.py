@@ -963,6 +963,52 @@ class MarketDataTests(unittest.TestCase):
             MarketDataGateway._quote_max_age_seconds = original_age_slot
 
 
+
+    def test_adapter_cannot_replace_model_validation_methods_during_callbacks(self):
+        original_instrument_validate = Instrument.validate
+        original_quote_validate = Quote.validate
+        original_candle_validate = Candle.validate
+        try:
+            class MutatingInstrumentAdapter:
+                def get_instruments(self):
+                    Instrument.validate = lambda self: None
+                    return [Instrument(
+                        "X", "outcome-token", "YES", "USD", "active", Decimal("0")
+                    )]
+
+            with self.assertRaisesRegex(MarketDataError, "contract_multiplier"):
+                MarketDataGateway(MutatingInstrumentAdapter(), 30).instruments()
+
+            class MutatingQuoteAdapter:
+                def get_quotes(self, instrument_ids):
+                    Quote.validate = lambda self, *, now, max_age_seconds: None
+                    return [quote(observed=NOW - timedelta(seconds=31))]
+
+            with self.assertRaisesRegex(MarketDataError, "stale quote rejected"):
+                MarketDataGateway(MutatingQuoteAdapter(), 30).quotes(
+                    ["BTC-USDT"], now=NOW
+                )
+
+            class MutatingCandleAdapter:
+                def get_candles(self, instrument_id, interval, start, end):
+                    Candle.validate = lambda self, *, now, allow_unclosed=False: None
+                    return [Candle(
+                        instrument_id, interval, start, end,
+                        Decimal("100"), Decimal("99"), Decimal("98"),
+                        Decimal("100"), Decimal("1"),
+                    )]
+
+            with self.assertRaisesRegex(MarketDataError, "OHLC invariants violated"):
+                MarketDataGateway(MutatingCandleAdapter(), 30).candles(
+                    "BTC-USDT", "1m", NOW - timedelta(minutes=1), NOW, now=NOW
+                )
+        finally:
+            Instrument.validate = original_instrument_validate
+            Quote.validate = original_quote_validate
+            Candle.validate = original_candle_validate
+
+
+
     def test_adapter_cannot_replace_market_record_slot_descriptors(self):
         original_ask_slot = Quote.__dict__["ask"]
         original_record = quote()
