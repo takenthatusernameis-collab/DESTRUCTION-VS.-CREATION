@@ -182,18 +182,23 @@ def require_allowed(decision: RiskDecision) -> None:
     snapshot = _issued_decision_snapshot(decision)
     if snapshot is None:
         raise PermissionError("risk decision was not issued by the risk evaluator")
-    if (type(decision.allowed) is not bool
-            or type(decision.violations) is not tuple
-            or any(type(reason) is not str or not reason for reason in decision.violations)):
+    # Read the mutable slots exactly once. A caller can use object.__setattr__
+    # despite the frozen dataclass; re-reading the object after validation would
+    # leave a check/use race in which a blocked decision becomes an approval.
+    allowed = RiskDecision.__dict__["allowed"].__get__(decision, RiskDecision)
+    violations = RiskDecision.__dict__["violations"].__get__(decision, RiskDecision)
+    if (type(allowed) is not bool
+            or type(violations) is not tuple
+            or any(type(reason) is not str or not reason for reason in violations)):
         raise PermissionError("risk decision is malformed; proposal blocked")
-    if decision.allowed is not snapshot[0] or decision.violations != snapshot[1]:
+    if allowed is not snapshot[0] or violations != snapshot[1]:
         raise PermissionError(
             "risk decision is inconsistent because it was modified after evaluation; proposal blocked"
         )
-    if decision.allowed:
-        if decision.violations:
+    if allowed:
+        if violations:
             raise PermissionError("risk decision is inconsistent; proposal blocked")
         return
-    if not decision.violations:
+    if not violations:
         raise PermissionError("risk decision is inconsistent; proposal blocked")
-    raise PermissionError("paper order blocked by risk policy: " + "; ".join(decision.violations))
+    raise PermissionError("paper order blocked by risk policy: " + "; ".join(violations))
