@@ -3214,6 +3214,285 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_result_constructor_pins_fill_slot_reads_after_runtime_class_reassignment(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        valid_fill = result.fills[0]
+        hostile_reads = []
+        fill_fields = (
+            "timestamp", "market_id", "token_id", "side", "quantity", "price",
+            "fee", "slippage_cost", "notional", "realized_pnl",
+            "execution_basis", "execution_quote",
+        )
+
+        class HostileBacktestFill(BacktestFill):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in fill_fields:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile fill getter must not execute")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(fill) is not backtest_fill_type:" in line
+        )
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        reassigned = {"value": False}
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(valid_fill, "__class__", HostileBacktestFill)
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError, "fill runtime class changed during result validation"
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(valid_fill, "__class__", BacktestFill)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+
+
+    def test_backtest_result_constructor_pins_settlement_slot_reads_after_runtime_class_reassignment(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)], resolutions=[resolution(4)],
+        )
+        self.assertTrue(result.settlements)
+        valid_settlement = result.settlements[0]
+        hostile_reads = []
+        settlement_fields = (
+            "market_id", "token_id", "resolved_at", "available_at", "settled_at",
+            "payout_per_token", "quantity", "cost_basis", "resolution_id",
+            "source", "source_hash",
+        )
+
+        class HostileBacktestSettlement(BacktestSettlement):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in settlement_fields:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile settlement getter must not execute")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(settlement) is not backtest_settlement_type:" in line
+        )
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        reassigned = {"value": False}
+
+        def reassign_after_exact_type_guard(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(
+                        valid_settlement, "__class__", HostileBacktestSettlement
+                    )
+                    return None
+            return reassign_after_exact_type_guard
+
+        sys.settrace(reassign_after_exact_type_guard)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "settlement runtime class changed during result validation",
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(valid_settlement, "__class__", BacktestSettlement)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+
+
+    def test_backtest_result_constructor_pins_fill_class_before_equity_curve_callback(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        valid_fill = result.fills[0]
+        original_curve = result.equity_curve
+        original_fill_type = BacktestFill
+        hostile_constructor_calls = []
+
+        class HostileBacktestFill(BacktestFill):
+            __slots__ = ()
+
+            def __post_init__(self):
+                hostile_constructor_calls.append("fill")
+
+        class RebindingCurve:
+            def __iter__(self):
+                backtest_module.BacktestFill = HostileBacktestFill
+                object.__setattr__(valid_fill, "__class__", HostileBacktestFill)
+                return iter(original_curve)
+
+        object.__setattr__(result, "equity_curve", RebindingCurve())
+        try:
+            with self.assertRaisesRegex(
+                BacktestError, "fills must contain only BacktestFill values"
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            backtest_module.BacktestFill = original_fill_type
+            object.__setattr__(valid_fill, "__class__", original_fill_type)
+
+        self.assertEqual(hostile_constructor_calls, [])
+
+    def test_backtest_result_constructor_pins_settlement_class_before_equity_curve_callback(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)], resolutions=[resolution(4)],
+        )
+        self.assertTrue(result.settlements)
+        valid_settlement = result.settlements[0]
+        original_curve = result.equity_curve
+        original_settlement_type = BacktestSettlement
+        hostile_constructor_calls = []
+
+        class HostileBacktestSettlement(BacktestSettlement):
+            __slots__ = ()
+
+            def __post_init__(self):
+                hostile_constructor_calls.append("settlement")
+
+        class RebindingCurve:
+            def __iter__(self):
+                backtest_module.BacktestSettlement = HostileBacktestSettlement
+                object.__setattr__(
+                    valid_settlement, "__class__", HostileBacktestSettlement
+                )
+                return iter(original_curve)
+
+        object.__setattr__(result, "equity_curve", RebindingCurve())
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "settlements must contain only BacktestSettlement values",
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            backtest_module.BacktestSettlement = original_settlement_type
+            object.__setattr__(valid_settlement, "__class__", original_settlement_type)
+
+        self.assertEqual(hostile_constructor_calls, [])
+
+
+    def test_backtest_result_constructor_pins_fill_descriptor_identity_after_exact_type_guard(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_descriptor = BacktestFill.__dict__["timestamp"]
+        hostile_reads = []
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(fill) is not backtest_fill_type:" in line
+        )
+        recheck_line = first_line + [
+            index for index, line in enumerate(source_lines)
+            if "if type(fill) is not backtest_fill_type:" in line
+        ][1]
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        state = {"replaced": False, "restored": False}
+
+        def hostile_getter(_instance):
+            hostile_reads.append("timestamp")
+            raise AssertionError("replacement descriptor must never execute")
+
+        def replace_descriptor_between_guard_and_read(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not state["replaced"]:
+                    state["replaced"] = True
+                    setattr(BacktestFill, "timestamp", property(hostile_getter))
+                elif frame.f_lineno == recheck_line and state["replaced"]:
+                    setattr(BacktestFill, "timestamp", original_descriptor)
+                    state["restored"] = True
+                    return None
+            return replace_descriptor_between_guard_and_read
+
+        sys.settrace(replace_descriptor_between_guard_and_read)
+        try:
+            BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            setattr(BacktestFill, "timestamp", original_descriptor)
+
+        self.assertTrue(state["replaced"])
+        self.assertTrue(state["restored"])
+        self.assertEqual(hostile_reads, [])
+
+
+    def test_backtest_result_constructor_pins_settlement_descriptor_identity_after_exact_type_guard(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)], resolutions=[resolution(4)],
+        )
+        self.assertTrue(result.settlements)
+        original_descriptor = BacktestSettlement.__dict__["resolved_at"]
+        hostile_reads = []
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(settlement) is not backtest_settlement_type:" in line
+        )
+        recheck_line = first_line + [
+            index for index, line in enumerate(source_lines)
+            if "if type(settlement) is not backtest_settlement_type:" in line
+        ][1]
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        state = {"replaced": False, "restored": False}
+
+        def hostile_getter(_instance):
+            hostile_reads.append("resolved_at")
+            raise AssertionError("replacement descriptor must never execute")
+
+        def replace_descriptor_between_guard_and_read(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not state["replaced"]:
+                    state["replaced"] = True
+                    setattr(BacktestSettlement, "resolved_at", property(hostile_getter))
+                elif frame.f_lineno == recheck_line and state["replaced"]:
+                    setattr(BacktestSettlement, "resolved_at", original_descriptor)
+                    state["restored"] = True
+                    return None
+            return replace_descriptor_between_guard_and_read
+
+        sys.settrace(replace_descriptor_between_guard_and_read)
+        try:
+            BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            setattr(BacktestSettlement, "resolved_at", original_descriptor)
+
+        self.assertTrue(state["replaced"])
+        self.assertTrue(state["restored"])
+        self.assertEqual(hostile_reads, [])
+
+
     def test_backtest_result_constructor_rejects_runtime_class_reassignment_during_input_snapshot(self):
         result = run_backtest(
             manifest=manifest(), observations=[observation(1)],
@@ -4004,6 +4283,235 @@ class DeterministicBacktestTests(unittest.TestCase):
         finally:
             object.__setattr__(instance, "__class__", BacktestFill)
 
+
+
+    def test_backtest_result_constructor_rejects_class_slot_descriptor_replacement(self):
+        import paper_factory.backtest as backtest
+
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        hostile_reads = []
+        original_descriptor = BacktestResult.__dict__["execution_classification"]
+        original_validator = backtest._validate_evidence_text
+
+        def replace_descriptor_during_validation(value, field):
+            if field == "experiment_id":
+                def hostile_getter(instance):
+                    hostile_reads.append("execution_classification")
+                    return "mark_based_exploratory"
+
+                setattr(
+                    BacktestResult,
+                    "execution_classification",
+                    property(hostile_getter),
+                )
+            return original_validator(value, field)
+
+        try:
+            with patch(
+                "paper_factory.backtest._validate_evidence_text",
+                side_effect=replace_descriptor_during_validation,
+            ):
+                with self.assertRaisesRegex(
+                    BacktestError,
+                    "result execution_classification descriptor changed during constructor validation",
+                ):
+                    BacktestResult.__post_init__(result)
+        finally:
+            setattr(
+                BacktestResult, "execution_classification", original_descriptor
+            )
+
+        self.assertEqual(hostile_reads, [])
+
+
+    def test_backtest_result_snapshot_rejects_class_slot_descriptor_replacement(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_descriptor = BacktestResult.__dict__["execution_classification"]
+        hostile_reads = []
+
+        def hostile_getter(instance):
+            hostile_reads.append("execution_classification")
+            return "mark_based_exploratory"
+
+        try:
+            setattr(
+                BacktestResult,
+                "execution_classification",
+                property(hostile_getter),
+            )
+            with self.assertRaisesRegex(
+                BacktestError,
+                "result fields violate the immutable backtest result contract",
+            ):
+                result.to_json()
+        finally:
+            setattr(
+                BacktestResult, "execution_classification", original_descriptor
+            )
+
+        self.assertEqual(hostile_reads, [])
+
+
+
+    def test_backtest_result_snapshot_pins_slot_descriptor_during_serialization(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_descriptor = BacktestResult.__dict__["execution_classification"]
+        hostile_reads = []
+        source_lines, first_line = inspect.getsourcelines(
+            BacktestResult._validated_snapshot
+        )
+        read_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "values = tuple(" in line
+        )
+        validator_code = BacktestResult._validated_snapshot.__code__
+        state = {"replaced": False}
+
+        def hostile_getter(instance):
+            hostile_reads.append("execution_classification")
+            return "mark_based_exploratory"
+
+        def replace_descriptor_after_precheck(frame, event, _arg):
+            if (frame.f_code is validator_code and event == "line"
+                    and frame.f_lineno == read_line and not state["replaced"]):
+                setattr(
+                    BacktestResult,
+                    "execution_classification",
+                    property(hostile_getter),
+                )
+                state["replaced"] = True
+            return replace_descriptor_after_precheck
+
+        sys.settrace(replace_descriptor_after_precheck)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "result fields violate the immutable backtest result contract",
+            ):
+                result.to_json()
+        finally:
+            sys.settrace(None)
+            setattr(
+                BacktestResult, "execution_classification", original_descriptor
+            )
+
+        self.assertTrue(state["replaced"])
+        self.assertEqual(hostile_reads, [])
+
+
+
+
+    def test_backtest_result_rejects_fill_slot_replacement_before_reconstruction(self):
+        import paper_factory.backtest as backtest_module
+
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        original_descriptor = BacktestFill.__dict__["timestamp"]
+        hostile_calls = []
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_lines = [
+            first_line + index for index, line in enumerate(source_lines)
+            if "if type(fill) is not backtest_fill_type:" in line
+        ]
+        self.assertEqual(len(guard_lines), 2)
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        state = {"replaced": False}
+
+        def hostile_getter(_instance):
+            hostile_calls.append("get")
+            raise AssertionError("replaced fill getter must not execute")
+
+        def hostile_setter(_instance, _value):
+            hostile_calls.append("set")
+            raise AssertionError("replaced fill setter must not execute")
+
+        def replace_before_reconstruction(frame, event, _arg):
+            if (frame.f_code is validator_code and event == "line"
+                    and frame.f_lineno == guard_lines[1]
+                    and not state["replaced"]):
+                setattr(
+                    BacktestFill, "timestamp",
+                    property(hostile_getter, hostile_setter),
+                )
+                state["replaced"] = True
+            return replace_before_reconstruction
+
+        sys.settrace(replace_before_reconstruction)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "fill slot descriptors changed during result validation",
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            setattr(BacktestFill, "timestamp", original_descriptor)
+
+        self.assertTrue(state["replaced"])
+        self.assertEqual(hostile_calls, [])
+
+
+    def test_backtest_result_rejects_settlement_slot_replacement_before_reconstruction(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("10")}), config=config(),
+            quotes=[quote(1)], resolutions=[resolution(4)],
+        )
+        self.assertTrue(result.settlements)
+        original_descriptor = BacktestSettlement.__dict__["resolved_at"]
+        hostile_calls = []
+        source_lines, first_line = inspect.getsourcelines(BacktestResult.__post_init__)
+        guard_lines = [
+            first_line + index for index, line in enumerate(source_lines)
+            if "if type(settlement) is not backtest_settlement_type:" in line
+        ]
+        self.assertEqual(len(guard_lines), 2)
+        validator_code = BacktestResult.__post_init__.__wrapped__.__code__
+        state = {"replaced": False}
+
+        def hostile_getter(_instance):
+            hostile_calls.append("get")
+            raise AssertionError("replaced settlement getter must not execute")
+
+        def hostile_setter(_instance, _value):
+            hostile_calls.append("set")
+            raise AssertionError("replaced settlement setter must not execute")
+
+        def replace_before_reconstruction(frame, event, _arg):
+            if (frame.f_code is validator_code and event == "line"
+                    and frame.f_lineno == guard_lines[1]
+                    and not state["replaced"]):
+                setattr(
+                    BacktestSettlement, "resolved_at",
+                    property(hostile_getter, hostile_setter),
+                )
+                state["replaced"] = True
+            return replace_before_reconstruction
+
+        sys.settrace(replace_before_reconstruction)
+        try:
+            with self.assertRaisesRegex(
+                BacktestError,
+                "settlement slot descriptors changed during result validation",
+            ):
+                BacktestResult.__post_init__(result)
+        finally:
+            sys.settrace(None)
+            setattr(BacktestSettlement, "resolved_at", original_descriptor)
+
+        self.assertTrue(state["replaced"])
+        self.assertEqual(hostile_calls, [])
 
 
 if __name__ == "__main__":
