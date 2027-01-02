@@ -6,6 +6,8 @@ from pathlib import Path
 
 from paper_factory.gamma_store import GammaDiscoveryStore
 from paper_factory.gamma_reconcile import (
+    ORPHAN_REFERENCE_SAMPLE_LIMIT,
+    _sample_orphan_reference,
     _tokens_from_payload,
     reconcile_gamma_catalogue,
 )
@@ -95,6 +97,48 @@ class GammaReconciliationTests(unittest.TestCase):
         self.assertFalse(result.complete)
         self.assertTrue(result.to_dict()["ingestion_complete"])
         self.assertFalse(result.to_dict()["complete"])
+
+    def test_orphan_reference_diagnostics_are_bounded_but_conflict_count_is_exact(self):
+        # Descending insertion forces the bounded heap to replace its current
+        # worst entry; ascending-only coverage never exercised heap replacement.
+        for index in reversed(range(150)):
+            self.add_event(
+                0, event_id=f"e{index:03d}",
+                markets=[f"missing-{index:03d}"],
+            )
+        self.db.commit()
+
+        result = reconcile_gamma_catalogue(self.path)
+        report = result.to_dict()
+        self.assertEqual(result.orphan_event_market_reference_count, 150)
+        self.assertEqual(result.conflict_count, 150)
+        self.assertEqual(len(result.orphan_event_market_references), 100)
+        self.assertEqual(
+            result.orphan_event_market_references,
+            tuple(sorted(result.orphan_event_market_references)),
+        )
+        self.assertEqual(
+            result.orphan_event_market_references[0],
+            "event:e000->market:missing-000",
+        )
+        self.assertEqual(
+            result.orphan_event_market_references[-1],
+            "event:e099->market:missing-099",
+        )
+        self.assertTrue(report["orphan_event_market_references_truncated"])
+        self.assertFalse(result.complete)
+
+    def test_orphan_sample_heap_preserves_prefix_ordering(self):
+        values = ["a", "aa", "aaa", "a\x00", "b", "é", "Ω"]
+        values.extend(f"z{index:03d}" for index in range(120))
+        heap = []
+        for value in reversed(values):
+            _sample_orphan_reference(heap, value)
+
+        expected = tuple(sorted(set(values))[:ORPHAN_REFERENCE_SAMPLE_LIMIT])
+        actual = tuple(sorted(value for _key, value in heap))
+        self.assertEqual(actual, expected)
+        self.assertEqual(len(actual), ORPHAN_REFERENCE_SAMPLE_LIMIT)
 
     def test_malformed_rejection_count_fails_closed(self):
         scan_id = "events:v1:closed=0:limit=2"
