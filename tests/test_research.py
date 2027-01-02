@@ -16,6 +16,7 @@ from paper_factory.research import (
     ResearchSplit,
     chronological_split,
     validate_observations,
+    validate_manifest,
 )
 
 
