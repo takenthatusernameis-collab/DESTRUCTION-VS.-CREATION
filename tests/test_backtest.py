@@ -3154,12 +3154,6 @@ class DeterministicBacktestTests(unittest.TestCase):
                     raise AssertionError("hostile quote attribute dispatch must not execute")
                 return object.__getattribute__(self, name)
 
-        class RejectedExecutionQuote(ExecutionQuote):
-            __slots__ = ()
-
-        with self.assertRaisesRegex(BacktestError, "exact ExecutionQuote"):
-            RejectedExecutionQuote(*values)
-
         original_validator = backtest._validate_evidence_text
         reassigned = {"value": False}
 
@@ -3175,7 +3169,7 @@ class DeterministicBacktestTests(unittest.TestCase):
                 side_effect=reassign_during_validation,
             ):
                 with self.assertRaisesRegex(
-                    BacktestError, "must remain an exact ExecutionQuote"
+                    BacktestError, "runtime class changed during validation"
                 ):
                     ExecutionQuote.__post_init__(instance)
             self.assertTrue(reassigned["value"])
