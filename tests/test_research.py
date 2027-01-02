@@ -738,7 +738,10 @@ class HistoricalResearchContractTests(unittest.TestCase):
             HostilePromotionEvidence,
             lambda: PromotionEvidence.eligible_for_forward_testing(evidence),
         )
-        self.assertTrue(eligible)
+        self.assertFalse(eligible)
+        # The hostile class is restored by the trace helper; unchanged trusted
+        # slot evidence remains eligible once the exact runtime type is restored.
+        self.assertTrue(evidence.eligible_for_forward_testing())
         self.assertEqual(hostile_reads, [])
 
 
