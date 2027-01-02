@@ -383,7 +383,7 @@ class MarketDataGateway:
         snapshot_item = _snapshot_market_data_item
         max_items = MAX_MARKET_DATA_ITEMS
         sequence_type = Sequence
-        error_type = MarketDataError
+        error_type = error_type
         adapter_descriptor = _GATEWAY_ADAPTER_SLOT
         age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         pinned_adapter = adapter_descriptor.__get__(self, MarketDataGateway)
@@ -394,7 +394,7 @@ class MarketDataGateway:
                 adapter_descriptor.__get__(self, MarketDataGateway) is not pinned_adapter
                 or age_descriptor.__get__(self, MarketDataGateway) is not pinned_age
             ):
-                raise MarketDataError(
+                raise error_type(
                     "market-data gateway configuration changed during adapter execution"
                 )
 
@@ -411,21 +411,21 @@ class MarketDataGateway:
             method = invoke(getattr, pinned_adapter, method_name)
             result = invoke(method, *args)
         except Exception as exc:
-            if isinstance(exc, MarketDataError):
+            if isinstance(exc, error_type):
                 raise
-            raise MarketDataError(
+            raise error_type(
                 f"market-data adapter {method_name} failed ({type(exc).__name__})"
             ) from exc
         if not isinstance(result, sequence_type) or isinstance(result, (str, bytes, bytearray)):
-            raise MarketDataError(
+            raise error_type(
                 f"market-data adapter {method_name} must return a sequence"
             )
         try:
             iterator = invoke(iter, result)
         except Exception as exc:
-            if isinstance(exc, MarketDataError):
+            if isinstance(exc, error_type):
                 raise
-            raise MarketDataError(
+            raise error_type(
                 f"market-data adapter {method_name} returned an unreadable sequence "
                 f"({type(exc).__name__})"
             ) from exc
@@ -436,15 +436,15 @@ class MarketDataGateway:
             except StopIteration:
                 break
             except Exception as exc:
-                if isinstance(exc, MarketDataError):
+                if isinstance(exc, error_type):
                     raise
-                raise MarketDataError(
+                raise error_type(
                     f"market-data adapter {method_name} returned an unreadable sequence "
                     f"({type(exc).__name__})"
                 ) from exc
             items_list.append(item)
         if len(items_list) > max_items:
-            raise MarketDataError(
+            raise error_type(
                 f"market-data adapter {method_name} exceeds supported item budget "
                 f"({MAX_MARKET_DATA_ITEMS})"
             )
@@ -452,7 +452,7 @@ class MarketDataGateway:
         snapshots = []
         for index, item in enumerate(items):
             if type(item) is not expected_type:
-                raise MarketDataError(
+                raise error_type(
                     f"market-data adapter {method_name} item {index} must be "
                     f"{expected_type.__name__}"
                 )
