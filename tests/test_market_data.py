@@ -1183,8 +1183,11 @@ class MarketDataTests(unittest.TestCase):
         original_record = quote()
         getter_calls = []
 
+        original_error = market_data_module.MarketDataError
+
         class DescriptorMutatingAdapter(Adapter):
             def get_quotes(self, instrument_ids):
+                market_data_module.MarketDataError = RuntimeError
                 Quote.ask = property(
                     lambda self: getter_calls.append("invoked") or Decimal("999")
                 )
@@ -1199,6 +1202,7 @@ class MarketDataTests(unittest.TestCase):
             self.assertEqual(getter_calls, [])
         finally:
             Quote.ask = original_ask_slot
+            market_data_module.MarketDataError = original_error
 
 
 if __name__ == "__main__":
