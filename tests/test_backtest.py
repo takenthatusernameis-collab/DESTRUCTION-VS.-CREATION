@@ -2739,6 +2739,51 @@ class DeterministicBacktestTests(unittest.TestCase):
             )
 
 
+    def test_backtest_result_constructor_rejects_runtime_class_reassignment_during_input_snapshot(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({"yes": D("1")}), config=config(),
+        )
+        hostile_reads = []
+        hostile_writes = []
+
+        class HostileBacktestResult(BacktestResult):
+            __slots__ = ()
+
+            @property
+            def ending_cash(self):
+                hostile_reads.append("ending_cash")
+                return D("999999")
+
+            @ending_cash.setter
+            def ending_cash(self, value):
+                hostile_writes.append("ending_cash")
+
+        original_snapshot = _bounded_input_snapshot
+        reassigned = {"value": False}
+
+        def reassign_during_fills_snapshot(value, field, **kwargs):
+            if field == "fills" and not reassigned["value"]:
+                reassigned["value"] = True
+                object.__setattr__(result, "__class__", HostileBacktestResult)
+            return original_snapshot(value, field, **kwargs)
+
+        try:
+            with patch(
+                "paper_factory.backtest._bounded_input_snapshot",
+                side_effect=reassign_during_fills_snapshot,
+            ):
+                with self.assertRaisesRegex(
+                    BacktestError, "result runtime class changed during constructor validation"
+                ):
+                    BacktestResult.__post_init__(result)
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+            self.assertEqual(hostile_writes, [])
+        finally:
+            object.__setattr__(result, "__class__", BacktestResult)
+
+
     def test_serializers_reject_runtime_class_reassignment_before_overrides(self):
         class HostileExecutionQuote(ExecutionQuote):
             __slots__ = ()
