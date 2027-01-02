@@ -5,6 +5,7 @@ from itertools import count
 from unittest.mock import patch
 from decimal import Decimal, localcontext, ROUND_DOWN
 
+from paper_factory import research_statistics as statistics
 from paper_factory.research_statistics import (
     ResearchStatisticsError,
     adjust_p_values,
@@ -233,6 +234,52 @@ class MultipleTestingTests(unittest.TestCase):
 
         self.assertEqual(result.results[0].adjusted_p_value, D("1"))
         self.assertEqual(result.unreported_count, family_size - 1)
+
+    def test_adjustment_pins_observation_budget_before_iterator_callbacks(self):
+        consumed = []
+
+        def widening():
+            for index in count():
+                if index == 0:
+                    statistics.MAX_STATISTICAL_OBSERVATIONS = 100
+                consumed.append(index)
+                yield (f"h{index}", D("0.1"))
+
+        with patch.object(statistics, "MAX_STATISTICAL_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchStatisticsError, "observation budget"):
+                adjust_p_values(widening(), method="holm")
+        self.assertEqual(consumed, [0, 1, 2, 3])
+
+    def test_adjustment_pins_decimal_scale_before_iterator_callbacks(self):
+        def widening():
+            statistics.MAX_EXACT_DECIMAL_SCALE = 100
+            yield ("candidate", D("1E-6"))
+
+        with patch.object(statistics, "MAX_EXACT_DECIMAL_SCALE", 5):
+            with self.assertRaisesRegex(
+                ResearchStatisticsError, "supported exact-decimal scale"
+            ):
+                adjust_p_values(widening(), method="holm")
+
+    def test_adjustment_pins_domain_error_before_iterator_callbacks(self):
+        original_error = statistics.ResearchStatisticsError
+        consumed = []
+
+        def widening():
+            statistics.ResearchStatisticsError = RuntimeError
+            for index in count():
+                consumed.append(index)
+                yield (f"h{index}", D("0.1"))
+
+        try:
+            with patch.object(statistics, "MAX_STATISTICAL_OBSERVATIONS", 3):
+                with self.assertRaisesRegex(
+                    original_error, "observation budget"
+                ):
+                    adjust_p_values(widening(), method="holm")
+        finally:
+            statistics.ResearchStatisticsError = original_error
+        self.assertEqual(consumed, [0, 1, 2, 3])
 
     def test_mapping_items_override_cannot_bypass_observation_budget(self):
         consumed = []
@@ -493,14 +540,14 @@ class MultipleTestingTests(unittest.TestCase):
 
         original_decimal = statistics._decimal
 
-        def reassign_during_validation(value, name):
+        def reassign_during_validation(value, name, **kwargs):
             # Result fields have already been snapshotted before alpha validation.
             if name == "multiple-testing result alpha":
                 object.__setattr__(result, "__class__", HostileResult)
             # Row fields have already been snapshotted before raw-p validation.
             if name == "multiple-testing result raw p-value":
                 object.__setattr__(row, "__class__", HostileRow)
-            return original_decimal(value, name)
+            return original_decimal(value, name, **kwargs)
 
         try:
             with patch(
@@ -717,12 +764,12 @@ class OOSRobustnessTests(unittest.TestCase):
         original_decimal = statistics._decimal
         reassigned = False
 
-        def reassign_during_validation(value, name):
+        def reassign_during_validation(value, name, **kwargs):
             nonlocal reassigned
             if not reassigned:
                 reassigned = True
                 object.__setattr__(result, "__class__", HostileSummary)
-            return original_decimal(value, name)
+            return original_decimal(value, name, **kwargs)
 
         try:
             with patch(
@@ -815,6 +862,33 @@ class OOSRobustnessTests(unittest.TestCase):
         self.assertNotIn("private fold detail", str(caught.exception))
         self.assertIsNone(caught.exception.__cause__)
         self.assertTrue(caught.exception.__suppress_context__)
+
+    def test_oos_summary_pins_observation_budget_before_iterator_callbacks(self):
+        consumed = []
+
+        def widening():
+            for index in count():
+                if index == 0:
+                    statistics.MAX_STATISTICAL_OBSERVATIONS = 100
+                consumed.append(index)
+                yield D("0")
+
+        with patch.object(statistics, "MAX_STATISTICAL_OBSERVATIONS", 3):
+            with self.assertRaisesRegex(ResearchStatisticsError, "observation budget"):
+                summarize_oos_robustness(widening())
+        self.assertEqual(consumed, [0, 1, 2, 3])
+
+    def test_oos_summary_pins_decimal_budget_before_iterator_callbacks(self):
+        def widening():
+            statistics.MAX_TOTAL_EXACT_DECIMAL_DIGITS = 100
+            yield D("0.0001")
+            yield D("0.01")
+
+        with patch.object(statistics, "MAX_TOTAL_EXACT_DECIMAL_DIGITS", 5):
+            with self.assertRaisesRegex(
+                ResearchStatisticsError, "aggregate decimal budget"
+            ):
+                summarize_oos_robustness(widening())
 
     def test_unbounded_fold_iterable_is_stopped_at_observation_budget(self):
         consumed = []
