@@ -940,5 +940,59 @@ class GammaSnapshotTests(unittest.TestCase):
             self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
 
 
+    def test_in_place_snapshot_rejects_same_size_same_mtime_source_path_replacement(self):
+        import paper_factory.gamma_snapshot as exporter
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            replacement = root / "replacement.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+
+            for path, value in ((source, "before"), (replacement, "after!")):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("CREATE TABLE sample (value TEXT)")
+                    db.execute("INSERT INTO sample VALUES (?)", (value,))
+
+            original_stat = source.stat()
+            replacement_stat = replacement.stat()
+            self.assertEqual(original_stat.st_size, replacement_stat.st_size)
+            os.utime(
+                replacement,
+                ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns),
+            )
+            real_open = os.open
+            replaced = {"done": False}
+
+            def replace_path_before_open(path, flags, *args, **kwargs):
+                if Path(path) == source and not replaced["done"]:
+                    # Reproduce an atomic pathname swap after the hard link was
+                    # created. Size and mtime deliberately remain indistinguishable.
+                    os.replace(replacement, source)
+                    replaced["done"] = True
+                return real_open(path, flags, *args, **kwargs)
+
+            with (
+                mock.patch.object(
+                    exporter, "_backup_database",
+                    side_effect=sqlite3.OperationalError("database or disk is full"),
+                ),
+                mock.patch.object(exporter.os, "open", side_effect=replace_path_before_open),
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError,
+                    "source pathname no longer identifies hard-linked snapshot inode",
+                ):
+                    create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertTrue(replaced["done"])
+            self.assertEqual(source.stat().st_size, original_stat.st_size)
+            self.assertEqual(source.stat().st_mtime_ns, original_stat.st_mtime_ns)
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+            self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
+
+
 if __name__ == "__main__":
     unittest.main()
