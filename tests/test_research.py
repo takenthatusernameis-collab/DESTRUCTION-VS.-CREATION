@@ -742,5 +742,110 @@ class HistoricalResearchContractTests(unittest.TestCase):
         self.assertEqual(hostile_reads, [])
 
 
+    def test_research_record_constructors_pin_slots_after_runtime_class_reassignment(self):
+        hostile_reads = []
+
+        class HostileObservation(HistoricalObservation):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {
+                    "market_id", "token_id", "observed_at", "available_at",
+                    "price", "source", "source_hash", "resolved",
+                }:
+                    hostile_reads.append(name)
+                    if name == "price":
+                        return Decimal("0.99")
+                return object.__getattribute__(self, name)
+
+        class HostileManifest(ExperimentManifest):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {
+                    "experiment_id", "hypothesis", "strategy_version", "dataset_id",
+                    "decision_cutoff", "oos_start", "oos_end", "embargo",
+                    "fee_rate", "slippage_rate",
+                }:
+                    hostile_reads.append(name)
+                    if name == "fee_rate":
+                        return Decimal("0.99")
+                return object.__getattribute__(self, name)
+
+        class HostileSplit(ResearchSplit):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {"training", "out_of_sample"}:
+                    hostile_reads.append(name)
+                    return ()
+                return object.__getattribute__(self, name)
+
+        def construct_after_snapshot(factory, validator, marker, hostile_type):
+            source_lines, first_line = inspect.getsourcelines(validator)
+            snapshot_line = first_line + next(
+                index for index, line in enumerate(source_lines) if marker in line
+            )
+            validator_code = validator.__code__
+            reassigned = {"value": False}
+            target = {"instance": None}
+
+            def reassign_after_snapshot(frame, event, _arg):
+                if frame.f_code is validator_code and event == "line":
+                    if frame.f_lineno > snapshot_line and not reassigned["value"]:
+                        reassigned["value"] = True
+                        target["instance"] = frame.f_locals["self"]
+                        sys.settrace(None)
+                        object.__setattr__(
+                            target["instance"], "__class__", hostile_type
+                        )
+                        return None
+                return reassign_after_snapshot
+
+            sys.settrace(reassign_after_snapshot)
+            try:
+                result = factory()
+            finally:
+                sys.settrace(None)
+                if target["instance"] is not None:
+                    object.__setattr__(
+                        target["instance"], "__class__", hostile_type.__bases__[0]
+                    )
+            self.assertTrue(reassigned["value"])
+            return result
+
+        observation = construct_after_snapshot(
+            lambda: HistoricalObservation(
+                "market-1", "yes", dt(1), dt(1), Decimal("0.5"),
+                "fixture", "observation-1",
+            ),
+            HistoricalObservation.__post_init__,
+            "values = _pinned_slot_values(",
+            HostileObservation,
+        )
+        self.assertEqual(observation.price, Decimal("0.5"))
+
+        supplied_manifest = construct_after_snapshot(
+            lambda: manifest(),
+            ExperimentManifest.__post_init__,
+            "values = _pinned_slot_values(",
+            HostileManifest,
+        )
+        self.assertEqual(supplied_manifest.fee_rate, Decimal("0.02"))
+
+        split = construct_after_snapshot(
+            lambda: ResearchSplit(
+                training=[obs(1), obs(2)],
+                out_of_sample=[obs(5), obs(6)],
+            ),
+            ResearchSplit.__post_init__,
+            "split_values = _pinned_slot_values(",
+            HostileSplit,
+        )
+        self.assertEqual(len(split.training), 2)
+        self.assertEqual(len(split.out_of_sample), 2)
+        self.assertEqual(hostile_reads, [])
+
+
 if __name__ == "__main__":
     unittest.main()
