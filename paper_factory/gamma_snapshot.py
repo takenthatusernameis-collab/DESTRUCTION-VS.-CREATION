@@ -58,6 +58,17 @@ def _sha256(path: Path) -> str:
             digest.update(chunk)
     return digest.hexdigest()
 
+def _sha256_descriptor(fd: int) -> str:
+    """Hash bytes from an already-open file descriptor without reopening its path."""
+    digest = hashlib.sha256()
+    os.lseek(fd, 0, os.SEEK_SET)
+    while True:
+        chunk = os.read(fd, 8 * 1024 * 1024)
+        if not chunk:
+            break
+        digest.update(chunk)
+    return digest.hexdigest()
+
 
 def _data_version(connection: sqlite3.Connection) -> int:
     return int(connection.execute("PRAGMA data_version").fetchone()[0])
@@ -113,19 +124,60 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
                 pass
 
 
+def _assert_connection_matches_descriptor(
+    connection: sqlite3.Connection,
+    descriptor: int,
+    label: str,
+) -> None:
+    """Prove that SQLite opened the exact inode pinned by descriptor."""
+    database_rows = connection.execute("PRAGMA database_list").fetchall()
+    main_path = next(
+        (str(row[2]) for row in database_rows if str(row[1]) == "main"),
+        "",
+    )
+    if not main_path:
+        raise GammaSnapshotError(f"{label} SQLite connection has no main database path")
+    try:
+        opened = os.stat(main_path)
+        pinned = os.fstat(descriptor)
+    except OSError as exc:
+        raise GammaSnapshotError(
+            f"{label} SQLite database inode could not be verified"
+        ) from exc
+    if (opened.st_dev, opened.st_ino) != (pinned.st_dev, pinned.st_ino):
+        raise GammaSnapshotError(
+            f"{label} SQLite connection is not bound to the pinned source inode"
+        )
+
+
+def _assert_path_matches_descriptor(
+    path: Path,
+    descriptor: int,
+    label: str,
+) -> os.stat_result:
+    """Reject pathname replacement even when size and mtime are unchanged."""
+    try:
+        observed = path.stat()
+        pinned = os.fstat(descriptor)
+    except OSError as exc:
+        raise GammaSnapshotError(f"{label} inode could not be verified") from exc
+    if (observed.st_dev, observed.st_ino) != (pinned.st_dev, pinned.st_ino):
+        raise GammaSnapshotError(f"{label} no longer identifies the validated source inode")
+    return observed
+
+
 def _create_in_place_snapshot_after_disk_full(
     source_path: Path,
     snapshot: Path,
     manifest: Path,
     telemetry_path: str | Path | None,
 ) -> dict[str, Any]:
-    """Publish a quiescent source DB as a standalone snapshot without copying it.
+    """Publish the exact SQLite inode validated by the low-space fallback.
 
-    This is a narrowly scoped low-space recovery path. It is used only after
-    SQLite's backup API fails with SQLITE_FULL and the scanner process has
-    already terminated. WAL content is checkpointed into the source DB, the
-    journal is switched to DELETE, and a same-filesystem hard link publishes
-    the immutable snapshot name without allocating a second database-sized file.
+    The scanner must have terminated. A pinned OS descriptor binds every
+    SQLite validation connection, the hard link and the published digest to
+    one inode; a read transaction prevents a concurrent DELETE-journal writer
+    from changing its bytes between validation and manifest publication.
     """
     if snapshot.exists() or snapshot.is_symlink() or manifest.exists() or manifest.is_symlink():
         raise GammaSnapshotError("in-place snapshot destinations must not already exist")
@@ -138,10 +190,14 @@ def _create_in_place_snapshot_after_disk_full(
     temporary_path: Path | None = None
     published = False
     source_ro: sqlite3.Connection | None = None
+    source_fd: int | None = None
     try:
-        # The scanner has exited before this CLI is invoked. Open the source
-        # read/write only to checkpoint committed WAL frames and remove sidecars.
+        # Pin the source inode before SQLite opens it. Path-based SQLite opens
+        # are checked against this descriptor immediately after each connect.
+        source_fd = os.open(source_path, os.O_RDONLY)
+        pinned_stat = os.fstat(source_fd)
         with closing(sqlite3.connect(str(source_path), timeout=30)) as source_rw, source_rw:
+            _assert_connection_matches_descriptor(source_rw, source_fd, "read/write")
             source_rw.execute("PRAGMA busy_timeout = 30000")
             journal_mode = str(
                 source_rw.execute("PRAGMA journal_mode").fetchone()[0]
@@ -162,6 +218,18 @@ def _create_in_place_snapshot_after_disk_full(
                     f"in-place snapshot could not switch source to DELETE journal mode: {journal_mode!r}"
                 )
             source_rw.commit()
+
+            # Pin the read transaction before validation and prove that the
+            # second SQLite connection opened the same source inode.
+            source_ro = sqlite3.connect(
+                source_path.as_uri() + "?mode=ro", uri=True, timeout=30
+            )
+            _assert_connection_matches_descriptor(source_ro, source_fd, "read-only")
+            source_ro.execute("PRAGMA busy_timeout = 30000")
+            source_ro.execute("BEGIN")
+            source_ro.execute("SELECT rootpage FROM sqlite_master LIMIT 1").fetchone()
+            version_before = _data_version(source_ro)
+
             integrity_rows = [
                 str(row[0]) for row in source_rw.execute("PRAGMA integrity_check")
             ]
@@ -171,6 +239,7 @@ def _create_in_place_snapshot_after_disk_full(
             page_count = int(source_rw.execute("PRAGMA page_count").fetchone()[0])
             page_size = int(source_rw.execute("PRAGMA page_size").fetchone()[0])
             schema_version = int(source_rw.execute("PRAGMA schema_version").fetchone()[0])
+
         if integrity_rows != ["ok"]:
             raise GammaSnapshotError(
                 f"in-place source integrity_check failed: {integrity_rows[:10]}"
@@ -194,68 +263,91 @@ def _create_in_place_snapshot_after_disk_full(
         os.close(fd)
         temporary_path = Path(temporary_name)
         temporary_path.unlink()
-        # A hard link is atomic and consumes directory metadata, not a second
-        # database-sized allocation. If the filesystem disallows hard links,
-        # fail closed rather than silently falling back to a space-consuming copy.
+        _assert_path_matches_descriptor(source_path, source_fd, "source path before hard link")
         os.link(source_path, temporary_path)
 
-        source_ro = sqlite3.connect(
-            source_path.as_uri() + "?mode=ro", uri=True, timeout=30
-        )
-        source_ro.execute("PRAGMA busy_timeout = 30000")
-        version_before = _data_version(source_ro)
-        snapshot_sqlite = _verify_sqlite_snapshot(temporary_path)
-        if snapshot_sqlite["integrity_check"] != integrity_rows:
-            raise GammaSnapshotError("in-place snapshot integrity changed after hard-link publication")
-        if snapshot_sqlite["foreign_key_violations"] != foreign_key_violations:
-            raise GammaSnapshotError("in-place snapshot foreign-key result changed after hard-link publication")
-        if (
-            snapshot_sqlite["page_count"],
-            snapshot_sqlite["page_size"],
-            snapshot_sqlite["schema_version"],
-        ) != (page_count, page_size, schema_version):
-            raise GammaSnapshotError("in-place snapshot metadata changed after hard-link publication")
-
-        source_files: list[dict[str, Any]] = []
-        for component in _source_components(source_path):
-            expected = source_metadata[component.name]
-            if expected is None:
-                source_files.append({
-                    "name": component.name,
-                    "present": False,
-                    "bytes": 0,
-                    "mtime_ns": None,
-                    "sha256": None,
-                })
-                continue
-            stat_before = component.stat()
-            component_hash = _sha256(component)
-            stat_after = component.stat()
-            observed_before = (stat_before.st_size, stat_before.st_mtime_ns)
-            observed_after = (stat_after.st_size, stat_after.st_mtime_ns)
-            if observed_before != observed_after or expected != observed_after:
+        linked_fd = os.open(temporary_path, os.O_RDONLY)
+        try:
+            linked_stat = os.fstat(linked_fd)
+            if (linked_stat.st_dev, linked_stat.st_ino) != (
+                pinned_stat.st_dev, pinned_stat.st_ino
+            ):
                 raise GammaSnapshotError(
-                    f"source component changed during in-place snapshot hashing: {component.name}"
+                    "hard-linked snapshot inode differs from the SQLite-validated source inode"
+                )
+            _assert_path_matches_descriptor(source_path, source_fd, "source path after hard link")
+            # This is the same inode already integrity-checked above. Read
+            # metadata only; do not perform a redundant multi-GB integrity scan.
+            with closing(sqlite3.connect(
+                temporary_path.as_uri() + "?mode=ro", uri=True, timeout=30
+            )) as linked:
+                _assert_connection_matches_descriptor(linked, source_fd, "hard-linked snapshot")
+                snapshot_sqlite = {
+                    "journal_mode": str(
+                        linked.execute("PRAGMA journal_mode").fetchone()[0]
+                    ).lower(),
+                    "integrity_check": integrity_rows,
+                    "foreign_key_violations": foreign_key_violations,
+                    "page_count": int(linked.execute("PRAGMA page_count").fetchone()[0]),
+                    "page_size": int(linked.execute("PRAGMA page_size").fetchone()[0]),
+                    "schema_version": int(linked.execute("PRAGMA schema_version").fetchone()[0]),
+                }
+            if snapshot_sqlite["journal_mode"] != "delete":
+                raise GammaSnapshotError(
+                    "in-place snapshot journal mode changed after hard-link publication"
+                )
+            if (
+                snapshot_sqlite["page_count"],
+                snapshot_sqlite["page_size"],
+                snapshot_sqlite["schema_version"],
+            ) != (page_count, page_size, schema_version):
+                raise GammaSnapshotError(
+                    "in-place snapshot metadata differs from validated SQLite source"
+                )
+            snapshot_hash = _sha256_descriptor(linked_fd)
+            hashed_stat = os.fstat(linked_fd)
+            if (hashed_stat.st_dev, hashed_stat.st_ino) != (
+                pinned_stat.st_dev, pinned_stat.st_ino
+            ) or hashed_stat.st_size != linked_stat.st_size:
+                raise GammaSnapshotError("hard-linked snapshot inode changed during hashing")
+        finally:
+            os.close(linked_fd)
+
+        source_stat = _assert_path_matches_descriptor(
+            source_path, source_fd, "source path before publication"
+        )
+        source_files: list[dict[str, Any]] = [{
+            "name": source_path.name,
+            "present": True,
+            "bytes": source_stat.st_size,
+            "mtime_ns": source_stat.st_mtime_ns,
+            "sha256": snapshot_hash,
+        }]
+        for component in _source_components(source_path)[1:]:
+            if component.exists():
+                raise GammaSnapshotError(
+                    f"SQLite sidecar appeared before snapshot publication: {component.name}"
                 )
             source_files.append({
                 "name": component.name,
-                "present": True,
-                "bytes": stat_after.st_size,
-                "mtime_ns": stat_after.st_mtime_ns,
-                "sha256": component_hash,
+                "present": False,
+                "bytes": 0,
+                "mtime_ns": None,
+                "sha256": None,
             })
 
-        snapshot_bytes = temporary_path.stat().st_size
-        snapshot_hash = _sha256(temporary_path)
+        snapshot_bytes = os.fstat(source_fd).st_size
         if source_ro is None or _data_version(source_ro) != version_before:
             raise GammaSnapshotError("source changed while in-place snapshot hashes were recorded")
         if _component_metadata(source_path) != source_metadata:
-            raise GammaSnapshotError("source component set changed before in-place manifest publication")
-        source_ro.close()
-        source_ro = None
-
+            raise GammaSnapshotError(
+                "source component set changed before in-place manifest publication"
+            )
+        _assert_path_matches_descriptor(source_path, source_fd, "source path at publication")
         os.replace(temporary_path, snapshot)
         published = True
+        _assert_path_matches_descriptor(snapshot, source_fd, "published snapshot")
+
         payload: dict[str, Any] = {
             "schema_version": 1,
             "purpose": "standalone_gamma_checkpoint_transport",
@@ -306,6 +398,8 @@ def _create_in_place_snapshot_after_disk_full(
     finally:
         if source_ro is not None:
             source_ro.close()
+        if source_fd is not None:
+            os.close(source_fd)
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
 
@@ -328,6 +422,7 @@ def create_verified_snapshot(
     preflight_started_ns = time.monotonic_ns()
     if telemetry_path is not None:
         _record_phase_event_best_effort(telemetry_path, "snapshot_preflight", "start")
+    use_in_place_fallback = False
     try:
         if not source_path.is_file() or source_path.stat().st_size == 0:
             raise GammaSnapshotError("source database is missing or empty")
@@ -338,11 +433,26 @@ def create_verified_snapshot(
         if snapshot.parent != manifest.parent:
             raise GammaSnapshotError("snapshot and manifest must share a directory")
         snapshot.parent.mkdir(parents=True, exist_ok=True)
-        fd, temporary_snapshot = tempfile.mkstemp(
-            prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
-        )
-        os.close(fd)
-        temporary_path = Path(temporary_snapshot)
+
+        # Avoid spending hours copying a database when the runner cannot hold
+        # both source and destination. The in-place path is safe only on the
+        # same filesystem and runs after the scanner has exited.
+        source_stat = source_path.stat()
+        source_wal = Path(str(source_path) + "-wal")
+        estimated_snapshot_bytes = source_stat.st_size
+        if source_wal.is_file():
+            estimated_snapshot_bytes += source_wal.stat().st_size
+        reserve_bytes = max(256 * 1024 * 1024, estimated_snapshot_bytes // 20)
+        same_filesystem = source_stat.st_dev == snapshot.parent.stat().st_dev
+        free_bytes = shutil.disk_usage(snapshot.parent).free
+        use_in_place_fallback = same_filesystem and free_bytes < estimated_snapshot_bytes + reserve_bytes
+
+        if not use_in_place_fallback:
+            fd, temporary_snapshot = tempfile.mkstemp(
+                prefix=f".{snapshot.name}.", suffix=".tmp", dir=snapshot.parent
+            )
+            os.close(fd)
+            temporary_path = Path(temporary_snapshot)
     except Exception as exc:
         if telemetry_path is not None:
             _record_phase_event_best_effort(
@@ -355,8 +465,14 @@ def create_verified_snapshot(
         if telemetry_path is not None:
             _record_phase_event_best_effort(
                 telemetry_path, "snapshot_preflight", "complete",
-                started_at_ns=preflight_started_ns, outcome="success",
+                started_at_ns=preflight_started_ns,
+                outcome="in_place_low_space" if use_in_place_fallback else "success",
             )
+    if use_in_place_fallback:
+        return _create_in_place_snapshot_after_disk_full(
+            source_path, snapshot, manifest, telemetry_path
+        )
+
     source: sqlite3.Connection | None = None
     destination: sqlite3.Connection | None = None
     published = False

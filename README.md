@@ -1219,3 +1219,20 @@ PR [#808](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION
 - Snapshot finalization, SQLite integrity check, foreign-key check, checkpoint save and primary artifact upload succeeded. The standalone database is 40,484,532,224 bytes with SHA-256 c009f930d589c87f95184414b96f54aa4b82d1cc967ee27024d859384c8e219c; integrity_check returned ok and there are zero foreign-key violations. Primary artifact 18482264861 is 3,790,991,679 bytes, SHA-256 da2c0450e2d6e8e293ed415b7ada276ade753728a6328e992c12603bec1074a, and expires 2027-02-01.
 - Independent audit job 165197050267 has successfully downloaded that immutable artifact and recovered its standalone snapshot. Its independent audit step remains in_progress; report preservation is pending and no final audit report is listed. The authorized job-log route returned HTTP 404 / BlobNotFound at 2027-01-02 19:23:33 UTC; this is an observability failure, not an audit result.
 - Catalogue acceptance remains NOT_ESTABLISHED. Do not dispatch, rerun or cancel ingestion, or modify scanner-watched paths/workflow controls while the independent audit and enclosing run remain nonterminal. Keep CLOB integration and paper exposure disabled.
+
+
+## Current verified status — 2027-01-02 19:50 UTC
+
+### Gamma snapshot integrity repair
+
+- Replacement PR [#820](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/pull/820) carries forward the low-space preflight and redundant-scan optimization from superseded PR #695, while binding SQLite integrity evidence, hard-link identity and the published digest to one pinned inode.
+- The implementation verifies the read/write, read-only and hard-link SQLite connections against an OS-pinned source descriptor, rejects pathname substitution even when size/mtime/header metadata match, hashes the hard-linked inode once, and holds a read transaction through snapshot/manifest publication.
+- Exact PR-head Foundation run [#53349320064](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53349320064) passed compilation and **1,168 tests** in 16.890 seconds on exact head `3f5d2bd01d088cece662b43c70cde0f94bad80b6d1582986d50de1e674ef6e03`, after README/session-log refresh and normal synchronization with current main `ee4c14a8954eb5a31561226ee37676f55ac2886f3b9412233184e7ebd9816857`. PR #820 remains draft/unmerged while Gamma run #53348256109 is active; PR #695 is closed as superseded.
+- No scanner-watched source or workflow-control path has been changed since the current Gamma run became active.
+
+### Gamma catalogue recovery remains unaccepted
+
+- Run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) is terminal failure. Its independently downloaded audit artifact reports `accepted=false`, 0/8 partitions verified, 327 rejected records, six missing partitions, zero markets/tokens and 4,132,482 orphan event-market references. SQLite `integrity_check` is `ok` and foreign-key violations are zero; these transport-integrity results do not establish catalogue acceptance.
+- A separate natural run [#53348256109](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53348256109), workflow ID 465198063, is currently in progress on head `72b9d36e3a027fa95b96ca314a844d04f747682937e9ee11335760b9b1a653b5`. Ingest job 165216483048 has restored the latest durable checkpoint/snapshot and compiled successfully; scan step 7 is active, with snapshot/export steps pending.
+- The authorized job-log endpoint returned HTTP 404 `BlobNotFound` at 19:49 UTC, so no newer page/cursor progress is asserted. Do not dispatch, rerun or cancel this run, or change scanner-watched paths/workflow controls while it is active.
+- Issue #11 remains the sole Gamma recovery owner. Catalogue acceptance remains **NOT_ESTABLISHED**; CLOB integration and paper exposure remain disabled.
