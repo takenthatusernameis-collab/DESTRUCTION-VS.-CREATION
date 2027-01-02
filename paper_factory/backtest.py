@@ -1047,30 +1047,30 @@ class BacktestResult:
             validator = _decimal if name == "initial_cash" else _derived_decimal
             validator(getattr(self, name), f"result {name}")
         if self.initial_cash <= _ZERO:
-            raise BacktestError("result initial_cash must be greater than zero")
+            raise mapping_error_type("result initial_cash must be greater than zero")
         for name in (
             "ending_cash", "ending_equity", "settlement_cash", "turnover", "total_fees",
             "total_slippage_cost", "maximum_exposure", "average_exposure",
         ):
             if getattr(self, name) < _ZERO:
-                raise BacktestError(f"result {name} cannot be negative")
+                raise mapping_error_type(f"result {name} cannot be negative")
         if not _ZERO <= self.max_drawdown <= _ONE:
-            raise BacktestError("result max_drawdown must be between zero and one")
+            raise mapping_error_type("result max_drawdown must be between zero and one")
         if self.average_exposure > self.maximum_exposure:
-            raise BacktestError("result average_exposure cannot exceed maximum_exposure")
+            raise mapping_error_type("result average_exposure cannot exceed maximum_exposure")
         if type(self.accounting_reconciled) is not bool or not self.accounting_reconciled:
-            raise BacktestError("result accounting_reconciled must be true")
+            raise mapping_error_type("result accounting_reconciled must be true")
         if type(self.execution_classification) is not str or self.execution_classification not in {
             "mark_based_exploratory", "executable_quote_backed",
             "executable_quote_backed_with_unfilled_orders",
         }:
-            raise BacktestError("result execution_classification is unsupported")
+            raise mapping_error_type("result execution_classification is unsupported")
 
         # Prefer the more specific ledger reconciliations below before the
         # aggregate equity identity, so tampering is reported at its source.
         expected_return = self.ending_equity / self.initial_cash - _ONE
         if self.net_return != expected_return:
-            raise BacktestError("result net_return does not match ending_equity and initial_cash")
+            raise mapping_error_type("result net_return does not match ending_equity and initial_cash")
 
         curve = _bounded_equity_curve_snapshot(
             self.equity_curve,
@@ -1089,7 +1089,7 @@ class BacktestResult:
         expected_drawdown = _ZERO
         for point in curve:
             if len(point) != 2:
-                raise BacktestError("equity_curve entries must be timestamp/equity pairs")
+                raise mapping_error_type("equity_curve entries must be timestamp/equity pairs")
             timestamp, equity = point
             _aware(timestamp, "equity_curve timestamp")
             ensure_exact_result()
@@ -1100,7 +1100,7 @@ class BacktestResult:
             ensure_exact_result()
             _derived_decimal(equity, "equity_curve equity", minimum=_ZERO)
             if previous_timestamp is not None and timestamp <= previous_timestamp:
-                raise BacktestError("equity_curve timestamps must be strictly increasing")
+                raise mapping_error_type("equity_curve timestamps must be strictly increasing")
             previous_timestamp = timestamp
             normalized_curve.append((timestamp, equity))
             if len(normalized_curve) > 1:
@@ -1119,9 +1119,9 @@ class BacktestResult:
                 expected_drawdown = max(expected_drawdown, (peak - equity) / peak)
         curve = tuple(normalized_curve)
         if curve[-1][1] != self.ending_equity:
-            raise BacktestError("equity_curve final value must equal ending_equity")
+            raise mapping_error_type("equity_curve final value must equal ending_equity")
         if self.max_drawdown != expected_drawdown:
-            raise BacktestError("result max_drawdown does not match equity_curve")
+            raise mapping_error_type("result max_drawdown does not match equity_curve")
 
         # One aggregate budget covers all text retained by this result:
         # mapping keys/values and per-record fill, quote and settlement identities.
@@ -1130,7 +1130,7 @@ class BacktestResult:
 
         def account_result_text(value: str, field: str) -> None:
             if type(value) is not str:
-                raise BacktestError(f"{field} must be an exact string")
+                raise mapping_error_type(f"{field} must be an exact string")
             mapping_text_budget[0] += len(value)
             if mapping_text_budget[0] > mapping_text_limit:
                 raise mapping_error_type(
@@ -1179,7 +1179,7 @@ class BacktestResult:
         fill_snapshots = []
         for fill in supplied_fills:
             if type(fill) is not BacktestFill:
-                raise BacktestError("fills must contain only BacktestFill values")
+                raise mapping_error_type("fills must contain only BacktestFill values")
             try:
                 timestamp = fill.timestamp
                 market_id = fill.market_id
@@ -1193,15 +1193,15 @@ class BacktestResult:
                 realized_pnl = fill.realized_pnl
                 execution_basis = fill.execution_basis
             except AttributeError as exc:
-                raise BacktestError("fill fields do not satisfy the immutable result schema") from exc
+                raise mapping_error_type("fill fields do not satisfy the immutable result schema") from exc
             if not _trusted_aware_datetime(timestamp):
-                raise BacktestError("fill timestamp must be timezone-aware")
+                raise mapping_error_type("fill timestamp must be timezone-aware")
             # BacktestFill reconstruction below performs bounded UTF-8 identity
             # validation before any whitespace scan or copy. Do not call strip()
             # on these untrusted, potentially mutated frozen-dataclass fields.
             if any(type(value) is not Decimal or not value.is_finite()
                    for value in (quantity, price, fee, slippage_cost, notional, realized_pnl)):
-                raise BacktestError("fill numeric fields must be finite Decimals")
+                raise mapping_error_type("fill numeric fields must be finite Decimals")
             validated_fill = BacktestFill(
                 timestamp=timestamp, market_id=market_id, token_id=token_id,
                 side=side, quantity=quantity, price=price, fee=fee,
@@ -1226,10 +1226,10 @@ class BacktestResult:
             fee_rate = Decimal(assumptions_snapshot["fee_rate"])
             max_quote_age_seconds = Decimal(assumptions_snapshot["max_quote_age_seconds"])
         except (KeyError, TypeError, ValueError, InvalidOperation):
-            raise BacktestError("result assumptions lack valid fee and quote-age parameters") from None
+            raise mapping_error_type("result assumptions lack valid fee and quote-age parameters") from None
         if (not fee_rate.is_finite() or not _ZERO <= fee_rate < _ONE
                 or not max_quote_age_seconds.is_finite() or max_quote_age_seconds < _ZERO):
-            raise BacktestError("result fee and quote-age assumptions are outside supported bounds")
+            raise mapping_error_type("result fee and quote-age assumptions are outside supported bounds")
         for fill in fill_snapshots:
             if fill.fee != fill.notional * fee_rate:
                 # The assumptions mapping above is caller-controlled and may
@@ -1241,7 +1241,7 @@ class BacktestResult:
             if quote is not None:
                 quote_age_seconds = Decimal(str((fill.timestamp - quote.observed_at).total_seconds()))
                 if quote_age_seconds < _ZERO or quote_age_seconds > max_quote_age_seconds:
-                    raise BacktestError("fill executable quote exceeds configured max age")
+                    raise mapping_error_type("fill executable quote exceeds configured max age")
         supplied_settlements = _bounded_input_snapshot(
             self.settlements, "settlements",
             max_items=research_observation_limit,
@@ -1251,7 +1251,7 @@ class BacktestResult:
         settlement_snapshots = []
         for settlement in supplied_settlements:
             if type(settlement) is not BacktestSettlement:
-                raise BacktestError("settlements must contain only BacktestSettlement values")
+                raise mapping_error_type("settlements must contain only BacktestSettlement values")
             validated_settlement = BacktestSettlement(
                 market_id=settlement.market_id,
                 token_id=settlement.token_id,
@@ -1272,7 +1272,7 @@ class BacktestResult:
         settlement_snapshots.sort(key=lambda item: (item.settled_at, item.token_id))
         set_result_field("settlements", tuple(settlement_snapshots))
         if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
-            raise BacktestError("fills must be chronologically ordered")
+            raise mapping_error_type("fills must be chronologically ordered")
 
         # A timestamp is the only persisted ordering key for fills. Two fills
         # for one token at the same instant have no independently verifiable
@@ -1283,7 +1283,7 @@ class BacktestResult:
         for fill in fill_snapshots:
             event_key = (fill.token_id, fill.timestamp)
             if event_key in fill_events:
-                raise BacktestError(
+                raise mapping_error_type(
                     "multiple fills for the same token at one timestamp are ambiguous"
                 )
             fill_events.add(event_key)
@@ -1300,7 +1300,7 @@ class BacktestResult:
         for fill in fill_snapshots:
             previous_market = token_markets.setdefault(fill.token_id, fill.market_id)
             if previous_market != fill.market_id:
-                raise BacktestError(
+                raise mapping_error_type(
                     "fill token_id is reused across different markets"
                 )
 
@@ -1308,12 +1308,12 @@ class BacktestResult:
         settlement_by_token: dict[str, BacktestSettlement] = {}
         for settlement in settlement_snapshots:
             if settlement.token_id in settlement_by_token:
-                raise BacktestError("duplicate token settlement evidence")
+                raise mapping_error_type("duplicate token settlement evidence")
             previous_market = token_markets.get(settlement.token_id)
             if previous_market is not None and previous_market != settlement.market_id:
-                raise BacktestError("settlement token identity conflicts with fills")
+                raise mapping_error_type("settlement token identity conflicts with fills")
             if settlement.settled_at not in curve_timestamps:
-                raise BacktestError("settlement timestamps must be represented in equity_curve")
+                raise mapping_error_type("settlement timestamps must be represented in equity_curve")
             settlement_by_token[settlement.token_id] = settlement
 
         # Replay fills and settlement evidence together. Resolution locks take
@@ -1342,16 +1342,16 @@ class BacktestResult:
                 continue
             if event_type == "settle":
                 if token_id in settled_tokens:
-                    raise BacktestError("duplicate token settlement evidence")
+                    raise mapping_error_type("duplicate token settlement evidence")
                 token_lots = fifo_lots.get(token_id, [])
                 expected_quantity = sum((quantity for quantity, _ in token_lots), _ZERO)
                 expected_cost_basis = sum(
                     (quantity * price for quantity, price in token_lots), _ZERO
                 )
                 if record.quantity != expected_quantity:
-                    raise BacktestError("settlement quantity does not match FIFO inventory")
+                    raise mapping_error_type("settlement quantity does not match FIFO inventory")
                 if record.cost_basis != expected_cost_basis:
-                    raise BacktestError("settlement cost_basis does not match FIFO inventory")
+                    raise mapping_error_type("settlement cost_basis does not match FIFO inventory")
                 if expected_quantity > _ZERO:
                     evidenced_settled_inventory[token_id] = expected_quantity
                 settlement_cash_from_evidence += record.settlement_cash
@@ -1362,7 +1362,7 @@ class BacktestResult:
 
             fill = record
             if token_id in locked_tokens or token_id in settled_tokens:
-                raise BacktestError("fill occurs at or after the token resolution time")
+                raise mapping_error_type("fill occurs at or after the token resolution time")
             token_lots = fifo_lots.setdefault(token_id, [])
             if fill.side == "buy":
                 token_lots.append([fill.quantity, fill.price])
@@ -1378,21 +1378,21 @@ class BacktestResult:
                 if lot_quantity > consumed:
                     remaining_lots.append([lot_quantity - consumed, lot_price])
             if remaining != _ZERO:
-                raise BacktestError("sell fill exceeds prior FIFO inventory")
+                raise mapping_error_type("sell fill exceeds prior FIFO inventory")
             if fill.realized_pnl != realized_from_lots:
-                raise BacktestError("fill realized_pnl does not match FIFO lot accounting")
+                raise mapping_error_type("fill realized_pnl does not match FIFO lot accounting")
             fifo_lots[token_id] = remaining_lots
 
         # Check the terminal-event lock before requiring fill timestamps
         # to appear in the visible curve: a forged post-resolution fill must
         # fail for its actual safety violation, not a secondary curve mismatch.
         if any(fill.timestamp not in curve_timestamps for fill in fill_snapshots):
-            raise BacktestError("fill timestamps must be represented in equity_curve")
+            raise mapping_error_type("fill timestamps must be represented in equity_curve")
 
         if self.settlement_cash != settlement_cash_from_evidence:
-            raise BacktestError("result settlement_cash does not match settlement evidence")
+            raise mapping_error_type("result settlement_cash does not match settlement evidence")
         if self.settlement_realized_pnl != settlement_realized_from_evidence:
-            raise BacktestError("result settlement_realized_pnl does not match settlement evidence")
+            raise mapping_error_type("result settlement_realized_pnl does not match settlement evidence")
 
         def positive_entries(values: Mapping[str, Decimal]) -> dict[str, Decimal]:
             return {key: value for key, value in values.items() if value > _ZERO}
@@ -1403,16 +1403,16 @@ class BacktestResult:
             if sum((quantity for quantity, _ in token_lots), _ZERO) > _ZERO
         }
         if positive_entries(unresolved_inventory) != expected_unresolved:
-            raise BacktestError("result unresolved and settled inventory do not reconcile to fill quantities or FIFO lots")
+            raise mapping_error_type("result unresolved and settled inventory do not reconcile to fill quantities or FIFO lots")
         if positive_entries(settled_inventory) != evidenced_settled_inventory:
-            raise BacktestError("result settled inventory does not reconcile to settlement evidence; unresolved and settled inventory do not reconcile to fill quantities")
+            raise mapping_error_type("result settled inventory does not reconcile to settlement evidence; unresolved and settled inventory do not reconcile to fill quantities")
 
         if sum((fill.fee for fill in fill_snapshots), _ZERO) != self.total_fees:
-            raise BacktestError("result total_fees does not match fills")
+            raise mapping_error_type("result total_fees does not match fills")
         if sum((fill.slippage_cost for fill in fill_snapshots), _ZERO) != self.total_slippage_cost:
-            raise BacktestError("result total_slippage_cost does not match fills")
+            raise mapping_error_type("result total_slippage_cost does not match fills")
         if sum((fill.notional for fill in fill_snapshots), _ZERO) != self.turnover:
-            raise BacktestError("result turnover does not match fills")
+            raise mapping_error_type("result turnover does not match fills")
         if self.ending_cash != (
             self.initial_cash
             + sum((fill.notional if fill.side == "sell" else -fill.notional
@@ -1420,19 +1420,19 @@ class BacktestResult:
             - self.total_fees
             + settlement_cash_from_evidence
         ):
-            raise BacktestError("result ending_cash does not reconcile to fills and settlements")
+            raise mapping_error_type("result ending_cash does not reconcile to fills and settlements")
         if self.realized_pnl != (
             sum((fill.realized_pnl for fill in fill_snapshots), _ZERO)
             + settlement_realized_from_evidence
         ):
-            raise BacktestError("result realized_pnl does not reconcile to fills and settlements")
+            raise mapping_error_type("result realized_pnl does not reconcile to fills and settlements")
 
         reconciliation_difference = (
             self.ending_equity - self.initial_cash
             - (self.realized_pnl + self.unrealized_pnl - self.total_fees)
         )
         if reconciliation_difference != _ZERO:
-            raise BacktestError("result summary accounting does not reconcile")
+            raise mapping_error_type("result summary accounting does not reconcile")
         # The outer evidence ledgers are caller-owned iterables too. Bound
         # them before freezing individual mappings; tuple(generator) here
         # would otherwise permit an unbounded iterator to exhaust memory.
@@ -1474,7 +1474,7 @@ class BacktestResult:
             else "mark_based_exploratory"
         )
         if self.execution_classification != expected_execution_classification:
-            raise BacktestError(
+            raise mapping_error_type(
                 "result execution_classification does not match fill and unfilled-order evidence"
             )
         provenance_snapshots = tuple(
@@ -1490,7 +1490,7 @@ class BacktestResult:
             (settlement.source, settlement.source_hash) not in provenance_pairs
             for settlement in settlement_snapshots
         ):
-            raise BacktestError(
+            raise mapping_error_type(
                 "settlement provenance does not match result provenance ledger"
             )
         resolution_provenance = {
@@ -1511,7 +1511,7 @@ class BacktestResult:
             ) not in resolution_provenance
             for settlement in settlement_snapshots
         ):
-            raise BacktestError(
+            raise mapping_error_type(
                 "settlement resolution identity does not match result provenance ledger"
             )
         quote_provenance = {
@@ -1530,7 +1530,7 @@ class BacktestResult:
                 quote.observed_at.isoformat(), quote.available_at.isoformat(),
                 str(quote.bid), str(quote.ask), str(quote.bid_size), str(quote.ask_size),
             ) not in quote_provenance:
-                raise BacktestError("fill executable quote is missing or differs from result provenance")
+                raise mapping_error_type("fill executable quote is missing or differs from result provenance")
         for record in unfilled_snapshots:
             if record["reason"] in {"zero_visible_depth", "insufficient_visible_depth", "partially_filled"}:
                 quote_identity = (
@@ -1541,7 +1541,7 @@ class BacktestResult:
                     record["quote_bid_size"], record["quote_ask_size"],
                 )
                 if quote_identity not in quote_provenance:
-                    raise BacktestError(
+                    raise mapping_error_type(
                         "unfilled-order executable quote is missing or differs from result provenance"
                     )
         ensure_exact_result()
