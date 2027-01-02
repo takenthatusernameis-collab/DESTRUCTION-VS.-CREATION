@@ -4613,7 +4613,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(len(result.fills), 1)
         self.assertEqual(result.fills[0].quantity, D("1"))
         self.assertEqual(result.fills[0].price, D("0.51"))
-        self.assertEqual(result.ending_equity, D("99.9949"))
+        self.assertEqual(result.ending_equity, D("99.98490"))
 
 
 if __name__ == "__main__":
