@@ -2931,10 +2931,14 @@ class DeterministicBacktestTests(unittest.TestCase):
                     consumed.append(index)
                     yield {}
 
-            def bounded_snapshot(values, name, *, max_items=None):
+            def bounded_snapshot(
+                values, name, *, max_items=None, error_type=None
+            ):
                 if name == field:
                     max_items = 2
-                return _bounded_input_snapshot(values, name, max_items=max_items)
+                return _bounded_input_snapshot(
+                    values, name, max_items=max_items, error_type=error_type
+                )
 
             with self.subTest(field=field), patch(
                 "paper_factory.backtest._bounded_input_snapshot",
