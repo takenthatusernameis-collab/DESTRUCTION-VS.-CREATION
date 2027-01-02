@@ -396,7 +396,7 @@ class FoldEvaluation:
     def as_dict(self) -> dict:
         # Revalidate at serialization too: frozen instances can be altered with
         # object.__setattr__ after construction.
-        evaluation = self._validated_copy()
+        evaluation = FoldEvaluation._validated_copy(self)
         return {
             "fold_id": evaluation.fold_id, "training_observations": evaluation.training_observations,
             "oos_observations": evaluation.oos_observations,
@@ -506,7 +506,7 @@ class WalkForwardResult:
         )
 
     def as_dict(self) -> dict:
-        result = self._validated_copy()
+        result = WalkForwardResult._validated_copy(self)
         return {
             "schema_version": 1, "experiment_id": result.experiment_id,
             "protocol_sha256": result.protocol_sha256,
