@@ -449,5 +449,58 @@ class PublicHttpTests(unittest.TestCase):
         self.assertIsNone(events[0]["compressed_bytes_complete"])
         self.assertIsNone(events[0]["decompressed_bytes_complete"])
 
+
+    def test_response_body_connection_reset_retries_same_cursor_and_discards_stale_status(self):
+        requests = []
+        events = []
+        params = {
+            "version": "v1",
+            "closed": True,
+            "limit": 100,
+            "after_cursor": "opaque-cursor",
+        }
+
+        class ResetDuringReadResponse(FakeResponse):
+            status = 200
+
+            def read(self, size=-1):
+                raise ConnectionResetError(
+                    errno.ECONNRESET, "Connection reset while reading response body"
+                )
+
+        def opener(request, timeout):
+            requests.append((request.full_url, request.get_method(), timeout))
+            if len(requests) == 1:
+                return ResetDuringReadResponse(url=request.full_url)
+            raise URLError(ConnectionResetError(
+                errno.ECONNRESET, "Connection reset before response"
+            ))
+
+        client = PublicJsonClient(
+            base_url="https://data.example.com",
+            routes={"events": "/events/keyset"},
+            opener=opener,
+            observer=events.append,
+        )
+        with patch("paper_factory.public_http.time.sleep") as sleep:
+            with self.assertRaisesRegex(
+                PublicDataTransportError, "Connection reset"
+            ):
+                client.get_json("events", params)
+
+        self.assertEqual(len(requests), 3)
+        self.assertEqual({request[0] for request in requests}, {requests[0][0]})
+        self.assertEqual([request[1] for request in requests], ["GET", "GET", "GET"])
+        self.assertIn("after_cursor=opaque-cursor", requests[0][0])
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.25, 0.5])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["outcome"], "error")
+        self.assertEqual(events[0]["transport_attempts"], 3)
+        # The first response exposed HTTP 200 before its body failed. Metrics
+        # must describe the terminal attempt, not the discarded partial response.
+        self.assertIsNone(events[0]["http_status"])
+        self.assertNotIn("opaque-cursor", repr(events[0]))
+
+
 if __name__ == "__main__":
     unittest.main()
