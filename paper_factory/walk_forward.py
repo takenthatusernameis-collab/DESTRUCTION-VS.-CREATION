@@ -648,6 +648,10 @@ def run_walk_forward(
     resolutions: Sequence[Resolution] = (),
 ) -> WalkForwardResult:
     """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
+    # Pin helper identities before invoking untrusted strategy code. A callback
+    # that rebinds either module-level helper is rejected before result handling.
+    pinned_slot_values = _pinned_slot_values
+    pinned_slot_descriptor = _pinned_slot_descriptor
     protocol = _validated_protocol(protocol)
     (
         experiment_id, hypothesis, dataset_id, strategy_family, protocol_folds,
