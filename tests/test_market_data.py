@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from threading import Thread
 
+import paper_factory.market_data as market_data_module
 from paper_factory.market_data import (
     Candle, Instrument, MarketDataError, MarketDataGateway, Quote,
     UnconfiguredMarketDataAdapter, _snapshot_market_data_item,
@@ -1008,6 +1009,26 @@ class MarketDataTests(unittest.TestCase):
             Candle.validate = original_candle_validate
 
 
+
+    def test_adapter_cannot_rebind_snapshot_helper_during_callback(self):
+        original_snapshot = market_data_module._snapshot_market_data_item
+
+        class SnapshotRebindingAdapter(Adapter):
+            def get_quotes(self, instrument_ids):
+                # If the gateway resolves this global after the callback, the
+                # hostile replacement can launder a stale quote into a fresh one.
+                market_data_module._snapshot_market_data_item = (
+                    lambda item, expected_type: quote(observed=NOW)
+                )
+                return [quote(observed=NOW - timedelta(seconds=31))]
+
+        try:
+            with self.assertRaisesRegex(MarketDataError, "stale quote rejected"):
+                MarketDataGateway(SnapshotRebindingAdapter(), 30).quotes(
+                    ["BTC-USDT"], now=NOW
+                )
+        finally:
+            market_data_module._snapshot_market_data_item = original_snapshot
 
     def test_adapter_cannot_replace_market_record_slot_descriptors(self):
         original_ask_slot = Quote.__dict__["ask"]
