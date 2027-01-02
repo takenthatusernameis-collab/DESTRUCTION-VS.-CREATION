@@ -175,6 +175,7 @@ class PolymarketPaperAccountProjection:
     _resolved_tokens: set[str] = field(default_factory=set)
     _market_resolution_ids: dict[str, str] = field(default_factory=dict, init=False, repr=False)
     _market_winning_tokens: dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    _market_token_payouts: dict[str, Decimal] = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         if type(self.account_id) is not str or not self.account_id.strip():
@@ -377,6 +378,11 @@ class PolymarketPaperAccountProjection:
                     "market settlement resolution_id changed"
                 )
             prior_winner = self._market_winning_tokens.get(global_market_id)
+            prior_token_payout = self._market_token_payouts.get(global_token_id)
+            if prior_token_payout is not None and prior_token_payout != global_payout:
+                raise PolymarketAccountIntegrityError(
+                    "outcome token settlement payout changed across accounts"
+                )
             if global_payout == _ONE and prior_winner is not None and prior_winner != global_token_id:
                 raise PolymarketAccountIntegrityError(
                     "market has multiple winning outcome tokens"
@@ -387,6 +393,7 @@ class PolymarketPaperAccountProjection:
                 self._market_resolution_ids.setdefault(global_market_id, global_resolution_id)
                 if global_payout == _ONE:
                     self._market_winning_tokens.setdefault(global_market_id, global_token_id)
+                self._market_token_payouts.setdefault(global_token_id, global_payout)
             # Foreign-account events still contribute venue-global token
             # identity, even though their cash and inventory are not projected.
             if global_identity is not None:
@@ -447,7 +454,7 @@ class PolymarketPaperAccountProjection:
                     "fee currency does not match account collateral currency"
                 )
             self._check_identity(market_id, token_id, outcome)
-            if token_id in self._resolved_tokens:
+            if token_id in self._market_token_payouts:
                 raise PolymarketAccountIntegrityError(
                     "cannot trade an outcome token after its settlement"
                 )
@@ -525,7 +532,7 @@ class PolymarketPaperAccountProjection:
                 raise PolymarketAccountIntegrityError(
                     "mark references no open outcome-token inventory"
                 )
-            if token_id in self._resolved_tokens:
+            if token_id in self._market_token_payouts:
                 raise PolymarketAccountIntegrityError(
                     "cannot mark an outcome token after its settlement"
                 )
@@ -573,6 +580,7 @@ class PolymarketPaperAccountProjection:
             self._market_resolution_ids.setdefault(market_id, resolution_id)
             if payout == _ONE:
                 self._market_winning_tokens.setdefault(market_id, token_id)
+            self._market_token_payouts.setdefault(token_id, payout)
             settled_quantity = position.quantity
             self.cash += settled_quantity * payout
             position.realized_pnl += (
