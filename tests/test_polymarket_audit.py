@@ -347,6 +347,66 @@ class PolymarketAuditTests(unittest.TestCase):
         self.assertEqual(position["settlement_payout"], "1")
         self.assertEqual(position["resolution_id"], "resolution-2")
 
+    def test_independent_audit_rejects_conflicting_market_settlements(self):
+        scenarios = (
+            (
+                "multiple-winners",
+                ("resolution-1", "1", "resolution-1", "1"),
+                "multiple winning outcome tokens",
+            ),
+            (
+                "different-resolution-ids",
+                ("resolution-1", "0", "resolution-2", "1"),
+                "resolution_id changed",
+            ),
+        )
+        for suffix, settlements, expected_error in scenarios:
+            with self.subTest(scenario=suffix):
+                source = self.root / f"{suffix}-writer.sqlite"
+                ledger = AppendOnlyLedger(source)
+                base = datetime(2026, 12, 31, 14, 0, tzinfo=timezone.utc)
+
+                def append(event_id, event_type, payload, minute):
+                    ledger.append(
+                        event_id=event_id, account_id=ACCOUNT, event_type=event_type,
+                        payload=payload, occurred_at=base.replace(minute=minute),
+                    )
+
+                append("init", "polymarket_paper_account_initialized", {
+                    "initial_capital": "1000", "account_currency": CURRENCY,
+                }, 0)
+                for token_id, outcome, minute in (
+                    ("token-yes", "Yes", 1), ("token-no", "No", 2),
+                ):
+                    append(f"buy-{token_id}", "polymarket_token_fill", {
+                        "market_id": "market-3", "token_id": token_id,
+                        "outcome": outcome, "side": "buy", "quantity": "1",
+                        "price": "0.40", "fee": "0", "fee_currency": CURRENCY,
+                    }, minute)
+                append("settle-yes", "polymarket_token_settlement", {
+                    "market_id": "market-3", "token_id": "token-yes",
+                    "outcome": "Yes", "resolution_id": settlements[0],
+                    "payout_per_token": settlements[1],
+                }, 3)
+                append("settle-no", "polymarket_token_settlement", {
+                    "market_id": "market-3", "token_id": "token-no",
+                    "outcome": "No", "resolution_id": settlements[2],
+                    "payout_per_token": settlements[3],
+                }, 4)
+                events = ledger.events()
+                snapshot = self.root / f"{suffix}-snapshot.sqlite"
+                snapshot_database(source, snapshot)
+                with self.assertRaisesRegex(PolymarketAuditError, expected_error):
+                    audit_polymarket_database(
+                        snapshot,
+                        account_id=ACCOUNT,
+                        account_currency=CURRENCY,
+                        expected_database_sha256=file_hash(snapshot),
+                        expected_final_sequence=events[-1].sequence,
+                        expected_final_hash=events[-1].event_hash,
+                        expected_account_snapshot={},
+                    )
+
     def test_audit_does_not_mutate_snapshot(self):
         before = file_hash(self.snapshot)
         self.audit()
