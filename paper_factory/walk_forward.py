@@ -183,9 +183,7 @@ class WalkForwardProtocol:
         # descriptors before validating any caller-controlled value. Keep
         # using these locals so runtime-class reassignment cannot redirect
         # later reads through a hostile subclass.
-        protocol_values = _pinned_slot_values(
-            self, WalkForwardProtocol, _WALK_FORWARD_PROTOCOL_FIELDS
-        )
+        protocol_values = _protocol_slot_values(self)
         (
             experiment_id, hypothesis, dataset_id, strategy_family, supplied_folds,
             initial_cash, fee_rate, slippage_rate, min_training_observations,
@@ -271,6 +269,30 @@ class WalkForwardProtocol:
 
 
 _WALK_FORWARD_PROTOCOL_FOLDS_SLOT = WalkForwardProtocol.__dict__["folds"]
+_WALK_FORWARD_PROTOCOL_SLOT_DESCRIPTORS = tuple(
+    (name, WalkForwardProtocol.__dict__[name])
+    for name in _WALK_FORWARD_PROTOCOL_FIELDS
+)
+
+
+def _protocol_slot_values(protocol: WalkForwardProtocol) -> tuple:
+    """Read protocol fields through module-pinned descriptors and fail closed on replacement."""
+    if type(protocol) is not WalkForwardProtocol:
+        raise WalkForwardError("protocol must be a WalkForwardProtocol instance")
+    if any(
+        WalkForwardProtocol.__dict__.get(name) is not descriptor
+        for name, descriptor in _WALK_FORWARD_PROTOCOL_SLOT_DESCRIPTORS
+    ):
+        raise WalkForwardError("protocol slot descriptors changed")
+    try:
+        return tuple(
+            descriptor.__get__(protocol, WalkForwardProtocol)
+            for _, descriptor in _WALK_FORWARD_PROTOCOL_SLOT_DESCRIPTORS
+        )
+    except Exception:
+        raise WalkForwardError(
+            "protocol fields violate the frozen walk-forward contract"
+        ) from None
 
 
 def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
@@ -283,9 +305,7 @@ def _validated_protocol(protocol: WalkForwardProtocol) -> WalkForwardProtocol:
     if type(protocol) is not WalkForwardProtocol:
         raise WalkForwardError("protocol must be a WalkForwardProtocol instance")
     try:
-        protocol_values = _pinned_slot_values(
-            protocol, WalkForwardProtocol, _WALK_FORWARD_PROTOCOL_FIELDS
-        )
+        protocol_values = _protocol_slot_values(protocol)
         protocol_fields = dict(zip(_WALK_FORWARD_PROTOCOL_FIELDS, protocol_values))
         raw_folds = _bounded_input_snapshot(protocol_fields["folds"], "protocol folds")
         if any(type(fold) is not WalkForwardFold for fold in raw_folds):
@@ -322,23 +342,26 @@ def _stamp(value: datetime) -> str:
 
 
 def protocol_dict(protocol: WalkForwardProtocol) -> dict:
+    values = dict(zip(
+        _WALK_FORWARD_PROTOCOL_FIELDS, _protocol_slot_values(protocol)
+    ))
     return {
-        "schema_version": 2, "experiment_id": protocol.experiment_id,
-        "hypothesis": protocol.hypothesis, "dataset_id": protocol.dataset_id,
-        "strategy_family": protocol.strategy_family,
+        "schema_version": 2, "experiment_id": values["experiment_id"],
+        "hypothesis": values["hypothesis"], "dataset_id": values["dataset_id"],
+        "strategy_family": values["strategy_family"],
         "folds": [{
             "fold_id": f.fold_id, "training_cutoff": _stamp(f.training_cutoff),
             "oos_start": _stamp(f.oos_start), "oos_end": _stamp(f.oos_end),
             "embargo_seconds": str(Decimal(str(f.embargo.total_seconds()))),
-        } for f in protocol.folds],
-        "initial_cash": str(protocol.initial_cash), "fee_rate": str(protocol.fee_rate),
-        "slippage_rate": str(protocol.slippage_rate),
-        "min_training_observations": protocol.min_training_observations,
-        "min_oos_observations": protocol.min_oos_observations,
-        "max_quote_age_seconds": str(Decimal(str(protocol.max_quote_age.total_seconds()))),
-        "require_executable": protocol.require_executable,
-        "insufficient_liquidity_policy": protocol.insufficient_liquidity_policy,
-        "hypotheses_tested": protocol.hypotheses_tested,
+        } for f in values["folds"]],
+        "initial_cash": str(values["initial_cash"]), "fee_rate": str(values["fee_rate"]),
+        "slippage_rate": str(values["slippage_rate"]),
+        "min_training_observations": values["min_training_observations"],
+        "min_oos_observations": values["min_oos_observations"],
+        "max_quote_age_seconds": str(Decimal(str(values["max_quote_age"].total_seconds()))),
+        "require_executable": values["require_executable"],
+        "insufficient_liquidity_policy": values["insufficient_liquidity_policy"],
+        "hypotheses_tested": values["hypotheses_tested"],
     }
 
 
@@ -573,6 +596,12 @@ def run_walk_forward(
 ) -> WalkForwardResult:
     """Fit each strategy on training-only rows, then evaluate its unseen OOS fold."""
     protocol = _validated_protocol(protocol)
+    (
+        experiment_id, hypothesis, dataset_id, strategy_family, protocol_folds,
+        initial_cash, fee_rate, slippage_rate, min_training_observations,
+        min_oos_observations, max_quote_age, require_executable,
+        insufficient_liquidity_policy, hypotheses_tested,
+    ) = _protocol_slot_values(protocol)
     supplied_rows = _bounded_input_snapshot(observations, "observations")
     if not supplied_rows:
         raise WalkForwardError("dataset is empty")
@@ -604,29 +633,29 @@ def run_walk_forward(
             "backtest_config must be an exact BacktestConfig instance"
         )
     config = backtest_config if backtest_config is not None else BacktestConfig(
-        initial_cash=protocol.initial_cash, fee_rate=protocol.fee_rate,
-        slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
-        require_executable=protocol.require_executable,
-        insufficient_liquidity_policy=protocol.insufficient_liquidity_policy,
+        initial_cash=initial_cash, fee_rate=fee_rate,
+        slippage_rate=slippage_rate, max_quote_age=max_quote_age,
+        require_executable=require_executable,
+        insufficient_liquidity_policy=insufficient_liquidity_policy,
     )
     if (
         config.initial_cash, config.fee_rate, config.slippage_rate,
         config.max_quote_age, config.require_executable,
         config.insufficient_liquidity_policy,
     ) != (
-        protocol.initial_cash, protocol.fee_rate, protocol.slippage_rate,
-        protocol.max_quote_age, protocol.require_executable,
-        protocol.insufficient_liquidity_policy,
+        initial_cash, fee_rate, slippage_rate,
+        max_quote_age, require_executable,
+        insufficient_liquidity_policy,
     ):
         raise WalkForwardError("backtest config assumptions must match frozen protocol")
     # Strategy callbacks are untrusted extension code and may retain references
     # to the caller's mutable inputs. Snapshot every execution input before the
     # first callback so later folds cannot observe callback-side mutations.
     config = BacktestConfig(
-        initial_cash=protocol.initial_cash, fee_rate=protocol.fee_rate,
-        slippage_rate=protocol.slippage_rate, max_quote_age=protocol.max_quote_age,
-        require_executable=protocol.require_executable,
-        insufficient_liquidity_policy=protocol.insufficient_liquidity_policy,
+        initial_cash=initial_cash, fee_rate=fee_rate,
+        slippage_rate=slippage_rate, max_quote_age=max_quote_age,
+        require_executable=require_executable,
+        insufficient_liquidity_policy=insufficient_liquidity_policy,
     )
     try:
         supplied_quotes = _bounded_input_snapshot(quotes, "execution quotes")
@@ -697,7 +726,7 @@ def run_walk_forward(
     evaluations = []
     returns = []
     classifications = set()
-    for fold in protocol.folds:
+    for fold in protocol_folds:
         training = tuple(
             r for r in rows
             if r.observed_at <= fold.training_cutoff
@@ -712,9 +741,9 @@ def run_walk_forward(
             and r.available_at <= fold.oos_end
             and is_pre_resolution(r.token_id, r.observed_at)
         )
-        if len(training) < protocol.min_training_observations:
+        if len(training) < min_training_observations:
             raise WalkForwardError(f"fold {fold.fold_id}: insufficient training observations after excluding post-resolution rows")
-        if len(oos) < protocol.min_oos_observations:
+        if len(oos) < min_oos_observations:
             raise WalkForwardError(f"fold {fold.fold_id}: insufficient OOS observations after excluding post-resolution rows")
         if max(r.observed_at for r in training) >= min(r.observed_at for r in oos):
             raise WalkForwardError(f"fold {fold.fold_id}: train/OOS overlap")
@@ -765,11 +794,11 @@ def run_walk_forward(
             if item.token_id in token_ids and item.resolved_at <= fold.oos_end
         )
         manifest = ExperimentManifest(
-            experiment_id=f"{protocol.experiment_id}:{fold.fold_id}",
-            hypothesis=protocol.hypothesis, strategy_version=protocol.strategy_family,
-            dataset_id=protocol.dataset_id, decision_cutoff=fold.training_cutoff,
+            experiment_id=f"{experiment_id}:{fold.fold_id}",
+            hypothesis=hypothesis, strategy_version=strategy_family,
+            dataset_id=dataset_id, decision_cutoff=fold.training_cutoff,
             oos_start=fold.oos_start, oos_end=fold.oos_end, embargo=fold.embargo,
-            fee_rate=protocol.fee_rate, slippage_rate=protocol.slippage_rate,
+            fee_rate=fee_rate, slippage_rate=slippage_rate,
         )
         result = run_backtest(
             manifest=manifest, observations=oos, strategy=strategy, config=config,
@@ -791,8 +820,8 @@ def run_walk_forward(
     digest = hashlib.sha256(canonical_protocol.encode("utf-8")).hexdigest()
     classification = next(iter(classifications)) if len(classifications) == 1 else "mixed_execution_evidence"
     return WalkForwardResult(
-        experiment_id=protocol.experiment_id, protocol_sha256=digest,
-        folds=tuple(evaluations), hypotheses_tested=protocol.hypotheses_tested,
+        experiment_id=experiment_id, protocol_sha256=digest,
+        folds=tuple(evaluations), hypotheses_tested=hypotheses_tested,
         compounded_oos_return=compounded_return, mean_fold_return=mean_return,
         execution_classification=classification, promotion_eligible=False,
     )
