@@ -11,6 +11,8 @@ from unittest.mock import patch
 from types import MappingProxyType
 from collections.abc import Mapping
 
+import paper_factory.backtest as backtest_module
+
 from paper_factory.backtest import (
     BacktestConfig, BacktestError, BacktestExecutionError, BacktestFill, BacktestResult, BacktestSettlement, ExecutionQuote,
     Resolution, run_backtest, MAX_BACKTEST_EVIDENCE_TEXT_BYTES,
@@ -2272,6 +2274,33 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(len(strategy.contexts), 1)
         self.assertEqual(len(strategy.contexts[0].observations), 1)
 
+
+    def test_strategy_callback_cannot_widen_cumulative_materialization_budget(self):
+        class ExpandingBudgetStrategy(FixedTarget):
+            def decide(self, context):
+                self.contexts.append(context)
+                backtest_module.MAX_BACKTEST_CALLBACK_OBSERVATIONS = 100
+                return {}
+
+        strategy = ExpandingBudgetStrategy({})
+        observations = [observation(1), observation(2), observation(3)]
+        with patch(
+            "paper_factory.backtest.MAX_BACKTEST_CALLBACK_OBSERVATIONS", 7
+        ):
+            with self.assertRaisesRegex(
+                BacktestError, "aggregate strategy callback materialization"
+            ):
+                run_backtest(
+                    manifest=manifest(),
+                    observations=observations,
+                    strategy=strategy,
+                    config=config(fee_rate=D("0"), slippage_rate=D("0")),
+                )
+        # The first callback tries to widen the module setting. The original
+        # run-level budget still rejects the second snapshot before another
+        # strategy invocation can materialize it.
+        self.assertEqual(len(strategy.contexts), 1)
+        self.assertEqual(len(strategy.contexts[0].observations), 1)
 
     def test_backtest_result_serialization_revalidates_mutated_outer_fields(self):
         class HostileString(str):
