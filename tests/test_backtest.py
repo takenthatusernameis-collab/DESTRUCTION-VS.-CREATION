@@ -3289,8 +3289,11 @@ class DeterministicBacktestTests(unittest.TestCase):
                 return object.__getattribute__(self, name)
 
         # Subclasses are rejected at the public constructor boundary.
+        class RejectedSettlement(BacktestSettlement):
+            __slots__ = ()
+
         with self.assertRaisesRegex(BacktestError, "exact BacktestSettlement"):
-            HostileSettlement(*values)
+            RejectedSettlement(*values)
 
         original_validator = backtest._validate_evidence_text
         reassigned = {"value": False}
