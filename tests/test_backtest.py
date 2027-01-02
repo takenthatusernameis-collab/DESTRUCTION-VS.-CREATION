@@ -3042,6 +3042,7 @@ class DeterministicBacktestTests(unittest.TestCase):
 
             self.assertTrue(reassigned["value"])
             self.assertEqual(hostile_reads, [])
+            self.assertEqual(hostile_writes, [])
             self.assertEqual(serialized[field], expected_value)
 
         assert_pinned(BacktestSettlement, settlement, "quantity", D("2"), "1")
