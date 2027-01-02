@@ -53,6 +53,22 @@ _WALK_FORWARD_RESULT_FIELDS = (
 )
 
 
+def _pinned_slot_descriptor(record_type, field_name, _registry=None):
+    """Return the import-time descriptor, failing closed on registry rebinding.
+
+    The registry is initialized after the record classes below. Its default is
+    bound immediately after that immutable mapping is created, while callers
+    capture this function object before any strategy callback can run.
+    """
+    if _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS is not _registry:
+        raise WalkForwardError("walk-forward slot descriptor registry changed")
+    descriptors = _registry.get(record_type)
+    descriptor = descriptors.get(field_name) if descriptors is not None else None
+    if descriptor is None or record_type.__dict__.get(field_name) is not descriptor:
+        raise WalkForwardError(f"{record_type.__name__} slot descriptors changed")
+    return descriptor
+
+
 def _pinned_slot_values(
     instance, record_type, field_names,
     _descriptor=_pinned_slot_descriptor,
@@ -620,19 +636,9 @@ _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = MappingProxyType({
     }),
 })
 
-
-def _pinned_slot_descriptor(
-    record_type, field_name,
-    _registry=_WALK_FORWARD_RECORD_SLOT_DESCRIPTORS,
-):
-    """Return the import-time descriptor, failing closed on registry rebinding."""
-    if _WALK_FORWARD_RECORD_SLOT_DESCRIPTORS is not _registry:
-        raise WalkForwardError("walk-forward slot descriptor registry changed")
-    descriptors = _registry.get(record_type)
-    descriptor = descriptors.get(field_name) if descriptors is not None else None
-    if descriptor is None or record_type.__dict__.get(field_name) is not descriptor:
-        raise WalkForwardError(f"{record_type.__name__} slot descriptors changed")
-    return descriptor
+# Bind the completed immutable registry into the resolver only after all record
+# classes exist. Existing function defaults already hold the resolver object.
+_pinned_slot_descriptor.__defaults__ = (_WALK_FORWARD_RECORD_SLOT_DESCRIPTORS,)
 
 
 def run_walk_forward(
