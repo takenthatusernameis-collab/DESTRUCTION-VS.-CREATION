@@ -540,14 +540,14 @@ class MultipleTestingTests(unittest.TestCase):
 
         original_decimal = statistics._decimal
 
-        def reassign_during_validation(value, name):
+        def reassign_during_validation(value, name, **kwargs):
             # Result fields have already been snapshotted before alpha validation.
             if name == "multiple-testing result alpha":
                 object.__setattr__(result, "__class__", HostileResult)
             # Row fields have already been snapshotted before raw-p validation.
             if name == "multiple-testing result raw p-value":
                 object.__setattr__(row, "__class__", HostileRow)
-            return original_decimal(value, name)
+            return original_decimal(value, name, **kwargs)
 
         try:
             with patch(
@@ -769,7 +769,7 @@ class OOSRobustnessTests(unittest.TestCase):
             if not reassigned:
                 reassigned = True
                 object.__setattr__(result, "__class__", HostileSummary)
-            return original_decimal(value, name)
+            return original_decimal(value, name, **kwargs)
 
         try:
             with patch(
