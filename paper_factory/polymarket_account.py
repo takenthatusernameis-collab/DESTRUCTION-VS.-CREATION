@@ -306,6 +306,39 @@ class PolymarketPaperAccountProjection:
             raise PolymarketAccountIntegrityError(
                 f"ledger previous hash mismatch at sequence {event.sequence}"
             )
+        # Settlement truth is market-global, not account-local. Validate every
+        # account's settlement before filtering the hash-chained ledger stream.
+        if event.event_type == "polymarket_token_settlement":
+            if type(event.payload) is not dict:
+                raise PolymarketAccountIntegrityError(
+                    "ledger settlement payload must be an object"
+                )
+            global_market_id = _required_text(event.payload, "market_id")
+            global_token_id = _required_text(event.payload, "token_id")
+            _required_text(event.payload, "outcome")
+            global_resolution_id = _required_text(event.payload, "resolution_id")
+            global_payout = _token_price(
+                _decimal(event.payload.get("payout_per_token"), "payout_per_token"),
+                "payout_per_token",
+            )
+            if global_payout not in {_ZERO, _ONE}:
+                raise PolymarketAccountIntegrityError(
+                    "resolved outcome-token payout must be exactly zero or one"
+                )
+            prior_resolution_id = self._market_resolution_ids.get(global_market_id)
+            if prior_resolution_id is not None and prior_resolution_id != global_resolution_id:
+                raise PolymarketAccountIntegrityError(
+                    "market settlement resolution_id changed"
+                )
+            prior_winner = self._market_winning_tokens.get(global_market_id)
+            if global_payout == _ONE and prior_winner is not None and prior_winner != global_token_id:
+                raise PolymarketAccountIntegrityError(
+                    "market has multiple winning outcome tokens"
+                )
+            self._market_resolution_ids.setdefault(global_market_id, global_resolution_id)
+            if global_payout == _ONE:
+                self._market_winning_tokens.setdefault(global_market_id, global_token_id)
+
         if event.account_id != self.account_id:
             self._last_sequence = event.sequence
             self._last_event_hash = event.event_hash
