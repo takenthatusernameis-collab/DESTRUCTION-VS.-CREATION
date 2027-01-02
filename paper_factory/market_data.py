@@ -276,6 +276,57 @@ _MARKET_DATA_MUTATION_HOOKS = MappingProxyType({
     )
     for record_type in _MARKET_DATA_FIELDS
 })
+# Pin validator function identity and executable state before adapter callbacks.
+_MARKET_DATA_VALIDATORS = MappingProxyType({
+    record_type: (
+        record_type.validate,
+        record_type.validate.__code__,
+        record_type.validate.__defaults__,
+        record_type.validate.__kwdefaults__,
+        tuple((name, value) for name, value in (record_type.validate.__kwdefaults__ or {}).items()),
+    )
+    for record_type in _MARKET_DATA_FIELDS
+})
+
+def _assert_market_data_validator(
+    record_type, validator,
+    _validators=_MARKET_DATA_VALIDATORS,
+    _error_type=MarketDataError,
+    _dict_type=dict,
+    _dict_getitem=dict.__getitem__,
+    _type=type,
+):
+    """Fail closed if adapter code mutates a captured validator in place."""
+    expected = _validators.get(record_type)
+    if (
+        expected is None
+        or validator is not expected[0]
+        or record_type.__dict__.get("validate") is not validator
+        or validator.__code__ is not expected[1]
+        or validator.__defaults__ is not expected[2]
+        or validator.__kwdefaults__ is not expected[3]
+    ):
+        raise _error_type(
+            f"{record_type.__name__} validator changed during adapter execution"
+        )
+    current_kwdefaults = validator.__kwdefaults__
+    if current_kwdefaults is not None:
+        if _type(current_kwdefaults) is not _dict_type or len(current_kwdefaults) != len(expected[4]):
+            raise _error_type(
+                f"{record_type.__name__} validator changed during adapter execution"
+            )
+        for name, value in expected[4]:
+            try:
+                current_value = _dict_getitem(current_kwdefaults, name)
+            except KeyError:
+                raise _error_type(
+                    f"{record_type.__name__} validator changed during adapter execution"
+                ) from None
+            if current_value is not value:
+                raise _error_type(
+                    f"{record_type.__name__} validator changed during adapter execution"
+                )
+
 
 
 def _snapshot_market_data_item(
@@ -524,6 +575,7 @@ class MarketDataGateway:
         # Pin the validator before invoking untrusted adapter code.
         validate_instrument = Instrument.validate
         items = self._adapter_items("get_instruments", Instrument)
+        _assert_market_data_validator(Instrument, validate_instrument)
         seen: set[str] = set()
         for item in items:
             validate_instrument(item)
@@ -556,6 +608,7 @@ class MarketDataGateway:
         max_age_seconds = age_descriptor.__get__(self, MarketDataGateway)
         validate_quote = Quote.validate
         quotes = self._adapter_items("get_quotes", Quote, requested)
+        _assert_market_data_validator(Quote, validate_quote)
         if age_descriptor.__get__(self, MarketDataGateway) is not max_age_seconds:
             raise error_type(
                 "market-data gateway quote freshness policy changed before quote validation"
@@ -602,6 +655,7 @@ class MarketDataGateway:
         # mutable class method must not be able to disable OHLC/time checks.
         validate_candle = Candle.validate
         candles = self._adapter_items("get_candles", Candle, instrument_id, interval, start_utc, end_utc)
+        _assert_market_data_validator(Candle, validate_candle)
         if not candles:
             raise error_type("no candles returned for requested time window")
         first_open = aware_datetime(candles[0].opened_at, "first candle opened_at")
