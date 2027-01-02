@@ -3152,5 +3152,60 @@ class DeterministicBacktestTests(unittest.TestCase):
             object.__setattr__(instance, "__class__", ExecutionQuote)
 
 
+    def test_backtest_fill_constructor_pins_slot_reads_before_validation(self):
+        import paper_factory.backtest as backtest
+
+        values = (
+            dt(1), "market-original", "token-original", "buy", D("2"),
+            D("0.5"), D("0"), D("0"), D("1"), D("0"),
+            "chart_mark_with_slippage", None,
+        )
+        instance = object.__new__(BacktestFill)
+        names = (
+            "timestamp", "market_id", "token_id", "side", "quantity", "price",
+            "fee", "slippage_cost", "notional", "realized_pnl",
+            "execution_basis", "execution_quote",
+        )
+        for name, value in zip(names, values):
+            BacktestFill.__dict__[name].__set__(instance, value)
+
+        hostile_reads = []
+
+        class HostileBacktestFill(BacktestFill):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in names:
+                    hostile_reads.append(name)
+                    raise AssertionError("hostile fill attribute dispatch must not execute")
+                return object.__getattribute__(self, name)
+
+        original_validator = backtest._validate_evidence_text
+        reassigned = {"value": False}
+
+        def reassign_during_validation(value, name):
+            if not reassigned["value"]:
+                reassigned["value"] = True
+                object.__setattr__(instance, "__class__", HostileBacktestFill)
+            return original_validator(value, name)
+
+        try:
+            with patch(
+                "paper_factory.backtest._validate_evidence_text",
+                side_effect=reassign_during_validation,
+            ):
+                BacktestFill.__post_init__(instance)
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+            actual = tuple(
+                BacktestFill.__dict__[name].__get__(instance, BacktestFill)
+                for name in names
+            )
+            self.assertEqual(actual, values)
+        finally:
+            object.__setattr__(instance, "__class__", BacktestFill)
+
+
+
 if __name__ == "__main__":
     unittest.main()
