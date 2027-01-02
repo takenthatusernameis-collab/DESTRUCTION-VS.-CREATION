@@ -84,6 +84,43 @@ class MarketDataTests(unittest.TestCase):
         ):
             gateway.quotes(["BTC-USDT"], now=NOW)
 
+    def test_adapter_iterator_cannot_replace_gateway_data_source(self):
+        class MutatingSequence(Sequence):
+            def __init__(self, gateway):
+                self.gateway = gateway
+
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, index):
+                if index != 0:
+                    raise IndexError(index)
+                return quote()
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                object.__setattr__(
+                    self.gateway, "_adapter", Adapter(quotes=[quote("FORGED")])
+                )
+                return quote()
+
+        class IteratorAdapter(Adapter):
+            gateway = None
+
+            def get_quotes(self, instrument_ids):
+                return MutatingSequence(self.gateway)
+
+        adapter = IteratorAdapter()
+        gateway = MarketDataGateway(adapter, 30)
+        adapter.gateway = gateway
+
+        with self.assertRaisesRegex(
+            MarketDataError, "configuration changed during adapter execution"
+        ):
+            gateway.quotes(["BTC-USDT"], now=NOW)
+
     def test_valid_catalogue_and_quote(self):
         item = Instrument("BTC-USDT", "linear-perpetual", "BTC", "USDT", "active", Decimal("1"))
         gateway = MarketDataGateway(Adapter([item], [quote()]), 30)
