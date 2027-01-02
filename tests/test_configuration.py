@@ -364,5 +364,69 @@ class ConfigurationTests(unittest.TestCase):
                 PaperAccountConfig.load(path)
 
 
+    def test_paper_account_config_rejects_every_post_construction_field_mutation(self):
+        config = PaperAccountConfig.from_mapping(valid_config())
+        originals = {
+            field: getattr(config, field)
+            for field in (
+                "account_id", "initial_capital", "account_currency", "venue_id",
+                "product_scope", "market_data", "execution", "risk", "mode",
+            )
+        }
+        replacements = {
+            "account_id": "changed-account",
+            "initial_capital": Decimal("1"),
+            "account_currency": "EUR",
+            "venue_id": "other-venue",
+            "product_scope": ("other-product",),
+            "market_data": replace(
+                config.market_data,
+                quote_max_age_seconds=config.market_data.quote_max_age_seconds + 1,
+            ),
+            "execution": replace(
+                config.execution,
+                latency_ms=config.execution.latency_ms + 1,
+            ),
+            "risk": replace(config.risk, max_positions=config.risk.max_positions + 1),
+            "mode": "live",
+        }
+        for field, replacement in replacements.items():
+            with self.subTest(field=field):
+                object.__setattr__(config, field, replacement)
+                with self.assertRaisesRegex(ConfigurationError, "modified after construction"):
+                    config.validate()
+                object.__setattr__(config, field, originals[field])
+                config.validate()
+
+        # A manual __post_init__ call must not bless a changed configuration.
+        object.__setattr__(config, "mode", "live")
+        config.__post_init__()
+        with self.assertRaisesRegex(ConfigurationError, "modified after construction"):
+            config.validate()
+        object.__setattr__(config, "mode", originals["mode"])
+        config.validate()
+
+    def test_paper_account_config_rejects_subclass_validation_and_factory_dispatch(self):
+        class HostileAccountConfig(PaperAccountConfig):
+            def validate(self):
+                raise AssertionError("hostile account validator must never be trusted")
+
+        config = PaperAccountConfig.from_mapping(valid_config())
+        hostile = HostileAccountConfig(**{
+            field: getattr(config, field)
+            for field in (
+                "account_id", "initial_capital", "account_currency", "venue_id",
+                "product_scope", "market_data", "execution", "risk", "mode",
+            )
+        })
+        with self.assertRaisesRegex(ConfigurationError, "exact PaperAccountConfig"):
+            PaperAccountConfig.validate(hostile)
+        self.assertFalse(hostile.configuration_valid)
+        with self.assertRaisesRegex(ConfigurationError, "exact PaperAccountConfig"):
+            HostileAccountConfig.from_mapping(valid_config())
+        with self.assertRaisesRegex(ConfigurationError, "exact PaperAccountConfig"):
+            HostileAccountConfig.load("unused.toml")
+
+
 if __name__ == "__main__":
     unittest.main()
