@@ -2446,5 +2446,44 @@ class WalkForwardTests(unittest.TestCase):
         ):
             WalkForwardResult.__post_init__(candidate)
 
+    def test_result_constructor_rejects_outer_runtime_class_reassignment_during_iteration(self):
+        result = run_walk_forward(
+            protocol=protocol(), observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        result_fields = (
+            "experiment_id", "protocol_sha256", "folds", "hypotheses_tested",
+            "compounded_oos_return", "mean_fold_return",
+            "execution_classification", "promotion_eligible",
+        )
+        candidate = object.__new__(WalkForwardResult)
+        for name in result_fields:
+            WalkForwardResult.__dict__[name].__set__(
+                candidate, WalkForwardResult.__dict__[name].__get__(result, WalkForwardResult)
+            )
+        original_folds = result.folds
+
+        class HostileWalkForwardResult(WalkForwardResult):
+            __slots__ = ()
+
+        class ReassigningFoldSequence:
+            def __iter__(self):
+                object.__setattr__(
+                    candidate, "__class__", HostileWalkForwardResult
+                )
+                return iter(original_folds)
+
+        WalkForwardResult.__dict__["folds"].__set__(
+            candidate, ReassigningFoldSequence()
+        )
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError,
+                "result runtime class changed during constructor validation",
+            ):
+                WalkForwardResult.__post_init__(candidate)
+        finally:
+            object.__setattr__(candidate, "__class__", WalkForwardResult)
+
 if __name__ == "__main__":
     unittest.main()
