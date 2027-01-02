@@ -2420,13 +2420,6 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
     def test_backtest_mapping_snapshot_pins_item_budget_before_mapping_callbacks(self):
-        result = run_backtest(
-            manifest=manifest(),
-            observations=[observation(1)],
-            strategy=FixedTarget({}),
-            config=config(),
-        )
-
         class ExpandingMapping(Mapping):
             def __len__(self):
                 raise AssertionError("mapping length must not be trusted")
@@ -2442,16 +2435,9 @@ class DeterministicBacktestTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory exceeds supported input budget"
             ):
-                replace(result, unresolved_inventory=ExpandingMapping())
+                backtest_module._bounded_mapping_snapshot(ExpandingMapping(), "unresolved_inventory")
 
     def test_backtest_mapping_snapshot_pins_text_budget_before_mapping_callbacks(self):
-        result = run_backtest(
-            manifest=manifest(),
-            observations=[observation(1)],
-            strategy=FixedTarget({}),
-            config=config(),
-        )
-
         class ExpandingMapping(Mapping):
             def __len__(self):
                 raise AssertionError("mapping length must not be trusted")
@@ -2467,16 +2453,9 @@ class DeterministicBacktestTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory exceeds supported text budget"
             ):
-                replace(result, unresolved_inventory=ExpandingMapping())
+                backtest_module._bounded_mapping_snapshot(ExpandingMapping(), "unresolved_inventory")
 
     def test_backtest_mapping_snapshot_pins_error_type_before_mapping_callbacks(self):
-        result = run_backtest(
-            manifest=manifest(),
-            observations=[observation(1)],
-            strategy=FixedTarget({}),
-            config=config(),
-        )
-
         class BrokenMapping(Mapping):
             def __len__(self):
                 raise AssertionError("mapping length must not be trusted")
@@ -2492,7 +2471,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 BacktestError, "unresolved_inventory keys must be iterable"
             ):
-                replace(result, unresolved_inventory=BrokenMapping())
+                backtest_module._bounded_mapping_snapshot(BrokenMapping(), "unresolved_inventory")
 
     def test_backtest_result_bounds_untrusted_mapping_snapshots(self):
         result = run_backtest(
