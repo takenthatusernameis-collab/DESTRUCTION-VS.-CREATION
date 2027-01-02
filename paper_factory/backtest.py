@@ -536,17 +536,46 @@ class Resolution:
     source_hash: str
 
     def __post_init__(self) -> None:
-        for name in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
-            _validate_evidence_text(getattr(self, name), name)
-        _aware(self.resolved_at, "resolved_at")
-        _aware(self.available_at, "resolution available_at")
-        object.__setattr__(self, "resolved_at", _utc_instant(self.resolved_at))
-        object.__setattr__(self, "available_at", _utc_instant(self.available_at))
-        if self.available_at < self.resolved_at:
+        # Resolution subclasses are rejected at the constructor boundary, just
+        # as they are at the simulation boundary. Read the exact slot values
+        # once so later validation never dispatches through a mutable runtime
+        # class or a hostile __getattribute__ implementation.
+        if type(self) is not Resolution:
+            raise BacktestError("resolution must be an exact Resolution instance")
+        try:
+            values = tuple(
+                Resolution.__dict__[name].__get__(self, Resolution)
+                for name in (
+                    "market_id", "token_id", "resolved_at", "available_at",
+                    "payout_per_token", "resolution_id", "source", "source_hash",
+                )
+            )
+        except Exception:
+            raise BacktestError(
+                "resolution fields violate the immutable resolution evidence contract"
+            ) from None
+        (
+            market_id, token_id, resolved_at, available_at,
+            payout_per_token, resolution_id, source, source_hash,
+        ) = values
+
+        for name, value in (
+            ("market_id", market_id), ("token_id", token_id),
+            ("resolution_id", resolution_id), ("source", source),
+            ("source_hash", source_hash),
+        ):
+            _validate_evidence_text(value, name)
+        _aware(resolved_at, "resolved_at")
+        _aware(available_at, "resolution available_at")
+        resolved_at = _utc_instant(resolved_at)
+        available_at = _utc_instant(available_at)
+        if available_at < resolved_at:
             raise BacktestError("resolution available_at cannot precede resolved_at")
-        _decimal(self.payout_per_token, "payout_per_token", minimum=_ZERO, maximum=_ONE)
-        if self.payout_per_token not in {_ZERO, _ONE}:
+        _decimal(payout_per_token, "payout_per_token", minimum=_ZERO, maximum=_ONE)
+        if payout_per_token not in {_ZERO, _ONE}:
             raise BacktestError("resolved outcome-token payout must be exactly zero or one")
+        object.__setattr__(self, "resolved_at", resolved_at)
+        object.__setattr__(self, "available_at", available_at)
 
     def _validated_copy(self) -> "Resolution":
         if type(self) is not Resolution:
