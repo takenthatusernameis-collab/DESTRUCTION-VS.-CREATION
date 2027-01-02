@@ -9,3 +9,9 @@
 - **Exact-main CI:** Foundation run [#53334505773](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53334505773) was observed in progress on exact main SHA `5731fdb9c5f11f3851891f89051d50ca7a682be8734ef6c20f30d5597135198a`; compilation passed and the unit-test step was still running at the last observation. No exact-main pass is claimed here. Local tests were not run.
 - **Gamma single-flight:** run [#53330364009](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53330364009) remained API-reported in progress at scan step 7. This change did not touch scanner-watched paths or alter that run. No ingestion dispatch, rerun or cancellation occurred.
 - **Disposition:** the research iterator resource-boundary fix is merged and PR merge-candidate CI-verified. Confirm exact-main Foundation CI terminal success/failure before treating main verification as complete. Gamma catalogue acceptance remains NOT_ESTABLISHED; issue #11 retains ownership of recovery. CLOB integration and paper exposure remain disabled.
+
+
+## 2027-01-02 17:51 UTC — Exact-main CI correction for research iterator budget
+
+- **Correction to the 17:50 handoff:** Foundation run [#53334505773](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53334505773) subsequently completed successfully on exact resulting code commit `5731fdb9c5f11f3851891f89051d50ca7a682be8734ef6c20f30d5597135198a`. Source/test compilation passed and the full suite passed: **1,123 tests in 36.029 seconds**. The earlier in-progress statement was accurate at its observation time but is now superseded by this terminal result.
+- The current main head at this correction is `6660d508ba515e2c17028fcb73c8364ab56a55955e2f70a7d7e2ff6f5a0fe32c`, which adds only the preceding append-only session handoff. No new code/test changes followed the exact-main CI-tested commit.
