@@ -1,3 +1,5 @@
+import inspect
+import sys
 import unittest
 from decimal import Decimal
 
@@ -218,6 +220,38 @@ class RiskGateTests(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "exact RiskDecision"):
             require_allowed(hostile)
         HostileDecision.armed = False
+
+    def test_require_allowed_uses_pinned_values_after_validation(self):
+        blocked = evaluate(daily_loss_fraction=Decimal("0.05"))
+        original_violations = blocked.violations
+        function = require_allowed
+        source_lines, first_line = inspect.getsourcelines(function)
+        branch_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if allowed:" in line
+        )
+        reassigned = {"value": False}
+        code = function.__code__
+
+        def mutate_after_validation(frame, event, _arg):
+            if frame.f_code is code and event == "line" and frame.f_lineno == branch_line:
+                reassigned["value"] = True
+                sys.settrace(None)
+                object.__setattr__(blocked, "allowed", True)
+                object.__setattr__(blocked, "violations", ())
+                return None
+            return mutate_after_validation
+
+        sys.settrace(mutate_after_validation)
+        try:
+            with self.assertRaisesRegex(PermissionError, "daily loss limit reached"):
+                require_allowed(blocked)
+        finally:
+            sys.settrace(None)
+            object.__setattr__(blocked, "allowed", False)
+            object.__setattr__(blocked, "violations", original_violations)
+
+        self.assertTrue(reassigned["value"])
 
     def test_require_allowed_rejects_forged_and_mutated_decisions(self):
         from types import SimpleNamespace
