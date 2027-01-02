@@ -997,7 +997,7 @@ class GammaSnapshotTests(unittest.TestCase):
             self.assertFalse(manifest.exists())
             self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
 
-def test_in_place_snapshot_rejects_source_replacement_between_sqlite_opens(self):
+    def test_in_place_snapshot_rejects_source_replacement_between_sqlite_opens(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             source = root / "source.sqlite"
