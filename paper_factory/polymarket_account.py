@@ -276,13 +276,22 @@ class PolymarketPaperAccountProjection:
                 sequence, event_id, account_id, event_type, occurred_at,
                 payload, previous_hash, event_hash,
             ) = values
-            if type(sequence) is not int or sequence < 1:
-                raise ValueError("ledger event sequence must be a positive integer")
-            if any(type(value) is not str for value in (
-                event_id, account_id, event_type, occurred_at,
-                previous_hash, event_hash,
-            )):
-                raise TypeError("ledger event text fields must be exact built-in strings")
+        except Exception as exc:
+            raise PolymarketAccountIntegrityError(
+                "ledger event cannot be integrity-validated"
+            ) from exc
+        if type(sequence) is not int or sequence < 1:
+            raise PolymarketAccountIntegrityError(
+                "ledger event sequence must be a positive integer"
+            )
+        if any(type(value) is not str for value in (
+            event_id, account_id, event_type, occurred_at,
+            previous_hash, event_hash,
+        )):
+            raise PolymarketAccountIntegrityError(
+                "ledger event text fields must be exact built-in strings"
+            )
+        try:
             AppendOnlyLedger._validate_event_metadata(
                 event_id, account_id, event_type, occurred_at
             )
