@@ -524,6 +524,28 @@ class Resolution:
         if self.payout_per_token not in {_ZERO, _ONE}:
             raise BacktestError("resolved outcome-token payout must be exactly zero or one")
 
+    def _validated_copy(self) -> "Resolution":
+        if type(self) is not Resolution:
+            raise BacktestError("resolution must be an exact Resolution instance")
+        try:
+            # Pin every field to the defining dataclass's slot descriptors.
+            # A runtime-class reassignment after the exact-type guard must not
+            # redirect evidence reads through a hostile subclass.
+            values = tuple(
+                Resolution.__dict__[name].__get__(self, Resolution)
+                for name in (
+                    "market_id", "token_id", "resolved_at", "available_at",
+                    "payout_per_token", "resolution_id", "source", "source_hash",
+                )
+            )
+            return Resolution(*values)
+        except BacktestError:
+            raise
+        except Exception:
+            raise BacktestError(
+                "resolution fields violate the immutable resolution evidence contract"
+            ) from None
+
 
 @dataclass(frozen=True, slots=True)
 class BacktestSettlement:
@@ -1563,13 +1585,7 @@ def run_backtest(
     for item in _bounded_input_snapshot(resolutions, "resolutions"):
         if type(item) is not Resolution:
             raise BacktestError("resolutions must be exact Resolution instances")
-        resolution_rows_list.append(Resolution(
-            market_id=item.market_id, token_id=item.token_id,
-            resolved_at=item.resolved_at, available_at=item.available_at,
-            payout_per_token=item.payout_per_token,
-            resolution_id=item.resolution_id, source=item.source,
-            source_hash=item.source_hash,
-        ))
+        resolution_rows_list.append(Resolution._validated_copy(item))
     resolution_rows = tuple(resolution_rows_list)
     resolved_ids: set[str] = set()
     for item in resolution_rows:
