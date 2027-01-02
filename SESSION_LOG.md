@@ -9007,3 +9007,8 @@ This entry supersedes the immediately preceding PR #650 status, which described 
 - **Verification:** test source/imports and resulting branch head were fetched back from GitHub. No local execution was available. No Foundation run or exact-head check is yet visible for this PR head; no test pass is claimed.
 - **Single-flight/safety:** Gamma run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains `in_progress`, ingest job `164839278501`, scan step 7 active, with no artifact listed. PR #695 remains unmerged and branch-only. No ingestion dispatch/rerun/cancellation, workflow change, main scanner-path update, CLOB integration or paper exposure occurred. Catalogue acceptance remains `NOT_ESTABLISHED`.
 - **Next action:** obtain focused and full Foundation verification for the exact updated PR head; fix any failure. After the active Gamma run is terminal, reconcile its primary artifact and independent audit, refresh the complete single-flight inventory, then rebase PR #695 onto current main and rerun exact-head CI before considering integration.
+
+
+## 2027-01-02 — Handoff metadata correction
+
+- The preceding snapshot pathname-regression entry's starting-main SHA contains a transcription error. The exact observed main SHA was `799099a2f6a4a5f03c729d72625969d5b62892e1e82e2a00667009df513f946b`. This correction supersedes only that SHA string; historical text remains unchanged.
