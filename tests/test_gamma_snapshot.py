@@ -696,3 +696,97 @@ class GammaSnapshotTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+    def test_in_place_snapshot_rejects_source_replacement_between_sqlite_opens(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            replacement = root / "replacement.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            for path, value in ((source, "original"), (replacement, "replaced")):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+                    db.execute("INSERT INTO sample VALUES (?)", (value,))
+            original_stat = source.stat()
+            replacement_stat = replacement.stat()
+            self.assertEqual(original_stat.st_size, replacement_stat.st_size)
+            with closing(sqlite3.connect(source)) as left, closing(
+                sqlite3.connect(replacement)
+            ) as right:
+                for pragma in ("page_count", "page_size", "schema_version"):
+                    self.assertEqual(
+                        left.execute(f"PRAGMA {pragma}").fetchone(),
+                        right.execute(f"PRAGMA {pragma}").fetchone(),
+                    )
+            os.utime(replacement, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+            real_connect = sqlite3.connect
+            calls = 0
+
+            def replace_before_read_only_open(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    os.replace(replacement, source)
+                return real_connect(*args, **kwargs)
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot._backup_database",
+                    side_effect=sqlite3.OperationalError("database or disk is full"),
+                ),
+                mock.patch.object(
+                    snapshot_module.sqlite3, "connect",
+                    side_effect=replace_before_read_only_open,
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "read-only SQLite connection"
+                ):
+                    create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+            self.assertEqual(calls, 2)
+
+    def test_in_place_snapshot_rejects_replacement_before_hard_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "source.sqlite"
+            replacement = root / "replacement.sqlite"
+            snapshot = root / "snapshot.sqlite"
+            manifest = root / "manifest.json"
+            for path, value in ((source, "original"), (replacement, "replaced")):
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("CREATE TABLE sample (value TEXT NOT NULL)")
+                    db.execute("INSERT INTO sample VALUES (?)", (value,))
+            original_stat = source.stat()
+            replacement_stat = replacement.stat()
+            self.assertEqual(original_stat.st_size, replacement_stat.st_size)
+            os.utime(replacement, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+
+            real_link = os.link
+
+            def replace_before_link(src, dst, *args, **kwargs):
+                os.replace(replacement, source)
+                return real_link(src, dst, *args, **kwargs)
+
+            with (
+                mock.patch(
+                    "paper_factory.gamma_snapshot._backup_database",
+                    side_effect=sqlite3.OperationalError("database or disk is full"),
+                ),
+                mock.patch.object(
+                    snapshot_module.os, "link", side_effect=replace_before_link
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    GammaSnapshotError, "hard-linked snapshot inode differs"
+                ):
+                    create_verified_snapshot(source, snapshot, manifest)
+
+            self.assertFalse(snapshot.exists())
+            self.assertFalse(manifest.exists())
+            self.assertEqual(list(root.glob(".snapshot.sqlite.*.tmp")), [])
