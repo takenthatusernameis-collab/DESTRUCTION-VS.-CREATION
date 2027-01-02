@@ -763,32 +763,72 @@ def _validate_result_for_protocol(
 ) -> WalkForwardResult:
     """Reject incomplete or internally inconsistent results before persistence.
 
-    Reconstruct a detached, trusted result before reading any caller-owned
-    fields. The original frozen dataclass can still be runtime-class reassigned
-    concurrently; all validation and persistence must use this local snapshot.
+    Pin the outer result and nested fold slots before validation. A caller can
+    reassign either frozen record's runtime class concurrently; validation and
+    persistence must operate only on detached exact-class snapshots.
     """
-    result = WalkForwardResult._validated_copy(result)
     if type(result) is not WalkForwardResult:
         raise WalkForwardError("result must be a WalkForwardResult instance")
+    result_fields = (
+        "experiment_id", "protocol_sha256", "folds", "hypotheses_tested",
+        "compounded_oos_return", "mean_fold_return",
+        "execution_classification", "promotion_eligible",
+    )
+    (
+        experiment_id, protocol_sha256, folds, hypotheses_tested,
+        compounded_oos_return, mean_fold_return,
+        execution_classification, promotion_eligible,
+    ) = _pinned_slot_values(result, WalkForwardResult, result_fields)
     if (
-        type(result.experiment_id) is not str
-        or type(result.protocol_sha256) is not str
-        or type(result.hypotheses_tested) is not int
-        or type(result.execution_classification) is not str
-        or type(result.folds) is not tuple
-        or any(type(fold) is not FoldEvaluation for fold in result.folds)
+        type(experiment_id) is not str
+        or type(protocol_sha256) is not str
+        or type(hypotheses_tested) is not int
+        or type(execution_classification) is not str
+        or type(folds) is not tuple
+        or any(type(fold) is not FoldEvaluation for fold in folds)
     ):
         raise WalkForwardError("result fields must use validated built-in types")
-    if result.hypotheses_tested != protocol.hypotheses_tested:
+    if hypotheses_tested != protocol.hypotheses_tested:
         raise WalkForwardError("result hypothesis count does not match the frozen protocol")
-    if result.promotion_eligible is not False:
+    if promotion_eligible is not False:
         raise WalkForwardError("walk-forward results cannot assert promotion eligibility")
-    if any(type(fold.fold_id) is not str for fold in result.folds):
+
+    fold_fields = (
+        "fold_id", "training_observations", "oos_observations",
+        "training_max_observed_at", "training_max_available_at",
+        "oos_min_observed_at", "oos_max_observed_at",
+        "oos_late_arrivals", "result_json",
+    )
+    fold_values = tuple(
+        _pinned_slot_values(fold, FoldEvaluation, fold_fields)
+        for fold in folds
+    )
+    if any(type(values[0]) is not str for values in fold_values):
         raise WalkForwardError("result fold IDs must be built-in strings")
     expected_ids = tuple(fold.fold_id for fold in protocol.folds)
-    actual_ids = tuple(fold.fold_id for fold in result.folds)
+    actual_ids = tuple(values[0] for values in fold_values)
     if actual_ids != expected_ids:
         raise WalkForwardError("result must contain every protocol fold exactly once and in order")
+
+    # Detach each fold after preserving the established structural diagnostics.
+    # All fields below are validated from the pinned local tuples, never by
+    # dispatching through the caller-owned fold objects again.
+    frozen_folds = []
+    for values in fold_values:
+        frozen = object.__new__(FoldEvaluation)
+        for name, value in zip(fold_fields, values):
+            FoldEvaluation.__dict__[name].__set__(frozen, value)
+        frozen_folds.append(frozen)
+
+    snapshot = object.__new__(WalkForwardResult)
+    snapshot_values = (
+        experiment_id, protocol_sha256, tuple(frozen_folds), hypotheses_tested,
+        compounded_oos_return, mean_fold_return,
+        execution_classification, promotion_eligible,
+    )
+    for name, value in zip(result_fields, snapshot_values):
+        WalkForwardResult.__dict__[name].__set__(snapshot, value)
+    result = snapshot
 
     returns: list[Decimal] = []
     classifications: set[str] = set()
@@ -884,7 +924,6 @@ def _validate_result_for_protocol(
     if result.execution_classification != expected_classification:
         raise WalkForwardError("result execution classification does not reconcile to its folds")
     return result
-
 
 class ImmutableExperimentStore:
     """SQLite registry: identical retries are no-ops; conflicting retries fail."""
