@@ -2524,6 +2524,24 @@ class DeterministicBacktestTests(unittest.TestCase):
                 replace(result, equity_curve=ExpandingTextCurve())
 
 
+    def test_equity_curve_callback_cannot_replace_result_error_type(self):
+        result = run_backtest(
+            manifest=manifest(), observations=[observation(1)],
+            strategy=FixedTarget({}), config=config(),
+        )
+
+        class RebindingEmptyCurve:
+            def __iter__(self):
+                backtest_module.BacktestError = RuntimeError
+                return iter(())
+
+        with patch("paper_factory.backtest.BacktestError", BacktestError):
+            with self.assertRaisesRegex(
+                BacktestError, "equity_curve must not be empty"
+            ):
+                replace(result, equity_curve=RebindingEmptyCurve())
+
+
     def test_backtest_mapping_snapshot_pins_item_budget_across_result_mappings(self):
         result = run_backtest(
             manifest=manifest(),
