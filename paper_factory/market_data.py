@@ -521,8 +521,8 @@ class MarketDataGateway:
         return tuple(by_id[item] for item in requested)
 
     def candles(self, instrument_id: str, interval: str, start: datetime,
-        error_type = MarketDataError
                 end: datetime, *, now: datetime) -> tuple[Candle, ...]:
+        error_type = MarketDataError
         # Pin the timestamp normalizer used both before and after the adapter
         # callback; otherwise a callback can replace it before range checks.
         aware_datetime = _aware
