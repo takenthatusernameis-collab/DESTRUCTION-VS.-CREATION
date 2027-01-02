@@ -337,6 +337,9 @@ class MarketDataGateway:
         # Pin the trusted snapshot function before any adapter callback. The
         # adapter can rebind the module global while producing its response.
         snapshot_item = _snapshot_market_data_item
+        # The adapter can also rebind module policy globals; freeze the
+        # collection budget before executing any adapter-controlled code.
+        item_limit = MAX_MARKET_DATA_ITEMS
         adapter_descriptor = _GATEWAY_ADAPTER_SLOT
         age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         pinned_adapter = adapter_descriptor.__get__(self, MarketDataGateway)
@@ -383,7 +386,7 @@ class MarketDataGateway:
                 f"({type(exc).__name__})"
             ) from exc
         items_list = []
-        while len(items_list) <= MAX_MARKET_DATA_ITEMS:
+        while len(items_list) <= item_limit:
             try:
                 item = invoke(next, iterator)
             except StopIteration:
@@ -396,10 +399,10 @@ class MarketDataGateway:
                     f"({type(exc).__name__})"
                 ) from exc
             items_list.append(item)
-        if len(items_list) > MAX_MARKET_DATA_ITEMS:
+        if len(items_list) > item_limit:
             raise MarketDataError(
                 f"market-data adapter {method_name} exceeds supported item budget "
-                f"({MAX_MARKET_DATA_ITEMS})"
+                f"({item_limit})"
             )
         items = tuple(items_list)
         snapshots = []
