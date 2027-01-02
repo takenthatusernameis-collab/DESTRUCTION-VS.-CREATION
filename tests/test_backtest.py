@@ -4745,5 +4745,68 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(subsequent.ending_equity, D("100"))
 
 
+    def test_strategy_callback_cannot_poison_future_runs_through_wrapper_closure(self):
+        from decimal import Context, Inexact, ROUND_DOWN
+
+        observations = [
+            observation(1, price="0.333333333333"),
+            observation(2, price="0.333333333333"),
+        ]
+        arguments = {
+            "manifest": manifest(),
+            "observations": observations,
+            "config": config(fee_rate=D("0"), slippage_rate=D("0")),
+        }
+        expected = run_backtest(
+            **arguments, strategy=FixedTarget({"yes": D("1.2345")}),
+        )
+        original_context_type = backtest_module.Context
+        original_localcontext = backtest_module.localcontext
+        mutated_contexts = []
+
+        class ClosureMutatingStrategy:
+            def decide(self, context):
+                # Python exposes closure cells on the decorated callable.
+                # A mutable Context retained there would poison later runs.
+                for cell in backtest_module.run_backtest.__closure__ or ():
+                    candidate = cell.cell_contents
+                    if isinstance(candidate, Context):
+                        mutated_contexts.append((
+                            candidate,
+                            candidate.prec,
+                            candidate.rounding,
+                            candidate.traps[Inexact],
+                        ))
+                        candidate.prec = 1
+                        candidate.rounding = ROUND_DOWN
+                        candidate.traps[Inexact] = True
+                # A hostile callback may rebind module-level factories used
+                # by later calls; the wrapper must retain private references.
+                backtest_module.Context = object
+                backtest_module.localcontext = lambda *a, **k: (_ for _ in ()).throw(
+                    AssertionError("module-level localcontext was rebound")
+                )
+                return {"yes": D("1.2345")}
+
+        try:
+            first = run_backtest(
+                **arguments, strategy=ClosureMutatingStrategy(),
+            )
+            subsequent = run_backtest(
+                **arguments, strategy=FixedTarget({"yes": D("1.2345")}),
+            )
+        finally:
+            for candidate, precision, rounding, inexact_trap in mutated_contexts:
+                candidate.prec = precision
+                candidate.rounding = rounding
+                candidate.traps[Inexact] = inexact_trap
+            backtest_module.Context = original_context_type
+            backtest_module.localcontext = original_localcontext
+
+        self.assertEqual(mutated_contexts, [])
+        self.assertEqual(first.to_json(), expected.to_json())
+        self.assertEqual(subsequent.to_json(), expected.to_json())
+
+
 if __name__ == "__main__":
     unittest.main()
