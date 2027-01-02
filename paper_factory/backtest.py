@@ -399,7 +399,7 @@ def _financial_precision(function):
                 Emax=financial_context_policy[3],
                 capitals=financial_context_policy[4],
                 clamp=financial_context_policy[5],
-                traps=financial_context_policy[6],
+                traps=list(financial_context_policy[6]),
             )
             with localcontext_factory(fresh_context):
                 return function(*args, **kwargs)
