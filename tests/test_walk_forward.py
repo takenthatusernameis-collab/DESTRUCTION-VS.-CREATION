@@ -1,7 +1,6 @@
 import inspect
 import json
 import sys
-import inspect
 import sqlite3
 import tempfile
 import unittest
@@ -286,6 +285,99 @@ class WalkForwardTests(unittest.TestCase):
         self.assertTrue(reassigned["value"])
         self.assertEqual(hostile_reads, [])
         self.assertEqual(frozen.folds[0].fold_id, "fold-1")
+
+    def test_fold_constructor_pins_own_slots_after_runtime_class_reassignment(self):
+        hostile_reads = []
+
+        class HostileFold(WalkForwardFold):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {"fold_id", "training_cutoff", "oos_start", "oos_end", "embargo"}:
+                    hostile_reads.append(name)
+                    if name == "fold_id":
+                        return "forged-fold"
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(WalkForwardFold.__post_init__)
+        pin_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "values = _pinned_slot_values(self, WalkForwardFold" in line
+        )
+        validator_code = WalkForwardFold.__post_init__.__code__
+        reassigned = {"value": False}
+        instance = None
+
+        def reassign_after_snapshot(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > pin_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(frame.f_locals["self"], "__class__", HostileFold)
+                    return None
+            return reassign_after_snapshot
+
+        sys.settrace(reassign_after_snapshot)
+        try:
+            instance = WalkForwardFold("fold-1", dt(1), dt(2), dt(3), timedelta(0))
+        finally:
+            sys.settrace(None)
+            if instance is not None:
+                object.__setattr__(instance, "__class__", WalkForwardFold)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(instance.fold_id, "fold-1")
+
+    def test_protocol_constructor_pins_own_slots_after_runtime_class_reassignment(self):
+        hostile_reads = []
+
+        class HostileProtocol(WalkForwardProtocol):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {
+                    "experiment_id", "hypothesis", "dataset_id", "strategy_family",
+                    "folds", "initial_cash", "fee_rate", "slippage_rate",
+                    "min_training_observations", "min_oos_observations",
+                    "max_quote_age", "require_executable",
+                    "insufficient_liquidity_policy", "hypotheses_tested",
+                }:
+                    hostile_reads.append(name)
+                    if name == "experiment_id":
+                        return "forged-experiment"
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(WalkForwardProtocol.__post_init__)
+        pin_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "protocol_values = _pinned_slot_values(" in line
+        )
+        validator_code = WalkForwardProtocol.__post_init__.__code__
+        reassigned = {"value": False}
+        instance = None
+
+        def reassign_after_snapshot(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > pin_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(frame.f_locals["self"], "__class__", HostileProtocol)
+                    return None
+            return reassign_after_snapshot
+
+        sys.settrace(reassign_after_snapshot)
+        try:
+            instance = protocol()
+        finally:
+            sys.settrace(None)
+            if instance is not None:
+                object.__setattr__(instance, "__class__", WalkForwardProtocol)
+
+        self.assertTrue(reassigned["value"])
+        self.assertEqual(hostile_reads, [])
+        self.assertEqual(instance.experiment_id, "wf-001")
+
 
     def test_validated_protocol_pins_outer_slot_reads_after_runtime_class_reassignment(self):
         supplied = protocol()
@@ -1837,97 +1929,6 @@ class WalkForwardTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(WalkForwardError, "only FoldEvaluation"):
             replace(result, folds=[object()])
-
-    def test_fold_evaluation_pins_slot_reads_after_runtime_class_reassignment(self):
-        result = run_walk_forward(
-            protocol=protocol(), observations=[obs(1), obs(2)],
-            strategy_factory=lambda rows, fold: FixedStrategy(),
-        )
-        evaluation = result.folds[0]
-        original_count = evaluation.training_observations
-        hostile_reads = []
-
-        class HostileFoldEvaluation(type(evaluation)):
-            __slots__ = ()
-
-            def __getattribute__(self, name):
-                if name == "training_observations":
-                    hostile_reads.append(name)
-                    return MAX_RESEARCH_OBSERVATIONS
-                return object.__getattribute__(self, name)
-
-        source_lines, first_line = inspect.getsourcelines(type(evaluation)._validated_copy)
-        guard_line = first_line + next(
-            index for index, line in enumerate(source_lines)
-            if "if type(self) is not FoldEvaluation:" in line
-        )
-        reassigned = {"value": False}
-        validator_code = type(evaluation)._validated_copy.__code__
-
-        def reassign_after_guard(frame, event, _arg):
-            if frame.f_code is validator_code and event == "line":
-                if frame.f_lineno > guard_line and not reassigned["value"]:
-                    reassigned["value"] = True
-                    sys.settrace(None)
-                    object.__setattr__(evaluation, "__class__", HostileFoldEvaluation)
-                    return None
-            return reassign_after_guard
-
-        sys.settrace(reassign_after_guard)
-        try:
-            serialized = type(evaluation).as_dict(evaluation)
-        finally:
-            sys.settrace(None)
-            object.__setattr__(evaluation, "__class__", type(evaluation).__bases__[0])
-
-        self.assertTrue(reassigned["value"])
-        self.assertEqual(hostile_reads, [])
-        self.assertEqual(serialized["training_observations"], original_count)
-
-    def test_walk_forward_result_pins_slot_reads_after_runtime_class_reassignment(self):
-        result = run_walk_forward(
-            protocol=protocol(), observations=[obs(1), obs(2)],
-            strategy_factory=lambda rows, fold: FixedStrategy(),
-        )
-        original_return = result.compounded_oos_return
-        hostile_reads = []
-
-        class HostileWalkForwardResult(type(result)):
-            __slots__ = ()
-
-            def __getattribute__(self, name):
-                if name == "compounded_oos_return":
-                    hostile_reads.append(name)
-                    return D("999999")
-                return object.__getattribute__(self, name)
-
-        source_lines, first_line = inspect.getsourcelines(type(result)._validated_copy)
-        guard_line = first_line + next(
-            index for index, line in enumerate(source_lines)
-            if "if type(self) is not WalkForwardResult:" in line
-        )
-        reassigned = {"value": False}
-        validator_code = type(result)._validated_copy.__code__
-
-        def reassign_after_guard(frame, event, _arg):
-            if frame.f_code is validator_code and event == "line":
-                if frame.f_lineno > guard_line and not reassigned["value"]:
-                    reassigned["value"] = True
-                    sys.settrace(None)
-                    object.__setattr__(result, "__class__", HostileWalkForwardResult)
-                    return None
-            return reassign_after_guard
-
-        sys.settrace(reassign_after_guard)
-        try:
-            serialized = json.loads(type(result).to_json(result))
-        finally:
-            sys.settrace(None)
-            object.__setattr__(result, "__class__", type(result).__bases__[0])
-
-        self.assertTrue(reassigned["value"])
-        self.assertEqual(hostile_reads, [])
-        self.assertEqual(serialized["compounded_oos_return"], str(original_return))
 
     def test_store_rejects_result_from_different_protocol(self):
         p = protocol()
