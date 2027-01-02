@@ -924,6 +924,18 @@ class BacktestResult:
     @_financial_precision
     def __post_init__(self) -> None:
         """Validate summary accounting and freeze every caller-owned result container."""
+        if type(self) is not BacktestResult:
+            raise BacktestError("result must be an exact BacktestResult instance")
+
+        def ensure_exact_result() -> None:
+            # Caller-owned iterables, mappings and datetime tzinfo implementations
+            # can execute code during validation. Never continue reading or
+            # publishing fields if one of them changes this instance's runtime class.
+            if type(self) is not BacktestResult:
+                raise BacktestError(
+                    "result runtime class changed during constructor validation"
+                )
+
         for name in ("experiment_id", "strategy_version", "dataset_id"):
             _validate_evidence_text(getattr(self, name), name)
 
@@ -964,6 +976,7 @@ class BacktestResult:
             raise BacktestError("result net_return does not match ending_equity and initial_cash")
 
         curve = _bounded_equity_curve_snapshot(self.equity_curve)
+        ensure_exact_result()
         if not curve:
             raise BacktestError("equity_curve must not be empty")
         normalized_curve = []
@@ -1023,9 +1036,11 @@ class BacktestResult:
 
         def freeze_string_mapping(value: Mapping[str, str], field: str):
             snapshot = {}
-            for key, item in _bounded_mapping_snapshot(
+            entries = _bounded_mapping_snapshot(
                 value, field, aggregate_text_budget=mapping_text_budget
-            ):
+            )
+            ensure_exact_result()
+            for key, item in entries:
                 if type(item) is not str:
                     raise BacktestError(f"{field} must contain only string keys and values")
                 snapshot[key] = item
@@ -1033,9 +1048,11 @@ class BacktestResult:
 
         def freeze_decimal_mapping(value: Mapping[str, Decimal], field: str):
             snapshot = {}
-            for key, item in _bounded_mapping_snapshot(
+            entries = _bounded_mapping_snapshot(
                 value, field, aggregate_text_budget=mapping_text_budget
-            ):
+            )
+            ensure_exact_result()
+            for key, item in entries:
                 if (type(item) is not Decimal or not item.is_finite()
                         or item < _ZERO):
                     raise BacktestError(
@@ -1049,6 +1066,7 @@ class BacktestResult:
             "fills",
             max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
         )
+        ensure_exact_result()
         fill_snapshots = []
         for fill in supplied_fills:
             if type(fill) is not BacktestFill:
@@ -1082,6 +1100,7 @@ class BacktestResult:
                 realized_pnl=realized_pnl, execution_basis=execution_basis,
                 execution_quote=fill.execution_quote,
             )
+            ensure_exact_result()
             account_result_text(validated_fill.market_id, "fills")
             account_result_text(validated_fill.token_id, "fills")
             if validated_fill.execution_quote is not None:
@@ -1091,8 +1110,9 @@ class BacktestResult:
                         "fill execution_quote",
                     )
             fill_snapshots.append(validated_fill)
-        object.__setattr__(self, "fills", tuple(fill_snapshots))
+        BacktestResult.__dict__["fills"].__set__(self, tuple(fill_snapshots))
         assumptions_snapshot = freeze_string_mapping(self.assumptions, "assumptions")
+        ensure_exact_result()
         try:
             fee_rate = Decimal(assumptions_snapshot["fee_rate"])
             max_quote_age_seconds = Decimal(assumptions_snapshot["max_quote_age_seconds"])
@@ -1112,6 +1132,7 @@ class BacktestResult:
         supplied_settlements = _bounded_input_snapshot(
             self.settlements, "settlements"
         )
+        ensure_exact_result()
         settlement_snapshots = []
         for settlement in supplied_settlements:
             if type(settlement) is not BacktestSettlement:
@@ -1129,11 +1150,12 @@ class BacktestResult:
                 source=settlement.source,
                 source_hash=settlement.source_hash,
             )
+            ensure_exact_result()
             for field in ("market_id", "token_id", "resolution_id", "source", "source_hash"):
                 account_result_text(getattr(validated_settlement, field), "settlements")
             settlement_snapshots.append(validated_settlement)
         settlement_snapshots.sort(key=lambda item: (item.settled_at, item.token_id))
-        object.__setattr__(self, "settlements", tuple(settlement_snapshots))
+        BacktestResult.__dict__["settlements"].__set__(self, tuple(settlement_snapshots))
         if tuple(sorted(fill_snapshots, key=lambda fill: fill.timestamp)) != tuple(fill_snapshots):
             raise BacktestError("fills must be chronologically ordered")
 
@@ -1154,9 +1176,11 @@ class BacktestResult:
         unresolved_inventory = freeze_decimal_mapping(
             self.unresolved_inventory, "unresolved_inventory"
         )
+        ensure_exact_result()
         settled_inventory = freeze_decimal_mapping(
             self.settled_inventory, "settled_inventory"
         )
+        ensure_exact_result()
         token_markets: dict[str, str] = {}
         for fill in fill_snapshots:
             previous_market = token_markets.setdefault(fill.token_id, fill.market_id)
@@ -1302,22 +1326,26 @@ class BacktestResult:
             "unfilled_orders",
             max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
         )
+        ensure_exact_result()
         supplied_provenance = _bounded_input_snapshot(
             self.provenance,
             "provenance",
             max_items=MAX_BACKTEST_CALLBACK_OBSERVATIONS,
         )
-        object.__setattr__(self, "equity_curve", curve)
-        object.__setattr__(self, "unresolved_inventory", unresolved_inventory)
-        object.__setattr__(self, "settled_inventory", settled_inventory)
+        ensure_exact_result()
+        BacktestResult.__dict__["equity_curve"].__set__(self, curve)
+        BacktestResult.__dict__["unresolved_inventory"].__set__(self, unresolved_inventory)
+        BacktestResult.__dict__["settled_inventory"].__set__(self, settled_inventory)
         unfilled_snapshots = tuple(
             freeze_string_mapping(item, "unfilled_orders")
             for item in supplied_unfilled_orders
         )
+        ensure_exact_result()
         curve_timestamps = {timestamp.isoformat() for timestamp, _ in curve}
         for record in unfilled_snapshots:
             _validate_unfilled_order_evidence(record, curve_timestamps, max_quote_age_seconds)
-        object.__setattr__(self, "unfilled_orders", unfilled_snapshots)
+            ensure_exact_result()
+        BacktestResult.__dict__["unfilled_orders"].__set__(self, unfilled_snapshots)
         all_fills_quote_backed = bool(fill_snapshots) and all(
             fill.execution_quote is not None for fill in fill_snapshots
         )
@@ -1336,6 +1364,7 @@ class BacktestResult:
             freeze_string_mapping(item, "provenance")
             for item in supplied_provenance
         )
+        ensure_exact_result()
         provenance_pairs = {
             (item.get("source"), item.get("source_hash"))
             for item in provenance_snapshots
@@ -1398,9 +1427,10 @@ class BacktestResult:
                     raise BacktestError(
                         "unfilled-order executable quote is missing or differs from result provenance"
                     )
-        object.__setattr__(self, "provenance", provenance_snapshots)
-        object.__setattr__(self, "assumptions", assumptions_snapshot)
-        object.__setattr__(self, "settlements", tuple(settlement_snapshots))
+        ensure_exact_result()
+        BacktestResult.__dict__["provenance"].__set__(self, provenance_snapshots)
+        BacktestResult.__dict__["assumptions"].__set__(self, assumptions_snapshot)
+        BacktestResult.__dict__["settlements"].__set__(self, tuple(settlement_snapshots))
 
     experiment_id: str
     strategy_version: str
