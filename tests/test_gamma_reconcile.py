@@ -97,7 +97,9 @@ class GammaReconciliationTests(unittest.TestCase):
         self.assertFalse(result.to_dict()["complete"])
 
     def test_orphan_reference_diagnostics_are_bounded_but_conflict_count_is_exact(self):
-        for index in range(150):
+        # Descending insertion forces the bounded heap to replace its current
+        # worst entry; ascending-only coverage never exercised heap replacement.
+        for index in reversed(range(150)):
             self.add_event(
                 0, event_id=f"e{index:03d}",
                 markets=[f"missing-{index:03d}"],
