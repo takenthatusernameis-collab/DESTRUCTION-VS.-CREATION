@@ -250,13 +250,34 @@ class UnconfiguredMarketDataAdapter:
 
 
 class MarketDataGateway:
-    """Validate normalized adapter output before allowing it downstream."""
+    """Validate normalized adapter output before allowing it downstream.
+
+    The adapter reference and quote-freshness limit are fixed at construction.
+    Replacing the public freshness limit after validation would silently weaken
+    the stale-quote gate for every subsequent decision.
+    """
+
+    __slots__ = ("_adapter", "_quote_max_age_seconds")
 
     def __init__(self, adapter: MarketDataAdapter, quote_max_age_seconds: int):
         if type(quote_max_age_seconds) is not int or quote_max_age_seconds <= 0:
             raise ValueError("quote_max_age_seconds must be a positive built-in integer")
-        self.adapter = adapter
-        self.quote_max_age_seconds = quote_max_age_seconds
+        object.__setattr__(self, "_adapter", adapter)
+        object.__setattr__(self, "_quote_max_age_seconds", quote_max_age_seconds)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("MarketDataGateway configuration is immutable")
+
+    def __delattr__(self, name):
+        raise AttributeError("MarketDataGateway configuration is immutable")
+
+    @property
+    def adapter(self) -> MarketDataAdapter:
+        return self._adapter
+
+    @property
+    def quote_max_age_seconds(self) -> int:
+        return self._quote_max_age_seconds
 
     def _adapter_items(self, method_name: str, expected_type: type, *args) -> tuple:
         """Normalize adapter failures and reject malformed collection contracts."""
