@@ -27,14 +27,18 @@ Both orientations act on the same persistent paper-simulation account. The proba
 
 The permitted venue integration is public and read-only. No wallet, authenticated trading, order submission, signing, deposits, withdrawals or external account mutation is permitted.
 
-### Current Gamma recovery status — 2027-01-02 00:51 UTC
+### Current Gamma recovery status — 2027-01-02 01:14 UTC
 
-The existing single-flight run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584) remains overall `in_progress`, attempt **2**. Ingest job `164824401944` is terminal `failure` at the catalogue scan; standalone snapshot creation, checkpoint summary, cache save and primary artifact preservation all succeeded. The independent audit job `164824400149` has downloaded the immutable artifact and advanced to **“Independently audit standalone Gamma snapshot.”** Its enclosing job remains active, so no final report or acceptance decision is available.
+The known single-flight run [#53198828584](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584), attempt **2**, has reached terminal job states. Ingest job `164824401944` completed with conclusion `failure` at the catalogue scan. Independent audit job `164824400149` completed with conclusion `cancelled`. The available GitHub integration does not expose run-level metadata here, so the overall workflow conclusion is not inferred from the job conclusions.
 
-- **Immutable primary artifact:** [#18433517826](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584/artifacts/18433517826), `polymarket-gamma-catalogue-53198828584-1`, **5,519,123,195 bytes**, SHA-256 `96b05dd310847e494a8d86e7be8a37d9abe7f5ef4240a7ec4e47f9afa9525b59`.
-- **Audit observability:** the authorized audit-job log endpoint returned HTTP 404 `BlobNotFound` at 00:51 UTC. The live job/step API still reports the independent SQLite audit as active; the log failure is an observability limitation, not an audit result.
-- **Disposition:** catalogue acceptance remains **NOT_ESTABLISHED**. Issue #11 remains the recovery owner. Keep CLOB integration and paper exposure disabled. Do not dispatch, rerun or cancel ingestion, and do not infer acceptance from artifact preservation or snapshot recovery alone.
+- **Ingest finalization:** standalone snapshot creation, durable progress summary, cache save and primary artifact preservation all succeeded. The scan itself failed; successful finalization does not establish catalogue completeness.
+- **Immutable primary artifact:** [#18433517826](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53198828584/artifacts/18433517826), `polymarket-gamma-catalogue-53198828584-1`, **5,519,123,195 bytes**, SHA-256 `96b05dd310847e494a8d86e7be8a37d9abe7f5ef4240a7ec4e47f9afa9525b59`. The independent audit runner downloaded this exact artifact ID and verified the downloaded digest.
+- **Audit input recovery:** the audit log confirms the artifact contained both `polymarket-gamma-snapshot.sqlite` and its manifest; the recovery step completed successfully.
+- **Audit interruption:** the independent SQLite audit step was cancelled after the runner emitted an explicit shutdown-signal error at **2027-01-02T01:13:40Z**. The audit-report preservation step was skipped. No independent audit report or catalogue acceptance result was produced. This is an interrupted audit, not a substantive SQLite/catalogue rejection and not a pass.
+- **Transfer limitation:** the separate artifact-download connector action returned an opaque `UNKNOWN` failure during this session. The successful digest verification is evidenced by the audit runner's log; this session did not independently materialize or inspect the 5.5 GB artifact.
+- **Workflow inventory limitation:** the connected GitHub tools available in this session expose commit-scoped run lookup and run/job-by-ID inspection, but no repository-wide Actions-run listing. The known run's jobs are terminal; absence of another queued/active Gamma run is **not established**. Do not modify scanner-watched paths until the required complete single-flight inventory is available.
 
+**Disposition:** catalogue acceptance remains **NOT_ESTABLISHED**. Issue #11 remains the recovery owner. Keep CLOB integration and paper exposure disabled. Do not dispatch, rerun or cancel ingestion, and do not infer acceptance from artifact preservation, digest verification or snapshot recovery alone.
 
 ### Gamma payload identity hardening (2026-12-30)
 
