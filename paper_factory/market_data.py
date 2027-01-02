@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from threading import Lock
+from types import MappingProxyType
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -200,8 +201,23 @@ _MARKET_DATA_FIELDS = {
     ),
 }
 
+# Pin the original dataclass slot descriptors before any adapter callback can
+# run. A mutable class dictionary is not a trusted source of field accessors.
+# The read-only mapping and tuple values prevent in-place replacement, while
+# the function default below retains this exact mapping if the module global is
+# later rebound by hostile adapter code.
+_MARKET_DATA_SLOT_DESCRIPTORS = MappingProxyType({
+    record_type: tuple(
+        (name, record_type.__dict__[name]) for name in field_names
+    )
+    for record_type, field_names in _MARKET_DATA_FIELDS.items()
+})
 
-def _snapshot_market_data_item(item: object, expected_type: type):
+
+def _snapshot_market_data_item(
+    item: object, expected_type: type,
+    _slot_descriptors=_MARKET_DATA_SLOT_DESCRIPTORS,
+):
     """Detach adapter-owned records before validating or exposing them downstream.
 
     Frozen dataclasses can still be changed with object.__setattr__, and an
@@ -209,13 +225,23 @@ def _snapshot_market_data_item(item: object, expected_type: type):
     class's slot descriptors (not dynamic instance attributes), reconstruct
     an exact built-in record, and validate only that detached snapshot.
     """
-    field_names = _MARKET_DATA_FIELDS.get(expected_type)
-    if field_names is None:
+    field_descriptors = _slot_descriptors.get(expected_type)
+    if field_descriptors is None:
         raise MarketDataError("unsupported market-data record type")
+    # Fail closed if adapter code replaced a record class's slot descriptor.
+    # Do this before invoking any replacement property/getter, and read only
+    # through the descriptors captured from the original class definition.
+    if any(
+        expected_type.__dict__.get(name) is not descriptor
+        for name, descriptor in field_descriptors
+    ):
+        raise MarketDataError(
+            f"{expected_type.__name__} slot descriptors changed during adapter execution"
+        )
     try:
         values = tuple(
-            expected_type.__dict__[name].__get__(item, expected_type)
-            for name in field_names
+            descriptor.__get__(item, expected_type)
+            for _, descriptor in field_descriptors
         )
         return expected_type(*values)
     except Exception as exc:

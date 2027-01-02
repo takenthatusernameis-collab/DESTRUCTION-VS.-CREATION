@@ -963,5 +963,26 @@ class MarketDataTests(unittest.TestCase):
             MarketDataGateway._quote_max_age_seconds = original_age_slot
 
 
+    def test_adapter_cannot_replace_market_record_slot_descriptors(self):
+        original_ask_slot = Quote.__dict__["ask"]
+        getter_calls = []
+
+        class DescriptorMutatingAdapter(Adapter):
+            def get_quotes(self, instrument_ids):
+                Quote.ask = property(
+                    lambda self: getter_calls.append("invoked") or Decimal("999")
+                )
+                return [quote()]
+
+        try:
+            gateway = MarketDataGateway(DescriptorMutatingAdapter(), 30)
+            with self.assertRaisesRegex(
+                MarketDataError, "Quote slot descriptors changed"
+            ):
+                gateway.quotes(["BTC-USDT"], now=NOW)
+            self.assertEqual(getter_calls, [])
+        finally:
+            Quote.ask = original_ask_slot
+
 if __name__ == "__main__":
     unittest.main()
