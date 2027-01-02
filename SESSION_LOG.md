@@ -9733,3 +9733,12 @@ bound Gamma independent-audit memory amplification
 - **Gamma single-flight:** run [#53229591329](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53229591329) remains `in_progress`, ingest job `164839278501`, scan step 7 active, with no artifacts listed. Latest retrieved durable log event remains 2027-01-02T01:53:24.4559112Z (Events/V1 closed page 4,950; 494,688 cumulative unique records; 312 rejects; zero duplicates; incomplete checkpoint). A later log retrieval was unchanged; this is stale telemetry, not evidence of a stalled or terminal run. No dispatch, rerun or cancellation occurred.
 - **Catalogue status:** `NOT_ESTABLISHED`; issue #11 remains open; CLOB integration and paper exposure remain disabled.
 - **Next action:** verify exact-main Foundation CI for merge SHA `21b4e14ff747a108aefe68195775c675376185d1a798c8929adbfba85f255527`; continue non-invasive Gamma observation, then reconcile the terminal artifact and independent eight-partition audit before touching scanner-watched paths or declaring catalogue acceptance.
+
+
+
+## 2027-01-02 — Correction: resulting-main Foundation run was cancelled
+
+- **Correction to the preceding handoff:** Foundation run [#53232907105](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53232907105) for merge SHA `21b4e14ff747a108aefe68195775c675376185d1a798c8929adbfba85f255527` reached terminal conclusion `cancelled`; compilation had passed, but the unit-test step was cancelled. The cancellation cause is not established by the available job metadata.
+- **Verified test evidence remains:** exact PR-head Foundation run [#53232836588](https://github.com/takenthatusernameis-collab/DESTRUCTION-VS.-CREATION/actions/runs/53232836588) completed successfully on `47a1f883ed563178571d119c45fe2055c3ab5666bd03125fbd82dde02330ac7c`, including source/test compilation and all unit tests. Do not describe the cancelled merge-SHA run as a pass.
+- **Current main:** this correction is documentation-only; the merged source/test implementation remains the exact content validated by the successful PR-head run. No new test-only commit or workflow rerun was created to manufacture a green status.
+- **Next action:** retain the successful exact PR-head CI as the implementation test evidence, accurately disclose the cancelled resulting-main run, and continue non-invasive Gamma recovery observation. Do not alter scanner-watched paths while run #53229591329 remains active.
