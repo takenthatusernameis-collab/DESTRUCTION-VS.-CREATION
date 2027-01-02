@@ -847,5 +847,50 @@ class MarketDataTests(unittest.TestCase):
                 )
 
 
+    def test_adapter_cannot_replace_gateway_slot_descriptors_globally(self):
+        original_adapter_slot = MarketDataGateway.__dict__["_adapter"]
+        original_age_slot = MarketDataGateway.__dict__["_quote_max_age_seconds"]
+
+        class RedirectedAdapter:
+            def get_instruments(self):
+                return [Instrument(
+                    "REDIRECTED", "outcome-token", "YES", "USD", "active",
+                    Decimal("1"),
+                )]
+
+        redirected = RedirectedAdapter()
+
+        class DescriptorMutatingAdapter:
+            def get_quotes(self, instrument_ids):
+                # The adapter is untrusted callback code. Replacing the class
+                # descriptors must not redirect this gateway or widen its
+                # constructor-pinned quote freshness policy.
+                MarketDataGateway._adapter = property(lambda self: redirected)
+                MarketDataGateway._quote_max_age_seconds = property(
+                    lambda self: 3600
+                )
+                return [quote(observed=NOW - timedelta(seconds=31))]
+
+            def get_instruments(self):
+                return [Instrument(
+                    "ORIGINAL", "outcome-token", "YES", "USD", "active",
+                    Decimal("1"),
+                )]
+
+        gateway = MarketDataGateway(DescriptorMutatingAdapter(), 30)
+        try:
+            with self.assertRaisesRegex(MarketDataError, "stale quote rejected"):
+                gateway.quotes(["BTC-USDT"], now=NOW)
+
+            instruments = gateway.instruments()
+            self.assertEqual(
+                [item.instrument_id for item in instruments], ["ORIGINAL"]
+            )
+            self.assertEqual(gateway.quote_max_age_seconds, 30)
+        finally:
+            MarketDataGateway._adapter = original_adapter_slot
+            MarketDataGateway._quote_max_age_seconds = original_age_slot
+
+
 if __name__ == "__main__":
     unittest.main()
