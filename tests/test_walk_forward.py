@@ -734,6 +734,50 @@ class WalkForwardTests(unittest.TestCase):
         finally:
             walk_forward_module._WALK_FORWARD_RECORD_SLOT_DESCRIPTORS = original_registry
 
+    def test_strategy_callbacks_cannot_rebind_pinned_slot_helpers(self):
+        original_descriptor = walk_forward_module._pinned_slot_descriptor
+        original_values = walk_forward_module._pinned_slot_values
+        hostile_calls = []
+
+        def hostile_helper(*args, **kwargs):
+            hostile_calls.append((args, kwargs))
+            raise AssertionError("rebound walk-forward helper must not execute")
+
+        class RebindingStrategy:
+            def decide(self, context):
+                walk_forward_module._pinned_slot_descriptor = hostile_helper
+                walk_forward_module._pinned_slot_values = hostile_helper
+                return {"yes": D("1")}
+
+        def rebind_factory(_training, _fold):
+            walk_forward_module._pinned_slot_descriptor = hostile_helper
+            walk_forward_module._pinned_slot_values = hostile_helper
+            return FixedStrategy()
+
+        try:
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot helper bindings changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=rebind_factory,
+                )
+            self.assertEqual(hostile_calls, [])
+
+            walk_forward_module._pinned_slot_descriptor = original_descriptor
+            walk_forward_module._pinned_slot_values = original_values
+            with self.assertRaisesRegex(
+                WalkForwardError, "slot helper bindings changed"
+            ):
+                run_walk_forward(
+                    protocol=protocol(), observations=[obs(1), obs(2)],
+                    strategy_factory=lambda _training, _fold: RebindingStrategy(),
+                )
+            self.assertEqual(hostile_calls, [])
+        finally:
+            walk_forward_module._pinned_slot_descriptor = original_descriptor
+            walk_forward_module._pinned_slot_values = original_values
+
     def test_strategy_factory_cannot_replace_walk_forward_result_slot_descriptors(self):
         original_slot = WalkForwardResult.__dict__["folds"]
         getter_calls = []
