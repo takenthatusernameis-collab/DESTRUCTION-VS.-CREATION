@@ -769,7 +769,7 @@ class BacktestFill:
             if type(execution_quote) is not ExecutionQuote:
                 raise BacktestError("quote-backed fills require an exact executable quote snapshot")
             quote = execution_quote._validated_copy()
-            object.__setattr__(self, "execution_quote", quote)
+            BacktestFill.__dict__["execution_quote"].__set__(self, quote)
             if (quote.market_id, quote.token_id) != (market_id, token_id):
                 raise BacktestError("fill identity does not match executable quote identity")
             if timestamp < quote.available_at:
@@ -781,7 +781,7 @@ class BacktestFill:
             if quantity > visible_depth:
                 raise BacktestError("fill quantity exceeds executable quote visible depth")
 
-        object.__setattr__(self, "timestamp", timestamp)
+        BacktestFill.__dict__["timestamp"].__set__(self, timestamp)
 
     def _validated_copy(self) -> "BacktestFill":
         if type(self) is not BacktestFill:
