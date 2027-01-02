@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from paper_factory.configuration import (
-    ConfigurationError, MarketDataConfig, PaperAccountConfig, RiskPolicy,
+    ConfigurationError, ExecutionConfig, MarketDataConfig, PaperAccountConfig, RiskPolicy,
 )
 from paper_factory.decimal_safety import is_supported_decimal
 
@@ -465,6 +465,46 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaisesRegex(ConfigurationError, "exact PaperAccountConfig"):
             HostileAccountConfig.load("unused.toml")
 
+
+    def test_execution_and_risk_validators_reject_runtime_class_reassignment(self):
+        class HostileExecutionConfig(ExecutionConfig):
+            __slots__ = ()
+
+            def validate(self, blockers):
+                raise AssertionError("hostile execution validator must never execute")
+
+        class HostileRiskPolicy(RiskPolicy):
+            __slots__ = ()
+
+            def validate(self, blockers):
+                raise AssertionError("hostile risk validator must never execute")
+
+        config = PaperAccountConfig.from_mapping(valid_config())
+        execution = config.execution
+        risk = config.risk
+        try:
+            object.__setattr__(execution, "__class__", HostileExecutionConfig)
+            blockers = []
+            ExecutionConfig.validate(execution, blockers)
+            self.assertIn(
+                "execution config must be an exact ExecutionConfig record", blockers
+            )
+            with self.assertRaisesRegex(ConfigurationError, "exact ExecutionConfig"):
+                config.validate()
+        finally:
+            object.__setattr__(execution, "__class__", ExecutionConfig)
+
+        try:
+            object.__setattr__(risk, "__class__", HostileRiskPolicy)
+            blockers = []
+            RiskPolicy.validate(risk, blockers)
+            self.assertIn("risk policy must be an exact RiskPolicy record", blockers)
+            with self.assertRaisesRegex(ConfigurationError, "exact RiskPolicy"):
+                config.validate()
+        finally:
+            object.__setattr__(risk, "__class__", RiskPolicy)
+
+        config.validate()
 
 if __name__ == "__main__":
     unittest.main()
