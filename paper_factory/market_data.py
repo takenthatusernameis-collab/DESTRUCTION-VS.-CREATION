@@ -270,12 +270,19 @@ _MARKET_DATA_GETATTRIBUTE = MappingProxyType({
     record_type: record_type.__dict__.get("__getattribute__", _OBJECT_GETATTRIBUTE)
     for record_type in _MARKET_DATA_FIELDS
 })
+_MARKET_DATA_MUTATION_HOOKS = MappingProxyType({
+    record_type: tuple(
+        (name, record_type.__dict__[name]) for name in ("__setattr__", "__delattr__")
+    )
+    for record_type in _MARKET_DATA_FIELDS
+})
 
 
 def _snapshot_market_data_item(
     item: object, expected_type: type,
     _slot_descriptors=_MARKET_DATA_SLOT_DESCRIPTORS,
     _getattribute_descriptors=_MARKET_DATA_GETATTRIBUTE,
+    _mutation_hooks=_MARKET_DATA_MUTATION_HOOKS,
     _object_new=_OBJECT_NEW,
     _object_getattribute=_OBJECT_GETATTRIBUTE,
     _error_type=MarketDataError,
@@ -302,6 +309,20 @@ def _snapshot_market_data_item(
     ):
         raise _error_type(
             f"{expected_type.__name__} __getattribute__ changed during adapter execution"
+        )
+    # Frozen dataclasses rely on class-level mutation hooks as well as slots.
+    # An adapter can replace these hooks after returning its original record;
+    # reject that change so the detached snapshot remains immutable downstream.
+    expected_mutation_hooks = _mutation_hooks.get(expected_type)
+    if (
+        expected_mutation_hooks is None
+        or any(
+            expected_type.__dict__.get(name) is not descriptor
+            for name, descriptor in expected_mutation_hooks
+        )
+    ):
+        raise _error_type(
+            f"{expected_type.__name__} mutation hooks changed during adapter execution"
         )
     # Fail closed if adapter code replaced a record class's slot descriptor.
     # Do this before invoking any replacement property/getter, and read only
