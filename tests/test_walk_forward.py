@@ -19,7 +19,8 @@ from paper_factory.research import MAX_RESEARCH_OBSERVATIONS, HistoricalObservat
 from paper_factory.walk_forward import MAX_WALK_FORWARD_HYPOTHESES
 from paper_factory.walk_forward import (
     FoldEvaluation, ImmutableExperimentStore, WalkForwardError, WalkForwardFold,
-    WalkForwardProtocol, WalkForwardResult, _validated_protocol, run_walk_forward,
+    WalkForwardProtocol, WalkForwardResult, _validate_result_for_protocol,
+    _validated_protocol, run_walk_forward,
 )
 
 UTC = timezone.utc
@@ -2191,6 +2192,67 @@ class WalkForwardTests(unittest.TestCase):
             object.__setattr__(result, "__class__", WalkForwardResult)
         self.assertEqual(hostile_result_calls, [])
 
+
+
+
+    def test_store_snapshots_result_before_protocol_validation_class_reassignment(self):
+        frozen = protocol()
+        result = run_walk_forward(
+            protocol=frozen, observations=[obs(1), obs(2)],
+            strategy_factory=lambda rows, fold: FixedStrategy(),
+        )
+        hostile_reads = []
+
+        class HostileWalkForwardResult(WalkForwardResult):
+            __slots__ = ()
+
+            def __getattribute__(self, name):
+                if name in {
+                    "experiment_id", "protocol_sha256", "folds",
+                    "hypotheses_tested", "compounded_oos_return",
+                    "mean_fold_return", "execution_classification",
+                    "promotion_eligible", "to_json",
+                }:
+                    hostile_reads.append(name)
+                    raise AssertionError("original result must not be read after snapshot")
+                return object.__getattribute__(self, name)
+
+        source_lines, first_line = inspect.getsourcelines(
+            _validate_result_for_protocol
+        )
+        guard_line = first_line + next(
+            index for index, line in enumerate(source_lines)
+            if "if type(result) is not WalkForwardResult:" in line
+        )
+        validator_code = _validate_result_for_protocol.__code__
+        reassigned = {"value": False}
+
+        def reassign_original_after_snapshot(frame, event, _arg):
+            if frame.f_code is validator_code and event == "line":
+                if frame.f_lineno > guard_line and not reassigned["value"]:
+                    reassigned["value"] = True
+                    sys.settrace(None)
+                    object.__setattr__(
+                        result, "__class__", HostileWalkForwardResult
+                    )
+                    return None
+            return reassign_original_after_snapshot
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = ImmutableExperimentStore(
+                Path(directory) / "experiments.sqlite"
+            )
+            sys.settrace(reassign_original_after_snapshot)
+            try:
+                self.assertTrue(store.save(frozen, result))
+            finally:
+                sys.settrace(None)
+                if reassigned["value"]:
+                    object.__setattr__(result, "__class__", WalkForwardResult)
+
+            self.assertTrue(reassigned["value"])
+            self.assertEqual(hostile_reads, [])
+            self.assertIsNotNone(store.load(frozen.experiment_id))
 
 
 if __name__ == "__main__":
