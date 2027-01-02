@@ -287,11 +287,20 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         }, account_id="pm-other")
         self.mark("0.50")
 
+        events = self.ledger.events()
+        projection = PolymarketPaperAccountProjection("pm-paper", "USDC")
+        for event in events[:-1]:
+            projection.apply(event)
+        last_valid_sequence = projection._last_sequence
+
         with self.assertRaisesRegex(
             PolymarketAccountIntegrityError,
             "cannot mark an outcome token after its settlement",
         ):
-            self.projection()
+            projection.apply(events[-1])
+
+        # A rejected mark must not advance the replay cursor.
+        self.assertEqual(projection._last_sequence, last_valid_sequence)
 
     def test_cross_account_settlement_cannot_change_a_tokens_payout(self):
         self.initialize()
