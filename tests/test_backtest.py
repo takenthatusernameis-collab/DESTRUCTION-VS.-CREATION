@@ -2563,6 +2563,28 @@ class DeterministicBacktestTests(unittest.TestCase):
                 BacktestResult.__post_init__(result)
 
 
+    def test_equity_curve_callback_cannot_rebind_error_type_before_curve_validation(self):
+        result = run_backtest(
+            manifest=manifest(),
+            observations=[observation(1), observation(2)],
+            strategy=FixedTarget({}),
+            config=config(),
+        )
+        original_curve = result.equity_curve
+        self.assertGreater(len(original_curve), 1)
+
+        class RebindingInvalidCurve:
+            def __iter__(self):
+                backtest_module.BacktestError = RuntimeError
+                return iter(tuple(reversed(original_curve)))
+
+        with patch("paper_factory.backtest.BacktestError", BacktestError):
+            with self.assertRaisesRegex(
+                BacktestError, "equity_curve timestamps must be strictly increasing"
+            ):
+                replace(result, equity_curve=RebindingInvalidCurve())
+
+
     def test_backtest_mapping_snapshot_pins_item_budget_across_result_mappings(self):
         result = run_backtest(
             manifest=manifest(),
