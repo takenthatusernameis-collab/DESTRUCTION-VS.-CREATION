@@ -56,27 +56,6 @@ _WALK_FORWARD_RESULT_FIELDS = (
 )
 
 
-def _pinned_slot_values(instance, record_type, field_names):
-    """Read immutable record fields through module-pinned defining descriptors.
-
-    Exact-type checks alone are not sufficient: a callback can replace a class
-    slot descriptor before result validation. Pin descriptors at import time,
-    reject replacement before invoking any getter, and bypass subclass
-    __getattribute__ dispatch when reading the original evidence.
-    """
-    descriptors = tuple(
-        _pinned_slot_descriptor(record_type, name) for name in field_names
-    )
-    try:
-        return tuple(
-            descriptor.__get__(instance, record_type) for descriptor in descriptors
-        )
-    except Exception:
-        raise _WALK_FORWARD_ERROR(
-            f"{record_type.__name__} fields violate the frozen walk-forward contract"
-        ) from None
-
-
 # Python's minimum enabled int-to-decimal conversion limit is 640 digits.
 # Keep every serialized hypothesis count below that interpreter-independent cap.
 MAX_WALK_FORWARD_HYPOTHESES = 10 ** 640 - 1
@@ -630,6 +609,30 @@ def _pinned_slot_descriptor(
         raise _error_type(f"{record_type.__name__} slot descriptors changed")
     return descriptor
 
+
+
+def _pinned_slot_values(
+    instance, record_type, field_names,
+    _descriptor_lookup=_pinned_slot_descriptor,
+    _error_type=_WALK_FORWARD_ERROR,
+):
+    """Read immutable fields through import-time pinned helpers and descriptors.
+
+    Strategy callbacks are untrusted and may rebind module globals. Capture both
+    the descriptor lookup function and its domain exception class when this
+    helper is defined, so later validation never dispatches through replacements.
+    """
+    descriptors = tuple(
+        _descriptor_lookup(record_type, name) for name in field_names
+    )
+    try:
+        return tuple(
+            descriptor.__get__(instance, record_type) for descriptor in descriptors
+        )
+    except Exception:
+        raise _error_type(
+            f"{record_type.__name__} fields violate the frozen walk-forward contract"
+        ) from None
 
 def run_walk_forward(
     *, protocol: WalkForwardProtocol,
