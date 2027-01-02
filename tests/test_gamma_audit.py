@@ -3,6 +3,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
@@ -727,6 +728,66 @@ class GammaAuditTests(unittest.TestCase):
             self.assertFalse(result["accepted"])
             self.assertTrue(any("fields must be supplied together" in error
                                 for error in result["partitions"][0]["errors"]))
+
+
+    def test_audit_streams_raw_page_rows_instead_of_fetching_all_payloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot, _manifest = make_snapshot(Path(tmp))
+            original_connect = sqlite3.connect
+            connect_count = 0
+
+            class GuardedCursor:
+                def __init__(self, cursor, guard_fetchall):
+                    self._cursor = cursor
+                    self._guard_fetchall = guard_fetchall
+
+                def __iter__(self):
+                    return iter(self._cursor)
+
+                def fetchone(self):
+                    return self._cursor.fetchone()
+
+                def fetchall(self):
+                    if self._guard_fetchall:
+                        raise AssertionError(
+                            "independent audit must stream gamma_pages rows"
+                        )
+                    return self._cursor.fetchall()
+
+            class GuardedConnection:
+                def __init__(self, connection):
+                    self._connection = connection
+
+                @property
+                def row_factory(self):
+                    return self._connection.row_factory
+
+                @row_factory.setter
+                def row_factory(self, value):
+                    self._connection.row_factory = value
+
+                def execute(self, sql, parameters=()):
+                    cursor = self._connection.execute(sql, parameters)
+                    return GuardedCursor(
+                        cursor, "FROM gamma_pages" in sql.upper()
+                    )
+
+                def close(self):
+                    self._connection.close()
+
+            def guarded_connect(*args, **kwargs):
+                nonlocal connect_count
+                connect_count += 1
+                connection = original_connect(*args, **kwargs)
+                # The first connection belongs to audit_gamma_database. Leave
+                # reconciliation's independent connection untouched.
+                return GuardedConnection(connection) if connect_count == 1 else connection
+
+            with patch("sqlite3.connect", side_effect=guarded_connect):
+                result = audit_gamma_database(snapshot, manifest_path=None)
+
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("manifest" in error for error in result["errors"]))
 
 
 if __name__ == "__main__":
