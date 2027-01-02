@@ -366,23 +366,29 @@ class MarketDataGateway:
     def quote_max_age_seconds(self) -> int:
         return _GATEWAY_QUOTE_MAX_AGE_SLOT.__get__(self, MarketDataGateway)
 
-    def _adapter_items(self, method_name: str, expected_type: type, *args) -> tuple:
+    def _adapter_items(
+        self, method_name: str, expected_type: type, *args,
+        _error_type=MarketDataError,
+    ) -> tuple:
         """Reject reentrant adapter calls before they can observe weakened policy."""
         gateway_id = id(self)
         with _ACTIVE_MARKET_DATA_GATEWAYS_LOCK:
             if gateway_id in _ACTIVE_MARKET_DATA_GATEWAYS:
-                raise MarketDataError(
+                raise _error_type(
                     "reentrant market-data adapter call is not permitted"
                 )
             _ACTIVE_MARKET_DATA_GATEWAYS.add(gateway_id)
         try:
-            return self._collect_adapter_items(method_name, expected_type, *args)
+            return self._collect_adapter_items(
+                method_name, expected_type, *args, _error_type=_error_type
+            )
         finally:
             with _ACTIVE_MARKET_DATA_GATEWAYS_LOCK:
                 _ACTIVE_MARKET_DATA_GATEWAYS.discard(gateway_id)
 
     def _collect_adapter_items(
-        self, method_name: str, expected_type: type, *args
+        self, method_name: str, expected_type: type, *args,
+        _error_type=MarketDataError,
     ) -> tuple:
         """Normalize adapter output and pin trust configuration across callbacks."""
         # Pin the trusted snapshot function before any adapter callback. The
@@ -390,7 +396,7 @@ class MarketDataGateway:
         snapshot_item = _snapshot_market_data_item
         max_items = MAX_MARKET_DATA_ITEMS
         sequence_type = Sequence
-        error_type = MarketDataError
+        error_type = _error_type
         adapter_descriptor = _GATEWAY_ADAPTER_SLOT
         age_descriptor = _GATEWAY_QUOTE_MAX_AGE_SLOT
         pinned_adapter = adapter_descriptor.__get__(self, MarketDataGateway)
