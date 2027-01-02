@@ -2313,7 +2313,7 @@ class DeterministicBacktestTests(unittest.TestCase):
 
 
     def test_strategy_callback_cannot_mutate_internal_or_template_decimal_context(self):
-        from decimal import Inexact, ROUND_DOWN, getcontext
+        from decimal import Context, Inexact, ROUND_DOWN, getcontext
 
         observations = [
             observation(1, price="0.333333333333"),
