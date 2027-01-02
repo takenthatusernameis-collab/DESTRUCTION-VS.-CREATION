@@ -2317,9 +2317,10 @@ def run_backtest(
             # internal cash, fee, inventory or settlement arithmetic.
             with localcontext():
                 targets = strategy.decide(context)
-            for token_id, raw_target in _snapshot_strategy_targets(
-                targets, visible_latest, error_type=backtest_error_type
-            ):
+                strategy_targets = _snapshot_strategy_targets(
+                    targets, visible_latest, error_type=backtest_error_type
+                )
+            for token_id, raw_target in strategy_targets:
                 target = _decimal(
                     raw_target, f"target quantity for {token_id}",
                     minimum=_ZERO, error_type=backtest_error_type,
