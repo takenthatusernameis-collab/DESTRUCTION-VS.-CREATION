@@ -3108,7 +3108,7 @@ class DeterministicBacktestTests(unittest.TestCase):
         self.assertEqual(actual.to_json(), expected.to_json())
 
 
-    def test_execution_quote_constructor_pins_slot_reads_before_validation(self):
+    def test_execution_quote_constructor_pins_slot_reads_and_writes_before_validation(self):
         import paper_factory.backtest as backtest
 
         values = (
@@ -3125,9 +3125,28 @@ class DeterministicBacktestTests(unittest.TestCase):
             ExecutionQuote.__dict__[name].__set__(instance, value)
 
         hostile_reads = []
+        hostile_writes = []
 
         class HostileExecutionQuote(ExecutionQuote):
             __slots__ = ()
+
+            @property
+            def observed_at(self):
+                hostile_reads.append("observed_at-property")
+                raise AssertionError("hostile quote timestamp getter must not execute")
+
+            @observed_at.setter
+            def observed_at(self, value):
+                hostile_writes.append("observed_at")
+
+            @property
+            def available_at(self):
+                hostile_reads.append("available_at-property")
+                raise AssertionError("hostile quote timestamp getter must not execute")
+
+            @available_at.setter
+            def available_at(self, value):
+                hostile_writes.append("available_at")
 
             def __getattribute__(self, name):
                 if name in names:
@@ -3149,15 +3168,19 @@ class DeterministicBacktestTests(unittest.TestCase):
                 "paper_factory.backtest._validate_evidence_text",
                 side_effect=reassign_during_validation,
             ):
-                ExecutionQuote.__post_init__(instance)
+                with self.assertRaisesRegex(
+                    BacktestError, "runtime class changed during validation"
+                ):
+                    ExecutionQuote.__post_init__(instance)
             self.assertTrue(reassigned["value"])
+            self.assertIs(type(instance), HostileExecutionQuote)
             self.assertEqual(hostile_reads, [])
+            self.assertEqual(hostile_writes, [])
             actual = tuple(
                 ExecutionQuote.__dict__[name].__get__(instance, ExecutionQuote)
                 for name in names
             )
-            expected = values[:2] + (dt(1), dt(1)) + values[4:]
-            self.assertEqual(actual, expected)
+            self.assertEqual(actual, values)
         finally:
             object.__setattr__(instance, "__class__", ExecutionQuote)
 
@@ -3326,7 +3349,7 @@ class DeterministicBacktestTests(unittest.TestCase):
             object.__setattr__(instance, "__class__", BacktestSettlement)
 
 
-    def test_backtest_fill_constructor_pins_slot_reads_before_validation(self):
+    def test_backtest_fill_constructor_rejects_runtime_class_reassignment_before_publication(self):
         import paper_factory.backtest as backtest
 
         executable_quote = quote(1)
@@ -3335,6 +3358,13 @@ class DeterministicBacktestTests(unittest.TestCase):
             D("0.52"), D("0"), D("0"), D("1.04"), D("0"),
             "ask_depth", executable_quote,
         )
+
+        class RejectedBacktestFill(BacktestFill):
+            __slots__ = ()
+
+        with self.assertRaisesRegex(BacktestError, "exact BacktestFill instance"):
+            RejectedBacktestFill(*values)
+
         instance = object.__new__(BacktestFill)
         names = (
             "timestamp", "market_id", "token_id", "side", "quantity", "price",
@@ -3386,7 +3416,10 @@ class DeterministicBacktestTests(unittest.TestCase):
                 "paper_factory.backtest._validate_evidence_text",
                 side_effect=reassign_during_validation,
             ):
-                BacktestFill.__post_init__(instance)
+                with self.assertRaisesRegex(
+                    BacktestError, "must remain an exact BacktestFill instance"
+                ):
+                    BacktestFill.__post_init__(instance)
             self.assertTrue(reassigned["value"])
             self.assertEqual(hostile_reads, [])
             self.assertEqual(hostile_writes, [])
