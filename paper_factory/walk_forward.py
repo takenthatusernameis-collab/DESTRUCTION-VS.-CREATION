@@ -828,7 +828,10 @@ def _validate_result_for_protocol(
     )
     for name, value in zip(result_fields, snapshot_values):
         WalkForwardResult.__dict__[name].__set__(snapshot, value)
-    result = snapshot
+    # Reuse the canonical result validator on the detached instance. This
+    # preserves the established scalar/bounds diagnostics while ensuring no
+    # validation or persistence path returns to caller-owned state.
+    result = WalkForwardResult._validated_copy(snapshot)
 
     returns: list[Decimal] = []
     classifications: set[str] = set()
