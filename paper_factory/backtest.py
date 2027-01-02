@@ -381,14 +381,18 @@ class BacktestExecutionError(BacktestError):
 def _snapshot_strategy_targets(
     targets: Mapping[str, Decimal],
     visible_latest: Mapping[str, HistoricalObservation],
+    *, error_type=None,
 ) -> tuple[tuple[str, Decimal], ...]:
     """Bound and detach untrusted strategy output before sorting or execution."""
+    # The strategy callback may rebind module globals; preserve the run's
+    # original validation exception across all output snapshot failures.
+    error_type = BacktestError if error_type is None else error_type
     if not isinstance(targets, Mapping):
-        raise BacktestError("strategy.decide must return a token_id to Decimal mapping")
+        raise error_type("strategy.decide must return a token_id to Decimal mapping")
     try:
         iterator = iter(targets)
     except Exception:
-        raise BacktestError("strategy target mapping keys must be iterable") from None
+        raise error_type("strategy target mapping keys must be iterable") from None
 
     pairs: list[tuple[str, Decimal]] = []
     seen: set[str] = set()
@@ -399,20 +403,20 @@ def _snapshot_strategy_targets(
         except StopIteration:
             break
         except Exception:
-            raise BacktestError("strategy target mapping iteration failed") from None
+            raise error_type("strategy target mapping iteration failed") from None
         if len(pairs) == maximum:
-            raise BacktestError("strategy target mapping exceeds visible token budget")
+            raise error_type("strategy target mapping exceeds visible token budget")
         if type(token_id) is not str:
-            raise BacktestError("strategy target token IDs must be strings")
+            raise error_type("strategy target token IDs must be strings")
         if token_id not in visible_latest:
-            raise BacktestError("strategy requested a token without point-in-time observations")
+            raise error_type("strategy requested a token without point-in-time observations")
         if token_id in seen:
-            raise BacktestError("strategy target mapping contains duplicate token IDs")
+            raise error_type("strategy target mapping contains duplicate token IDs")
         seen.add(token_id)
         try:
             value = targets[token_id]
         except Exception:
-            raise BacktestError("strategy target mapping lookup failed") from None
+            raise error_type("strategy target mapping lookup failed") from None
         pairs.append((token_id, value))
     return tuple(sorted(pairs, key=lambda item: item[0]))
 
@@ -433,15 +437,17 @@ def _aware(value: datetime, field_name: str, *, error_type=None) -> None:
 
 
 def _decimal(value: object, field_name: str, *, minimum: Decimal | None = None,
-             maximum: Decimal | None = None) -> Decimal:
+             maximum: Decimal | None = None, error_type=None) -> Decimal:
+    # Pin the validation exception before inspecting any callback-controlled value.
+    error_type = BacktestError if error_type is None else error_type
     if not is_supported_decimal(value):
-        raise BacktestError(
+        raise error_type(
             f"{field_name} must be an exact finite Decimal within the precision/exponent budget"
         )
     if minimum is not None and value < minimum:
-        raise BacktestError(f"{field_name} must be at least {minimum}")
+        raise error_type(f"{field_name} must be at least {minimum}")
     if maximum is not None and value > maximum:
-        raise BacktestError(f"{field_name} must be at most {maximum}")
+        raise error_type(f"{field_name} must be at most {maximum}")
     return value
 
 
@@ -2203,8 +2209,13 @@ def run_backtest(
                 cash=cash,
             )
             targets = strategy.decide(context)
-            for token_id, raw_target in _snapshot_strategy_targets(targets, visible_latest):
-                target = _decimal(raw_target, f"target quantity for {token_id}", minimum=_ZERO)
+            for token_id, raw_target in _snapshot_strategy_targets(
+                targets, visible_latest, error_type=backtest_error_type
+            ):
+                target = _decimal(
+                    raw_target, f"target quantity for {token_id}",
+                    minimum=_ZERO, error_type=backtest_error_type,
+                )
                 execute(token_id, target, timestamp, visible_latest[token_id])
 
         marked_value = _ZERO
