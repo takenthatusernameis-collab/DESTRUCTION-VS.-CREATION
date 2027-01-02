@@ -26,11 +26,11 @@ class PolymarketPaperAccountTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def add(self, event_type, payload):
+    def add(self, event_type, payload, *, account_id="pm-paper"):
         self.counter += 1
         return self.ledger.append(
             event_id=f"event-{self.counter}",
-            account_id="pm-paper",
+            account_id=account_id,
             event_type=event_type,
             payload=payload,
         )
@@ -145,6 +145,79 @@ class PolymarketPaperAccountTests(unittest.TestCase):
         self.assertEqual(account.realized_pnl, Decimal("1.80"))
         self.assertEqual(account.equity, Decimal("1001.80"))
         self.assertEqual(account.net_pnl, Decimal("1.80"))
+
+    def test_market_settlement_allows_one_winner_with_shared_resolution(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-yes", outcome="Yes")
+        self.fill("buy", "1", "0.40", token_id="token-no", outcome="No")
+        self.settlement("0", token_id="token-yes", outcome="Yes")
+        self.settlement("1", token_id="token-no", outcome="No")
+        account = self.projection()
+        self.assertEqual(account.cash, Decimal("1000.20"))
+
+    def test_market_settlement_rejects_multiple_winners(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-yes", outcome="Yes")
+        self.fill("buy", "1", "0.40", token_id="token-no", outcome="No")
+        self.settlement("1", token_id="token-yes", outcome="Yes")
+        self.settlement("1", token_id="token-no", outcome="No")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "multiple winning outcome tokens"
+        ):
+            self.projection()
+
+    def test_market_settlement_rejects_conflicting_resolution_ids(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-yes", outcome="Yes")
+        self.fill("buy", "1", "0.40", token_id="token-no", outcome="No")
+        self.settlement("0", token_id="token-yes", outcome="Yes", resolution_id="resolution-a")
+        self.settlement("1", token_id="token-no", outcome="No", resolution_id="resolution-b")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "resolution_id changed"
+        ):
+            self.projection()
+
+    def test_market_settlement_rejects_multiple_winners_across_accounts(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-yes", outcome="Yes")
+        self.settlement("1", token_id="token-yes", outcome="Yes")
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": "1000", "account_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_fill", {
+            "market_id": "market-1", "token_id": "token-no", "outcome": "No",
+            "side": "buy", "quantity": "1", "price": "0.40", "fee": "0",
+            "fee_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_settlement", {
+            "market_id": "market-1", "token_id": "token-no", "outcome": "No",
+            "resolution_id": "resolution-1", "payout_per_token": "1",
+        }, account_id="pm-other")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "multiple winning outcome tokens"
+        ):
+            self.projection()
+
+    def test_market_settlement_rejects_cross_account_resolution_id_conflict(self):
+        self.initialize()
+        self.fill("buy", "1", "0.40", token_id="token-yes", outcome="Yes")
+        self.settlement("0", token_id="token-yes", outcome="Yes", resolution_id="resolution-a")
+        self.add("polymarket_paper_account_initialized", {
+            "initial_capital": "1000", "account_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_fill", {
+            "market_id": "market-1", "token_id": "token-no", "outcome": "No",
+            "side": "buy", "quantity": "1", "price": "0.40", "fee": "0",
+            "fee_currency": "USDC",
+        }, account_id="pm-other")
+        self.add("polymarket_token_settlement", {
+            "market_id": "market-1", "token_id": "token-no", "outcome": "No",
+            "resolution_id": "resolution-b", "payout_per_token": "1",
+        }, account_id="pm-other")
+        with self.assertRaisesRegex(
+            PolymarketAccountIntegrityError, "resolution_id changed"
+        ):
+            self.projection()
 
     def test_settlement_cannot_be_repeated_or_followed_by_another_fill(self):
         self.initialize()

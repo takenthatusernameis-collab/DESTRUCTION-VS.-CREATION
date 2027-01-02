@@ -187,6 +187,8 @@ def _independent_account_snapshot(
     token_identity: dict[str, tuple[str, str]] = {}
     outcome_token: dict[tuple[str, str], str] = {}
     resolved: set[str] = set()
+    market_resolution_ids: dict[str, str] = {}
+    market_winning_tokens: dict[str, str] = {}
     processed = 0
 
     def check_identity(market_id: str, token_id: str, outcome: str) -> None:
@@ -203,6 +205,29 @@ def _independent_account_snapshot(
         outcome_token[(market_id, outcome)] = token_id
 
     for event in events:
+        # Resolution evidence belongs to the market globally. Inspect every
+        # account's settlement before the account-specific financial replay.
+        if event.event_type == "polymarket_token_settlement":
+            global_payload = event.payload
+            if type(global_payload) is not dict:
+                raise PolymarketAuditError("ledger settlement payload must be an object")
+            global_market_id = _audit_text(global_payload, "market_id")
+            global_token_id = _audit_text(global_payload, "token_id")
+            _audit_text(global_payload, "outcome")
+            global_resolution_id = _audit_text(global_payload, "resolution_id")
+            global_payout = _audit_decimal(global_payload, "payout_per_token")
+            if global_payout not in {zero, one}:
+                raise PolymarketAuditError("resolved outcome-token payout must be zero or one")
+            prior_resolution_id = market_resolution_ids.get(global_market_id)
+            if prior_resolution_id is not None and prior_resolution_id != global_resolution_id:
+                raise PolymarketAuditError("market settlement resolution_id changed")
+            prior_winner = market_winning_tokens.get(global_market_id)
+            if global_payout == one and prior_winner is not None and prior_winner != global_token_id:
+                raise PolymarketAuditError("market has multiple winning outcome tokens")
+            market_resolution_ids.setdefault(global_market_id, global_resolution_id)
+            if global_payout == one:
+                market_winning_tokens.setdefault(global_market_id, global_token_id)
+
         if event.account_id != account_id:
             continue
         payload = event.payload
@@ -313,6 +338,12 @@ def _independent_account_snapshot(
             if payout not in {zero, one}:
                 raise PolymarketAuditError("resolved outcome-token payout must be zero or one")
             check_identity(market_id, token_id, outcome)
+            prior_resolution_id = market_resolution_ids.get(market_id)
+            if prior_resolution_id is not None and prior_resolution_id != resolution_id:
+                raise PolymarketAuditError("market settlement resolution_id changed")
+            prior_winner = market_winning_tokens.get(market_id)
+            if payout == one and prior_winner is not None and prior_winner != token_id:
+                raise PolymarketAuditError("market has multiple winning outcome tokens")
             position = positions.get(token_id)
             if position is None or position["quantity"] <= zero or token_id in resolved:
                 raise PolymarketAuditError("settlement references no open, unsettled inventory")
@@ -330,6 +361,9 @@ def _independent_account_snapshot(
             position["mark_basis"] = None
             resolved.add(token_id)
             record_identity(market_id, token_id, outcome)
+            market_resolution_ids.setdefault(market_id, resolution_id)
+            if payout == one:
+                market_winning_tokens.setdefault(market_id, token_id)
         else:
             raise PolymarketAuditError(
                 f"unsupported account event type: {event.event_type}"
