@@ -299,7 +299,7 @@ class PolymarketPaperAccountTests(unittest.TestCase):
 
         with self.assertRaisesRegex(
             PolymarketAccountIntegrityError,
-            "cannot trade an outcome token after its settlement",
+            "cannot trade an outcome token after its market resolution",
         ):
             self.projection()
 
