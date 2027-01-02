@@ -11,7 +11,7 @@ from decimal import Decimal
 from fractions import Fraction
 from threading import Lock
 import weakref
-from .configuration import RiskPolicy
+from .configuration import RiskPolicy, _RISK_POLICY_FIELDS, _risk_policy_snapshot
 from .decimal_safety import is_supported_decimal
 
 
@@ -94,24 +94,44 @@ def evaluate_additive_exposure(
     violations: list[str] = []
     if type(policy) is not RiskPolicy:
         return _issue_decision(False, ("risk policy must be an exact RiskPolicy instance",))
-    policy_values = (
-        policy.max_gross_leverage,
-        policy.max_gross_notional,
-        policy.max_position_notional,
-        policy.max_daily_loss_fraction,
-        policy.max_drawdown_fraction,
+    policy_values = _risk_policy_snapshot(policy)
+    if policy_values is None:
+        return _issue_decision(False, ("risk policy has no trusted constructor snapshot",))
+    current_values = tuple(
+        RiskPolicy.__dict__[name].__get__(policy, RiskPolicy)
+        for name in _RISK_POLICY_FIELDS
     )
-    if any(not is_supported_decimal(value) for value in policy_values):
+    # Identity comparison is deliberate: Decimal and int policy fields are
+    # immutable built-ins. Any post-construction replacement is rejected,
+    # while all calculations below use the trusted constructor-time tuple.
+    if any(current is not original
+           for current, original in zip(current_values, policy_values)):
+        return _issue_decision(False, ("risk policy was modified after construction",))
+    (
+        max_gross_leverage,
+        max_gross_notional,
+        max_position_notional,
+        max_positions,
+        max_daily_loss_fraction,
+        max_drawdown_fraction,
+    ) = policy_values
+    if any(not is_supported_decimal(value) for value in (
+        max_gross_leverage,
+        max_gross_notional,
+        max_position_notional,
+        max_daily_loss_fraction,
+        max_drawdown_fraction,
+    )):
         return _issue_decision(
             False,
             ("risk policy contains unsupported or out-of-budget Decimal limits",),
         )
-    if (policy.max_gross_leverage <= 0 or policy.max_gross_notional <= 0
-            or policy.max_position_notional <= 0
-            or policy.max_position_notional > policy.max_gross_notional
-            or type(policy.max_positions) is not int or policy.max_positions < 1
-            or not (Decimal("0") < policy.max_daily_loss_fraction <= Decimal("1"))
-            or not (Decimal("0") < policy.max_drawdown_fraction <= Decimal("1"))):
+    if (max_gross_leverage <= 0 or max_gross_notional <= 0
+            or max_position_notional <= 0
+            or max_position_notional > max_gross_notional
+            or type(max_positions) is not int or max_positions < 1
+            or not (Decimal("0") < max_daily_loss_fraction <= Decimal("1"))
+            or not (Decimal("0") < max_drawdown_fraction <= Decimal("1"))):
         return _issue_decision(False, ("risk policy is internally invalid",))
     values = (
         (account_equity, "account_equity"),
@@ -144,11 +164,11 @@ def evaluate_additive_exposure(
         violations.append("account equity must be positive")
     if proposed_additional_notional <= 0:
         violations.append("proposed additional notional must be positive")
-    if daily_loss_fraction >= policy.max_daily_loss_fraction:
+    if daily_loss_fraction >= max_daily_loss_fraction:
         violations.append("daily loss limit reached or exceeded")
-    if drawdown_fraction >= policy.max_drawdown_fraction:
+    if drawdown_fraction >= max_drawdown_fraction:
         violations.append("maximum drawdown limit reached or exceeded")
-    if is_new_position and current_open_positions >= policy.max_positions:
+    if is_new_position and current_open_positions >= max_positions:
         violations.append("maximum open positions reached")
 
     # Decimal's ambient context rounds at 28 significant digits. A positive
@@ -158,12 +178,12 @@ def evaluate_additive_exposure(
     additional = Fraction(proposed_additional_notional)
     projected_instrument = Fraction(current_instrument_notional) + additional
     projected_gross = Fraction(current_gross_notional) + additional
-    if projected_instrument > Fraction(policy.max_position_notional):
+    if projected_instrument > Fraction(max_position_notional):
         violations.append("proposed exposure exceeds maximum per-position notional")
-    if projected_gross > Fraction(policy.max_gross_notional):
+    if projected_gross > Fraction(max_gross_notional):
         violations.append("proposed exposure exceeds maximum gross notional")
     if account_equity > 0 and projected_gross > (
-        Fraction(account_equity) * Fraction(policy.max_gross_leverage)
+        Fraction(account_equity) * Fraction(max_gross_leverage)
     ):
         violations.append("proposed exposure exceeds maximum gross leverage")
 

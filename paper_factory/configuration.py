@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import re
 import tomllib
+from threading import Lock
+import weakref
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -136,7 +138,7 @@ class ExecutionConfig:
                       maximum=3_600_000)
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class RiskPolicy:
     max_gross_leverage: Decimal
     max_gross_notional: Decimal
@@ -146,26 +148,91 @@ class RiskPolicy:
     max_drawdown_fraction: Decimal
 
     def validate(self, blockers: list[str]) -> None:
+        snapshot = _risk_policy_snapshot(self)
+        if snapshot is None:
+            blockers.append("risk policy has no trusted constructor snapshot")
+            return
+        current = tuple(
+            RiskPolicy.__dict__[name].__get__(self, RiskPolicy)
+            for name in _RISK_POLICY_FIELDS
+        )
+        if any(value is not original for value, original in zip(current, snapshot)):
+            blockers.append("risk policy was modified after construction")
+            return
+        (
+            max_gross_leverage,
+            max_gross_notional,
+            max_position_notional,
+            max_positions,
+            max_daily_loss_fraction,
+            max_drawdown_fraction,
+        ) = snapshot
         for name, value in (
-            ("risk.max_gross_leverage", self.max_gross_leverage),
-            ("risk.max_gross_notional", self.max_gross_notional),
-            ("risk.max_position_notional", self.max_position_notional),
+            ("risk.max_gross_leverage", max_gross_leverage),
+            ("risk.max_gross_notional", max_gross_notional),
+            ("risk.max_position_notional", max_position_notional),
         ):
             if not is_supported_decimal(value) or value <= 0:
                 blockers.append(f"{name} must be a finite Decimal greater than zero")
-        if (type(self.max_position_notional) is Decimal
-                and type(self.max_gross_notional) is Decimal
-                and self.max_position_notional > self.max_gross_notional):
+        if (type(max_position_notional) is Decimal
+                and type(max_gross_notional) is Decimal
+                and max_position_notional > max_gross_notional):
             blockers.append("risk.max_position_notional cannot exceed risk.max_gross_notional")
-        _positive_int(self.max_positions, "risk.max_positions", blockers)
+        _positive_int(max_positions, "risk.max_positions", blockers)
         for name, value in (
-            ("risk.max_daily_loss_fraction", self.max_daily_loss_fraction),
-            ("risk.max_drawdown_fraction", self.max_drawdown_fraction),
+            ("risk.max_daily_loss_fraction", max_daily_loss_fraction),
+            ("risk.max_drawdown_fraction", max_drawdown_fraction),
         ):
             if not is_supported_decimal(value):
                 blockers.append(f"{name} must be a supported finite Decimal")
             elif not (Decimal("0") < value <= Decimal("1")):
                 blockers.append(f"{name} must be a Decimal greater than zero and at most one")
+
+    def __post_init__(self) -> None:
+        _register_risk_policy(self)
+
+
+_RISK_POLICY_SNAPSHOTS: dict[
+    int, tuple[weakref.ReferenceType[RiskPolicy], tuple[object, ...]]
+] = {}
+_RISK_POLICY_SNAPSHOTS_LOCK = Lock()
+_RISK_POLICY_FIELDS = (
+    "max_gross_leverage",
+    "max_gross_notional",
+    "max_position_notional",
+    "max_positions",
+    "max_daily_loss_fraction",
+    "max_drawdown_fraction",
+)
+
+
+def _register_risk_policy(policy: RiskPolicy) -> None:
+    """Retain the constructor-time limits without keeping the policy alive."""
+    identity = id(policy)
+    values = tuple(
+        RiskPolicy.__dict__[name].__get__(policy, RiskPolicy)
+        for name in _RISK_POLICY_FIELDS
+    )
+
+    def discard(reference: weakref.ReferenceType[RiskPolicy]) -> None:
+        with _RISK_POLICY_SNAPSHOTS_LOCK:
+            current = _RISK_POLICY_SNAPSHOTS.get(identity)
+            if current is not None and current[0] is reference:
+                _RISK_POLICY_SNAPSHOTS.pop(identity, None)
+
+    reference = weakref.ref(policy, discard)
+    with _RISK_POLICY_SNAPSHOTS_LOCK:
+        _RISK_POLICY_SNAPSHOTS[identity] = (reference, values)
+
+
+def _risk_policy_snapshot(policy: RiskPolicy) -> tuple[object, ...] | None:
+    """Return constructor-time limits for this exact policy object."""
+    with _RISK_POLICY_SNAPSHOTS_LOCK:
+        entry = _RISK_POLICY_SNAPSHOTS.get(id(policy))
+        if entry is None or entry[0]() is not policy:
+            return None
+        return entry[1]
+
 
 
 @dataclass(frozen=True, slots=True)
